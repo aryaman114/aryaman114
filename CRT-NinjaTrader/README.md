@@ -14,7 +14,9 @@ The first lines in the NinjaScript Output window show the size setup, for exampl
 
 CFD gold (XAUUSD in lots) is handled by the **TradingView version**. NinjaTrader cannot send orders to MetaTrader CFD brokers.
 
-File: [`Strategies/CrtStrategy.cs`](Strategies/CrtStrategy.cs)
+Files:
+* [`Strategies/CrtStrategy.cs`](Strategies/CrtStrategy.cs): the strategy.
+* [`Indicators/CrtDrawings.cs`](Indicators/CrtDrawings.cs): shows the strategy's drawings on your other charts (5m, 15m, 4H ...).
 TradingView version with the same rules: [`../CRT-TradingView`](../CRT-TradingView)
 
 ---
@@ -82,7 +84,7 @@ With `EntryModel = BreakerAndFvg`, the contracts are split between the breaker a
 
 ## 2. Install in NinjaTrader 8
 
-1. If you installed an earlier version, delete **`MnqCrtStrategy.cs`** from `Documents\NinjaTrader 8\bin\Custom\Strategies\`, and replace `CrtStrategy.cs` with this one.
+1. Copy **`CrtStrategy.cs`** to `Documents\NinjaTrader 8\bin\Custom\Strategies\` and **`CrtDrawings.cs`** to `Documents\NinjaTrader 8\bin\Custom\Indicators\`. If you installed an earlier version, delete **`MnqCrtStrategy.cs`** from the Strategies folder.
 2. **New → NinjaScript Editor**, then press **F5**.
 3. Open a **GC or MGC** futures chart with at least **10 days** loaded. Any minute chart works, because the strategy builds its own 5m / 15m candles. **5 minute** bars show the drawings best.
 4. Right-click the chart → **Strategies** → add **CrtStrategy**, set the parameters, use **Sim101** first, tick **Enabled**, then click **OK**.
@@ -90,7 +92,21 @@ With `EntryModel = BreakerAndFvg`, the contracts are split between the breaker a
 
 The strategy adds a **1 minute** series by itself. Don't set *Order Fill Resolution = High* in the Strategy Analyzer.
 
----
+### Drawings on the 5 minute, 15 minute and 4H charts
+
+NinjaTrader lets a strategy draw only on the chart it runs on. To see the same drawings on your other charts:
+
+1. Run **CrtStrategy on one chart only**, for example the 5 minute chart. Running it on several charts would place several trades.
+2. Open your **15 minute** and **4H** charts of the **same instrument**, right-click → **Indicators** → add **CrtDrawings**.
+
+Each chart then shows everything the strategy draws, and follows it live:
+* the CRT range box, the sweep candle box, and the range high / low / 50% lines;
+* the MSS lines (`MSS 5m`, `MSS 15m`);
+* the breaker blocks and FVGs of both timeframes, with their 0.5 lines;
+* the entry, stop and target lines;
+* the *no entry* labels and the status box.
+
+The indicator does not trade. The drawings are shared per instrument, for example all MGC charts. The setting **Share drawings (CrtDrawings indicator)** (Display group) turns this off. If you enable the strategy while the market is closed, the indicator charts fill in with the next price tick, or press F5.
 
 ## 3. Settings
 
@@ -133,7 +149,7 @@ The strategy adds a **1 minute** series by itself. Don't set *Order Fill Resolut
 | Setting | Default |
 |---|---|
 | Flatten before weekend (Friday 4:45 PM New York) | on |
-| Show drawings / Print log | on / on |
+| Show drawings / Print log / Share drawings (CrtDrawings indicator) | on / on / on |
 | Trace orders (debug) / Send test order when live (group 6. Diagnostics) | off / off |
 | CRT range box colour, Sweep candle box colour, Box fill opacity | DodgerBlue, Orange, 10% |
 | Breaker block colour, FVG colour, Breaker / FVG fill opacity | MediumPurple, Goldenrod, 25% |

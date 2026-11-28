@@ -233,6 +233,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 		private int testStep;         // 0 = not sent, 1 = sent, 2 = finished
 		private bool testWorkingLogged;
 		private string lastResult;    // last setup result, shown in the status box
+		private bool hubChecked;
+		private string hubKey;        // instrument the drawings are shared under for the CrtDrawings indicator (null = not shared)
 
 		// lower timeframes (5m and/or 15m) and the candles that closed on the current 1-minute bar
 		private readonly List<LtfSeries> ltf = new List<LtfSeries>();
@@ -292,6 +294,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 				FlattenBeforeWeekend = true;
 				ShowDrawings = true;
+				ShareDrawings = true;
 				EnableLog = true;
 				TraceOrdersDebug = false;
 				SendTestOrder = false;
@@ -332,6 +335,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 					ltf.Add(new LtfSeries { Minutes = 15, Name = "15m" });
 				SetupSizing();
 				ValidateChart();
+			}
+			else if (State == State.Terminated)
+			{
+				if (hubKey != null)
+					CrtDrawingHub.SetStatus(hubKey, "CRT | CrtStrategy on " + hubKey + " stopped - drawings kept from the last run");
 			}
 			else if (State == State.Transition)
 			{
@@ -398,6 +406,16 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			DateTime tLocal = Times[1][0];
 			DateTime tUser = ToUser(tLocal);
+
+			if (!hubChecked)
+			{
+				hubChecked = true;
+				if (ShowDrawings && ShareDrawings && ChartControl != null && Instrument != null)
+				{
+					hubKey = Instrument.MasterInstrument.Name;
+					CrtDrawingHub.Begin(hubKey);
+				}
+			}
 
 			// track the end of the current trading session
 			if (sessionIterator != null && (BarsArray[1].IsFirstBarOfSession || tLocal > sessionEndLocal))
@@ -561,11 +579,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 			if (ShowDrawings)
 			{
-				Draw.Rectangle(this, TagPrefix + s.Id + "_range", false, range.FirstBarTime, range.High, range.LastBarTime, range.Low,
+				DrawRect(TagPrefix + s.Id + "_range", false, range.FirstBarTime, range.High, range.LastBarTime, range.Low,
 					RangeBoxBrush, RangeBoxBrush, BoxOpacity);
-				Draw.Rectangle(this, TagPrefix + s.Id + "_sweep", false, sweep.FirstBarTime, sweep.High, sweep.LastBarTime, sweep.Low,
+				DrawRect(TagPrefix + s.Id + "_sweep", false, sweep.FirstBarTime, sweep.High, sweep.LastBarTime, sweep.Low,
 					SweepBoxBrush, SweepBoxBrush, BoxOpacity);
-				Draw.Text(this, TagPrefix + s.Id + "_label", false, (dir > 0 ? "CRT BUY" : "CRT SELL") + " " + s.Id,
+				DrawText(TagPrefix + s.Id + "_label", false, (dir > 0 ? "CRT BUY" : "CRT SELL") + " " + s.Id,
 					sweep.FirstBarTime, dir < 0 ? sweep.High : sweep.Low, dir < 0 ? 12 : -12, SweepBoxBrush,
 					new SimpleFont("Arial", 11), TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
 			}
@@ -1521,7 +1539,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			lastResult = s.Id + " " + (s.Direction > 0 ? "BUY" : "SELL") + ": NO ENTRY - " + reason;
 			Note(s.Id + ": NO ENTRY - " + reason);
 			if (ShowDrawings && CurrentBars[1] >= 0)
-				Draw.Text(this, TagPrefix + s.Id + "_noentry", false, s.Id + " no entry: " + reason, Times[1][0], s.SweepExtreme,
+				DrawText(TagPrefix + s.Id + "_noentry", false, s.Id + " no entry: " + reason, Times[1][0], s.SweepExtreme,
 					s.Direction < 0 ? 14 : -14, Brushes.Gray, new SimpleFont("Arial", 9), TextAlignment.Right, Brushes.Transparent, Brushes.Transparent, 0);
 		}
 
@@ -1587,6 +1605,47 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		#region Drawing / status
 
+		// Every drawing goes to this chart AND, when "Share drawings" is on, to CrtDrawingHub, from where the
+		// CrtDrawings indicator copies it onto any other chart of the instrument (5m, 15m, 4H ...).
+		private void DrawRect(string tag, bool autoScale, DateTime t1, double y1, DateTime t2, double y2, Brush brush, Brush area, int opacity)
+		{
+			Draw.Rectangle(this, tag, autoScale, t1, y1, t2, y2, brush, area, opacity);
+			if (hubKey != null)
+				CrtDrawingHub.Put(hubKey, new CrtDrawingHub.Item { Kind = "R", Tag = tag, T1 = t1, Y1 = y1, T2 = t2, Y2 = y2,
+					Brush = Serialize.BrushToString(brush), Opacity = opacity });
+		}
+
+		private void DrawLine(string tag, bool autoScale, DateTime t1, double y1, DateTime t2, double y2, Brush brush, DashStyleHelper dash, int width)
+		{
+			Draw.Line(this, tag, autoScale, t1, y1, t2, y2, brush, dash, width);
+			if (hubKey != null)
+				CrtDrawingHub.Put(hubKey, new CrtDrawingHub.Item { Kind = "L", Tag = tag, T1 = t1, Y1 = y1, T2 = t2, Y2 = y2,
+					Brush = Serialize.BrushToString(brush), Dash = dash, Width = width });
+		}
+
+		private void DrawText(string tag, bool autoScale, string text, DateTime t, double y, int yOffset, Brush brush, SimpleFont font,
+			TextAlignment align, Brush outline, Brush area, int opacity)
+		{
+			Draw.Text(this, tag, autoScale, text, t, y, yOffset, brush, font, align, outline, area, opacity);
+			if (hubKey != null)
+				CrtDrawingHub.Put(hubKey, new CrtDrawingHub.Item { Kind = "T", Tag = tag, Text = text, T1 = t, Y1 = y, YOffset = yOffset,
+					Brush = Serialize.BrushToString(brush), FontSize = font != null ? font.Size : 10, Align = align });
+		}
+
+		private void DrawStatus(string tag, string text)
+		{
+			Draw.TextFixed(this, tag, text, TextPosition.TopLeft);
+			if (hubKey != null)
+				CrtDrawingHub.SetStatus(hubKey, text);
+		}
+
+		private void RemoveDraw(string tag)
+		{
+			RemoveDrawObject(tag);
+			if (hubKey != null)
+				CrtDrawingHub.Remove(hubKey, tag);
+		}
+
 		// Range levels, MSS, breaker block and first FVG of each timeframe (zones with their 0.5 middle line)
 		// and the order levels. Redrawn on every 5m / 15m candle while the setup is active.
 		private void DrawSetup(CrtSetup s)
@@ -1595,9 +1654,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 			DateTime now = Times[1][0];
 			string id = TagPrefix + s.Id;
 
-			Draw.Line(this, id + "_rh", false, s.Range.FirstBarTime, s.RangeHigh, now, s.RangeHigh, RangeBoxBrush, DashStyleHelper.Solid, 1);
-			Draw.Line(this, id + "_rl", false, s.Range.FirstBarTime, s.RangeLow, now, s.RangeLow, RangeBoxBrush, DashStyleHelper.Solid, 1);
-			Draw.Line(this, id + "_rm", false, s.Range.FirstBarTime, s.RangeMid, now, s.RangeMid, Brushes.Gray, DashStyleHelper.Dash, 1);
+			DrawLine(id + "_rh", false, s.Range.FirstBarTime, s.RangeHigh, now, s.RangeHigh, RangeBoxBrush, DashStyleHelper.Solid, 1);
+			DrawLine(id + "_rl", false, s.Range.FirstBarTime, s.RangeLow, now, s.RangeLow, RangeBoxBrush, DashStyleHelper.Solid, 1);
+			DrawLine(id + "_rm", false, s.Range.FirstBarTime, s.RangeMid, now, s.RangeMid, Brushes.Gray, DashStyleHelper.Dash, 1);
 
 			foreach (TfTrack tr in s.Tracks)
 			{
@@ -1610,14 +1669,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 					DateTime swingTime = x[tr.SwingBar].FirstTime;
 					if (tr.MssBar < 0)
 					{
-						Draw.Line(this, id + "_mss" + tf, false, swingTime, tr.MssLevel, now, tr.MssLevel, MssBrush, DashStyleHelper.Dash, 1);
+						DrawLine(id + "_mss" + tf, false, swingTime, tr.MssLevel, now, tr.MssLevel, MssBrush, DashStyleHelper.Dash, 1);
 					}
 					else if (x.Has(tr.MssBar))
 					{
-						Draw.Line(this, id + "_mss" + tf, false, swingTime, tr.MssLevel, x[tr.MssBar].Time, tr.MssLevel,
+						DrawLine(id + "_mss" + tf, false, swingTime, tr.MssLevel, x[tr.MssBar].Time, tr.MssLevel,
 							MssBrush, DashStyleHelper.Solid, MssLineWidth);
 						if (!string.IsNullOrWhiteSpace(MssText))
-							Draw.Text(this, id + "_msst" + tf, false, MssText + " " + tf, x[(tr.SwingBar + tr.MssBar) / 2].Time, tr.MssLevel,
+							DrawText(id + "_msst" + tf, false, MssText + " " + tf, x[(tr.SwingBar + tr.MssBar) / 2].Time, tr.MssLevel,
 								s.Direction < 0 ? -(MssTextSize + 4) : MssTextSize + 4, MssBrush, new SimpleFont("Arial", MssTextSize),
 								TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
 					}
@@ -1637,14 +1696,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 			if (s.State == SetupState.OrderWorking || s.State == SetupState.InTrade)
 			{
 				for (int i = 0; i < s.Levels.Count; i++)
-					Draw.Line(this, id + "_entry" + i, false, s.OrderTime, s.Levels[i].Entry, now, s.Levels[i].Entry, Brushes.Cyan, DashStyleHelper.Solid, 2);
+					DrawLine(id + "_entry" + i, false, s.OrderTime, s.Levels[i].Entry, now, s.Levels[i].Entry, Brushes.Cyan, DashStyleHelper.Solid, 2);
 				if (s.Levels.Count < 2)
-					RemoveDrawObject(id + "_entry1");
-				Draw.Line(this, id + "_sl", false, s.OrderTime, s.CurrentStop, now, s.CurrentStop, Brushes.Red, DashStyleHelper.Solid, 2);
+					RemoveDraw(id + "_entry1");
+				DrawLine(id + "_sl", false, s.OrderTime, s.CurrentStop, now, s.CurrentStop, Brushes.Red, DashStyleHelper.Solid, 2);
 				if (s.Slots.Any(x => !x.Replaced && !x.IsRunner))
-					Draw.Line(this, id + "_tp1", false, s.OrderTime, s.RangeMid, now, s.RangeMid, Brushes.LimeGreen, DashStyleHelper.Dash, 2);
+					DrawLine(id + "_tp1", false, s.OrderTime, s.RangeMid, now, s.RangeMid, Brushes.LimeGreen, DashStyleHelper.Dash, 2);
 				if (s.Slots.Any(x => !x.Replaced && x.IsRunner))
-					Draw.Line(this, id + "_tp2", false, s.OrderTime, s.FinalTarget, now, s.FinalTarget, Brushes.LimeGreen, DashStyleHelper.Solid, 2);
+					DrawLine(id + "_tp2", false, s.OrderTime, s.FinalTarget, now, s.FinalTarget, Brushes.LimeGreen, DashStyleHelper.Solid, 2);
 			}
 		}
 
@@ -1652,13 +1711,13 @@ namespace NinjaTrader.NinjaScript.Strategies
 		// settings) with a price label.
 		private void DrawZone(string tag, string name, DateTime start, double top, double bottom, DateTime end, Brush brush, Brush midBrush)
 		{
-			Draw.Rectangle(this, tag, false, start, top, end, bottom, brush, brush, ZoneOpacity);
+			DrawRect(tag, false, start, top, end, bottom, brush, brush, ZoneOpacity);
 			if (ShowMidLines)
 			{
 				double mid = RoundPrice((top + bottom) / 2.0);
 				Brush mb = midBrush ?? brush;
-				Draw.Line(this, tag + "_mid", false, start, mid, end, mid, mb, MidLineStyle, MidLineWidth);
-				Draw.Text(this, tag + "_midt", false, name + " 0.5  " + P(mid), start, mid, 8, mb,
+				DrawLine(tag + "_mid", false, start, mid, end, mid, mb, MidLineStyle, MidLineWidth);
+				DrawText(tag + "_midt", false, name + " 0.5  " + P(mid), start, mid, 8, mb,
 					new SimpleFont("Arial", 9), TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
 			}
 		}
@@ -1719,8 +1778,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 			else
 				state = "Waiting for range candle + sweep";
 
-			Draw.TextFixed(this, TagPrefix + "status", "CRT | " + mode + "\n" + state + (lastResult != null ? "\nLast: " + lastResult : "")
-				+ (chartWarning != null ? "\n" + chartWarning : ""), TextPosition.TopLeft);
+			DrawStatus(TagPrefix + "status", "CRT | " + mode + "\n" + state + (lastResult != null ? "\nLast: " + lastResult : "")
+				+ (chartWarning != null ? "\n" + chartWarning : ""));
 		}
 
 		#endregion
@@ -1946,6 +2005,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 		[Display(Name = "Print log to Output window", Order = 2, GroupName = "5. Display")]
 		public bool EnableLog { get; set; }
 
+		[Display(Name = "Share drawings (CrtDrawings indicator)", Description = "Lets the CrtDrawings indicator show this strategy's drawings on other charts of the same instrument (5m, 15m, 4H ...).", Order = 2, GroupName = "5. Display")]
+		public bool ShareDrawings { get; set; }
+
 		[Display(Name = "Trace orders (debug)", Description = "Also print NinjaTrader's own order messages, e.g. why an order was ignored or rejected.", Order = 1, GroupName = "6. Diagnostics")]
 		public bool TraceOrdersDebug { get; set; }
 
@@ -2059,5 +2121,114 @@ namespace NinjaTrader.NinjaScript.Strategies
 		public int MssTextSize { get; set; }
 
 		#endregion
+	}
+
+	// Drawings of a running CrtStrategy, per instrument, for the CrtDrawings indicator on other charts.
+	// Strategy and indicators run on different threads: everything is behind one lock, items are never changed
+	// after they are stored, and brushes travel as strings.
+	public static class CrtDrawingHub
+	{
+		public class Item
+		{
+			public string Kind;          // "R" rectangle, "L" line, "T" text
+			public string Tag, Text, Brush;
+			public DateTime T1, T2;
+			public double Y1, Y2, FontSize;
+			public int Opacity, Width, YOffset;
+			public DashStyleHelper Dash;
+			public TextAlignment Align;
+
+			public bool SameAs(Item o)
+			{
+				return o != null && Kind == o.Kind && Tag == o.Tag && Text == o.Text && Brush == o.Brush && T1 == o.T1 && T2 == o.T2
+					&& Y1 == o.Y1 && Y2 == o.Y2 && FontSize == o.FontSize && Opacity == o.Opacity && Width == o.Width
+					&& YOffset == o.YOffset && Dash == o.Dash && Align == o.Align;
+			}
+		}
+
+		private class Board
+		{
+			public readonly Dictionary<string, Item> Items = new Dictionary<string, Item>();
+			public string Status = "";
+			public long Version = 1;
+		}
+
+		private static readonly object Sync = new object();
+		private static readonly Dictionary<string, Board> Boards = new Dictionary<string, Board>();
+
+		private static Board Get(string key)
+		{
+			Board b;
+			if (!Boards.TryGetValue(key, out b))
+			{
+				b = new Board();
+				Boards[key] = b;
+			}
+			return b;
+		}
+
+		// A strategy (re)starts on this instrument: drop the drawings of an earlier run.
+		public static void Begin(string key)
+		{
+			lock (Sync)
+			{
+				Board b = Get(key);
+				b.Items.Clear();
+				b.Status = "";
+				b.Version++;
+			}
+		}
+
+		public static void Put(string key, Item item)
+		{
+			lock (Sync)
+			{
+				Board b = Get(key);
+				Item old;
+				if (b.Items.TryGetValue(item.Tag, out old) && old.SameAs(item)) return;
+				b.Items[item.Tag] = item;
+				b.Version++;
+			}
+		}
+
+		public static void Remove(string key, string tag)
+		{
+			lock (Sync)
+			{
+				Board b = Get(key);
+				if (b.Items.Remove(tag)) b.Version++;
+			}
+		}
+
+		public static void SetStatus(string key, string text)
+		{
+			lock (Sync)
+			{
+				Board b = Get(key);
+				if (b.Status == text) return;
+				b.Status = text;
+				b.Version++;
+			}
+		}
+
+		// All drawings of the instrument, or null when nothing changed since `version`.
+		public static List<Item> Read(string key, ref long version, out string status)
+		{
+			lock (Sync)
+			{
+				Board b;
+				if (!Boards.TryGetValue(key, out b))
+				{
+					status = "CRT | waiting for CrtStrategy to run on a chart of " + key;
+					if (version == 0) return null;
+					version = 0;
+					return new List<Item>();
+				}
+				status = b.Status;
+				if (b.Version == version) return null;
+				version = b.Version;
+				return new List<Item>(b.Items.Values);
+			}
+		}
 	}
 }
