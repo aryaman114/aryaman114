@@ -56,7 +56,7 @@ The NinjaScript Output window prints the same status for every range. The status
 
 The status under the range follows the trade, for example:
 * `VALID CRT - SELL - 15m MSS - SELL LIMIT 2 contracts @ 2652.5 (15m breaker)`;
-* then `... - in trade: 2 @ 2652.5, SL 2680.2, TP 2600.0`;
+* then `... - in trade: 2 @ 2652.5, SL 2665.0, TP 2600.0`;
 * then `... - TP hit @ 2600.0 (+$1050.00)`, `... - stopped at breakeven`, `... - SL hit`, `... - Force close 4:45 PM` or `... - order cancelled: target reached before the retracement`.
 
 On the chart: the zone box (`BB 15m` / `FVG 5m` …), and the entry (cyan), stop (red) and target (green) lines.
