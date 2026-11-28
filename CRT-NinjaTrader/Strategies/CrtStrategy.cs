@@ -180,6 +180,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 			public bool Marked;                // MSS levels marked (first candle of the entry window)
 			public bool BusyReported;
 			public bool SizeReported;
+			public string WhyNot;              // why there is no entry yet (shown when the setup ends without a trade)
+			public List<string> Skips = new List<string>();
+			public string CancelReason;
+			public string SizeWhy;             // the size did not fit at some point
+			public bool LiveCheck;             // check at the switch to live that the limit orders reached the broker
 
 			public List<EntryLevel> Levels = new List<EntryLevel>();
 			public int[] LevelSteps = new int[0];
@@ -225,6 +230,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 		private CrtSetup trade;       // setup that owns the working orders / open position
 		private CrtSetup lastTrade;
 		private bool weekendExitSent;
+		private bool liveChecked;
+		private string lastResult;    // last setup result, shown in the status box
 
 		// lower timeframes (5m and/or 15m) and the candles that closed on the current 1-minute bar
 		private readonly List<LtfSeries> ltf = new List<LtfSeries>();
@@ -295,6 +302,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				FlattenBeforeWeekend = true;
 				ShowDrawings = true;
 				EnableLog = true;
+				TraceOrdersDebug = false;
 				RangeBoxBrush = Brushes.DodgerBlue;
 				SweepBoxBrush = Brushes.Orange;
 				BoxOpacity = 10;
@@ -315,6 +323,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			{
 				// 1-minute series: builds the time-box candles and the 5m / 15m candles, and manages orders bar-by-bar.
 				AddDataSeries(BarsPeriodType.Minute, 1);
+				TraceOrders = TraceOrdersDebug;
 			}
 			else if (State == State.DataLoaded)
 			{
@@ -332,6 +341,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 				SetupSizing();
 				ValidateChart();
 			}
+			else if (State == State.Transition)
+			{
+				// historical orders may be cancelled while switching to live: keep the setup until it is checked
+				if (trade != null && trade.State == SetupState.OrderWorking && !trade.AwaitingSubmit)
+					trade.LiveCheck = true;
+			}
 			else if (State == State.Realtime)
 			{
 				foreach (CrtSetup s in new[] { trade, lastTrade })
@@ -340,6 +355,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 					foreach (OrderSlot slot in s.Slots)
 						if (slot.Order != null) slot.Order = GetRealtimeOrder(slot.Order);
 				}
+				if (trade != null && trade.State == SetupState.OrderWorking && !trade.AwaitingSubmit)
+					trade.LiveCheck = true;
 			}
 		}
 
@@ -370,12 +387,19 @@ namespace NinjaTrader.NinjaScript.Strategies
 			if (FlattenBeforeWeekend && IsWeekendCutoff(tLocal))
 				HandleWeekendCutoff();
 
+			if (State == State.Realtime && !liveChecked)
+			{
+				liveChecked = true;
+				ResendIfNotLive();
+			}
+
 			ManageTrade(tUser, Highs[1][0], Lows[1][0], sessionEnding);
 
 			if (pending != null
 				&& (pending.State == SetupState.WaitingForMss || pending.State == SetupState.WaitingForEntry)
 				&& (tUser >= pending.WindowEnd || sessionEnding))
-				EndPending("entry window closed without a valid MSS + entry");
+				EndPending("entry window closed" + (pending.WhyNot != null ? " - " + pending.WhyNot : " without a valid MSS + entry")
+					+ (pending.SizeWhy != null && pending.SizeWhy != pending.WhyNot ? " (before that: " + pending.SizeWhy + ")" : ""));
 
 			BuildHtfCandle(tLocal, tUser, Opens[1][0], Highs[1][0], Lows[1][0], Closes[1][0]);
 
@@ -384,7 +408,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				&& (pending.State == SetupState.WaitingForMss || pending.State == SetupState.WaitingForEntry)
 				&& tUser.AddMinutes(-1) >= pending.WindowStart
 				&& (pending.Direction < 0 ? Highs[1][0] > pending.SweepExtreme : Lows[1][0] < pending.SweepExtreme))
-				EndPending("price traded beyond the sweep candle " + (pending.Direction < 0 ? "high" : "low") + " before entry");
+				EndPending("price traded beyond the sweep candle " + (pending.Direction < 0 ? "high" : "low") + " (the stop) before an entry");
 
 			// 5m / 15m candles; when one closes: MSS, breaker / FVG, entry
 			closedNow.Clear();
@@ -521,7 +545,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				{
 					trade.AwaitingSubmit = false;
 					trade.State = SetupState.Done;
-					Note(trade.Id + ": entry window closed before the orders could be sent");
+					NoEntry(trade, "entry window closed before the orders could be sent");
 					trade = null;
 				}
 				return;
@@ -699,6 +723,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 			if (s.State == SetupState.WaitingForMss && s.Tracks.Any(t => t.MssBar >= 0))
 				s.State = SetupState.WaitingForEntry;
+			if (!s.Tracks.Any(t => t.MssBar >= 0))
+				s.WhyNot = "no MSS - needed " + string.Join(" or ", s.Tracks.Where(t => !t.NoSwing)
+					.Select(t => "a " + t.Ser.Name + " close " + (s.Direction < 0 ? "below " : "above ") + P(t.MssLevel)).ToArray());
 
 			if (tUser < s.WindowEnd && (s.State == SetupState.WaitingForEntry || s.State == SetupState.OrderWorking))
 				TryEntry(s);
@@ -810,6 +837,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			bool working = s == trade;
 			if (!working && (trade != null || Position.MarketPosition != MarketPosition.Flat))
 			{
+				s.WhyNot = "another CRT trade was still open";
 				if (!s.BusyReported)
 				{
 					s.BusyReported = true;
@@ -833,9 +861,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 					else bestF = lv;
 				}
 			}
+			s.Skips.Clear();
 			foreach (TfTrack tr in s.Tracks)
 			{
-				if (tr.MssBar < 0) continue;
+				if (tr.MssBar < 0)
+				{
+					s.Skips.Add(tr.Ser.Name + ": no MSS");
+					continue;
+				}
 				if (useBreaker && !HasLevel(s, working, "Breaker", tr))
 					bestB = SmallerStop(bestB, FindBreakerLevel(s, tr));
 				if (useFvg && !HasLevel(s, working, "FVG", tr))
@@ -853,7 +886,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 				levels.Add(bestB);
 			else if (bestF != null)
 				levels.Add(bestF);
-			if (levels.Count == 0) return;
+			if (levels.Count == 0)
+			{
+				s.WhyNot = "MSS confirmed but no usable breaker / FVG (" + (s.Skips.Count > 0 ? string.Join("; ", s.Skips.ToArray()) : "none found") + ")";
+				return;
+			}
 
 			// level A = the one price reaches first on the pullback (lower for sells, higher for buys)
 			if (levels.Count == 2 && (s.Direction < 0 ? levels[1].Entry < levels[0].Entry : levels[1].Entry > levels[0].Entry))
@@ -863,6 +900,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 			int[] steps = AllocateSteps(levels, out reason);
 			if (steps.Sum() == 0)
 			{
+				if (!working)
+				{
+					s.WhyNot = reason;
+					s.SizeWhy = reason;
+				}
 				if (!s.SizeReported)
 				{
 					s.SizeReported = true;
@@ -942,6 +984,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			LtfSeries x = tr.Ser;
 			int firstJ = Math.Max(tr.AnchorBar + 2, x.Base + 2);
 			int lastJ = Math.Min(x.Last, tr.MssBar + 2);
+			string lastReason = null;
 			for (int j = firstJ; j <= lastJ; j++)
 			{
 				double top, bottom;
@@ -963,23 +1006,30 @@ namespace NinjaTrader.NinjaScript.Strategies
 					}
 				}
 
+				lastReason = reason;
 				if (j > tr.LastReportedFvgBar)
 				{
 					tr.LastReportedFvgBar = j;
 					Note(string.Format("{0} {1}: FVG {2}-{3} skipped: {4}", s.Id, x.Name, P(bottom), P(top), reason));
 				}
 			}
+			s.Skips.Add(x.Name + " FVG: " + (lastReason ?? "no FVG in the sweep -> MSS move"));
 			return null;
 		}
 
 		// Breaker block found at the MSS, as long as price has not come back to its entry level since.
 		private EntryLevel FindBreakerLevel(CrtSetup s, TfTrack tr)
 		{
-			if (tr.BreakerBar < 0) return null;
+			if (tr.BreakerBar < 0)
+			{
+				s.Skips.Add(tr.Ser.Name + " breaker: no opposite-colour candles at the broken swing");
+				return null;
+			}
 			string rule;
 			double entry = BreakerEntryPrice(s, tr, out rule);
 			if (TouchedSince(tr.Ser[tr.MssBar].Time, entry, s.Direction))
 			{
+				s.Skips.Add(tr.Ser.Name + " breaker: price already came back to its entry level");
 				if (!tr.BreakerReported)
 				{
 					tr.BreakerReported = true;
@@ -990,6 +1040,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 			string reason;
 			EntryLevel lv = ValidateLevel(s, tr, "Breaker", rule, tr.BreakerTop, tr.BreakerBottom, entry, tr.BreakerBar, out reason);
+			if (lv == null)
+				s.Skips.Add(tr.Ser.Name + " breaker: " + reason);
 			if (lv == null && !tr.BreakerReported)
 			{
 				tr.BreakerReported = true;
@@ -1268,6 +1320,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				if (trade != null)
 				{
 					trade.State = SetupState.InTrade;
+					lastResult = trade.Id + " " + (trade.Direction > 0 ? "BUY" : "SELL") + ": entry filled @ " + P(o.AverageFillPrice);
 					Note(string.Format("{0}: entry {1} filled {2}/{3} @ {4}", trade.Id, o.Name, o.Filled, entrySlot.Qty, P(o.AverageFillPrice)));
 					if (entrySlot.Replaced)
 						CancelEntries("an order filled just before it could be moved - the moved order(s) are cancelled");
@@ -1362,6 +1415,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			foreach (OrderSlot slot in trade.Slots)
 				if (IsCancellable(slot.Order)) any = true;
 			if (!any) return;
+			if (trade.CancelReason == null) trade.CancelReason = reason;
 			if (!trade.CancelLogged)
 			{
 				trade.CancelLogged = true;
@@ -1380,12 +1434,13 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		private void ReleaseTradeIfIdle()
 		{
-			if (trade == null || trade.State != SetupState.OrderWorking || trade.AwaitingSubmit) return;
+			if (trade == null || trade.State != SetupState.OrderWorking || trade.AwaitingSubmit || trade.LiveCheck) return;
 			foreach (OrderSlot slot in trade.Slots)
 				if (IsAlive(slot.Order) || HasFill(slot.Order) || slot.Filled > 0) return;
 			if (Position.MarketPosition != MarketPosition.Flat) return;
 			trade.State = SetupState.Done;
-			Note(trade.Id + ": entry order(s) closed without a fill - setup finished");
+			NoEntry(trade, "limit order(s) " + string.Join(" / ", trade.Levels.Select(l => P(l.Entry)).ToArray()) + " not filled - "
+				+ (trade.CancelReason ?? "rejected or ignored by NinjaTrader (turn on 'Trace orders' to see why)"));
 			lastTrade = trade;
 			trade = null;
 		}
@@ -1394,8 +1449,32 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			if (pending == null) return;
 			pending.State = SetupState.Done;
-			Note(pending.Id + ": " + reason);
+			NoEntry(pending, reason);
 			pending = null;
+		}
+
+		// A confirmed CRT that ended without a trade: one clear log line, a label on the chart and the status box.
+		private void NoEntry(CrtSetup s, string reason)
+		{
+			lastResult = s.Id + " " + (s.Direction > 0 ? "BUY" : "SELL") + ": NO ENTRY - " + reason;
+			Note(s.Id + ": NO ENTRY - " + reason);
+			if (ShowDrawings && CurrentBars[1] >= 0)
+				Draw.Text(this, TagPrefix + s.Id + "_noentry", false, s.Id + " no entry: " + reason, Times[1][0], s.SweepExtreme,
+					s.Direction < 0 ? 14 : -14, Brushes.Gray, new SimpleFont("Arial", 9), TextAlignment.Right, Brushes.Transparent, Brushes.Transparent, 0);
+		}
+
+		// At the switch from historical bars to live, limit orders placed while the history was processed are not
+		// always passed on to the broker (Start behavior "Wait until flat"). If none of them is live, send them again.
+		private void ResendIfNotLive()
+		{
+			if (trade == null || !trade.LiveCheck) return;
+			trade.LiveCheck = false;
+			if (trade.State != SetupState.OrderWorking || trade.AwaitingSubmit || trade.Levels.Count == 0) return;
+			List<OrderSlot> open = trade.Slots.Where(x => !x.Replaced && x.Filled == 0).ToList();
+			if (open.Count == 0 || open.Any(x => IsAlive(x.Order))) return;    // carried over to the broker
+			foreach (OrderSlot slot in open)
+				slot.Order = null;                                            // only existed on the historical bars
+			PlaceEntry(trade, trade.Levels, trade.LevelSteps, "strategy is now live - the limit order(s) from the historical bars did not reach the broker, sending them now");
 		}
 
 		private static bool IsAlive(Order o)
@@ -1551,7 +1630,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 			else
 				state = "Waiting for range candle + sweep";
 
-			Draw.TextFixed(this, TagPrefix + "status", "CRT | " + mode + "\n" + state + (chartWarning != null ? "\n" + chartWarning : ""), TextPosition.TopLeft);
+			Draw.TextFixed(this, TagPrefix + "status", "CRT | " + mode + "\n" + state + (lastResult != null ? "\nLast: " + lastResult : "")
+				+ (chartWarning != null ? "\n" + chartWarning : ""), TextPosition.TopLeft);
 		}
 
 		#endregion
@@ -1816,6 +1896,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		[Display(Name = "Print log to Output window", Order = 2, GroupName = "5. Display")]
 		public bool EnableLog { get; set; }
+
+		[Display(Name = "Trace orders (debug)", Description = "Also print NinjaTrader's own order messages, e.g. why an order was ignored or rejected.", Order = 2, GroupName = "5. Display")]
+		public bool TraceOrdersDebug { get; set; }
 
 		[XmlIgnore]
 		[Display(Name = "CRT range box colour", Order = 3, GroupName = "5. Display")]

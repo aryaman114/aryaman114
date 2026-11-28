@@ -139,7 +139,7 @@ The strategy adds a **1 minute** series by itself. Don't set *Order Fill Resolut
 | Setting | Default |
 |---|---|
 | Flatten before weekend (Friday 4:45 PM New York) | on |
-| Show drawings / Print log | on / on |
+| Show drawings / Print log / Trace orders (debug) | on / on / off |
 | CRT range box colour, Sweep candle box colour, Box fill opacity | DodgerBlue, Orange, 10% |
 | Breaker block colour, FVG colour, Breaker / FVG fill opacity | MediumPurple, Goldenrod, 25% |
 | Show 0.5 middle lines | on |
@@ -148,7 +148,26 @@ The strategy adds a **1 minute** series by itself. Don't set *Order Fill Resolut
 
 ---
 
-## 4. Before going live
+## 4. Why did the bot not take a CRT?
+
+Every confirmed CRT that ends without a trade prints **one line starting with `NO ENTRY`** in the NinjaScript Output window. The same reason is shown as a grey label on the chart and as `Last:` in the status box at the top left. The most common reasons:
+
+| Message (shortened) | What it means / what to do |
+|---|---|
+| *(no `CRT confirmed` line at all)* | The bot only uses the 4H candle that starts at the **time box** (default **2:00 AM New York**, so the sweep is 6–10 AM and the entry 10 AM–2 PM). A CRT on any other 4H candle is ignored. Check *Time box time zone* and *Range start*, or set **Only the time-box candle = false** to check every 4H candle. Candles that don't sweep, or that close outside the range, print `setup ignored`. |
+| `no MSS - needed a 5m close below …` | Price never closed beyond the MSS level during the entry 4H candle. |
+| `price traded beyond the sweep candle high (the stop) before an entry` | The sweep high/low was taken out before an order was placed. |
+| `no usable breaker / FVG (…)` | The zones were already traded back into, are not beyond 50% of the range, or there were none. The text in brackets lists each one. |
+| `risk for the smallest size (1 contract) $… is more than Risk per trade` | Even the smallest size risks too much. This is common on **GC** with $300 risk. Use MGC or a CFD, or raise *Risk per trade*. |
+| `limit order(s) … not filled - entry window closed` / `price reached 50% of the range before any limit filled` | The order was placed, but price never came back to it in time. |
+| `another CRT trade was still open` | Only one CRT trade at a time. |
+| `rejected or ignored by NinjaTrader` / `ORDER REJECTED` | Turn on **Trace orders (debug)** (Display group) to see NinjaTrader's reason. Common causes: the account or connection is not live, or the order size is below the broker's minimum. |
+
+Also check:
+* The strategy must be **Enabled**, and its row in **Control Center → Strategies** must be **green**. **Yellow** means *waiting until flat*: the strategy is holding a trade from the historical bars and will place live orders only after that virtual trade closes.
+* If you switch the bot on while a limit order from the historical bars is still working, the bot now checks that the order reached the broker. If it didn't, the bot sends it again (`strategy is now live - … sending them now`).
+
+## 5. Before going live
 
 1. Run it in the **Strategy Analyzer** on several months of XAUUSD data. Read the Output log for a few trades and check them against how you would trade them by hand.
 2. Run it in **Playback** with drawings on, to see the breaker / FVG zones, their middle lines and the order prices.
