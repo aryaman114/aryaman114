@@ -8,15 +8,16 @@
 //          (delete the old MnqCrtStrategy.cs if you installed an earlier version)
 //          then open New > NinjaScript Editor and press F5 to compile.
 //
-// Chart:   5 minute or 15 minute bars (the lower timeframe). The strategy adds a 1 minute series itself
-//          (used to build the 4H candles from your time box and to manage orders precisely).
+// Chart:   any minute chart (5 minute recommended for the drawings). The strategy adds a 1 minute series
+//          itself and builds from it the 4H candles of your time box and the 5 minute + 15 minute candles
+//          it looks for the entry on.
 //
 // Rules (buy and sell model, 4H range candle):
 //   1. Range candle   = the 4H candle that starts at your time box (wicks included).
 //   2. Sweep candle   = the next 4H candle. It must trade beyond ONE end of the range and close back
 //                       inside the range. High swept -> SELL (target range low). Low swept -> BUY
 //                       (target range high). No sweep -> setup ignored.
-//   3. Entry candle   = the 4H candle after the sweep. On the lower timeframe:
+//   3. Entry candle   = the 4H candle after the sweep. On the 5 minute AND the 15 minute candles:
 //                         - MSS level = the first 3-candle swing to the LEFT of the sweep point. A close beyond it = MSS.
 //                         - Breaker block = the run of consecutive opposite-colour candles at the broken swing.
 //                             size <= 6 points : entry at the middle of its wick (the wick price touches first)
@@ -24,7 +25,10 @@
 //                         - FVG = the FIRST FVG of the sweep -> MSS leg (premium half sells / discount half buys).
 //                             size <= 4 points : entry when price touches the FVG (its near edge)
 //                             bigger           : entry just before its midpoint (15% of the FVG height)
-//                         - Both present -> the lots are split between the two limit orders.
+//                       Entry = the breaker block if there is one, otherwise the FVG.
+//                       Breaker on both 5m and 15m -> the one with the smaller stop loss (entry closest to the
+//                       stop). Same for the FVG. If a better zone appears while the limit is still unfilled
+//                       (for example the 15m MSS confirms after the 5m one), the order is moved there.
 //   4. Stop loss      = previous 4H candle (the sweep candle) high for sells / low for buys.
 //   5. Size           = Risk per trade ($) / risk per lot step, rounded down (or the fixed 1/2-lot rules).
 //                       Part of the lots (default 50%) books at 50% of the range, the rest runs to the
@@ -63,7 +67,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 	public enum Crt4hAmPm { AM, PM }
 	public enum Crt4hTimeZone { NewYork, Chicago, London, India, NinjaTraderLocal }
 	public enum Crt4hDirection { Both, LongOnly, ShortOnly }
-	public enum Crt4hEntryModel { BreakerAndFvg, BreakerOnly, FvgOnly }
+	public enum Crt4hEntryModel { BreakerElseFvg, BreakerAndFvg, BreakerOnly, FvgOnly }
+	public enum Crt4hLowerTimeframes { FiveAndFifteen, FiveOnly, FifteenOnly }
 	public enum Crt4hLotMode { RiskPerTrade, FixedRules }
 
 	public class CrtStrategy : Strategy
@@ -82,15 +87,60 @@ namespace NinjaTrader.NinjaScript.Strategies
 			public bool Finalized;
 		}
 
+		// One lower-timeframe candle (5 or 15 minutes), built from the 1-minute series.
+		private class LtfBar
+		{
+			public DateTime Start, End;        // candle start / end, chart time
+			public DateTime StartUser;         // candle start, time-box time zone
+			public DateTime FirstTime;         // chart time of its first 1-minute bar (drawings)
+			public DateTime Time;              // chart time of its last 1-minute bar
+			public double Open, High, Low, Close;
+		}
+
+		private class LtfSeries
+		{
+			public int Minutes;
+			public string Name;                // "5m" / "15m"
+			public List<LtfBar> Bars = new List<LtfBar>();
+			public int Base;                   // index of Bars[0] (old candles are trimmed)
+			public LtfBar Building;
+			public int Last { get { return Base + Bars.Count - 1; } }
+			public bool Has(int i) { return i >= Base && i <= Last; }
+			public LtfBar this[int i] { get { return Bars[i - Base]; } }
+		}
+
+		// Sweep point, MSS and breaker block of one setup on one lower timeframe.
+		private class TfTrack
+		{
+			public LtfSeries Ser;
+			public bool NoSwing;               // no swing found to the left of the sweep point
+			public int AnchorBar = -1;         // candle of the sweep high (sell) / low (buy)
+			public int SwingBar = -1;          // swing that sets the MSS level
+			public int MssBar = -1;            // candle that closed beyond the MSS level
+			public double MssLevel;
+			public double LegExtreme;
+			public int BreakerBar = -1;        // first candle of the breaker block (-1 = none)
+			public int BreakerCandles;         // number of consecutive candles in the breaker block
+			public double BreakerTop, BreakerBottom;
+			public double BreakerBodyEdge;     // lowest body (sells) / highest body (buys) of the breaker candles
+			public bool BreakerReported;
+			public int LastReportedFvgBar = -1;
+			public int ShowFvgBar = -1;        // first FVG of the leg (third candle), for the chart
+			public double ShowFvgTop, ShowFvgBottom;
+			public bool FvgScanDone;
+		}
+
 		private enum SetupState { WaitingForWindow, WaitingForMss, WaitingForEntry, OrderWorking, InTrade, Done }
 
-		// A price level the strategy can enter at (breaker block 0.5 or FVG 0.5).
+		// A price level the strategy can enter at (breaker block or FVG on one timeframe).
 		private class EntryLevel
 		{
 			public string Model;               // "Breaker" or "FVG"
+			public string Tf;                  // "5m" / "15m"
 			public string Rule;                // how the entry price was chosen (e.g. "FVG touch")
 			public double Top, Bottom, Entry;
-			public int FirstBar;
+			public int FirstBar;               // first candle of the zone (on its timeframe)
+			public DateTime ZoneStart;         // chart time of that candle
 			public double RiskPerUnit;         // $ lost per instrument unit (oz / contract) if the stop is hit
 		}
 
@@ -102,6 +152,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			public int Qty;
 			public double Target;
 			public bool IsRunner;              // true = target is the opposite end of the range
+			public bool Replaced;              // order moved to a better level (this one was cancelled)
 			public Order Order;
 			public int Filled;
 			public double FillPrice;
@@ -122,27 +173,15 @@ namespace NinjaTrader.NinjaScript.Strategies
 			public DateTime WindowStart, WindowEnd;   // entry window (selected time zone)
 			public SetupState State;
 
-			public int AnchorBar = -1;         // LTF candle of the sweep high (sell) / low (buy)
-			public int MssBar = -1;
-			public int MssSwingBar = -1;
-			public double MssLevel;
-			public double LegExtreme;
-			public int LastReportedFvgBar = -1;
-
-			public int ShowFvgBar = -1;        // first FVG of the leg (third candle), for the chart
-			public double ShowFvgTop, ShowFvgBottom;
-			public bool FvgScanDone;
-
-			public int BreakerBar = -1;        // first candle of the breaker block (-1 = none)
-			public int BreakerCandles;         // number of consecutive candles in the breaker block
-			public double BreakerTop, BreakerBottom;
-			public double BreakerBodyEdge;     // lowest body (sells) / highest body (buys) of the breaker candles
-			public bool BreakerReported;
+			public List<TfTrack> Tracks = new List<TfTrack>();   // one per lower timeframe (5m, 15m)
+			public bool Marked;                // MSS levels marked (first candle of the entry window)
 			public bool BusyReported;
 			public bool SizeReported;
 
 			public List<EntryLevel> Levels = new List<EntryLevel>();
+			public int[] LevelSteps = new int[0];
 			public List<OrderSlot> Slots = new List<OrderSlot>();
+			public int Version = 1;            // +1 each time the orders are moved to a better level
 			public int TotalQty;               // units
 			public double TotalLots;
 			public double TotalRisk;
@@ -169,7 +208,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 		private TimeZoneInfo nyTz;
 		private bool sameTz;
 		private TimeSpan anchor;
-		private int ltfMinutes;
 		private string chartWarning;
 
 		private SessionIterator sessionIterator;
@@ -185,6 +223,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 		private CrtSetup lastTrade;
 		private bool weekendExitSent;
 
+		// lower timeframes (5m and/or 15m) and the candles that closed on the current 1-minute bar
+		private readonly List<LtfSeries> ltf = new List<LtfSeries>();
+		private readonly List<KeyValuePair<LtfSeries, int>> closedNow = new List<KeyValuePair<LtfSeries, int>>();
+
 		// position size units: on spot / CFD gold 1 lot = UnitsPerLot units (oz); on futures 1 lot = 1 contract
 		private bool isFuture;
 		private double unitsPerLot;
@@ -199,7 +241,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			if (State == State.SetDefaults)
 			{
-				Description = @"CRT (Candle Range Theory) on the 4H, tuned for XAUUSD. Range candle from a time box (AM/PM), sweep + close back inside, LTF MSS from the first swing left of the sweep, limit entries at the breaker block 0.5 and first FVG 0.5, stop at the sweep candle, risk-based position size with 50% partial and breakeven.";
+				Description = @"CRT (Candle Range Theory) on the 4H, tuned for XAUUSD. Range candle from a time box (AM/PM), sweep + close back inside, 5m and 15m MSS from the first swing left of the sweep, limit entry at the breaker block (or the first FVG if there is no breaker) with the smaller stop, stop at the sweep candle, risk-based position size with 50% partial and breakeven.";
 				Name = "CrtStrategy";
 				Calculate = Calculate.OnBarClose;
 				EntriesPerDirection = 1;
@@ -224,8 +266,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 				RangeStartAmPm = Crt4hAmPm.AM;
 				OnlyTimeBoxCandle = true;
 
+				LowerTimeframes = Crt4hLowerTimeframes.FiveAndFifteen;
 				SwingStrength = 1;
-				EntryModel = Crt4hEntryModel.BreakerAndFvg;
+				EntryModel = Crt4hEntryModel.BreakerElseFvg;
 				MinFvgPoints = 0.2;
 				FvgTouchMaxSize = 4;
 				FvgEntryOffsetPercent = 15;
@@ -254,6 +297,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 				FvgBrush = Brushes.Goldenrod;
 				ZoneOpacity = 25;
 				ShowMidLines = true;
+				BreakerMidBrush = Brushes.MediumPurple;
+				FvgMidBrush = Brushes.Goldenrod;
+				MidLineWidth = 1;
+				MidLineStyle = DashStyleHelper.Dash;
 				MssBrush = Brushes.Magenta;
 				MssLineWidth = 2;
 				MssText = "MSS";
@@ -261,7 +308,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			}
 			else if (State == State.Configure)
 			{
-				// 1-minute series: builds the time-box candles and manages orders bar-by-bar.
+				// 1-minute series: builds the time-box candles and the 5m / 15m candles, and manages orders bar-by-bar.
 				AddDataSeries(BarsPeriodType.Minute, 1);
 			}
 			else if (State == State.DataLoaded)
@@ -272,6 +319,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 				sameTz = userTz.Id == ntTz.Id;
 				anchor = To24h(RangeStartHour, RangeStartMinute, RangeStartAmPm);
 				sessionIterator = new SessionIterator(BarsArray[1]);
+				ltf.Clear();
+				if (LowerTimeframes != Crt4hLowerTimeframes.FifteenOnly)
+					ltf.Add(new LtfSeries { Minutes = 5, Name = "5m" });
+				if (LowerTimeframes != Crt4hLowerTimeframes.FiveOnly)
+					ltf.Add(new LtfSeries { Minutes = 15, Name = "15m" });
 				SetupSizing();
 				ValidateChart();
 			}
@@ -288,15 +340,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		protected override void OnBarUpdate()
 		{
+			// everything runs on the 1-minute series; the chart series is only used for the drawings
 			if (BarsInProgress == 1)
-			{
 				ProcessMinuteBar();
-			}
-			else if (BarsInProgress == 0)
-			{
-				if (CurrentBars[0] < 2 * SwingStrength + 3) return;
-				ProcessLtfBar();
-			}
 		}
 
 		#region 1-minute series: time box candles, expiry, trade management
@@ -327,6 +373,20 @@ namespace NinjaTrader.NinjaScript.Strategies
 				EndPending("entry window closed without a valid MSS + entry");
 
 			BuildHtfCandle(tLocal, tUser, Opens[1][0], Highs[1][0], Lows[1][0], Closes[1][0]);
+
+			// price traded beyond the sweep candle extreme before we got in -> setup invalid
+			if (pending != null
+				&& (pending.State == SetupState.WaitingForMss || pending.State == SetupState.WaitingForEntry)
+				&& tUser.AddMinutes(-1) >= pending.WindowStart
+				&& (pending.Direction < 0 ? Highs[1][0] > pending.SweepExtreme : Lows[1][0] < pending.SweepExtreme))
+				EndPending("price traded beyond the sweep candle " + (pending.Direction < 0 ? "high" : "low") + " before entry");
+
+			// 5m / 15m candles; when one closes: MSS, breaker / FVG, entry
+			closedNow.Clear();
+			foreach (LtfSeries x in ltf)
+				FeedLtf(x, tLocal, Opens[1][0], Highs[1][0], Lows[1][0], Closes[1][0]);
+			if (closedNow.Count > 0)
+				ProcessLtfClose(tUser);
 
 			SubmitQueuedEntry();
 		}
@@ -375,7 +435,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				pending.WindowStart = c.WindowStart;
 				pending.WindowEnd = c.WindowEnd;
 				pending.State = SetupState.WaitingForMss;
-				Note(string.Format("{0}: entry window open {1:MM-dd HH:mm} -> {2:MM-dd HH:mm} ({3}). Marking the MSS level.",
+				Note(string.Format("{0}: entry window open {1:MM-dd HH:mm} -> {2:MM-dd HH:mm} ({3}). Marking the MSS levels.",
 					pending.Id, c.WindowStart, c.WindowEnd, TimeBoxTimeZone));
 			}
 		}
@@ -427,6 +487,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 			s.StopPrice = RoundPrice(dir < 0 ? sweep.High + StopBufferPoints : sweep.Low - StopBufferPoints);
 			s.FinalTarget = dir < 0 ? range.Low : range.High;
 			s.State = SetupState.WaitingForWindow;
+			foreach (LtfSeries x in ltf)
+				s.Tracks.Add(new TfTrack { Ser = x });
 			pending = s;
 
 			Note(string.Format("{0}: {1} CRT confirmed. {2}. 50% = {3}, stop = {4}, final target = {5}",
@@ -514,86 +576,148 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		#endregion
 
-		#region Lower timeframe: sweep point, MSS, breaker / FVG, entry
+		#region Lower timeframes (5m / 15m): sweep point, MSS, breaker / FVG, entry
 
-		private void ProcessLtfBar()
+		// Adds the 1-minute bar to the 5m / 15m candle it belongs to; a finished candle goes to closedNow.
+		private void FeedLtf(LtfSeries x, DateTime tLocal, double o, double h, double l, double c)
 		{
-			int cb = CurrentBars[0];
-			ProcessSetup(cb);
+			DateTime open = tLocal.AddMinutes(-1);
+			DateTime start = open.Date.AddMinutes(Math.Floor(open.TimeOfDay.TotalMinutes / x.Minutes) * x.Minutes);
+			if (x.Building != null && x.Building.Start != start)
+				CloseLtfBar(x);   // the previous candle never reached its end time (session gap)
+
+			if (x.Building == null)
+			{
+				LtfBar b = new LtfBar();
+				b.Start = start;
+				b.End = start.AddMinutes(x.Minutes);
+				b.StartUser = ToUser(start);
+				b.FirstTime = tLocal;
+				b.Time = tLocal;
+				b.Open = o;
+				b.High = h;
+				b.Low = l;
+				b.Close = c;
+				x.Building = b;
+			}
+			else
+			{
+				x.Building.High = Math.Max(x.Building.High, h);
+				x.Building.Low = Math.Min(x.Building.Low, l);
+				x.Building.Close = c;
+				x.Building.Time = tLocal;
+			}
+
+			if (tLocal >= x.Building.End)
+				CloseLtfBar(x);
+		}
+
+		private void CloseLtfBar(LtfSeries x)
+		{
+			x.Bars.Add(x.Building);
+			x.Building = null;
+			if (x.Bars.Count > 3000)
+			{
+				x.Bars.RemoveRange(0, 1000);
+				x.Base += 1000;
+			}
+			closedNow.Add(new KeyValuePair<LtfSeries, int>(x, x.Last));
+		}
+
+		private void ProcessLtfClose(DateTime tUser)
+		{
+			if (pending != null && (pending.State == SetupState.WaitingForMss || pending.State == SetupState.WaitingForEntry))
+				UpdateSetup(pending, tUser);
+			// limits not filled yet: keep watching the other timeframe for a better breaker / FVG
+			if (trade != null && trade != pending && trade.State == SetupState.OrderWorking)
+				UpdateSetup(trade, tUser);
+
 			if (ShowDrawings)
 			{
-				DrawSetup(pending, cb);
+				DrawSetup(pending);
 				if (trade != pending)
-					DrawSetup(trade, cb);
+					DrawSetup(trade);
 				UpdateStatus();
 			}
 		}
 
-		private void ProcessSetup(int cb)
+		private void UpdateSetup(CrtSetup s, DateTime tUser)
 		{
-			CrtSetup s = pending;
-			if (s == null || s.State == SetupState.WaitingForWindow || s.State == SetupState.Done)
-				return;
-
-			DateTime closeUser = ToUser(Times[0][0]);
-			DateTime openUser = LtfOpenUser(cb);
-			if (openUser < s.WindowStart) return;   // bar still belongs to the sweep candle
-			if (openUser >= s.WindowEnd) return;    // window over (expiry is handled on the 1-minute series)
-			bool canPlace = closeUser < s.WindowEnd;
-
-			// price traded beyond the previous 4H candle extreme before we got in -> setup invalid
-			if (s.Direction < 0 ? Highs[0][0] > s.SweepExtreme : Lows[0][0] < s.SweepExtreme)
+			// only candles of the entry window count
+			bool inWindow = false;
+			foreach (KeyValuePair<LtfSeries, int> kv in closedNow)
 			{
-				EndPending("price traded beyond the sweep candle " + (s.Direction < 0 ? "high" : "low") + " before entry");
-				return;
+				LtfBar b = kv.Key[kv.Value];
+				if (b.StartUser >= s.WindowStart && b.StartUser < s.WindowEnd) { inWindow = true; break; }
 			}
+			if (!inWindow) return;
 
-			// first bar of the entry candle: mark the sweep point and the MSS level to its left
-			if (s.AnchorBar < 0)
+			// first candle of the entry window: mark the sweep point and the MSS level on each timeframe
+			if (!s.Marked)
 			{
-				if (!MarkMssLevel(s, cb))
+				s.Marked = true;
+				foreach (TfTrack tr in s.Tracks)
 				{
-					EndPending("no " + (s.Direction < 0 ? "swing low" : "swing high") + " found to the left of the sweep - setup skipped");
-					return;
-				}
-				// the MSS may already have printed after the sweep, inside the sweep candle
-				for (int j = s.AnchorBar + 1; j < cb; j++)
-				{
-					if (s.Direction < 0 ? BarClose(j) < s.MssLevel : BarClose(j) > s.MssLevel)
+					if (!MarkMssLevel(s, tr))
 					{
-						ConfirmMss(s, j);
-						break;
+						tr.NoSwing = true;
+						Note(string.Format("{0} {1}: no {2} found to the left of the sweep", s.Id, tr.Ser.Name, s.Direction < 0 ? "swing low" : "swing high"));
+						continue;
+					}
+					// the MSS may already have printed after the sweep, inside the sweep candle
+					for (int j = tr.AnchorBar + 1; j <= tr.Ser.Last; j++)
+					{
+						if (IsMssClose(s, tr, j))
+						{
+							ConfirmMss(s, tr, j);
+							break;
+						}
 					}
 				}
+				if (s.Tracks.All(t => t.NoSwing))
+				{
+					if (s == pending) EndPending("no MSS level - setup skipped");
+					return;
+				}
 			}
 
-			if (s.State == SetupState.WaitingForMss && (s.Direction < 0 ? Closes[0][0] < s.MssLevel : Closes[0][0] > s.MssLevel))
-				ConfirmMss(s, cb);
+			// MSS: a candle closing beyond the MSS level of its timeframe
+			foreach (KeyValuePair<LtfSeries, int> kv in closedNow)
+			{
+				TfTrack tr = s.Tracks.FirstOrDefault(t => t.Ser == kv.Key);
+				if (tr == null || tr.NoSwing || tr.MssBar >= 0) continue;
+				LtfBar b = kv.Key[kv.Value];
+				if (b.StartUser < s.WindowStart || b.StartUser >= s.WindowEnd) continue;
+				if (IsMssClose(s, tr, kv.Value))
+					ConfirmMss(s, tr, kv.Value);
+			}
 
-			if (s.State == SetupState.WaitingForEntry && canPlace)
-				TryEntry(s, cb);
+			if (s.State == SetupState.WaitingForMss && s.Tracks.Any(t => t.MssBar >= 0))
+				s.State = SetupState.WaitingForEntry;
+
+			if (tUser < s.WindowEnd && (s.State == SetupState.WaitingForEntry || s.State == SetupState.OrderWorking))
+				TryEntry(s);
 		}
 
-		private DateTime LtfOpenUser(int barIndex)
+		private static bool IsMssClose(CrtSetup s, TfTrack tr, int j)
 		{
-			DateTime closeUser = ToUser(BarsArray[0].GetTime(barIndex));
-			if (ltfMinutes > 0) return closeUser.AddMinutes(-ltfMinutes);
-			return barIndex > 0 ? ToUser(BarsArray[0].GetTime(barIndex - 1)) : closeUser;
+			return s.Direction < 0 ? tr.Ser[j].Close < tr.MssLevel : tr.Ser[j].Close > tr.MssLevel;
 		}
 
-		// Sweep point = the lower-timeframe candle that made the sweep candle's high (sell) / low (buy).
+		// Sweep point = the candle that made the sweep candle's high (sell) / low (buy).
 		// MSS level   = the FIRST swing low (sell) / swing high (buy) to the LEFT of the sweep point.
 		//               Swing strength 1 = 3-candle swing (the middle candle's low is below both neighbours).
-		private bool MarkMssLevel(CrtSetup s, int cb)
+		private bool MarkMssLevel(CrtSetup s, TfTrack tr)
 		{
+			LtfSeries x = tr.Ser;
 			int anchorBar = -1;
 			double ext = 0;
-			for (int i = cb - 1; i >= 0 && cb - i <= MaxScanBars; i--)
+			for (int i = x.Last; i >= x.Base && x.Last - i <= MaxScanBars; i--)
 			{
-				DateTime open = LtfOpenUser(i);
-				if (open < s.Sweep.WindowStart) break;
-				if (open >= s.Sweep.WindowEnd) continue;
-				double v = s.Direction < 0 ? H(i) : L(i);
+				LtfBar b = x[i];
+				if (b.StartUser < s.Sweep.WindowStart) break;
+				if (b.StartUser >= s.Sweep.WindowEnd) continue;
+				double v = s.Direction < 0 ? b.High : b.Low;
 				if (anchorBar < 0 || (s.Direction < 0 ? v > ext : v < ext))   // ties keep the latest candle
 				{
 					anchorBar = i;
@@ -603,79 +727,83 @@ namespace NinjaTrader.NinjaScript.Strategies
 			if (anchorBar < 0) return false;
 
 			int n = SwingStrength;
-			for (int i = anchorBar - n; i >= n && anchorBar - i <= MaxScanBars; i--)
+			for (int i = anchorBar - n; i - n >= x.Base && anchorBar - i <= MaxScanBars; i--)
 			{
 				bool swing = true;
 				for (int k = 1; k <= n && swing; k++)
 				{
 					if (s.Direction < 0)
-						swing = L(i - k) > L(i) && L(i + k) >= L(i);
+						swing = x[i - k].Low > x[i].Low && x[i + k].Low >= x[i].Low;
 					else
-						swing = H(i - k) < H(i) && H(i + k) <= H(i);
+						swing = x[i - k].High < x[i].High && x[i + k].High <= x[i].High;
 				}
 				if (!swing) continue;
 
-				s.AnchorBar = anchorBar;
-				s.LegExtreme = ext;
-				s.MssSwingBar = i;
-				s.MssLevel = s.Direction < 0 ? L(i) : H(i);
-				Note(string.Format("{0}: sweep point {1} at {2:MM-dd HH:mm}. MSS level = first swing {3} to its left: {4} ({5:MM-dd HH:mm})",
-					s.Id, P(ext), BarsArray[0].GetTime(anchorBar), s.Direction < 0 ? "low" : "high", P(s.MssLevel), BarsArray[0].GetTime(i)));
+				tr.AnchorBar = anchorBar;
+				tr.LegExtreme = ext;
+				tr.SwingBar = i;
+				tr.MssLevel = s.Direction < 0 ? x[i].Low : x[i].High;
+				Note(string.Format("{0} {1}: sweep point {2} at {3:MM-dd HH:mm}. MSS level = first swing {4} to its left: {5} ({6:MM-dd HH:mm})",
+					s.Id, x.Name, P(ext), x[anchorBar].Time, s.Direction < 0 ? "low" : "high", P(tr.MssLevel), x[i].Time));
 				return true;
 			}
 			return false;
 		}
 
-		private void ConfirmMss(CrtSetup s, int bar)
+		private void ConfirmMss(CrtSetup s, TfTrack tr, int bar)
 		{
-			s.MssBar = bar;
-			s.State = SetupState.WaitingForEntry;
+			LtfSeries x = tr.Ser;
+			tr.MssBar = bar;
 
 			// Breaker block: the run of CONSECUTIVE opposite-colour candles at/before the swing that was broken
 			// (down-close candles at the swing low for sells, up-close candles at the swing high for buys).
 			// Its zone is the highest high to the lowest low of those candles.
-			s.BreakerBar = -1;
-			s.BreakerCandles = 0;
-			s.BreakerReported = false;
-			for (int i = s.MssSwingBar; i >= Math.Max(0, s.MssSwingBar - BreakerLookback); i--)
+			tr.BreakerBar = -1;
+			tr.BreakerCandles = 0;
+			tr.BreakerReported = false;
+			for (int i = tr.SwingBar; i >= Math.Max(x.Base, tr.SwingBar - BreakerLookback); i--)
 			{
-				if (!IsOpposite(s, i)) continue;
+				if (!IsOpposite(s, x[i])) continue;
 				int first = i;
-				while (first > 0 && i - first + 1 < BreakerMaxCandles && IsOpposite(s, first - 1))
+				while (first > x.Base && i - first + 1 < BreakerMaxCandles && IsOpposite(s, x[first - 1]))
 					first--;
-				s.BreakerBar = first;
-				s.BreakerCandles = i - first + 1;
-				s.BreakerTop = H(first);
-				s.BreakerBottom = L(first);
-				s.BreakerBodyEdge = s.Direction < 0 ? Math.Min(BarOpen(first), BarClose(first)) : Math.Max(BarOpen(first), BarClose(first));
+				tr.BreakerBar = first;
+				tr.BreakerCandles = i - first + 1;
+				tr.BreakerTop = x[first].High;
+				tr.BreakerBottom = x[first].Low;
+				tr.BreakerBodyEdge = s.Direction < 0 ? Math.Min(x[first].Open, x[first].Close) : Math.Max(x[first].Open, x[first].Close);
 				for (int k = first + 1; k <= i; k++)
 				{
-					s.BreakerTop = Math.Max(s.BreakerTop, H(k));
-					s.BreakerBottom = Math.Min(s.BreakerBottom, L(k));
-					s.BreakerBodyEdge = s.Direction < 0
-						? Math.Min(s.BreakerBodyEdge, Math.Min(BarOpen(k), BarClose(k)))
-						: Math.Max(s.BreakerBodyEdge, Math.Max(BarOpen(k), BarClose(k)));
+					tr.BreakerTop = Math.Max(tr.BreakerTop, x[k].High);
+					tr.BreakerBottom = Math.Min(tr.BreakerBottom, x[k].Low);
+					tr.BreakerBodyEdge = s.Direction < 0
+						? Math.Min(tr.BreakerBodyEdge, Math.Min(x[k].Open, x[k].Close))
+						: Math.Max(tr.BreakerBodyEdge, Math.Max(x[k].Open, x[k].Close));
 				}
 				break;
 			}
 
-			Note(string.Format("{0}: {1} MSS confirmed {2:MM-dd HH:mm} - close {3} beyond {4}. {5}",
-				s.Id, s.Direction < 0 ? "bearish" : "bullish", BarsArray[0].GetTime(bar), P(BarClose(bar)), P(s.MssLevel),
-				s.BreakerBar >= 0
-					? "Breaker block (" + s.BreakerCandles + " candle" + (s.BreakerCandles > 1 ? "s" : "") + ") " + P(s.BreakerBottom) + "-" + P(s.BreakerTop) + " (0.5 = " + P(RoundPrice((s.BreakerTop + s.BreakerBottom) / 2.0)) + ")."
+			Note(string.Format("{0} {1}: {2} MSS confirmed {3:MM-dd HH:mm} - close {4} beyond {5}. {6}",
+				s.Id, x.Name, s.Direction < 0 ? "bearish" : "bullish", x[bar].Time, P(x[bar].Close), P(tr.MssLevel),
+				tr.BreakerBar >= 0
+					? "Breaker block (" + tr.BreakerCandles + " candle" + (tr.BreakerCandles > 1 ? "s" : "") + ") " + P(tr.BreakerBottom) + "-" + P(tr.BreakerTop) + " (0.5 = " + P(RoundPrice((tr.BreakerTop + tr.BreakerBottom) / 2.0)) + ")."
 					: "No breaker candle found."));
 		}
 
 		// down-close candle for sells, up-close candle for buys
-		private bool IsOpposite(CrtSetup s, int i)
+		private static bool IsOpposite(CrtSetup s, LtfBar b)
 		{
-			return s.Direction < 0 ? BarClose(i) < BarOpen(i) : BarClose(i) > BarOpen(i);
+			return s.Direction < 0 ? b.Close < b.Open : b.Close > b.Open;
 		}
 
-		// After the MSS: collect the valid entry levels (breaker 0.5 and/or first FVG 0.5), size the trade and place it.
-		private void TryEntry(CrtSetup s, int cb)
+		// After an MSS: pick the entry level(s), size the trade and place it. While the limits are still unfilled
+		// this runs again on every 5m / 15m candle and moves the orders if a better level has appeared.
+		//   Entry model "breaker, else FVG": the breaker block if there is one, otherwise the FVG.
+		//   Breakers on both timeframes -> the one with the smaller stop loss (entry closest to the stop); same for FVGs.
+		private void TryEntry(CrtSetup s)
 		{
-			if (trade != null || Position.MarketPosition != MarketPosition.Flat)
+			bool working = s == trade;
+			if (!working && (trade != null || Position.MarketPosition != MarketPosition.Flat))
 			{
 				if (!s.BusyReported)
 				{
@@ -684,16 +812,42 @@ namespace NinjaTrader.NinjaScript.Strategies
 				}
 				return;
 			}
-			if (FlattenBeforeWeekend && IsWeekendCutoff(Times[0][0]))
+			if (FlattenBeforeWeekend && IsWeekendCutoff(Times[1][0]))
 				return;
 
-			EntryLevel breaker = EntryModel != Crt4hEntryModel.FvgOnly ? FindBreakerLevel(s, cb) : null;
-			EntryLevel fvg = EntryModel != Crt4hEntryModel.BreakerOnly ? FindFvgLevel(s, cb) : null;
+			bool useBreaker = EntryModel != Crt4hEntryModel.FvgOnly;
+			bool useFvg = EntryModel != Crt4hEntryModel.BreakerOnly;
+
+			// the levels of working orders stay candidates (a touch without a fill does not remove them)
+			EntryLevel bestB = null, bestF = null;
+			if (working)
+			{
+				foreach (EntryLevel lv in s.Levels)
+				{
+					if (lv.Model == "Breaker") bestB = lv;
+					else bestF = lv;
+				}
+			}
+			foreach (TfTrack tr in s.Tracks)
+			{
+				if (tr.MssBar < 0) continue;
+				if (useBreaker && !HasLevel(s, working, "Breaker", tr))
+					bestB = SmallerStop(bestB, FindBreakerLevel(s, tr));
+				if (useFvg && !HasLevel(s, working, "FVG", tr))
+					bestF = SmallerStop(bestF, FindFvgLevel(s, tr));
+			}
 
 			List<EntryLevel> levels = new List<EntryLevel>();
-			if (breaker != null) levels.Add(breaker);
-			if (fvg != null && (breaker == null || Math.Abs(fvg.Entry - breaker.Entry) >= TickSize / 2))
-				levels.Add(fvg);
+			if (EntryModel == Crt4hEntryModel.BreakerAndFvg)
+			{
+				if (bestB != null) levels.Add(bestB);
+				if (bestF != null && (bestB == null || Math.Abs(bestF.Entry - bestB.Entry) >= TickSize / 2))
+					levels.Add(bestF);
+			}
+			else if (bestB != null)
+				levels.Add(bestB);
+			else if (bestF != null)
+				levels.Add(bestF);
 			if (levels.Count == 0) return;
 
 			// level A = the one price reaches first on the pullback (lower for sells, higher for buys)
@@ -701,39 +855,72 @@ namespace NinjaTrader.NinjaScript.Strategies
 				levels.Reverse();
 
 			string reason;
-			int[] qty = AllocateSteps(levels, out reason);
-			int total = 0;
-			foreach (int q in qty) total += q;
-			if (total == 0)
+			int[] steps = AllocateSteps(levels, out reason);
+			if (steps.Sum() == 0)
 			{
 				if (!s.SizeReported)
 				{
 					s.SizeReported = true;
-					Note(s.Id + ": no trade - " + reason);
+					Note(s.Id + ": " + (working ? "better level not used - " : "no trade - ") + reason);
 				}
 				return;
 			}
-			PlaceEntry(s, levels, qty);
+
+			if (!working)
+				PlaceEntry(s, levels, steps, null);
+			else if (!SamePlacement(s, levels, steps))
+				PlaceEntry(s, levels, steps, "better entry - moving the limit order(s) from " + Describe(s, s.Levels) + " to " + Describe(s, levels));
+		}
+
+		private static bool HasLevel(CrtSetup s, bool working, string model, TfTrack tr)
+		{
+			if (!working) return false;
+			foreach (EntryLevel lv in s.Levels)
+				if (lv.Model == model && lv.Tf == tr.Ser.Name) return true;
+			return false;
+		}
+
+		// the level with the smaller stop loss; on a tie the one already held
+		private static EntryLevel SmallerStop(EntryLevel held, EntryLevel other)
+		{
+			if (other == null) return held;
+			if (held == null) return other;
+			return other.RiskPerUnit < held.RiskPerUnit - 1e-9 ? other : held;
+		}
+
+		private static bool SamePlacement(CrtSetup s, List<EntryLevel> levels, int[] steps)
+		{
+			if (s.Levels.Count != levels.Count || s.LevelSteps.Length != steps.Length) return false;
+			for (int i = 0; i < levels.Count; i++)
+				if (s.Levels[i] != levels[i] || s.LevelSteps[i] != steps[i]) return false;
+			return true;
+		}
+
+		private string Describe(CrtSetup s, List<EntryLevel> levels)
+		{
+			return string.Join(" + ", levels.Select(lv => string.Format(CultureInfo.InvariantCulture, "{0} {1} @ {2} ({3:0.##} pt stop)",
+				lv.Tf, lv.Rule, P(lv.Entry), Math.Abs(s.StopPrice - lv.Entry))).ToArray());
 		}
 
 		// FVG whose third candle is bar j, inside the premium half (sell) / discount half (buy) of the
 		// sweep -> MSS leg. Returns false with reason = null when there is no FVG at j.
-		private bool FvgAt(CrtSetup s, int j, out double top, out double bottom, out string reason)
+		private bool FvgAt(CrtSetup s, TfTrack tr, int j, out double top, out double bottom, out string reason)
 		{
+			LtfSeries x = tr.Ser;
 			reason = null;
 			if (s.Direction < 0)
 			{
-				top = L(j - 2);        // bearish FVG: candle 1 low above candle 3 high
-				bottom = H(j);
+				top = x[j - 2].Low;        // bearish FVG: candle 1 low above candle 3 high
+				bottom = x[j].High;
 			}
 			else
 			{
-				top = L(j);            // bullish FVG: candle 3 low above candle 1 high
-				bottom = H(j - 2);
+				top = x[j].Low;            // bullish FVG: candle 3 low above candle 1 high
+				bottom = x[j - 2].High;
 			}
 			if (top - bottom < Math.Max(MinFvgPoints, TickSize) - 1e-9) return false;
 
-			double legMid = (s.LegExtreme + s.MssLevel) / 2.0;
+			double legMid = (tr.LegExtreme + tr.MssLevel) / 2.0;
 			double mid = (top + bottom) / 2.0;
 			if (s.Direction < 0 ? mid <= legMid : mid >= legMid)
 			{
@@ -744,16 +931,17 @@ namespace NinjaTrader.NinjaScript.Strategies
 		}
 
 		// FIRST FVG of the sweep -> MSS leg (premium half sells / discount half buys) that passes the entry checks.
-		// FVGs whose middle candle is at most one bar after the MSS candle count (same displacement).
-		private EntryLevel FindFvgLevel(CrtSetup s, int cb)
+		// FVGs whose middle candle is at most one candle after the MSS candle count (same displacement).
+		private EntryLevel FindFvgLevel(CrtSetup s, TfTrack tr)
 		{
-			int firstJ = Math.Max(s.AnchorBar + 2, 2);
-			int lastJ = Math.Min(cb, s.MssBar + 2);
+			LtfSeries x = tr.Ser;
+			int firstJ = Math.Max(tr.AnchorBar + 2, x.Base + 2);
+			int lastJ = Math.Min(x.Last, tr.MssBar + 2);
 			for (int j = firstJ; j <= lastJ; j++)
 			{
 				double top, bottom;
 				string reason;
-				if (!FvgAt(s, j, out top, out bottom, out reason))
+				if (!FvgAt(s, tr, j, out top, out bottom, out reason))
 				{
 					if (reason == null) continue;   // no FVG at this candle
 				}
@@ -761,56 +949,59 @@ namespace NinjaTrader.NinjaScript.Strategies
 				{
 					string rule;
 					double entry = FvgEntryPrice(s, top, bottom, out rule);
-					bool mitigated = false;
-					for (int k = j + 1; k <= cb; k++)
-					{
-						if (s.Direction < 0 ? H(k) >= entry : L(k) <= entry) { mitigated = true; break; }
-					}
-					if (mitigated)
+					if (TouchedSince(x[j].Time, entry, s.Direction))
 						reason = "price already came back to the entry level";
 					else
 					{
-						EntryLevel lv = ValidateLevel(s, "FVG", rule, top, bottom, entry, j - 2, out reason);
+						EntryLevel lv = ValidateLevel(s, tr, "FVG", rule, top, bottom, entry, j - 2, out reason);
 						if (lv != null) return lv;
 					}
 				}
 
-				if (j > s.LastReportedFvgBar)
+				if (j > tr.LastReportedFvgBar)
 				{
-					s.LastReportedFvgBar = j;
-					Note(string.Format("{0}: FVG {1}-{2} skipped: {3}", s.Id, P(bottom), P(top), reason));
+					tr.LastReportedFvgBar = j;
+					Note(string.Format("{0} {1}: FVG {2}-{3} skipped: {4}", s.Id, x.Name, P(bottom), P(top), reason));
 				}
 			}
 			return null;
 		}
 
-		// Breaker block found at the MSS, as long as price has not come back to its 0.5 level since.
-		private EntryLevel FindBreakerLevel(CrtSetup s, int cb)
+		// Breaker block found at the MSS, as long as price has not come back to its entry level since.
+		private EntryLevel FindBreakerLevel(CrtSetup s, TfTrack tr)
 		{
-			if (s.BreakerBar < 0) return null;
+			if (tr.BreakerBar < 0) return null;
 			string rule;
-			double entry = BreakerEntryPrice(s, out rule);
-			for (int k = s.MssBar + 1; k <= cb; k++)
+			double entry = BreakerEntryPrice(s, tr, out rule);
+			if (TouchedSince(tr.Ser[tr.MssBar].Time, entry, s.Direction))
 			{
-				if (s.Direction < 0 ? H(k) >= entry : L(k) <= entry)
+				if (!tr.BreakerReported)
 				{
-					if (!s.BreakerReported)
-					{
-						s.BreakerReported = true;
-						Note(s.Id + ": breaker entry level already traded before an order could be placed - breaker skipped");
-					}
-					return null;
+					tr.BreakerReported = true;
+					Note(s.Id + " " + tr.Ser.Name + ": price already came back to the breaker entry level - breaker skipped");
 				}
+				return null;
 			}
 
 			string reason;
-			EntryLevel lv = ValidateLevel(s, "Breaker", rule, s.BreakerTop, s.BreakerBottom, entry, s.BreakerBar, out reason);
-			if (lv == null && !s.BreakerReported)
+			EntryLevel lv = ValidateLevel(s, tr, "Breaker", rule, tr.BreakerTop, tr.BreakerBottom, entry, tr.BreakerBar, out reason);
+			if (lv == null && !tr.BreakerReported)
 			{
-				s.BreakerReported = true;
-				Note(string.Format("{0}: breaker block {1}-{2} skipped: {3}", s.Id, P(s.BreakerBottom), P(s.BreakerTop), reason));
+				tr.BreakerReported = true;
+				Note(string.Format("{0} {1}: breaker block {2}-{3} skipped: {4}", s.Id, tr.Ser.Name, P(tr.BreakerBottom), P(tr.BreakerTop), reason));
 			}
 			return lv;
+		}
+
+		// Did any 1-minute bar after `afterLocal` (chart time) trade at / beyond the level? (high for sells, low for buys)
+		private bool TouchedSince(DateTime afterLocal, double level, int direction)
+		{
+			for (int i = CurrentBars[1]; i >= 0 && CurrentBars[1] - i < 5000; i--)
+			{
+				if (BarsArray[1].GetTime(i) <= afterLocal) break;
+				if (direction < 0 ? BarsArray[1].GetHigh(i) >= level : BarsArray[1].GetLow(i) <= level) return true;
+			}
+			return false;
 		}
 
 		// FVG limit price.
@@ -833,20 +1024,20 @@ namespace NinjaTrader.NinjaScript.Strategies
 		//   breaker size <= BreakerWickMaxSize : middle of the wick price touches first (the lower wick of the
 		//                                        breaker candles for sells, the upper wick for buys).
 		//   bigger                             : the 0.5 level of the whole breaker block.
-		private double BreakerEntryPrice(CrtSetup s, out string rule)
+		private double BreakerEntryPrice(CrtSetup s, TfTrack tr, out string rule)
 		{
-			if (s.BreakerTop - s.BreakerBottom <= BreakerWickMaxSize + 1e-9)
+			if (tr.BreakerTop - tr.BreakerBottom <= BreakerWickMaxSize + 1e-9)
 			{
 				rule = "Breaker wick 0.5";
-				double wickEdge = s.Direction < 0 ? s.BreakerBottom : s.BreakerTop;
-				return RoundPrice((wickEdge + s.BreakerBodyEdge) / 2.0);
+				double wickEdge = s.Direction < 0 ? tr.BreakerBottom : tr.BreakerTop;
+				return RoundPrice((wickEdge + tr.BreakerBodyEdge) / 2.0);
 			}
 			rule = "Breaker 0.5";
-			return RoundPrice((s.BreakerTop + s.BreakerBottom) / 2.0);
+			return RoundPrice((tr.BreakerTop + tr.BreakerBottom) / 2.0);
 		}
 
 		// Entry level of a zone: must be inside the stop, beyond 50% of the range and not yet traded through.
-		private EntryLevel ValidateLevel(CrtSetup s, string model, string rule, double top, double bottom, double entry, int firstBar, out string reason)
+		private EntryLevel ValidateLevel(CrtSetup s, TfTrack tr, string model, string rule, double top, double bottom, double entry, int firstBar, out string reason)
 		{
 			reason = null;
 			double riskPoints = s.Direction < 0 ? s.StopPrice - entry : entry - s.StopPrice;
@@ -860,7 +1051,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				reason = "entry level is not " + (s.Direction < 0 ? "above" : "below") + " 50% of the range";
 				return null;
 			}
-			double last = Closes[0][0];
+			double last = Closes[1][0];
 			if (s.Direction < 0 ? last >= entry : last <= entry)
 			{
 				reason = "price is already through the entry level";
@@ -869,11 +1060,13 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 			EntryLevel lv = new EntryLevel();
 			lv.Model = model;
+			lv.Tf = tr.Ser.Name;
 			lv.Rule = rule;
 			lv.Top = top;
 			lv.Bottom = bottom;
 			lv.Entry = entry;
 			lv.FirstBar = firstBar;
+			lv.ZoneStart = tr.Ser[firstBar].FirstTime;
 			lv.RiskPerUnit = riskPoints * Instrument.MasterInstrument.PointValue;
 			return lv;
 		}
@@ -932,7 +1125,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 			return n;
 		}
 
-		private void PlaceEntry(CrtSetup s, List<EntryLevel> levels, int[] steps)
+		// Creates the limit orders for the levels (sent on the 1-minute series). With moveNote set, the setup
+		// already has working orders: they are cancelled and replaced by orders with new signal names.
+		private void PlaceEntry(CrtSetup s, List<EntryLevel> levels, int[] steps, string moveNote)
 		{
 			int total = steps.Sum();
 
@@ -949,31 +1144,47 @@ namespace NinjaTrader.NinjaScript.Strategies
 				}
 			}
 
+			s.AwaitingSubmit = true;    // set first, so cancelling the old orders does not end the setup
+			if (moveNote != null)
+			{
+				Note(s.Id + ": " + moveNote);
+				s.Slots.RemoveAll(x => x.Order == null);     // never sent
+				foreach (OrderSlot slot in s.Slots)
+				{
+					if (slot.Replaced) continue;
+					slot.Replaced = true;
+					if (IsCancellable(slot.Order)) CancelOrder(slot.Order);
+				}
+				s.Version++;
+			}
+			string prefix = s.Id + (s.Version > 1 ? "-" + s.Version : "");
+
 			s.Levels = levels;
-			s.Slots.Clear();
+			s.LevelSteps = steps;
 			s.TotalRisk = 0;
+			List<OrderSlot> fresh = new List<OrderSlot>();
 			for (int i = 0; i < levels.Count; i++)
 			{
 				string letter = i == 0 ? "A" : "B";
 				if (tp1[i] > 0)
-					AddSlot(s, s.Id + "_" + letter + "1", levels[i], tp1[i] * unitsPerStep, s.RangeMid, false);
+					fresh.Add(NewSlot(prefix + "_" + letter + "1", levels[i], tp1[i] * unitsPerStep, s.RangeMid, false));
 				if (steps[i] - tp1[i] > 0)
-					AddSlot(s, s.Id + "_" + letter + "2", levels[i], (steps[i] - tp1[i]) * unitsPerStep, s.FinalTarget, true);
+					fresh.Add(NewSlot(prefix + "_" + letter + "2", levels[i], (steps[i] - tp1[i]) * unitsPerStep, s.FinalTarget, true));
 				s.TotalRisk += steps[i] * unitsPerStep * levels[i].RiskPerUnit;
 			}
+			s.Slots.AddRange(fresh);
 			s.TotalQty = total * unitsPerStep;
 			s.TotalLots = Lots(total);
 			s.CurrentStop = s.StopPrice;
-			s.OrderTime = Times[0][0];
+			s.OrderTime = Times[1][0];
 			s.State = SetupState.OrderWorking;
-			s.AwaitingSubmit = true;    // submitted on the 1-minute series (see SubmitQueuedEntry)
 			trade = s;
-			pending = null;
+			if (pending == s) pending = null;
 
 			StringBuilder sb = new StringBuilder();
-			foreach (OrderSlot slot in s.Slots)
-				sb.AppendFormat(CultureInfo.InvariantCulture, " | {0} lot @ {1} ({2}) -> {3} {4}",
-					FormatLots(slot.Qty / (double)unitsPerStep * lotStep), P(slot.Level.Entry), slot.Level.Rule, slot.IsRunner ? "TP" : "TP1", P(slot.Target));
+			foreach (OrderSlot slot in fresh)
+				sb.AppendFormat(CultureInfo.InvariantCulture, " | {0} lot @ {1} ({2} {3}) -> {4} {5}",
+					FormatLots(slot.Qty / (double)unitsPerStep * lotStep), P(slot.Level.Entry), slot.Level.Tf, slot.Level.Rule, slot.IsRunner ? "TP" : "TP1", P(slot.Target));
 			Note(string.Format(CultureInfo.InvariantCulture, "{0}: {1} LIMIT {2} lot(s) ({3} units), SL {4}, total risk ${5:0.00}{6}",
 				s.Id, s.Direction > 0 ? "BUY" : "SELL", FormatLots(s.TotalLots), s.TotalQty, P(s.StopPrice), s.TotalRisk, sb));
 		}
@@ -982,7 +1193,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		private static string FormatLots(double lots) { return lots.ToString("0.##", CultureInfo.InvariantCulture); }
 
-		private static void AddSlot(CrtSetup s, string signal, EntryLevel level, int qty, double target, bool runner)
+		private static OrderSlot NewSlot(string signal, EntryLevel level, int qty, double target, bool runner)
 		{
 			OrderSlot slot = new OrderSlot();
 			slot.Signal = signal;
@@ -990,24 +1201,25 @@ namespace NinjaTrader.NinjaScript.Strategies
 			slot.Qty = qty;
 			slot.Target = target;
 			slot.IsRunner = runner;
-			s.Slots.Add(slot);
+			return slot;
 		}
 
-		// Orders are sent from the 1-minute series so that, in backtests, they can only fill on
-		// 1-minute bars that come AFTER the lower-timeframe bar that produced the signal.
+		// Orders are sent at the end of the 1-minute bar, so in backtests they can only fill on
+		// 1-minute bars that come AFTER the candle that produced the signal.
 		private void SubmitQueuedEntry()
 		{
 			if (trade == null || !trade.AwaitingSubmit) return;
 			CrtSetup s = trade;
 			s.AwaitingSubmit = false;
+			List<OrderSlot> toSend = s.Slots.Where(x => !x.Replaced && x.Order == null).ToList();
 
 			// stops / targets must be set BEFORE the entries are submitted (managed approach)
-			foreach (OrderSlot slot in s.Slots)
+			foreach (OrderSlot slot in toSend)
 			{
 				SetStopLoss(slot.Signal, CalculationMode.Price, s.StopPrice, false);
 				SetProfitTarget(slot.Signal, CalculationMode.Price, slot.Target);
 			}
-			foreach (OrderSlot slot in s.Slots)
+			foreach (OrderSlot slot in toSend)
 			{
 				Order o = s.Direction > 0
 					? EnterLongLimit(1, true, slot.Qty, slot.Level.Entry, slot.Signal)
@@ -1051,6 +1263,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 				{
 					trade.State = SetupState.InTrade;
 					Note(string.Format("{0}: entry {1} filled {2}/{3} @ {4}", trade.Id, o.Name, o.Filled, entrySlot.Qty, P(o.AverageFillPrice)));
+					if (entrySlot.Replaced)
+						CancelEntries("an order filled just before it could be moved - the moved order(s) are cancelled");
 					if (trade.BreakevenDone)
 						MoveToBreakeven(entrySlot);
 				}
@@ -1199,98 +1413,113 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		#region Drawing / status
 
-		// Range levels, MSS, breaker block, first FVG (each with its 0.5 middle line) and order levels.
-		// Redrawn every lower-timeframe bar while the setup is active, so zones extend to the current bar.
-		private void DrawSetup(CrtSetup s, int cb)
+		// Range levels, MSS, breaker block and first FVG of each timeframe (zones with their 0.5 middle line)
+		// and the order levels. Redrawn on every 5m / 15m candle while the setup is active.
+		private void DrawSetup(CrtSetup s)
 		{
 			if (s == null || s.State == SetupState.WaitingForWindow || s.State == SetupState.Done) return;
-			DateTime now = Times[0][0];
+			DateTime now = Times[1][0];
 			string id = TagPrefix + s.Id;
 
 			Draw.Line(this, id + "_rh", false, s.Range.FirstBarTime, s.RangeHigh, now, s.RangeHigh, RangeBoxBrush, DashStyleHelper.Solid, 1);
 			Draw.Line(this, id + "_rl", false, s.Range.FirstBarTime, s.RangeLow, now, s.RangeLow, RangeBoxBrush, DashStyleHelper.Solid, 1);
 			Draw.Line(this, id + "_rm", false, s.Range.FirstBarTime, s.RangeMid, now, s.RangeMid, Brushes.Gray, DashStyleHelper.Dash, 1);
 
-			// MSS: dashed level while waiting for the break, solid line + text once it is broken
-			if (s.MssSwingBar >= 0)
+			foreach (TfTrack tr in s.Tracks)
 			{
-				DateTime swingTime = BarsArray[0].GetTime(s.MssSwingBar);
-				if (s.MssBar < 0)
+				LtfSeries x = tr.Ser;
+				string tf = x.Name;
+
+				// MSS: dashed level while waiting for the break, solid line + text once it is broken
+				if (tr.SwingBar >= 0 && x.Has(tr.SwingBar))
 				{
-					Draw.Line(this, id + "_mss", false, swingTime, s.MssLevel, now, s.MssLevel, MssBrush, DashStyleHelper.Dash, 1);
+					DateTime swingTime = x[tr.SwingBar].FirstTime;
+					if (tr.MssBar < 0)
+					{
+						Draw.Line(this, id + "_mss" + tf, false, swingTime, tr.MssLevel, now, tr.MssLevel, MssBrush, DashStyleHelper.Dash, 1);
+					}
+					else if (x.Has(tr.MssBar))
+					{
+						Draw.Line(this, id + "_mss" + tf, false, swingTime, tr.MssLevel, x[tr.MssBar].Time, tr.MssLevel,
+							MssBrush, DashStyleHelper.Solid, MssLineWidth);
+						if (!string.IsNullOrWhiteSpace(MssText))
+							Draw.Text(this, id + "_msst" + tf, false, MssText + " " + tf, x[(tr.SwingBar + tr.MssBar) / 2].Time, tr.MssLevel,
+								s.Direction < 0 ? -(MssTextSize + 4) : MssTextSize + 4, MssBrush, new SimpleFont("Arial", MssTextSize),
+								TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
+					}
 				}
-				else
-				{
-					Draw.Line(this, id + "_mss", false, swingTime, s.MssLevel, BarsArray[0].GetTime(s.MssBar), s.MssLevel,
-						MssBrush, DashStyleHelper.Solid, MssLineWidth);
-					if (!string.IsNullOrWhiteSpace(MssText))
-						Draw.Text(this, id + "_msst", false, MssText, BarsArray[0].GetTime((s.MssSwingBar + s.MssBar) / 2), s.MssLevel,
-							s.Direction < 0 ? -(MssTextSize + 4) : MssTextSize + 4, MssBrush, new SimpleFont("Arial", MssTextSize),
-							TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
-				}
+
+				if (tr.BreakerBar >= 0 && x.Has(tr.BreakerBar))
+					DrawZone(id + "_bb" + tf, "BB " + tf, x[tr.BreakerBar].FirstTime, tr.BreakerTop, tr.BreakerBottom, now, BreakerBrush, BreakerMidBrush);
+
+				FindFirstFvgForDisplay(s, tr);
+				if (tr.ShowFvgBar >= 0 && x.Has(tr.ShowFvgBar - 2))
+					DrawZone(id + "_fvg" + tf, "FVG " + tf, x[tr.ShowFvgBar - 2].FirstTime, tr.ShowFvgTop, tr.ShowFvgBottom, now, FvgBrush, FvgMidBrush);
+				foreach (EntryLevel lv in s.Levels)      // an FVG used for the entry that is not the one shown above
+					if (lv.Model == "FVG" && lv.Tf == tf && lv.FirstBar != tr.ShowFvgBar - 2)
+						DrawZone(id + "_zone" + tf, "FVG " + tf, lv.ZoneStart, lv.Top, lv.Bottom, now, FvgBrush, FvgMidBrush);
 			}
-
-			if (s.BreakerBar >= 0)
-				DrawZone(id + "_bb", "BB", s.BreakerBar, s.BreakerTop, s.BreakerBottom, now, BreakerBrush);
-
-			FindFirstFvgForDisplay(s, cb);
-			if (s.ShowFvgBar >= 0)
-				DrawZone(id + "_fvg", "FVG", s.ShowFvgBar - 2, s.ShowFvgTop, s.ShowFvgBottom, now, FvgBrush);
-			foreach (EntryLevel lv in s.Levels)      // an FVG used for the entry that is not the one shown above
-				if (lv.Model == "FVG" && lv.FirstBar != s.ShowFvgBar - 2)
-					DrawZone(id + "_zone", "FVG", lv.FirstBar, lv.Top, lv.Bottom, now, FvgBrush);
 
 			if (s.State == SetupState.OrderWorking || s.State == SetupState.InTrade)
 			{
 				for (int i = 0; i < s.Levels.Count; i++)
 					Draw.Line(this, id + "_entry" + i, false, s.OrderTime, s.Levels[i].Entry, now, s.Levels[i].Entry, Brushes.Cyan, DashStyleHelper.Solid, 2);
+				if (s.Levels.Count < 2)
+					RemoveDrawObject(id + "_entry1");
 				Draw.Line(this, id + "_sl", false, s.OrderTime, s.CurrentStop, now, s.CurrentStop, Brushes.Red, DashStyleHelper.Solid, 2);
-				if (s.Slots.Any(x => !x.IsRunner))
+				if (s.Slots.Any(x => !x.Replaced && !x.IsRunner))
 					Draw.Line(this, id + "_tp1", false, s.OrderTime, s.RangeMid, now, s.RangeMid, Brushes.LimeGreen, DashStyleHelper.Dash, 2);
-				if (s.Slots.Any(x => x.IsRunner))
+				if (s.Slots.Any(x => !x.Replaced && x.IsRunner))
 					Draw.Line(this, id + "_tp2", false, s.OrderTime, s.FinalTarget, now, s.FinalTarget, Brushes.LimeGreen, DashStyleHelper.Solid, 2);
 			}
 		}
 
-		// Zone box from its first candle to `end`, plus its 0.5 middle line with a price label.
-		private void DrawZone(string tag, string name, int firstBar, double top, double bottom, DateTime end, Brush brush)
+		// Zone box from its first candle to `end`, plus its 0.5 middle line (colour / width / style from the
+		// settings) with a price label.
+		private void DrawZone(string tag, string name, DateTime start, double top, double bottom, DateTime end, Brush brush, Brush midBrush)
 		{
-			DateTime start = BarsArray[0].GetTime(firstBar);
 			Draw.Rectangle(this, tag, false, start, top, end, bottom, brush, brush, ZoneOpacity);
 			if (ShowMidLines)
 			{
 				double mid = RoundPrice((top + bottom) / 2.0);
-				Draw.Line(this, tag + "_mid", false, start, mid, end, mid, brush, DashStyleHelper.Dash, 2);
-				Draw.Text(this, tag + "_midt", false, name + " 0.5  " + P(mid), start, mid, 8, brush,
+				Brush mb = midBrush ?? brush;
+				Draw.Line(this, tag + "_mid", false, start, mid, end, mid, mb, MidLineStyle, MidLineWidth);
+				Draw.Text(this, tag + "_midt", false, name + " 0.5  " + P(mid), start, mid, 8, mb,
 					new SimpleFont("Arial", 9), TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
 			}
 		}
 
-		// The first FVG of the sweep -> MSS leg, shown on the chart even when it is not traded.
-		private void FindFirstFvgForDisplay(CrtSetup s, int cb)
+		// The first FVG of the sweep -> MSS leg on one timeframe, shown on the chart even when it is not traded.
+		private void FindFirstFvgForDisplay(CrtSetup s, TfTrack tr)
 		{
-			if (s.MssBar < 0 || s.FvgScanDone || s.ShowFvgBar >= 0) return;
-			int lastJ = Math.Min(cb, s.MssBar + 2);
-			for (int j = Math.Max(s.AnchorBar + 2, 2); j <= lastJ; j++)
+			LtfSeries x = tr.Ser;
+			if (tr.MssBar < 0 || tr.FvgScanDone || tr.ShowFvgBar >= 0) return;
+			int lastJ = Math.Min(x.Last, tr.MssBar + 2);
+			for (int j = Math.Max(tr.AnchorBar + 2, x.Base + 2); j <= lastJ; j++)
 			{
 				double top, bottom;
 				string reason;
-				if (FvgAt(s, j, out top, out bottom, out reason))
+				if (FvgAt(s, tr, j, out top, out bottom, out reason))
 				{
-					s.ShowFvgBar = j;
-					s.ShowFvgTop = top;
-					s.ShowFvgBottom = bottom;
+					tr.ShowFvgBar = j;
+					tr.ShowFvgTop = top;
+					tr.ShowFvgBottom = bottom;
 					break;
 				}
 			}
-			if (cb >= s.MssBar + 2)
-				s.FvgScanDone = true;
+			if (x.Last >= tr.MssBar + 2)
+				tr.FvgScanDone = true;
+		}
+
+		private string TimeframesText()
+		{
+			return string.Join(" + ", ltf.Select(x => x.Name).ToArray());
 		}
 
 		private void UpdateStatus()
 		{
-			string mode = string.Format("4H range starts {0} ({1}){2} | entry: {3} | size: {4}", FormatClock(anchor), TimeBoxTimeZone,
-				OnlyTimeBoxCandle ? "" : " - every 4H candle", EntryModel,
+			string mode = string.Format("4H range starts {0} ({1}){2} | LTF {3} | entry: {4} | size: {5}", FormatClock(anchor), TimeBoxTimeZone,
+				OnlyTimeBoxCandle ? "" : " - every 4H candle", TimeframesText(), EntryModel,
 				LotMode == Crt4hLotMode.RiskPerTrade ? "risk $" + RiskPerTrade.ToString("0.##", CultureInfo.InvariantCulture) + " per trade" : "fixed 1/2-lot rules");
 
 			string state;
@@ -1299,8 +1528,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 				StringBuilder sb = new StringBuilder();
 				foreach (EntryLevel lv in trade.Levels)
 				{
-					int q = trade.Slots.Where(x => x.Level == lv).Sum(x => x.Qty);
-					sb.AppendFormat(" {0} lot @ {1} ({2});", FormatLots(q / (double)unitsPerStep * lotStep), P(lv.Entry), lv.Rule);
+					int q = trade.Slots.Where(x => !x.Replaced && x.Level == lv).Sum(x => x.Qty);
+					sb.AppendFormat(" {0} lot @ {1} ({2} {3});", FormatLots(q / (double)unitsPerStep * lotStep), P(lv.Entry), lv.Tf, lv.Rule);
 				}
 				state = string.Format("{0} {1}: {2}{3} SL {4}", trade.Id,
 					trade.State == SetupState.OrderWorking ? (trade.Direction > 0 ? "BUY limits working" : "SELL limits working") : (trade.Direction > 0 ? "LONG" : "SHORT"),
@@ -1311,7 +1540,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			else if (pending != null && pending.State == SetupState.WaitingForMss)
 				state = pending.Id + ": entry window open - waiting for MSS (close beyond the swing left of the sweep)";
 			else if (pending != null && pending.State == SetupState.WaitingForEntry)
-				state = pending.Id + ": MSS confirmed - waiting for breaker / FVG entry";
+				state = pending.Id + ": MSS confirmed (" + string.Join(", ", pending.Tracks.Where(t => t.MssBar >= 0).Select(t => t.Ser.Name).ToArray()) + ") - waiting for breaker / FVG entry";
 			else
 				state = "Waiting for range candle + sweep";
 
@@ -1321,11 +1550,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 		#endregion
 
 		#region Utilities
-
-		private double H(int barIndex) { return BarsArray[0].GetHigh(barIndex); }
-		private double L(int barIndex) { return BarsArray[0].GetLow(barIndex); }
-		private double BarOpen(int barIndex) { return BarsArray[0].GetOpen(barIndex); }
-		private double BarClose(int barIndex) { return BarsArray[0].GetClose(barIndex); }
 
 		private double RoundPrice(double price)
 		{
@@ -1410,15 +1634,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		private void ValidateChart()
 		{
-			ltfMinutes = BarsArray[0].BarsPeriod.BarsPeriodType == BarsPeriodType.Minute ? BarsArray[0].BarsPeriod.Value : 0;
-
-			if (ltfMinutes == 0)
-				chartWarning = "WARNING: use a 5 or 15 minute chart.";
-			else if (ltfMinutes != 5 && ltfMinutes != 15)
-				chartWarning = "WARNING: the 4H CRT expects a 5 or 15 minute chart (current " + ltfMinutes + " min).";
-
+			// the strategy builds its own 5m / 15m candles; the chart timeframe only affects the drawings
+			if (BarsArray[0].BarsPeriod.BarsPeriodType != BarsPeriodType.Minute || BarsArray[0].BarsPeriod.Value > 15)
+				chartWarning = "Note: the drawings are easiest to read on a 5 minute chart.";
 			if (chartWarning != null)
 				Print("[CRT] " + chartWarning);
+			Print("[CRT] Lower timeframes: " + TimeframesText() + " (candles built from the 1 minute series)");
 			if (Instrument != null)
 			{
 				string nm = Instrument.MasterInstrument.Name.ToUpperInvariant();
@@ -1463,12 +1684,16 @@ namespace NinjaTrader.NinjaScript.Strategies
 		public bool OnlyTimeBoxCandle { get; set; }
 
 		[NinjaScriptProperty]
+		[Display(Name = "Lower timeframes", Description = "FiveAndFifteen = MSS, breaker and FVG are looked for on the 5 minute and the 15 minute candles; when both have one, the one with the smaller stop loss is used.", Order = 0, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
+		public Crt4hLowerTimeframes LowerTimeframes { get; set; }
+
+		[NinjaScriptProperty]
 		[Range(1, 10)]
 		[Display(Name = "Swing strength (bars each side)", Description = "1 = 3-candle swing. The MSS level is the first swing to the left of the sweep point.", Order = 1, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
 		public int SwingStrength { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Entry model", Description = "BreakerAndFvg = limits at the breaker block and at the first FVG (lots split when both exist). BreakerOnly / FvgOnly = use only that one.", Order = 2, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
+		[Display(Name = "Entry model", Description = "BreakerElseFvg = the breaker block if there is one, otherwise the FVG. BreakerAndFvg = limits at both (lots split). BreakerOnly / FvgOnly = only that one.", Order = 2, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
 		public Crt4hEntryModel EntryModel { get; set; }
 
 		[NinjaScriptProperty]
@@ -1610,11 +1835,40 @@ namespace NinjaTrader.NinjaScript.Strategies
 		[Display(Name = "Breaker / FVG fill opacity (%)", Order = 8, GroupName = "5. Display")]
 		public int ZoneOpacity { get; set; }
 
-		[Display(Name = "Show 0.5 middle lines", Description = "Dashed line + price label at the 0.5 level of the breaker block and of the FVG.", Order = 9, GroupName = "5. Display")]
+		[Display(Name = "Show 0.5 middle lines", Description = "Line + price label at the 0.5 level of the breaker block and of the FVG.", Order = 9, GroupName = "5. Display")]
 		public bool ShowMidLines { get; set; }
 
 		[XmlIgnore]
-		[Display(Name = "MSS line colour", Order = 10, GroupName = "5. Display")]
+		[Display(Name = "Breaker 0.5 line colour", Order = 10, GroupName = "5. Display")]
+		public Brush BreakerMidBrush { get; set; }
+
+		[Browsable(false)]
+		public string BreakerMidBrushSerializable
+		{
+			get { return Serialize.BrushToString(BreakerMidBrush); }
+			set { BreakerMidBrush = Serialize.StringToBrush(value); }
+		}
+
+		[XmlIgnore]
+		[Display(Name = "FVG 0.5 line colour", Order = 11, GroupName = "5. Display")]
+		public Brush FvgMidBrush { get; set; }
+
+		[Browsable(false)]
+		public string FvgMidBrushSerializable
+		{
+			get { return Serialize.BrushToString(FvgMidBrush); }
+			set { FvgMidBrush = Serialize.StringToBrush(value); }
+		}
+
+		[Range(1, 10)]
+		[Display(Name = "0.5 line width", Order = 12, GroupName = "5. Display")]
+		public int MidLineWidth { get; set; }
+
+		[Display(Name = "0.5 line style", Description = "Dash, Dot, Solid, ...", Order = 13, GroupName = "5. Display")]
+		public DashStyleHelper MidLineStyle { get; set; }
+
+		[XmlIgnore]
+		[Display(Name = "MSS line colour", Order = 14, GroupName = "5. Display")]
 		public Brush MssBrush { get; set; }
 
 		[Browsable(false)]
@@ -1625,14 +1879,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 		}
 
 		[Range(1, 10)]
-		[Display(Name = "MSS line width", Order = 11, GroupName = "5. Display")]
+		[Display(Name = "MSS line width", Order = 15, GroupName = "5. Display")]
 		public int MssLineWidth { get; set; }
 
-		[Display(Name = "MSS text", Description = "Text written on the MSS line. Leave empty for no text.", Order = 12, GroupName = "5. Display")]
+		[Display(Name = "MSS text", Description = "Text written on the MSS line. Leave empty for no text. The timeframe is added (e.g. MSS 15m).", Order = 16, GroupName = "5. Display")]
 		public string MssText { get; set; }
 
 		[Range(6, 30)]
-		[Display(Name = "MSS text size", Order = 13, GroupName = "5. Display")]
+		[Display(Name = "MSS text size", Order = 17, GroupName = "5. Display")]
 		public int MssTextSize { get; set; }
 
 		#endregion

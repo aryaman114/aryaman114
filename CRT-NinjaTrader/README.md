@@ -18,8 +18,9 @@ TradingView version with the same rules: [`../CRT-TradingView`](../CRT-TradingVi
 |---|---|
 | Range candle | The 4H candle that starts at your **time box** (start hour, minute, **AM/PM**). Its high and low include the wicks. |
 | Sweep candle | The next 4H candle must trade beyond **one** end of the range and **close back inside**. **High swept → SELL**, target = range low. **Low swept → BUY**, target = range high. Otherwise the setup is ignored. |
-| MSS | On the 5/15 min chart, the **sweep point** is the candle that made the sweep candle's high (sell) or low (buy). The **MSS level** is the **first 3-candle swing to the left** of it. A candle **closing beyond** that level is the MSS. |
-| Entry | During the **next 4H candle**, the strategy places limit orders at the breaker block and at the first FVG (rules below). **If both are present, the lots are split between them.** |
+| MSS | Looked for on the **5 minute and the 15 minute** candles separately. The **sweep point** is the candle that made the sweep candle's high (sell) or low (buy). The **MSS level** is the **first 3-candle swing to the left** of it. A candle **closing beyond** that level is the MSS. |
+| Entry | During the **next 4H candle**, a limit order at the **breaker block** if there is one, otherwise at the **first FVG** (price rules below). Breaker on **both 5m and 15m** → the one with the **smaller stop loss** (same for the FVG). |
+| Better level later | The 15m MSS often confirms after the 5m one. If a better zone appears while the limit is **still unfilled**, the order is cancelled and placed again there, with the lots worked out again. Examples: a 15m breaker with a smaller stop, or a breaker when the order sits on an FVG. The new orders are named `CRT3-2_A1`, ... |
 | Stop loss | The sweep candle **high (sells) / low (buys)**, plus an optional buffer. |
 
 ### Entry price rules
@@ -43,7 +44,7 @@ Each level must also pass these checks:
 * It is inside the stop.
 * Price has not already traded back to it.
 
-Both zones are drawn as boxes with a dashed **0.5 middle line** and a price label. The order price is shown as an aqua line.
+Every zone is drawn per timeframe (`BB 5m`, `BB 15m`, `FVG 5m` ...) as a box with a **0.5 middle line** and a price label. The order price is shown as an aqua line.
 
 ### Position size (lots)
 
@@ -51,16 +52,16 @@ Both zones are drawn as boxes with a dashed **0.5 middle line** and a price labe
 
 > risk per lot step = (entry − stop) × point value × units per step
 
-Lot steps (0.01 lot) are added one at a time, alternating between the two levels (the one price reaches first goes first). This continues while the **total** risk fits within Risk per trade and the size within **Max lots** (default 1.00). If not even 0.01 lot fits, there is no trade.
+Lot steps (0.01 lot) are added one at a time while the **total** risk fits within Risk per trade and the size within **Max lots** (default 1.00). If not even 0.01 lot fits, there is no trade.
 
 Example, sell on XAUUSD. Point value is $1 per oz, so 0.01 lot (1 oz) loses $1 per point:
 
-| Level | Entry | Stop | Risk per 0.01 lot |
-|---|---|---|---|
-| Breaker 0.5 (block 7.5 pts) | 2651.50 | 2680.25 | $28.75 |
-| FVG touch (FVG 3.5 pts) | 2672.25 | 2680.25 | $8.00 |
+| Level | Entry | Stop | Risk per 0.01 lot | Lots for $300 |
+|---|---|---|---|---|
+| 5m breaker wick 0.5 (block 4.5 pts) | 2646.00 | 2680.25 | $34.25 | 0.08 |
+| 15m breaker 0.5 (block 45.5 pts) | 2652.50 | 2680.25 | $27.75 | **0.10** ← smaller stop, used |
 
-With $300 risk that gives **0.08 lot at each level** (total risk $294).
+With `EntryModel = BreakerAndFvg`, the lots are split between the breaker and the FVG instead. Steps alternate between the two levels.
 
 **Fixed 1/2-lot rules** are still available as an option (`Position size mode = FixedRules`). With 1 lot = 100 oz, those $300 / $215 limits rarely allow a trade on XAUUSD.
 
@@ -76,9 +77,9 @@ With $300 risk that gives **0.08 lot at each level** (total risk $294).
 
 1. If you installed an earlier version, delete **`MnqCrtStrategy.cs`** from `Documents\NinjaTrader 8\bin\Custom\Strategies\`, and replace `CrtStrategy.cs` with this one.
 2. **New → NinjaScript Editor**, then press **F5**.
-3. Open an **XAUUSD** chart (from a broker connection that offers spot gold), or GC / MGC futures, on **5 minute** (or 15 minute) bars with at least **10 days** loaded.
+3. Open an **XAUUSD** chart (from a broker connection that offers spot gold), or GC / MGC futures, with at least **10 days** loaded. Any minute chart works, because the strategy builds its own 5m / 15m candles. **5 minute** bars show the drawings best.
 4. Right-click the chart → **Strategies** → add **CrtStrategy**, set the parameters, use **Sim101** first, tick **Enabled**, then click **OK**.
-5. **New → NinjaScript Output** shows the size setup (`Size: 1 lot = 100 units ...`) and every decision: setup, MSS, breaker, FVG, entry rule, lots, orders and exits.
+5. **New → NinjaScript Output** shows the size setup (`Size: 1 lot = 100 units ...`) and every decision: setup, the 5m / 15m MSS, breaker, FVG, the entry rule used (`15m Breaker 0.5` ...), order moves, lots, orders and exits.
 
 The strategy adds a **1 minute** series by itself. Don't set *Order Fill Resolution = High* in the Strategy Analyzer.
 
@@ -98,8 +99,9 @@ The strategy adds a **1 minute** series by itself. Don't set *Order Fill Resolut
 
 | Setting | Default | Meaning |
 |---|---|---|
+| **Lower timeframes** | **FiveAndFifteen** | `FiveAndFifteen`, `FiveOnly`, `FifteenOnly`. The 5m / 15m candles are built from the 1 minute series. |
 | Swing strength | 1 | 1 = 3-candle swing. |
-| Entry model | BreakerAndFvg | `BreakerAndFvg` (split), `BreakerOnly`, `FvgOnly`. |
+| **Entry model** | **BreakerElseFvg** | Breaker if present, else FVG. Also `BreakerAndFvg` (split), `BreakerOnly`, `FvgOnly`. |
 | Min FVG size (points) | 0.2 | Smaller gaps are ignored. |
 | FVG touch entry: max FVG size (points) | **4** | FVG this size or smaller → limit at the touch. |
 | Bigger FVG: entry before midpoint (% of FVG) | 15 | For bigger FVGs. 0 = exactly at the midpoint. |
@@ -130,7 +132,8 @@ The strategy adds a **1 minute** series by itself. Don't set *Order Fill Resolut
 | CRT range box colour, Sweep candle box colour, Box fill opacity | DodgerBlue, Orange, 10% |
 | Breaker block colour, FVG colour, Breaker / FVG fill opacity | MediumPurple, Goldenrod, 25% |
 | Show 0.5 middle lines | on |
-| MSS line colour, width, text, text size | Magenta, 2, "MSS", 11 |
+| **Breaker 0.5 line colour, FVG 0.5 line colour, 0.5 line width, 0.5 line style** | **MediumPurple, Goldenrod, 1, Dash** |
+| MSS line colour, width, text (+ timeframe), text size | Magenta, 2, "MSS", 11 |
 
 ---
 
