@@ -1,25 +1,26 @@
 //@version=6
 // ─────────────────────────────────────────────────────────────────────────────
-// MNQ CRT (Candle Range Theory) - 4H range, lower-timeframe MSS + FVG / Breaker entry
+// CRT (Candle Range Theory) 4H strategy - lower-timeframe MSS + breaker block / FVG entries
 //
-// Chart: MNQ (MNQ1! or a contract), 5 minute or 15 minute bars.
+// Works on any symbol: tick size and point value come from the chart's symbol.
+// Chart: 5 minute or 15 minute bars.
 //
 // 1. Range candle : the 4H candle that starts at your time box (wicks included).
 // 2. Sweep candle : the next 4H candle must trade beyond ONE end of the range and close back inside.
 //                   High swept -> SELL (target range low). Low swept -> BUY (target range high).
 // 3. Entry candle : the 4H candle after the sweep. On the chart timeframe:
 //                   MSS level = first 3-candle swing to the LEFT of the sweep point; a close beyond it = MSS.
-//                   Entry = limit at the breaker block 0.5 level (priority). If there is no valid breaker,
-//                   the midpoint of the FIRST FVG of the sweep -> MSS leg (premium half sells / discount half buys).
+//                   Entries = limit orders at the breaker block 0.5 level and at the 0.5 level of the FIRST FVG
+//                   of the sweep -> MSS leg (premium half sells / discount half buys). Both present -> split.
 // 4. Stop loss    : previous 4H candle (the sweep candle) high for sells / low for buys.
-// 5. Lots         : 2 lots if total risk <= $300 (lot 1 at 50% of range, lot 2 at opposite end,
-//                   lot 2 to breakeven after lot 1 books). Else 1 lot if risk <= $215 (target opposite
-//                   end, breakeven at 50%). Else no trade.
+// 5. Size         : Risk per trade ($) / risk per contract (rounded down), or the fixed 1/2-lot rules.
+//                   Part of the contracts books at 50% of the range, the rest run to the opposite end.
+//                   When 50% is reached, the stops of the open contracts move to breakeven.
 //
-// Educational use only. Futures trading involves substantial risk of loss.
+// Educational use only. Trading involves substantial risk of loss.
 // ─────────────────────────────────────────────────────────────────────────────
-strategy("MNQ CRT 4H - MSS + FVG / Breaker", shorttitle = "MNQ CRT", overlay = true,
-     pyramiding = 2, default_qty_type = strategy.fixed, default_qty_value = 1,
+strategy("CRT 4H - MSS + Breaker / FVG", shorttitle = "CRT 4H", overlay = true,
+     pyramiding = 4, default_qty_type = strategy.fixed, default_qty_value = 1,
      initial_capital = 10000, currency = currency.USD,
      commission_type = strategy.commission.cash_per_contract, commission_value = 0,
      margin_long = 0, margin_short = 0, max_bars_back = 500,
@@ -33,21 +34,25 @@ int    startMin    = input.int(0, ":", minval = 0, maxval = 59, group = G1, inli
 string startAmPm   = input.string("AM", "", options = ["AM", "PM"], group = G1, inline = "start")
 bool   onlyTimeBox = input.bool(true, "Only the time-box candle", group = G1, tooltip = "On: only the 4H candle that starts at the time box can be a range candle. Off: every 4H candle (grid anchored at the time box) is checked.")
 
-G2 = "2. LTF Entry (MSS + FVG / Breaker)"
+G2 = "2. LTF Entry (MSS + Breaker / FVG)"
 int    swingN       = input.int(1, "Swing strength (bars each side)", minval = 1, maxval = 10, group = G2, tooltip = "1 = 3-candle swing. The MSS level is the first swing to the left of the sweep point.")
-string entryModel   = input.string("FVG or Breaker", "Entry model", options = ["FVG or Breaker", "FVG only", "Breaker only"], group = G2, tooltip = "FVG or Breaker: breaker block 0.5 level; if there is no valid breaker, the midpoint of the first FVG.")
+string entryModel   = input.string("Breaker + FVG", "Entry model", options = ["Breaker + FVG", "Breaker only", "FVG only"], group = G2, tooltip = "Breaker + FVG: limit orders at the breaker 0.5 and at the first FVG 0.5; contracts are split when both are present.")
 int    minFvgTicks  = input.int(2, "Min FVG size (ticks)", minval = 1, group = G2)
 int    stopBufTicks = input.int(0, "Stop buffer (ticks)", minval = 0, group = G2)
 
-G3 = "3. Risk & Lots"
-float  maxRisk2   = input.float(300, "Max total risk for 2 lots ($)", minval = 1, group = G3)
-float  maxRisk1   = input.float(215, "Max risk per lot ($)", minval = 1, group = G3)
-int    beOffTicks = input.int(0, "Breakeven offset (ticks)", minval = 0, group = G3)
-bool   cancelMid  = input.bool(true, "Cancel if 50% hit before fill", group = G3)
-string allowDir   = input.string("Both", "Allowed direction", options = ["Both", "Long only", "Short only"], group = G3)
+G3 = "3. Risk & Position Size"
+string lotMode      = input.string("Risk per trade ($)", "Position size", options = ["Risk per trade ($)", "Fixed 1/2-lot rules"], group = G3)
+float  riskPerTrade = input.float(300, "Risk per trade ($)", minval = 1, group = G3, tooltip = "Contracts = Risk per trade / (stop distance x point value), rounded down. No trade if not even one contract fits.")
+int    maxContracts = input.int(10, "Max contracts", minval = 1, group = G3)
+float  partialPct   = input.float(50, "Contracts booked at 50% (%)", minval = 0, maxval = 100, group = G3, tooltip = "Share of the contracts that take profit at 50% of the range; the rest run to the opposite end. A 1-contract trade always runs to the opposite end.")
+float  maxRisk2     = input.float(300, "Fixed rules: max total risk for 2 lots ($)", minval = 1, group = G3)
+float  maxRisk1     = input.float(215, "Fixed rules: max risk per lot ($)", minval = 1, group = G3)
+int    beOffTicks   = input.int(0, "Breakeven offset (ticks)", minval = 0, group = G3)
+bool   cancelMid    = input.bool(true, "Cancel if 50% hit before fill", group = G3)
+string allowDir     = input.string("Both", "Allowed direction", options = ["Both", "Long only", "Short only"], group = G3)
 
 G4 = "4. Session / Display"
-bool   flattenWeekend = input.bool(true, "Flatten before weekend (Fri 4:45 PM New York)", group = G4)
+bool   flattenWeekend = input.bool(true, "Flatten before weekend (Fri 4:45 PM New York)", group = G4, tooltip = "Turn off for markets that trade at the weekend.")
 bool   showDraw       = input.bool(true, "Show drawings", group = G4)
 bool   showTable      = input.bool(true, "Show status table", group = G4)
 color  rangeLineCol   = input.color(color.blue, "CRT range box", group = G4, inline = "rb")
@@ -60,7 +65,7 @@ color  bbLineCol   = input.color(color.purple, "Breaker block", group = G5, inli
 color  bbFillCol   = input.color(color.new(color.purple, 80), "fill", group = G5, inline = "bb")
 color  fvgLineCol  = input.color(color.teal, "FVG", group = G5, inline = "fvg")
 color  fvgFillCol  = input.color(color.new(color.teal, 80), "fill", group = G5, inline = "fvg")
-bool   showMid     = input.bool(true, "Show 0.5 midpoint lines (breaker + FVG)", group = G5)
+bool   showMid     = input.bool(true, "Show 0.5 middle lines (breaker + FVG)", group = G5)
 color  mssCol      = input.color(color.fuchsia, "MSS line", group = G5, inline = "mss")
 int    mssWidth    = input.int(2, "width", minval = 1, maxval = 5, group = G5, inline = "mss")
 string mssText     = input.string("MSS", "MSS text", group = G5, inline = "msst", tooltip = "Text written on the MSS line. Leave empty for no text.")
@@ -90,7 +95,8 @@ type Candle
     bool  closed = false
 
 // state: 0 idle, 1 CRT confirmed (waiting for entry window), 2 waiting for MSS,
-//        3 MSS confirmed (waiting for entry), 4 limit order working, 5 in trade
+//        3 MSS confirmed (waiting for entry), 4 limit orders working, 5 in trade
+// Level A = the entry level price reaches first on the pullback, level B = the other one.
 type Setup
     string id = ""
     int    state = 0
@@ -109,7 +115,6 @@ type Setup
     int    swingBar = -1
     float  mssLvl
     int    mssBar = -1
-    int    legBar = -1
     float  legExt
     int    bbBar = -1
     float  bbTop
@@ -117,17 +122,24 @@ type Setup
     bool   bbMitigated = false
     bool   bbLogged = false
     bool   busyLogged = false
+    bool   sizeLogged = false
     int    lastFvgLogged = -1
-    string model = ""
-    float  entry
+    string mA = ""
+    string mB = ""
+    float  pxA
+    float  pxB
+    int    qA1 = 0
+    int    qA2 = 0
+    int    qB1 = 0
+    int    qB2 = 0
+    int    totalQty = 0
+    float  totalRisk = 0.0
     float  curStop
-    float  tp1
-    float  tp2
-    int    lots = 0
     int    fillBar = -1
     int    closedAtOrder = 0
     bool   beDone = false
-    line   lnEntry
+    line   lnEntryA
+    line   lnEntryB
     line   lnStop
     line   lnTp1
     line   lnTp2
@@ -152,24 +164,22 @@ dirName(int d) =>
 mssSize() =>
     mssTextSize == "tiny" ? size.tiny : mssTextSize == "normal" ? size.normal : mssTextSize == "large" ? size.large : size.small
 
-// Zone box from `left` to the current bar, plus its 0.5 midpoint line. Returns [box, midline].
-drawZone(int left, float top, float bot, color lc, color fc) =>
+// Zone box from `left` to the current bar, plus its 0.5 middle line with a price label. Returns [box, middle line].
+drawZone(int left, float top, float bot, color lc, color fc, string name) =>
     box b = box.new(left, top, bar_index, bot, border_color = lc, bgcolor = fc)
     line m = na
     if showMid
         float mid = math.round_to_mintick((top + bot) / 2)
         m := line.new(left, mid, bar_index, mid, color = lc, style = line.style_dashed, width = 2)
+        label.new(left, mid, name + " 0.5  " + fmt(mid), color = color.new(color.white, 100), textcolor = lc, style = label.style_label_lower_left, size = size.small)
     [b, m]
 
-// Entry at the 0.5 level of a zone (FVG or breaker block).
-// Returns [lots, entry, tp1, tp2, riskPerLot, reason]; lots = 0 means not valid.
-evalEntry(Setup s, float top, float bot) =>
+// Entry at the 0.5 level of a zone: inside the stop, beyond 50% of the range, not yet traded through.
+// Returns [ok, entry, riskPerContract ($), reason].
+evalLevel(Setup s, float top, float bot) =>
     float  entry = math.round_to_mintick((top + bot) / 2)
     float  risk  = s.dir < 0 ? s.stopPx - entry : entry - s.stopPx
-    float  rpl   = risk * syminfo.pointvalue
-    int    lots  = 0
-    float  t1    = na
-    float  t2    = na
+    bool   ok    = false
     string why   = ""
     if risk < tick
         why := "entry is beyond the stop"
@@ -177,25 +187,16 @@ evalEntry(Setup s, float top, float bot) =>
         why := "0.5 level is not " + (s.dir < 0 ? "above" : "below") + " 50% of the range"
     else if (s.dir < 0 and close >= entry) or (s.dir > 0 and close <= entry)
         why := "price is already through the 0.5 level"
-    else if 2 * rpl <= maxRisk2
-        lots := 2
-        t1 := s.rMid
-        t2 := s.finalTgt
-    else if rpl <= maxRisk1
-        lots := 1
-        t1 := s.finalTgt
     else
-        why := "risk $" + str.tostring(rpl, "#.##") + " per lot > max $" + str.tostring(maxRisk1, "#.##")
-    [lots, entry, t1, t2, rpl, why]
+        ok := true
+    [ok, entry, risk * syminfo.pointvalue, why]
 
-// FIRST FVG of the sweep -> MSS leg, in its premium half (sell) / discount half (buy).
+// FIRST FVG of the sweep -> MSS leg (premium half sell / discount half buy) that passes the entry checks.
 // FVGs whose middle candle is at most one bar after the MSS candle count (same displacement).
+// Returns [ok, entry, riskPerContract, top, bottom, first candle bar].
 findFvg(Setup s, bool enabled) =>
     bool  ok     = false
-    int   eLots  = 0
     float eEntry = na
-    float eT1    = na
-    float eT2    = na
     float eRisk  = na
     float zTop   = na
     float zBot   = na
@@ -227,14 +228,11 @@ findFvg(Setup s, bool enabled) =>
                         if mitigated
                             why := "price already came back to its midpoint"
                         else
-                            [lots, entry, t1, t2, rpl, why2] = evalEntry(s, top, bot)
-                            if lots > 0
+                            [lvOk, entry, rpc, why2] = evalLevel(s, top, bot)
+                            if lvOk
                                 ok     := true
-                                eLots  := lots
                                 eEntry := entry
-                                eT1    := t1
-                                eT2    := t2
-                                eRisk  := rpl
+                                eRisk  := rpc
                                 zTop   := top
                                 zBot   := bot
                                 zFirst := bar_index - fo - 2
@@ -243,7 +241,68 @@ findFvg(Setup s, bool enabled) =>
                     if bar_index - fo > s.lastFvgLogged
                         s.lastFvgLogged := bar_index - fo
                         log.info("{0}: FVG {1}-{2} skipped: {3}", s.id, fmt(bot), fmt(top), why)
-    [ok, eLots, eEntry, eT1, eT2, eRisk, zTop, zBot, zFirst]
+    [ok, eEntry, eRisk, zTop, zBot, zFirst]
+
+// Breaker block found at the MSS, unless price already came back to its 0.5 level. Returns [ok, entry, riskPerContract].
+breakerLevel(Setup s, bool enabled) =>
+    bool  ok     = false
+    float eEntry = na
+    float eRisk  = na
+    if enabled and s.bbBar >= 0 and not s.bbMitigated
+        [lvOk, entry, rpc, why] = evalLevel(s, s.bbTop, s.bbBot)
+        if lvOk
+            ok     := true
+            eEntry := entry
+            eRisk  := rpc
+        else if not s.bbLogged
+            s.bbLogged := true
+            log.info("{0}: breaker block {1}-{2} skipped: {3}", s.id, fmt(s.bbBot), fmt(s.bbTop), why)
+    [ok, eEntry, eRisk]
+
+// Contracts for level A / level B.
+// Risk per trade: add contracts one at a time, alternating A, B, A, B..., while the total risk fits.
+// Fixed rules   : 2 lots (one per level when there are two) if total risk <= max for 2 lots, else 1 lot.
+allocate(float rA, float rB, bool hasB) =>
+    int    nA  = 0
+    int    nB  = 0
+    string why = ""
+    if lotMode == "Risk per trade ($)"
+        float used = 0.0
+        for k = 0 to maxContracts - 1
+            bool  prefA = not hasB or k % 2 == 0
+            float rp = prefA ? rA : rB
+            float ro = prefA ? rB : rA
+            if used + rp <= riskPerTrade + 0.000001
+                used += rp
+                if prefA
+                    nA += 1
+                else
+                    nB += 1
+            else if hasB and used + ro <= riskPerTrade + 0.000001
+                used += ro
+                if prefA
+                    nB += 1
+                else
+                    nA += 1
+            else
+                break
+        if nA + nB == 0
+            why := "risk per contract $" + str.tostring(hasB ? math.min(rA, rB) : rA, "#.##") + " is more than Risk per trade $" + str.tostring(riskPerTrade, "#.##")
+    else
+        float r2 = hasB ? rB : rA
+        if rA + r2 <= maxRisk2 + 0.000001
+            nA += 1
+            if hasB
+                nB += 1
+            else
+                nA += 1
+        else if rA <= maxRisk1 + 0.000001
+            nA := 1
+        else if hasB and rB <= maxRisk1 + 0.000001
+            nB := 1
+        else
+            why := "risk per lot $" + str.tostring(hasB ? math.min(rA, rB) : rA, "#.##") + " is more than the max $" + str.tostring(maxRisk1, "#.##")
+    [nA, nB, why]
 
 // Sweep point = the chart candle that made the sweep candle's high (sell) / low (buy).
 // MSS level   = the FIRST swing low (sell) / swing high (buy) to the LEFT of the sweep point.
@@ -271,7 +330,6 @@ markMssLevel(Setup s) =>
                         isSw := false
             if isSw
                 s.anchorBar := bar_index - aOff
-                s.legBar    := s.anchorBar
                 s.legExt    := aExt
                 s.swingBar  := bar_index - off
                 s.mssLvl    := s.dir < 0 ? low[off] : high[off]
@@ -283,7 +341,7 @@ markMssLevel(Setup s) =>
             s.mssLn := line.new(s.swingBar, s.mssLvl, bar_index, s.mssLvl, color = mssCol, style = line.style_dashed)
     found
 
-// MSS confirmed on the candle `mssOff` bars ago: find the breaker block and mark the MSS.
+// MSS confirmed on the candle `mssOff` bars ago: find the breaker block and draw the MSS.
 confirmMss(Setup s, int mssOff) =>
     s.mssBar      := bar_index - mssOff
     s.state       := 3
@@ -318,13 +376,12 @@ confirmMss(Setup s, int mssOff) =>
         if mssText != ""
             s.mssLb := label.new(math.round((s.swingBar + s.mssBar) / 2.0), s.mssLvl, mssText, color = color.new(color.white, 100), textcolor = mssCol, style = s.dir < 0 ? label.style_label_up : label.style_label_down, size = mssSize())
         if s.bbBar >= 0
-            [bx, ml] = drawZone(s.bbBar, s.bbTop, s.bbBot, bbLineCol, bbFillCol)
+            [bx, ml] = drawZone(s.bbBar, s.bbTop, s.bbBot, bbLineCol, bbFillCol, "BB")
             s.bbBox   := bx
             s.bbMidLn := ml
     true
 
-// First FVG of the sweep -> MSS leg (premium half sells / discount half buys), drawn with its 0.5 line
-// even when the breaker block is used for the entry.
+// First FVG of the sweep -> MSS leg (premium half sells / discount half buys), drawn with its 0.5 middle line.
 showFirstFvg(Setup s) =>
     if showDraw and s.mssBar >= 0 and s.anchorBar >= 0 and not s.fvgScanDone and s.fvgBar < 0
         int hiOff = math.min(bar_index - (s.anchorBar + 2), MAX_SCAN)
@@ -338,7 +395,7 @@ showFirstFvg(Setup s) =>
                 float mid = (top + bot) / 2
                 if top - bot >= minFvgTicks * tick - tick * 0.01 and ((s.dir < 0 and mid > legMid) or (s.dir > 0 and mid < legMid))
                     s.fvgBar := bar_index - fo
-                    [bx, ml] = drawZone(bar_index - fo - 2, top, bot, fvgLineCol, fvgFillCol)
+                    [bx, ml] = drawZone(bar_index - fo - 2, top, bot, fvgLineCol, fvgFillCol, "FVG")
                     s.fvgBox   := bx
                     s.fvgMidLn := ml
                     break
@@ -362,8 +419,10 @@ extendDrawings(Setup s) =>
         line.set_x2(s.zoneMidLn, bar_index)
     if s.mssBar < 0 and not na(s.mssLn)
         line.set_x2(s.mssLn, bar_index)
-    if not na(s.lnEntry)
-        line.set_x2(s.lnEntry, bar_index)
+    if not na(s.lnEntryA)
+        line.set_x2(s.lnEntryA, bar_index)
+    if not na(s.lnEntryB)
+        line.set_x2(s.lnEntryB, bar_index)
     if not na(s.lnStop)
         line.set_x2(s.lnStop, bar_index)
     if not na(s.lnTp1)
@@ -371,28 +430,6 @@ extendDrawings(Setup s) =>
     if not na(s.lnTp2)
         line.set_x2(s.lnTp2, bar_index)
     true
-
-// Breaker block found at the MSS, unless price already came back to its 0.5 level.
-breakerEntry(Setup s, bool enabled) =>
-    bool  ok     = false
-    int   eLots  = 0
-    float eEntry = na
-    float eT1    = na
-    float eT2    = na
-    float eRisk  = na
-    if enabled and s.bbBar >= 0 and not s.bbMitigated
-        [lots, entry, t1, t2, rpl, why] = evalEntry(s, s.bbTop, s.bbBot)
-        if lots > 0
-            ok     := true
-            eLots  := lots
-            eEntry := entry
-            eT1    := t1
-            eT2    := t2
-            eRisk  := rpl
-        else if not s.bbLogged
-            s.bbLogged := true
-            log.info("{0}: breaker block {1}-{2} skipped: {3}", s.id, fmt(s.bbBot), fmt(s.bbTop), why)
-    [ok, eLots, eEntry, eT1, eT2, eRisk]
 
 // Range candle + sweep candle -> new CRT setup (or na).
 evaluateCrt(Candle rng, Candle swp, int num) =>
@@ -414,15 +451,15 @@ evaluateCrt(Candle rng, Candle swp, int num) =>
                 log.info(lbl + " -> " + dirName(d) + " setup skipped (direction filter)")
             else
                 res := Setup.new()
-                res.id       := "CRT" + str.tostring(num)
-                res.state    := 1
-                res.dir      := d
-                res.rH       := rng.h
-                res.rL       := rng.l
-                res.rMid     := math.round_to_mintick((rng.h + rng.l) / 2)
-                res.sweepExt := d < 0 ? swp.h : swp.l
-                res.stopPx   := math.round_to_mintick(d < 0 ? swp.h + stopBufTicks * tick : swp.l - stopBufTicks * tick)
-                res.finalTgt := d < 0 ? rng.l : rng.h
+                res.id          := "CRT" + str.tostring(num)
+                res.state       := 1
+                res.dir         := d
+                res.rH          := rng.h
+                res.rL          := rng.l
+                res.rMid        := math.round_to_mintick((rng.h + rng.l) / 2)
+                res.sweepExt    := d < 0 ? swp.h : swp.l
+                res.stopPx      := math.round_to_mintick(d < 0 ? swp.h + stopBufTicks * tick : swp.l - stopBufTicks * tick)
+                res.finalTgt    := d < 0 ? rng.l : rng.h
                 res.sweepStartT := swp.startT
                 res.sweepEndT   := swp.endT
                 log.info("{0}: {1} CRT confirmed. {2}. 50% = {3}, stop = {4}, final target = {5}", res.id, dirName(d), lbl, fmt(res.rMid), fmt(res.stopPx), fmt(res.finalTgt))
@@ -461,47 +498,60 @@ if trd.state == 4
     if filled
         trd.state   := 5
         trd.fillBar := bar_index
-        log.info("{0}: entry filled @ {1}", trd.id, fmt(trd.entry))
-    else if time_close >= trd.winEnd or lastOfSession or weekendCut
-        strategy.cancel("CRT1")
-        strategy.cancel("CRT2")
-        log.info("{0}: limit order not filled before the entry window closed - cancelled", trd.id)
-        trd.state := 0
-    else if cancelMid and (trd.dir < 0 ? low <= trd.rMid : high >= trd.rMid)
-        strategy.cancel("CRT1")
-        strategy.cancel("CRT2")
-        log.info("{0}: price reached 50% of the range before the limit filled - cancelled", trd.id)
+        log.info("{0}: entry filled", trd.id)
+    else if time_close >= trd.winEnd or lastOfSession or weekendCut or (cancelMid and (trd.dir < 0 ? low <= trd.rMid : high >= trd.rMid))
+        strategy.cancel(trd.id + "_A1")
+        strategy.cancel(trd.id + "_A2")
+        strategy.cancel(trd.id + "_B1")
+        strategy.cancel(trd.id + "_B2")
+        log.info("{0}: limit orders cancelled ({1})", trd.id, time_close >= trd.winEnd or lastOfSession or weekendCut ? "entry window closed" : "price reached 50% of the range first")
         trd.state := 0
 
 if trd.state == 5
     if time_close >= trd.winEnd or lastOfSession
-        strategy.cancel("CRT1")          // an unfilled lot never stays past the entry candle
-        strategy.cancel("CRT2")
+        strategy.cancel(trd.id + "_A1")          // unfilled contracts never stay past the entry candle
+        strategy.cancel(trd.id + "_A2")
+        strategy.cancel(trd.id + "_B1")
+        strategy.cancel(trd.id + "_B2")
     if strategy.opentrades == 0
-        strategy.cancel("CRT1")
-        strategy.cancel("CRT2")
-        strategy.cancel("X1")
-        strategy.cancel("X2")
+        strategy.cancel(trd.id + "_A1")
+        strategy.cancel(trd.id + "_A2")
+        strategy.cancel(trd.id + "_B1")
+        strategy.cancel(trd.id + "_B2")
+        strategy.cancel("X" + trd.id + "_A1")
+        strategy.cancel("X" + trd.id + "_A2")
+        strategy.cancel("X" + trd.id + "_B1")
+        strategy.cancel("X" + trd.id + "_B2")
         log.info("{0}: position closed - setup complete", trd.id)
         trd.state := 0
     else if not trd.beDone
-        bool tp1Hit = trd.lots == 2 and strategy.opentrades == 1 and strategy.opentrades.entry_id(0) == "CRT2"
+        // a 50% target filled (profit on an "_A1"/"_B1" trade) or price touched 50% of the range
+        bool tp1Hit = false
+        if strategy.closedtrades > trd.closedAtOrder
+            for i = trd.closedAtOrder to strategy.closedtrades - 1
+                string cid = strategy.closedtrades.entry_id(i)
+                if (cid == trd.id + "_A1" or cid == trd.id + "_B1") and strategy.closedtrades.profit(i) > 0
+                    tp1Hit := true
         bool midHit = bar_index > trd.fillBar and (trd.dir < 0 ? low <= trd.rMid : high >= trd.rMid)
         if tp1Hit or midHit
             trd.beDone := true
-            strategy.cancel("CRT1")
-            strategy.cancel("CRT2")
-            for i = 0 to strategy.opentrades - 1
-                string eid  = strategy.opentrades.entry_id(i)
-                float  ep   = strategy.opentrades.entry_price(i)
-                float  bePx = math.round_to_mintick(trd.dir > 0 ? ep + beOff : ep - beOff)
-                if eid == "CRT1"
-                    strategy.exit("X1", from_entry = "CRT1", stop = bePx, limit = trd.tp1, comment_loss = "BE", comment_profit = trd.lots == 2 ? "TP1" : "TP")
-                else if eid == "CRT2"
-                    strategy.exit("X2", from_entry = "CRT2", stop = bePx, limit = trd.tp2, comment_loss = "BE", comment_profit = "TP2")
-                trd.curStop := bePx
-            log.info("{0}: stop moved to breakeven {1} ({2})", trd.id, fmt(trd.curStop), tp1Hit ? "partial profit booked at 50%" : "price reached 50% of the range")
-            alert(trd.id + ": stop moved to breakeven " + fmt(trd.curStop), alert.freq_once_per_bar_close)
+            strategy.cancel(trd.id + "_A1")
+            strategy.cancel(trd.id + "_A2")
+            strategy.cancel(trd.id + "_B1")
+            strategy.cancel(trd.id + "_B2")
+            float beA = math.round_to_mintick(trd.dir > 0 ? trd.pxA + beOff : trd.pxA - beOff)
+            float beB = math.round_to_mintick(trd.dir > 0 ? trd.pxB + beOff : trd.pxB - beOff)
+            if trd.qA1 > 0
+                strategy.exit("X" + trd.id + "_A1", from_entry = trd.id + "_A1", stop = beA, limit = trd.rMid, comment_loss = "BE", comment_profit = "TP1")
+            if trd.qA2 > 0
+                strategy.exit("X" + trd.id + "_A2", from_entry = trd.id + "_A2", stop = beA, limit = trd.finalTgt, comment_loss = "BE", comment_profit = "TP")
+            if trd.qB1 > 0
+                strategy.exit("X" + trd.id + "_B1", from_entry = trd.id + "_B1", stop = beB, limit = trd.rMid, comment_loss = "BE", comment_profit = "TP1")
+            if trd.qB2 > 0
+                strategy.exit("X" + trd.id + "_B2", from_entry = trd.id + "_B2", stop = beB, limit = trd.finalTgt, comment_loss = "BE", comment_profit = "TP")
+            trd.curStop := beA
+            log.info("{0}: stops moved to breakeven ({1})", trd.id, tp1Hit ? "partial profit booked at 50%" : "price reached 50% of the range")
+            alert(trd.id + ": stops moved to breakeven", alert.freq_once_per_bar_close)
             if showDraw and not na(trd.lnStop)
                 line.set_y1(trd.lnStop, trd.curStop)
                 line.set_y2(trd.lnStop, trd.curStop)
@@ -544,7 +594,7 @@ else
     cur.c       := close
     cur.lastBar := bar_index
 
-// ═════════════════════════════ D. Entry candle: MSS -> FVG / breaker ═════════════════════════════
+// ═════════════════════════════ D. Entry candle: MSS -> breaker / FVG ═════════════════════════════
 if (pend.state == 2 or pend.state == 3) and time >= pend.winStart and time < pend.winEnd
     bool canPlace = time_close < pend.winEnd and not weekendCut
 
@@ -580,55 +630,88 @@ if (pend.state == 2 or pend.state == 3) and time >= pend.winStart and time < pen
         if pend.state == 3
             showFirstFvg(pend)
 
-        // entry
+        // entry: limit orders at the breaker 0.5 and/or the first FVG 0.5, contracts from the risk settings
         if pend.state == 3 and canPlace
             if strategy.position_size != 0 or trd.state != 0
                 if not pend.busyLogged
                     pend.busyLogged := true
                     log.info("{0}: entry waiting - another CRT trade is still active", pend.id)
             else
-                // breaker block has priority; the first FVG is used only when there is no valid breaker
-                [bOk, bLots, bEntry, bT1, bT2, bRisk] = breakerEntry(pend, entryModel != "FVG only")
-                [fOk, fLots, fEntry, fT1, fT2, fRisk, fTop, fBot, fFirst] = findFvg(pend, entryModel != "Breaker only" and not bOk)
-                bool useF = not bOk and fOk
-                if fOk or bOk
-                    pend.model         := useF ? "FVG" : "Breaker"
-                    pend.lots          := useF ? fLots : bLots
-                    pend.entry         := useF ? fEntry : bEntry
-                    pend.tp1           := useF ? fT1 : bT1
-                    pend.tp2           := useF ? fT2 : bT2
-                    pend.curStop       := pend.stopPx
-                    pend.closedAtOrder := strategy.closedtrades
-                    pend.state         := 4
-                    float rpl   = useF ? fRisk : bRisk
-                    float zTop  = useF ? fTop : pend.bbTop
-                    float zBot  = useF ? fBot : pend.bbBot
-                    int   zLeft = useF ? fFirst : pend.bbBar
-
-                    strategy.entry("CRT1", pend.dir > 0 ? strategy.long : strategy.short, qty = 1, limit = pend.entry, comment = pend.id + " " + pend.model)
-                    strategy.exit("X1", from_entry = "CRT1", stop = pend.stopPx, limit = pend.tp1, comment_loss = "SL", comment_profit = pend.lots == 2 ? "TP1" : "TP")
-                    if pend.lots == 2
-                        strategy.entry("CRT2", pend.dir > 0 ? strategy.long : strategy.short, qty = 1, limit = pend.entry, comment = pend.id + " " + pend.model)
-                        strategy.exit("X2", from_entry = "CRT2", stop = pend.stopPx, limit = pend.tp2, comment_loss = "SL", comment_profit = "TP2")
+                [bOk, bEntry, bRisk] = breakerLevel(pend, entryModel != "FVG only")
+                [fOk, fEntry, fRisk, fTop, fBot, fLeft] = findFvg(pend, entryModel != "Breaker only")
+                bool useF = fOk and (not bOk or math.abs(fEntry - bEntry) >= tick / 2)
+                if bOk or useF
+                    // level A = the one price reaches first on the pullback (lower for sells, higher for buys)
+                    bool hasB = bOk and useF
+                    bool aIsF = useF and (not bOk or (pend.dir < 0 ? fEntry < bEntry : fEntry > bEntry))
+                    float  pxA = aIsF ? fEntry : bEntry
+                    float  rA  = aIsF ? fRisk : bRisk
+                    float  pxB = hasB ? (aIsF ? bEntry : fEntry) : na
+                    float  rB  = hasB ? (aIsF ? bRisk : fRisk) : 0.0
+                    [nA, nB, sizeWhy] = allocate(rA, rB, hasB)
+                    if nA + nB == 0
+                        if not pend.sizeLogged
+                            pend.sizeLogged := true
+                            log.info("{0}: no trade - {1}", pend.id, sizeWhy)
                     else
-                        strategy.cancel("CRT2")
-                        strategy.cancel("X2")
+                        // contracts booked at 50% of the range; the rest run to the opposite end
+                        int total = nA + nB
+                        int a1 = 0
+                        int b1 = 0
+                        if total >= 2 and partialPct > 0
+                            a1 := math.floor(nA * partialPct / 100)
+                            b1 := math.floor(nB * partialPct / 100)
+                            if a1 + b1 == 0
+                                if nA > 0
+                                    a1 := 1
+                                else
+                                    b1 := 1
+                        pend.mA            := aIsF ? "FVG" : "Breaker"
+                        pend.mB            := hasB ? (aIsF ? "Breaker" : "FVG") : ""
+                        pend.pxA           := pxA
+                        pend.pxB           := pxB
+                        pend.qA1           := a1
+                        pend.qA2           := nA - a1
+                        pend.qB1           := b1
+                        pend.qB2           := nB - b1
+                        pend.totalQty      := total
+                        pend.totalRisk     := nA * rA + nB * rB
+                        pend.curStop       := pend.stopPx
+                        pend.closedAtOrder := strategy.closedtrades
+                        pend.state         := 4
 
-                    string tp2Txt = pend.lots == 2 ? "  TP2 " + fmt(pend.tp2) : ""
-                    log.info("{0}: {1} LIMIT {2} lot(s) @ {3} ({4} 0.5, zone {5}-{6})  SL {7}  TP1 {8}{9}  risk ${10}/lot", pend.id, dirName(pend.dir), pend.lots, fmt(pend.entry), pend.model, fmt(zBot), fmt(zTop), fmt(pend.stopPx), fmt(pend.tp1), tp2Txt, str.tostring(rpl, "#.##"))
-                    alert(pend.id + ": " + dirName(pend.dir) + " limit " + str.tostring(pend.lots) + " lot(s) @ " + fmt(pend.entry) + " SL " + fmt(pend.stopPx) + " TP1 " + fmt(pend.tp1) + tp2Txt, alert.freq_once_per_bar_close)
-                    if showDraw
-                        if useF and zLeft != pend.fvgBar - 2      // entry used a later FVG than the one shown
-                            [zb, zm] = drawZone(zLeft, zTop, zBot, fvgLineCol, fvgFillCol)
-                            pend.zoneBox   := zb
-                            pend.zoneMidLn := zm
-                        pend.lnEntry := line.new(bar_index, pend.entry, bar_index + 1, pend.entry, color = color.aqua, width = 2)
-                        pend.lnStop  := line.new(bar_index, pend.stopPx, bar_index + 1, pend.stopPx, color = color.red, width = 2)
-                        pend.lnTp1   := line.new(bar_index, pend.tp1, bar_index + 1, pend.tp1, color = color.lime, style = line.style_dashed, width = 2)
-                        if pend.lots == 2
-                            pend.lnTp2 := line.new(bar_index, pend.tp2, bar_index + 1, pend.tp2, color = color.lime, width = 2)
-                    trd  := pend
-                    pend := Setup.new()
+                        dirL = pend.dir > 0 ? strategy.long : strategy.short
+                        if pend.qA1 > 0
+                            strategy.entry(pend.id + "_A1", dirL, qty = pend.qA1, limit = pxA, comment = pend.id + " " + pend.mA)
+                            strategy.exit("X" + pend.id + "_A1", from_entry = pend.id + "_A1", stop = pend.stopPx, limit = pend.rMid, comment_loss = "SL", comment_profit = "TP1")
+                        if pend.qA2 > 0
+                            strategy.entry(pend.id + "_A2", dirL, qty = pend.qA2, limit = pxA, comment = pend.id + " " + pend.mA)
+                            strategy.exit("X" + pend.id + "_A2", from_entry = pend.id + "_A2", stop = pend.stopPx, limit = pend.finalTgt, comment_loss = "SL", comment_profit = "TP")
+                        if pend.qB1 > 0
+                            strategy.entry(pend.id + "_B1", dirL, qty = pend.qB1, limit = pxB, comment = pend.id + " " + pend.mB)
+                            strategy.exit("X" + pend.id + "_B1", from_entry = pend.id + "_B1", stop = pend.stopPx, limit = pend.rMid, comment_loss = "SL", comment_profit = "TP1")
+                        if pend.qB2 > 0
+                            strategy.entry(pend.id + "_B2", dirL, qty = pend.qB2, limit = pxB, comment = pend.id + " " + pend.mB)
+                            strategy.exit("X" + pend.id + "_B2", from_entry = pend.id + "_B2", stop = pend.stopPx, limit = pend.finalTgt, comment_loss = "SL", comment_profit = "TP")
+
+                        string bTxt = hasB ? str.format(" | {0} @ {1} ({2} 0.5): {3} to TP1, {4} to TP", nB, fmt(pxB), pend.mB, pend.qB1, pend.qB2) : ""
+                        log.info("{0}: {1} LIMIT {2} contract(s), SL {3}, total risk ${4} | {5} @ {6} ({7} 0.5): {8} to TP1, {9} to TP{10}", pend.id, dirName(pend.dir), total, fmt(pend.stopPx), str.tostring(pend.totalRisk, "#.##"), nA, fmt(pxA), pend.mA, pend.qA1, pend.qA2, bTxt)
+                        alert(pend.id + ": " + dirName(pend.dir) + " limit " + str.tostring(total) + " contract(s) @ " + fmt(pxA) + (hasB ? " / " + fmt(pxB) : "") + " SL " + fmt(pend.stopPx), alert.freq_once_per_bar_close)
+                        if showDraw
+                            if useF and fLeft != pend.fvgBar - 2      // entry used a later FVG than the one shown
+                                [zb, zm] = drawZone(fLeft, fTop, fBot, fvgLineCol, fvgFillCol, "FVG")
+                                pend.zoneBox   := zb
+                                pend.zoneMidLn := zm
+                            pend.lnEntryA := line.new(bar_index, pxA, bar_index + 1, pxA, color = color.aqua, width = 2)
+                            if hasB
+                                pend.lnEntryB := line.new(bar_index, pxB, bar_index + 1, pxB, color = color.aqua, width = 2)
+                            pend.lnStop := line.new(bar_index, pend.stopPx, bar_index + 1, pend.stopPx, color = color.red, width = 2)
+                            if pend.qA1 + pend.qB1 > 0
+                                pend.lnTp1 := line.new(bar_index, pend.rMid, bar_index + 1, pend.rMid, color = color.lime, style = line.style_dashed, width = 2)
+                            if pend.qA2 + pend.qB2 > 0
+                                pend.lnTp2 := line.new(bar_index, pend.finalTgt, bar_index + 1, pend.finalTgt, color = color.lime, width = 2)
+                        trd  := pend
+                        pend := Setup.new()
 
 // ═════════════════════════════ E. Entry window expiry ═════════════════════════════
 if (pend.state == 2 or pend.state == 3) and (time_close >= pend.winEnd or lastOfSession)
@@ -658,12 +741,12 @@ if showDraw
 
 var table tbl = table.new(position.top_right, 1, 3, bgcolor = color.new(color.black, 25), border_width = 1)
 if showTable and barstate.islast
-    string modeTxt = "MNQ CRT | 4H range " + str.tostring(startHour) + ":" + (startMin < 10 ? "0" : "") + str.tostring(startMin) + " " + startAmPm + " (" + tzIn + ") | " + entryModel
+    string sizeTxt = lotMode == "Risk per trade ($)" ? "risk $" + str.tostring(riskPerTrade, "#.##") + " per trade" : "fixed 1/2-lot rules"
+    string modeTxt = "CRT 4H | range " + str.tostring(startHour) + ":" + (startMin < 10 ? "0" : "") + str.tostring(startMin) + " " + startAmPm + " (" + tzIn + ") | " + entryModel + " | " + sizeTxt
     string st = "Waiting for range candle + sweep"
-    if trd.state == 4
-        st := trd.id + " " + dirName(trd.dir) + ": limit " + str.tostring(trd.lots) + " lot(s) @ " + fmt(trd.entry) + " working, SL " + fmt(trd.curStop)
-    else if trd.state == 5
-        st := trd.id + " in trade: entry " + fmt(trd.entry) + ", SL " + fmt(trd.curStop) + ", TP1 " + fmt(trd.tp1) + (trd.lots == 2 ? ", TP2 " + fmt(trd.tp2) : "")
+    if trd.state == 4 or trd.state == 5
+        string lv = str.tostring(trd.qA1 + trd.qA2) + " @ " + fmt(trd.pxA) + " (" + trd.mA + ")" + (trd.mB != "" ? ", " + str.tostring(trd.qB1 + trd.qB2) + " @ " + fmt(trd.pxB) + " (" + trd.mB + ")" : "")
+        st := trd.id + " " + (trd.state == 4 ? dirName(trd.dir) + " limits working: " : (trd.dir > 0 ? "LONG: " : "SHORT: ")) + lv + ", SL " + fmt(trd.curStop) + ", risk $" + str.tostring(trd.totalRisk, "#.##")
     else if pend.state == 1
         st := pend.id + ": CRT confirmed - waiting for the next 4H candle"
     else if pend.state == 2
