@@ -1,10 +1,8 @@
 //
-// CRT Strategy (4H) - Candle Range Theory automation for NinjaTrader 8, tuned for XAUUSD (gold)
+// CRT Strategy (4H) - Candle Range Theory automation for NinjaTrader 8, for gold futures (GC / MGC)
 //
-// Point = 1.00 of price (XAUUSD 2650.00 -> 2651.00).
-// Size: CFD / spot gold in lots (1 lot = "CFD: units per lot", 100 oz, in 0.01 lot steps, up to "CFD: max lots");
-//       gold futures (GC, MGC) in whole contracts, up to "Futures: max contracts". "Instrument type" picks the
-//       mode (Auto = futures when NinjaTrader lists the instrument as a future, otherwise CFD).
+// Point = 1.00 of price (2650.0 -> 2651.0).
+// Size: whole futures contracts (gold: GC $100 / MGC $10 per point), up to "Max contracts" (default 2).
 //
 // Install: copy this file to  Documents\NinjaTrader 8\bin\Custom\Strategies\
 //          (delete the old MnqCrtStrategy.cs if you installed an earlier version)
@@ -32,9 +30,10 @@
 //                       stop). Same for the FVG. If a better zone appears while the limit is still unfilled
 //                       (for example the 15m MSS confirms after the 5m one), the order is moved there.
 //   4. Stop loss      = previous 4H candle (the sweep candle) high for sells / low for buys.
-//   5. Size           = Risk per trade ($) / risk per lot step, rounded down (or the fixed 1/2-lot rules).
-//                       Part of the lots (default 50%) books at 50% of the range, the rest runs to the
-//                       opposite end. When 50% is reached the stops of the open lots move to breakeven.
+//   5. Size           = Risk per trade ($) / risk of 1 contract, rounded down, up to Max contracts (default 2)
+//                       (or the fixed rules: 2 contracts if the total risk <= $300, else 1 if <= $215).
+//                       With 2+ contracts, part of them (default 50%) books at 50% of the range and the rest runs
+//                       to the opposite end. When 50% is reached the stops of the open contracts move to breakeven.
 //
 // This file is provided as-is for educational purposes. Test it on Sim101 / Strategy Analyzer before
 // using it with real money. Trading involves substantial risk of loss.
@@ -72,7 +71,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 	public enum Crt4hEntryModel { BreakerElseFvg, BreakerAndFvg, BreakerOnly, FvgOnly }
 	public enum Crt4hLowerTimeframes { FiveAndFifteen, FiveOnly, FifteenOnly }
 	public enum Crt4hLotMode { RiskPerTrade, FixedRules }
-	public enum Crt4hInstrumentMode { Auto, CfdLots, FuturesContracts }
 
 	public class CrtStrategy : Strategy
 	{
@@ -191,7 +189,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 			public List<OrderSlot> Slots = new List<OrderSlot>();
 			public int Version = 1;            // +1 each time the orders are moved to a better level
 			public int TotalQty;               // units
-			public double TotalLots;
 			public double TotalRisk;
 			public double CurrentStop;
 			public DateTime OrderTime;
@@ -241,13 +238,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		private readonly List<LtfSeries> ltf = new List<LtfSeries>();
 		private readonly List<KeyValuePair<LtfSeries, int>> closedNow = new List<KeyValuePair<LtfSeries, int>>();
 
-		// position size units: on spot / CFD gold 1 lot = UnitsPerLot units (oz); on futures 1 lot = 1 contract
-		private bool isFuture;
-		private double unitsPerLot;
-		private double lotStep;
-		private int unitsPerStep;
-		private int stepsPerLot;
-		private int maxSteps;
+		private int maxContracts;     // Max contracts (at least 1)
 
 		#endregion
 
@@ -255,7 +246,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			if (State == State.SetDefaults)
 			{
-				Description = @"CRT (Candle Range Theory) on the 4H, tuned for XAUUSD. Range candle from a time box (AM/PM), sweep + close back inside, 5m and 15m MSS from the first swing left of the sweep, limit entry at the breaker block (or the first FVG if there is no breaker) with the smaller stop, stop at the sweep candle, risk-based position size with 50% partial and breakeven.";
+				Description = @"CRT (Candle Range Theory) on the 4H, for gold futures (GC / MGC). Range candle from a time box (AM/PM), sweep + close back inside, 5m and 15m MSS from the first swing left of the sweep, limit entry at the breaker block (or the first FVG if there is no breaker) with the smaller stop, stop at the sweep candle, risk-based size in contracts (max 2 by default) with 50% partial and breakeven.";
 				Name = "CrtStrategy";
 				Calculate = Calculate.OnBarClose;
 				EntriesPerDirection = 1;
@@ -289,13 +280,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 				BreakerWickMaxSize = 6;
 				StopBufferPoints = 0;
 
-				InstrumentMode = Crt4hInstrumentMode.Auto;
 				LotMode = Crt4hLotMode.RiskPerTrade;
 				RiskPerTrade = 300;
-				UnitsPerLot = 100;
-				LotStep = 0.01;
-				MaxLots = 1;
-				MaxContracts = 10;
+				MaxContracts = 2;
 				PartialPercent = 50;
 				MaxRiskTwoLots = 300;
 				MaxRiskPerLot = 215;
@@ -369,8 +356,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 		// What the bot is doing at the moment it switches from the historical bars to live trading.
 		private void PrintLiveSummary()
 		{
-			Print(string.Format("[CRT] ===== LIVE on account {0}, {1} ({2}) =====",
-				Account != null ? Account.Name : "?", Instrument != null ? Instrument.FullName : "?", isFuture ? "futures, contracts" : "CFD, lots"));
+			Print(string.Format("[CRT] ===== LIVE on account {0}, {1} =====",
+				Account != null ? Account.Name : "?", Instrument != null ? Instrument.FullName : "?"));
 			if (Position.MarketPosition != MarketPosition.Flat)
 				Print("[CRT] The strategy holds a " + Position.MarketPosition + " position from the historical bars"
 					+ (trade != null ? " (" + trade.Id + ")" : "") + ". With Start behavior 'Wait until flat' NinjaTrader sends NO live orders until that"
@@ -617,7 +604,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			if (trade.State == SetupState.InTrade)
 			{
 				if (windowOver && AnyEntryAlive(trade))
-					CancelEntries("entry window closed - unfilled lots cancelled");
+					CancelEntries("entry window closed - unfilled orders cancelled");
 				if (midReached)
 					TriggerBreakeven("price reached 50% of the range");
 			}
@@ -1177,9 +1164,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 			return lv;
 		}
 
-		// Lot steps per level (1 step = LotStep lots). RiskPerTrade: add one step at a time, alternating between
-		// the levels (level A first), while the total risk stays within Risk per trade and the size within Max lots.
-		// FixedRules: the original 2-lot / 1-lot rules, one lot per level when there are two levels.
+		// Contracts per level. RiskPerTrade: add one contract at a time, alternating between the levels (level A
+		// first), while the total risk stays within Risk per trade and the size within Max contracts.
+		// FixedRules: 2 contracts if the total risk <= Max total risk for 2 contracts, else 1 if <= Max risk per
+		// contract (one per level when there are two levels).
 		private int[] AllocateSteps(List<EntryLevel> lv, out string reason)
 		{
 			reason = null;
@@ -1189,11 +1177,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 			if (LotMode == Crt4hLotMode.RiskPerTrade)
 			{
 				double used = 0;
-				for (int total = 0; total < maxSteps; total++)
+				for (int total = 0; total < maxContracts; total++)
 				{
 					int pref = two ? total % 2 : 0;
-					double rp = lv[pref].RiskPerUnit * unitsPerStep;
-					double ro = two ? lv[1 - pref].RiskPerUnit * unitsPerStep : 0;
+					double rp = lv[pref].RiskPerUnit;
+					double ro = two ? lv[1 - pref].RiskPerUnit : 0;
 					if (used + rp <= RiskPerTrade + 1e-9)
 					{
 						n[pref]++;
@@ -1208,25 +1196,24 @@ namespace NinjaTrader.NinjaScript.Strategies
 						break;
 				}
 				if (n.Sum() == 0)
-					reason = string.Format(CultureInfo.InvariantCulture, "risk for the smallest size ({0}) ${1:0.00} is more than Risk per trade ${2:0.00}",
-						SizeText(1), lv.Min(x => x.RiskPerUnit) * unitsPerStep, RiskPerTrade);
+					reason = string.Format(CultureInfo.InvariantCulture, "risk for the smallest size (1 contract) ${0:0.00} is more than Risk per trade ${1:0.00}",
+						lv.Min(x => x.RiskPerUnit), RiskPerTrade);
 			}
 			else
 			{
-				int second = two ? 1 : 0;
-				double lot0 = lv[0].RiskPerUnit * unitsPerLot, lot1 = two ? lv[1].RiskPerUnit * unitsPerLot : 0;
-				if (lot0 + (two ? lot1 : lot0) <= MaxRiskTwoLots + 1e-9)
+				double r0 = lv[0].RiskPerUnit, r1 = two ? lv[1].RiskPerUnit : 0;
+				if (maxContracts >= 2 && r0 + (two ? r1 : r0) <= MaxRiskTwoLots + 1e-9)
 				{
-					n[0] += stepsPerLot;
-					n[second] += stepsPerLot;
+					n[0]++;
+					n[two ? 1 : 0]++;
 				}
-				else if (lot0 <= MaxRiskPerLot + 1e-9)
-					n[0] = stepsPerLot;
-				else if (two && lot1 <= MaxRiskPerLot + 1e-9)
-					n[1] = stepsPerLot;
+				else if (r0 <= MaxRiskPerLot + 1e-9)
+					n[0] = 1;
+				else if (two && r1 <= MaxRiskPerLot + 1e-9)
+					n[1] = 1;
 				else
-					reason = string.Format(CultureInfo.InvariantCulture, "risk per {0} ${1:0.00} is more than the max ${2:0.00}",
-						isFuture ? "contract" : "lot", lv.Min(x => x.RiskPerUnit) * unitsPerLot, MaxRiskPerLot);
+					reason = string.Format(CultureInfo.InvariantCulture, "risk per contract ${0:0.00} is more than the max ${1:0.00}",
+						lv.Min(x => x.RiskPerUnit), MaxRiskPerLot);
 			}
 			return n;
 		}
@@ -1273,14 +1260,13 @@ namespace NinjaTrader.NinjaScript.Strategies
 			{
 				string letter = i == 0 ? "A" : "B";
 				if (tp1[i] > 0)
-					fresh.Add(NewSlot(prefix + "_" + letter + "1", levels[i], tp1[i] * unitsPerStep, s.RangeMid, false));
+					fresh.Add(NewSlot(prefix + "_" + letter + "1", levels[i], tp1[i], s.RangeMid, false));
 				if (steps[i] - tp1[i] > 0)
-					fresh.Add(NewSlot(prefix + "_" + letter + "2", levels[i], (steps[i] - tp1[i]) * unitsPerStep, s.FinalTarget, true));
-				s.TotalRisk += steps[i] * unitsPerStep * levels[i].RiskPerUnit;
+					fresh.Add(NewSlot(prefix + "_" + letter + "2", levels[i], steps[i] - tp1[i], s.FinalTarget, true));
+				s.TotalRisk += steps[i] * levels[i].RiskPerUnit;
 			}
 			s.Slots.AddRange(fresh);
-			s.TotalQty = total * unitsPerStep;
-			s.TotalLots = Lots(total);
+			s.TotalQty = total;
 			s.CurrentStop = s.StopPrice;
 			s.OrderTime = Times[1][0];
 			s.State = SetupState.OrderWorking;
@@ -1290,15 +1276,16 @@ namespace NinjaTrader.NinjaScript.Strategies
 			StringBuilder sb = new StringBuilder();
 			foreach (OrderSlot slot in fresh)
 				sb.AppendFormat(CultureInfo.InvariantCulture, " | {0} @ {1} ({2} {3}) -> {4} {5}",
-					SizeText(slot.Qty / unitsPerStep), P(slot.Level.Entry), slot.Level.Tf, slot.Level.Rule, slot.IsRunner ? "TP" : "TP1", P(slot.Target));
+					SizeText(slot.Qty), P(slot.Level.Entry), slot.Level.Tf, slot.Level.Rule, slot.IsRunner ? "TP" : "TP1", P(slot.Target));
 			Note(string.Format(CultureInfo.InvariantCulture, "{0}: {1} LIMIT {2}, SL {3}, total risk ${4:0.00}{5}",
 				s.Id, s.Direction > 0 ? "BUY" : "SELL",
-				isFuture ? SizeText(total) : FormatLots(s.TotalLots) + " lot(s) (" + s.TotalQty + " units)", P(s.StopPrice), s.TotalRisk, sb));
+				SizeText(total), P(s.StopPrice), s.TotalRisk, sb));
 		}
 
-		private double Lots(int steps) { return steps * lotStep; }
-
-		private static string FormatLots(double lots) { return lots.ToString("0.##", CultureInfo.InvariantCulture); }
+		private static string SizeText(int contracts)
+		{
+			return contracts + (contracts == 1 ? " contract" : " contracts");
+		}
 
 		private static OrderSlot NewSlot(string signal, EntryLevel level, int qty, double target, bool runner)
 		{
@@ -1448,7 +1435,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			if (trade == null || trade.BreakevenDone) return;
 			trade.BreakevenDone = true;
-			CancelEntries("50% of the range reached - unfilled lots cancelled");
+			CancelEntries("50% of the range reached - unfilled orders cancelled");
 
 			bool moved = false;
 			foreach (OrderSlot slot in trade.Slots)
@@ -1554,7 +1541,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				double px = RoundPrice(Closes[1][0] * 0.95);
 				Note(string.Format("TEST ORDER: sending BUY LIMIT {0} @ {1} (5% below the price, it will not fill) to account {2}",
 					SizeText(1), P(px), Account != null ? Account.Name : "?"));
-				testOrder = EnterLongLimit(1, true, unitsPerStep, px, TestSignal);
+				testOrder = EnterLongLimit(1, true, 1, px, TestSignal);
 				if (testOrder == null)
 				{
 					testStep = 2;
@@ -1707,8 +1694,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			string mode = string.Format("4H range starts {0} ({1}){2} | LTF {3} | entry: {4} | size: {5}", FormatClock(anchor), TimeBoxTimeZone,
 				OnlyTimeBoxCandle ? "" : " - every 4H candle", TimeframesText(), EntryModel,
-				(LotMode == Crt4hLotMode.RiskPerTrade ? "risk $" + RiskPerTrade.ToString("0.##", CultureInfo.InvariantCulture) + " per trade" : "fixed 1/2-lot rules")
-				+ (isFuture ? ", futures (contracts)" : ", CFD (1 lot = " + unitsPerLot.ToString("0.##", CultureInfo.InvariantCulture) + " units)"));
+				(LotMode == Crt4hLotMode.RiskPerTrade ? "risk $" + RiskPerTrade.ToString("0.##", CultureInfo.InvariantCulture) + " per trade" : "fixed 1/2-contract rules")
+				+ ", max " + SizeText(maxContracts));
 
 			string state;
 			if (trade != null && (trade.State == SetupState.OrderWorking || trade.State == SetupState.InTrade))
@@ -1717,11 +1704,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 				foreach (EntryLevel lv in trade.Levels)
 				{
 					int q = trade.Slots.Where(x => !x.Replaced && x.Level == lv).Sum(x => x.Qty);
-					sb.AppendFormat(" {0} @ {1} ({2} {3});", SizeText(q / unitsPerStep), P(lv.Entry), lv.Tf, lv.Rule);
+					sb.AppendFormat(" {0} @ {1} ({2} {3});", SizeText(q), P(lv.Entry), lv.Tf, lv.Rule);
 				}
 				state = string.Format("{0} {1}: {2}{3} SL {4}", trade.Id,
 					trade.State == SetupState.OrderWorking ? (trade.Direction > 0 ? "BUY limits working" : "SELL limits working") : (trade.Direction > 0 ? "LONG" : "SHORT"),
-					SizeText(trade.TotalQty / unitsPerStep) + ":", sb, P(trade.CurrentStop));
+					SizeText(trade.TotalQty) + ":", sb, P(trade.CurrentStop));
 			}
 			else if (pending != null && pending.State == SetupState.WaitingForWindow)
 				state = pending.Id + ": CRT confirmed - waiting for the next candle";
@@ -1809,29 +1796,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 			return tzInfo;
 		}
 
-		// CFD: 1 lot = UnitsPerLot units (oz), sizes move in steps of LotStep lots, up to MaxLots.
-		// Futures: whole contracts (1 step = 1 contract), up to MaxContracts.
+		// Position size = whole futures contracts, up to Max contracts.
 		private void SetupSizing()
 		{
-			if (InstrumentMode == Crt4hInstrumentMode.Auto)
-				isFuture = Instrument != null && Instrument.MasterInstrument.InstrumentType == InstrumentType.Future;
-			else
-				isFuture = InstrumentMode == Crt4hInstrumentMode.FuturesContracts;
-			unitsPerLot = isFuture ? 1 : Math.Max(1, UnitsPerLot);
-			lotStep = isFuture ? 1 : Math.Max(LotStep, 1.0 / unitsPerLot);
-			unitsPerStep = Math.Max(1, (int)Math.Round(unitsPerLot * lotStep));
-			lotStep = unitsPerStep / unitsPerLot;
-			stepsPerLot = Math.Max(1, (int)Math.Round(1.0 / lotStep));
-			maxSteps = isFuture
-				? Math.Max(1, MaxContracts)
-				: Math.Max(1, (int)Math.Floor(MaxLots / lotStep + 1e-9));
-		}
-
-		// "0.37 lot" (CFD) / "3 contracts" (futures)
-		private string SizeText(int steps)
-		{
-			if (isFuture) return steps + (steps == 1 ? " contract" : " contracts");
-			return FormatLots(Lots(steps)) + " lot";
+			maxContracts = Math.Max(1, MaxContracts);
 		}
 
 		private void ValidateChart()
@@ -1847,14 +1815,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 			{
 				string nm = Instrument.MasterInstrument.Name.ToUpperInvariant();
 				if (!nm.Contains("XAU") && nm != "GC" && nm != "MGC")
-					Print("[CRT] Note: this strategy is tuned for XAUUSD (gold); running on " + Instrument.MasterInstrument.Name + ".");
-				double pv = Instrument.MasterInstrument.PointValue;
-				if (isFuture)
-					Print(string.Format(CultureInfo.InvariantCulture, "[CRT] Size: FUTURES - whole contracts, max {0}. 1 contract = ${1:0.##} per point (GC $100, MGC $10).",
-						maxSteps, pv));
-				else
-					Print(string.Format(CultureInfo.InvariantCulture, "[CRT] Size: CFD - 1 lot = {0} units, step {1} lot, max {2} lot(s). 1.00 lot = ${3:0.##} per point (XAUUSD standard lot = $100; if your broker differs, change CFD: units per lot).",
-						unitsPerLot, FormatLots(lotStep), FormatLots(maxSteps * lotStep), pv * unitsPerLot));
+					Print("[CRT] Note: this strategy is tuned for gold futures (GC / MGC); running on " + Instrument.MasterInstrument.Name + ".");
+				Print(string.Format(CultureInfo.InvariantCulture, "[CRT] Size: whole futures contracts, max {0}. 1 contract = ${1:0.##} per point (GC $100, MGC $10).",
+					maxContracts, Instrument.MasterInstrument.PointValue));
+				if (Instrument.MasterInstrument.InstrumentType != InstrumentType.Future)
+					Print("[CRT] Note: " + Instrument.FullName + " is not a futures instrument - this strategy sizes in whole contracts.");
 			}
 		}
 
@@ -1901,7 +1866,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		public int SwingStrength { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Entry model", Description = "BreakerElseFvg = the breaker block if there is one, otherwise the FVG. BreakerAndFvg = limits at both (lots split). BreakerOnly / FvgOnly = only that one.", Order = 2, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
+		[Display(Name = "Entry model", Description = "BreakerElseFvg = the breaker block if there is one, otherwise the FVG. BreakerAndFvg = limits at both (contracts split). BreakerOnly / FvgOnly = only that one.", Order = 2, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
 		public Crt4hEntryModel EntryModel { get; set; }
 
 		[NinjaScriptProperty]
@@ -1930,64 +1895,45 @@ namespace NinjaTrader.NinjaScript.Strategies
 		public double StopBufferPoints { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Instrument type", Description = "Auto = futures (whole contracts) when the instrument is a future, otherwise CFD (lots). CfdLots / FuturesContracts force the mode.", Order = 0, GroupName = "3. Risk & Position Size")]
-		public Crt4hInstrumentMode InstrumentMode { get; set; }
-
-		[NinjaScriptProperty]
-		[Display(Name = "Position size mode", Description = "RiskPerTrade = size worked out from Risk per trade. FixedRules = 2 lots / contracts if total risk <= Max total risk for 2, else 1 if <= Max risk per lot.", Order = 1, GroupName = "3. Risk & Position Size")]
+		[Display(Name = "Position size mode", Description = "RiskPerTrade = contracts worked out from Risk per trade. FixedRules = 2 contracts if total risk <= Max total risk for 2 contracts, else 1 if <= Max risk per contract.", Order = 1, GroupName = "3. Risk & Position Size")]
 		public Crt4hLotMode LotMode { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(1, double.MaxValue)]
-		[Display(Name = "Risk per trade ($)", Description = "CFD: lots = Risk per trade / (stop points x $ per point per lot), rounded down to the lot step. Futures: contracts = Risk per trade / (stop points x $ per point per contract), rounded down. Skipped if not even one fits.", Order = 2, GroupName = "3. Risk & Position Size")]
+		[Display(Name = "Risk per trade ($)", Description = "Contracts = Risk per trade / (stop points x $ per point of 1 contract), rounded down, up to Max contracts. No trade if 1 contract risks more.", Order = 2, GroupName = "3. Risk & Position Size")]
 		public double RiskPerTrade { get; set; }
 
 		[NinjaScriptProperty]
-		[Range(1, double.MaxValue)]
-		[Display(Name = "CFD: units per lot", Description = "Contract size of 1.00 lot at your CFD broker. XAUUSD: 100 oz on most brokers. Not used on futures.", Order = 3, GroupName = "3. Risk & Position Size")]
-		public double UnitsPerLot { get; set; }
-
-		[NinjaScriptProperty]
-		[Range(0.001, double.MaxValue)]
-		[Display(Name = "CFD: lot step", Description = "Smallest lot increment (0.01 = 1 oz on XAUUSD). Not used on futures.", Order = 4, GroupName = "3. Risk & Position Size")]
-		public double LotStep { get; set; }
-
-		[NinjaScriptProperty]
-		[Range(0.001, double.MaxValue)]
-		[Display(Name = "CFD: max lots", Description = "Upper limit on the size of one CFD trade (Risk per trade mode). Not used on futures.", Order = 5, GroupName = "3. Risk & Position Size")]
-		public double MaxLots { get; set; }
-
-		[NinjaScriptProperty]
 		[Range(1, int.MaxValue)]
-		[Display(Name = "Futures: max contracts", Description = "Upper limit on the number of contracts of one futures trade (Risk per trade mode). Not used on CFDs.", Order = 6, GroupName = "3. Risk & Position Size")]
+		[Display(Name = "Max contracts", Description = "Upper limit on the number of contracts of one trade (default 2: 1 books at 50% of the range, 1 runs to the opposite end).", Order = 3, GroupName = "3. Risk & Position Size")]
 		public int MaxContracts { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(0, 100)]
-		[Display(Name = "Lots booked at 50% (%)", Description = "Share of the lots / contracts that take profit at 50% of the range. The rest run to the opposite end. A trade of 0.01 lot or 1 contract always runs to the opposite end.", Order = 7, GroupName = "3. Risk & Position Size")]
+		[Display(Name = "Contracts booked at 50% (%)", Description = "Share of the contracts that take profit at 50% of the range (rounded down, at least 1 when there are 2+). The rest run to the opposite end. A 1-contract trade runs to the opposite end.", Order = 4, GroupName = "3. Risk & Position Size")]
 		public int PartialPercent { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(1, double.MaxValue)]
-		[Display(Name = "Fixed rules: max total risk for 2 lots / contracts ($)", Order = 8, GroupName = "3. Risk & Position Size")]
+		[Display(Name = "Fixed rules: max total risk for 2 contracts ($)", Order = 5, GroupName = "3. Risk & Position Size")]
 		public double MaxRiskTwoLots { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(1, double.MaxValue)]
-		[Display(Name = "Fixed rules: max risk per lot / contract ($)", Order = 9, GroupName = "3. Risk & Position Size")]
+		[Display(Name = "Fixed rules: max risk per contract ($)", Order = 6, GroupName = "3. Risk & Position Size")]
 		public double MaxRiskPerLot { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(0, double.MaxValue)]
-		[Display(Name = "Breakeven offset (points)", Description = "0 = stop exactly at entry. A small offset covers spread / commission.", Order = 10, GroupName = "3. Risk & Position Size")]
+		[Display(Name = "Breakeven offset (points)", Description = "0 = stop exactly at entry. A small offset covers spread / commission.", Order = 7, GroupName = "3. Risk & Position Size")]
 		public double BreakevenOffsetPoints { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Cancel if 50% hit before fill", Description = "Cancel the limit entries if price reaches 50% of the range before any of them fills.", Order = 11, GroupName = "3. Risk & Position Size")]
+		[Display(Name = "Cancel if 50% hit before fill", Description = "Cancel the limit entries if price reaches 50% of the range before any of them fills.", Order = 8, GroupName = "3. Risk & Position Size")]
 		public bool CancelIfMidReachedBeforeFill { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Allowed direction", Order = 12, GroupName = "3. Risk & Position Size")]
+		[Display(Name = "Allowed direction", Order = 9, GroupName = "3. Risk & Position Size")]
 		public Crt4hDirection AllowedDirection { get; set; }
 
 		[NinjaScriptProperty]

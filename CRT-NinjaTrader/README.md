@@ -1,20 +1,18 @@
-# CRT Strategy (4H) for NinjaTrader 8 — XAUUSD (Gold)
+# CRT Strategy (4H) for NinjaTrader 8 — Gold futures (GC / MGC)
 
-This is an automated **Candle Range Theory (CRT)** strategy on the **4H** candle, tuned for **XAUUSD (gold)**. It trades both the buy model and the sell model.
+This is an automated **Candle Range Theory (CRT)** strategy on the **4H** candle for **gold futures** (GC, MGC). It trades both the buy model and the sell model.
 
-* **Point = 1.00 of price** (e.g. 2650.00 → 2651.00).
-* **CFD and futures:** the setting **Instrument type** (Auto / CfdLots / FuturesContracts) picks how the size is counted. Auto uses contracts when NinjaTrader lists the instrument as a future, and lots otherwise.
+* **Point = 1.00 of price** (e.g. 2650.0 → 2651.0).
+* **Size = whole futures contracts**, worked out from **Risk per trade ($)**, up to **Max contracts** (default **2**).
 
-| | CFD (XAUUSD) | Futures (GC / MGC) |
-|---|---|---|
-| Size unit | **lots** (1 lot = 100 oz, setting *CFD: units per lot*) | **whole contracts** |
-| Smallest size | 0.01 lot (*CFD: lot step*) | 1 contract |
-| $ per point | 1.00 lot = $100 (0.01 lot = $1) | GC $100, MGC $10 per contract |
-| Upper limit | *CFD: max lots* (1.00) | *Futures: max contracts* (10) |
-| $300 risk, 28.75-point stop | 300 ÷ 28.75 = 10 oz → **0.10 lot**: 0.05 at 50%, 0.05 runs | MGC: 300 ÷ 287.50 → **1 contract** (runs to the opposite end, breakeven at 50%) |
-| 50% partial | possible from 0.02 lot | needs **2+ contracts** (e.g. MGC with $600 risk) |
+| $ per point | GC: $100 per contract, MGC: $10 per contract |
+|---|---|
+| Example: $300 risk, 28.75-point stop | GC: $2,875 per contract → **no trade**. MGC: $287.50 → **1 contract** (runs to the opposite end, breakeven at 50%). |
+| 50% partial booking | needs **2 contracts**: 1 books at 50% of the range, 1 runs. On MGC that means a stop of 15 points or less with $300 risk, or a higher *Risk per trade* |
 
-The first lines in the NinjaScript Output window show the size mode and the $ per point. CFD example: `Size: CFD - 1 lot = 100 units ... 1.00 lot = $100 per point`. Futures example: `Size: FUTURES - whole contracts, max 10. 1 contract = $10 per point`. Check this once against your broker or contract.
+The first lines in the NinjaScript Output window show the size setup, for example `Size: whole futures contracts, max 2. 1 contract = $10 per point`.
+
+CFD gold (XAUUSD in lots) is handled by the **TradingView version**. NinjaTrader cannot send orders to MetaTrader CFD brokers.
 
 File: [`Strategies/CrtStrategy.cs`](Strategies/CrtStrategy.cs)
 TradingView version with the same rules: [`../CRT-TradingView`](../CRT-TradingView)
@@ -29,7 +27,7 @@ TradingView version with the same rules: [`../CRT-TradingView`](../CRT-TradingVi
 | Sweep candle | The next 4H candle must trade beyond **one** end of the range and **close back inside**. **High swept → SELL**, target = range low. **Low swept → BUY**, target = range high. Otherwise the setup is ignored. |
 | MSS | Looked for on the **5 minute and the 15 minute** candles separately. The **sweep point** is the candle that made the sweep candle's high (sell) or low (buy). The **MSS level** is the **first 3-candle swing to the left** of it. A candle **closing beyond** that level is the MSS. |
 | Entry | During the **next 4H candle**, a limit order at the **breaker block** if there is one, otherwise at the **first FVG** (price rules below). Breaker on **both 5m and 15m** → the one with the **smaller stop loss** (same for the FVG). |
-| Better level later | The 15m MSS often confirms after the 5m one. If a better zone appears while the limit is **still unfilled**, the order is cancelled and placed again there, with the lots worked out again. Examples: a 15m breaker with a smaller stop, or a breaker when the order sits on an FVG. The new orders are named `CRT3-2_A1`, ... |
+| Better level later | The 15m MSS often confirms after the 5m one. If a better zone appears while the limit is **still unfilled**, the order is cancelled and placed again there, with the contracts worked out again. Examples: a 15m breaker with a smaller stop, or a breaker when the order sits on an FVG. The new orders are named `CRT3-2_A1`, ... |
 | Stop loss | The sweep candle **high (sells) / low (buys)**, plus an optional buffer. |
 
 ### Entry price rules
@@ -55,29 +53,29 @@ Each level must also pass these checks:
 
 Every zone is drawn per timeframe (`BB 5m`, `BB 15m`, `FVG 5m` ...) as a box with a **0.5 middle line** and a price label. The order price is shown as an aqua line.
 
-### Position size (lots / contracts)
+### Position size (contracts)
 
 **Risk per trade ($)** (default $300):
 
-> risk per step = (entry − stop) × point value × units per step   (step = 0.01 lot on a CFD, 1 contract on futures)
+> risk of 1 contract = (entry − stop) × $ per point of the contract
 
-Steps are added one at a time while the **total** risk fits within Risk per trade. The size is capped by **CFD: max lots** (1.00) or **Futures: max contracts** (10). If not even one step fits, there is no trade. The log says so, for example `no trade - risk for the smallest size (1 contract) $287.50 is more than Risk per trade $200.00`.
+Contracts are added one at a time while the **total** risk fits within Risk per trade, up to **Max contracts** (default 2). If even 1 contract risks too much, there is no trade. The log says so, for example `no trade - risk for the smallest size (1 contract) $287.50 is more than Risk per trade $200.00`.
 
-Example, sell on XAUUSD. Point value is $1 per oz, so 0.01 lot (1 oz) loses $1 per point:
+Example, sell on MGC ($10 per point), Risk per trade $600:
 
-| Level | Entry | Stop | Risk per 0.01 lot | Lots for $300 |
+| Level | Entry | Stop | Risk of 1 contract | Contracts |
 |---|---|---|---|---|
-| 5m breaker wick 0.5 (block 4.5 pts) | 2646.00 | 2680.25 | $34.25 | 0.08 |
-| 15m breaker 0.5 (block 45.5 pts) | 2652.50 | 2680.25 | $27.75 | **0.10** ← smaller stop, used |
+| 5m breaker wick 0.5 (block 4.5 pts) | 2646.0 | 2680.2 | $342 | 1 |
+| 15m breaker 0.5 (block 45.5 pts) | 2652.5 | 2680.2 | $277 | **2** ← smaller stop, used |
 
-With `EntryModel = BreakerAndFvg`, the lots are split between the breaker and the FVG instead. Steps alternate between the two levels.
+With `EntryModel = BreakerAndFvg`, the contracts are split between the breaker and the FVG instead, alternating between the two levels.
 
-**Fixed 1/2-lot rules** are still available as an option (`Position size mode = FixedRules`). On futures they mean 2 contracts / 1 contract. On a CFD with 1 lot = 100 oz, the $300 / $215 limits rarely allow a trade.
+**Fixed rules** are still available (`Position size mode = FixedRules`): 2 contracts if the total risk is ≤ $300, else 1 contract if ≤ $215, else no trade. They never go above Max contracts.
 
 ### Exits
 
-* **Lots booked at 50% (%)** (default 50%): that share of the lots / contracts at each level takes profit at **50% of the range**, rounded down. The rest run to the **opposite end**. A 0.01-lot or 1-contract trade runs to the opposite end. Example with 3 contracts: 1 books at 50%, 2 run.
-* When price reaches 50% of the range, or a 50% target fills, the stops of all open lots move to **breakeven**, and unfilled entry orders are cancelled.
+* **Contracts booked at 50% (%)** (default 50%): with 2 contracts, **1 books at 50% of the range** and **1 runs to the opposite end**. A 1-contract trade runs to the opposite end.
+* When price reaches 50% of the range, or the 50% target fills, the stop of the open contracts moves to **breakeven**, and unfilled entry orders are cancelled.
 * Unfilled limits are also cancelled at the end of the entry candle, at the end of the session, or if 50% is reached before any of them fills.
 
 ---
@@ -86,9 +84,9 @@ With `EntryModel = BreakerAndFvg`, the lots are split between the breaker and th
 
 1. If you installed an earlier version, delete **`MnqCrtStrategy.cs`** from `Documents\NinjaTrader 8\bin\Custom\Strategies\`, and replace `CrtStrategy.cs` with this one.
 2. **New → NinjaScript Editor**, then press **F5**.
-3. Open an **XAUUSD** chart (from a broker connection that offers spot gold), or GC / MGC futures, with at least **10 days** loaded. Any minute chart works, because the strategy builds its own 5m / 15m candles. **5 minute** bars show the drawings best.
+3. Open a **GC or MGC** futures chart with at least **10 days** loaded. Any minute chart works, because the strategy builds its own 5m / 15m candles. **5 minute** bars show the drawings best.
 4. Right-click the chart → **Strategies** → add **CrtStrategy**, set the parameters, use **Sim101** first, tick **Enabled**, then click **OK**.
-5. **New → NinjaScript Output** shows the size setup (`Size: CFD - ...` or `Size: FUTURES - ...`) and every decision: setup, the 5m / 15m MSS, breaker, FVG, the entry rule used (`15m Breaker 0.5` ...), order moves, lots, orders and exits.
+5. **New → NinjaScript Output** shows the size setup (`Size: whole futures contracts, max 2 ...`) and every decision: setup, the 5m / 15m MSS, breaker, FVG, the entry rule used (`15m Breaker 0.5` ...), order moves, contracts, orders and exits.
 
 The strategy adds a **1 minute** series by itself. Don't set *Order Fill Resolution = High* in the Strategy Analyzer.
 
@@ -123,13 +121,9 @@ The strategy adds a **1 minute** series by itself. Don't set *Order Fill Resolut
 |---|---|---|
 | Position size mode | RiskPerTrade | `RiskPerTrade` or `FixedRules`. |
 | Risk per trade ($) | 300 | Maximum total loss if the stop is hit. |
-| **Instrument type** | **Auto** | `Auto`, `CfdLots`, `FuturesContracts`. |
-| CFD: units per lot | 100 | Contract size of 1.00 lot at your CFD broker (not used on futures). |
-| CFD: lot step | 0.01 | Smallest lot increment (not used on futures). |
-| CFD: max lots | 1 | Upper limit for one CFD trade. |
-| **Futures: max contracts** | **10** | Upper limit for one futures trade. |
-| Lots booked at 50% (%) | 50 | Share of lots that take profit at 50% of the range. |
-| Fixed rules: max total risk for 2 lots / contracts, max risk per lot / contract ($) | 300 / 215 | FixedRules mode only. |
+| **Max contracts** | **2** | Upper limit for one trade. |
+| Contracts booked at 50% (%) | 50 | With 2 contracts: 1 at 50% of the range, 1 to the opposite end. |
+| Fixed rules: max total risk for 2 contracts, max risk per contract ($) | 300 / 215 | FixedRules mode only. |
 | Breakeven offset (points) | 0 | 0 = stop exactly at entry. |
 | Cancel if 50% hit before fill | true | |
 | Allowed direction | Both | Both / LongOnly / ShortOnly. |
@@ -159,7 +153,7 @@ Every confirmed CRT that ends without a trade prints **one line starting with `N
 | `no MSS - needed a 5m close below …` | Price never closed beyond the MSS level during the entry 4H candle. |
 | `price traded beyond the sweep candle high (the stop) before an entry` | The sweep high/low was taken out before an order was placed. |
 | `no usable breaker / FVG (…)` | The zones were already traded back into, are not beyond 50% of the range, or there were none. The text in brackets lists each one. |
-| `risk for the smallest size (1 contract) $… is more than Risk per trade` | Even the smallest size risks too much. This is common on **GC** with $300 risk. Use MGC or a CFD, or raise *Risk per trade*. |
+| `risk for the smallest size (1 contract) $… is more than Risk per trade` | Even the smallest size risks too much. This is common on **GC** with $300 risk. Use MGC, or raise *Risk per trade*. |
 | `limit order(s) … not filled - entry window closed` / `price reached 50% of the range before any limit filled` | The order was placed, but price never came back to it in time. |
 | `another CRT trade was still open` | Only one CRT trade at a time. |
 | `rejected or ignored by NinjaTrader` / `ORDER REJECTED` | Turn on **Trace orders (debug)** (Display group) to see NinjaTrader's reason. Common causes: the account or connection is not live, or the order size is below the broker's minimum. |
@@ -169,7 +163,7 @@ Every confirmed CRT that ends without a trade prints **one line starting with `N
 2. When it switches to live it prints `===== LIVE on account Sim101, ... =====` and what it is doing, for example waiting for a setup, or holding a position from the history.
 3. Turn on **Send test order when live** (group *6. Diagnostics*) and enable the strategy again. A tiny BUY LIMIT 5% below the price is sent and cancelled one minute later. `TEST ORDER is Working at the broker` means orders reach the market. `TEST ORDER REJECTED: ...` gives the broker's reason. Turn the option off again afterwards.
 4. Check the **Account** in the strategy settings. On **Sim101** the orders only appear in NinjaTrader (Orders / Executions tabs), never at your broker.
-5. **CFDs:** NinjaTrader can only send orders to brokers it is connected to. It cannot place trades on a MetaTrader (MT4 / MT5) CFD account. For that, use the TradingView version with an alert bridge, or a MetaTrader EA.
+5. **Instrument:** this version trades futures contracts only (GC / MGC). NinjaTrader cannot place trades on a MetaTrader (MT4 / MT5) CFD account. For CFD gold, use the TradingView version.
 
 Also check:
 * The strategy must be **Enabled**, and its row in **Control Center → Strategies** must be **green**. **Yellow** means *waiting until flat*: the strategy is holding a trade from the historical bars and will place live orders only after that virtual trade closes.
@@ -177,7 +171,7 @@ Also check:
 
 ## 5. Before going live
 
-1. Run it in the **Strategy Analyzer** on several months of XAUUSD data. Read the Output log for a few trades and check them against how you would trade them by hand.
+1. Run it in the **Strategy Analyzer** on several months of GC / MGC data. Read the Output log for a few trades and check them against how you would trade them by hand.
 2. Run it in **Playback** with drawings on, to see the breaker / FVG zones, their middle lines and the order prices.
 3. Run it **live on Sim101** for a couple of weeks before any real account. Start small.
 
