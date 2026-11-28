@@ -1,7 +1,9 @@
-# CRT Strategy (4H) for TradingView (Pine Script v6)
+# CRT Strategy (4H) for TradingView (Pine Script v6) — XAUUSD (Gold)
 
-This is the TradingView version of the **4H Candle Range Theory** strategy, with the same rules as the NinjaTrader version in [`../CRT-NinjaTrader`](../CRT-NinjaTrader).
-It works on **whatever symbol you open**. Tick size and point value come from the symbol.
+This is the TradingView version of the **4H Candle Range Theory** strategy, tuned for **XAUUSD (gold)**. It uses the same rules as the NinjaTrader version in [`../CRT-NinjaTrader`](../CRT-NinjaTrader).
+
+* **Point = 1.00 of price.**
+* **Size is in lots:** 1 lot = **100 oz** on spot / CFD gold (e.g. `OANDA:XAUUSD`), in **0.01 lot** steps. On gold futures (GC, MGC), 1 lot = 1 contract.
 
 File: [`CrtStrategy.pine`](CrtStrategy.pine)
 
@@ -9,50 +11,51 @@ File: [`CrtStrategy.pine`](CrtStrategy.pine)
 
 1. **Range candle:** the 4H candle that starts at your time box (hour, minute, **AM/PM**, time zone). Wicks are included.
 2. **Sweep candle:** the next 4H candle must trade beyond **one** end of the range and **close back inside**. **High swept → SELL** (target range low), **low swept → BUY** (target range high). No sweep → no trade.
-3. **MSS:** the first 3-candle swing to the **left of the sweep point** (swing low for sells, swing high for buys). A candle **closing beyond** it = MSS.
-4. **Entry** (during the 4H candle after the sweep): limit orders at
-   * the **0.5 level of the breaker block**: the run of **consecutive** down-close candles (sells) or up-close candles (buys) at the broken swing, from their highest high to their lowest low, and
-   * **just before the midpoint of the first FVG** of the sweep → MSS move (premium half for sells, discount half for buys). The limit is above the midpoint for buys and below it for sells, by 15% of the FVG height by default.
-
-   **If both are present, the contracts are split between them.** Both are drawn with a dashed **0.5 middle line** and a price label.
+3. **MSS:** the first 3-candle swing to the **left of the sweep point**. A candle **closing beyond** it = MSS.
+4. **Entry** (during the 4H candle after the sweep):
+   * **Breaker block** (the run of consecutive opposite-colour candles at the broken swing):
+     * **≤ 6 points** → limit at the **middle of the wick** price touches first (the lower wick for sells, the upper wick for buys).
+     * bigger → at its **0.5 level**.
+   * **First FVG** of the sweep → MSS move (premium half for sells, discount half for buys):
+     * **≤ 4 points** → limit **at the touch** (FVG bottom for sells, top for buys).
+     * bigger → **just before its midpoint** (15% of the FVG height).
+   * **Both present → the lots are split between them.** Both zones are drawn with a dashed **0.5 middle line** and a price label.
 5. **Stop loss:** the sweep candle high (sells) / low (buys).
-6. **Size:** **Risk per trade ($)** ÷ risk per contract (stop distance × point value), rounded down, capped by **Max contracts**. You can also choose the old fixed 1/2-lot rules.
+6. **Size:** **Risk per trade ($)** ÷ risk per 0.01 lot, rounded down, capped by **Max lots**. For example, $300 risk with an 8-point stop gives 300 ÷ 8 = 37 oz = 0.37 lot.
 7. **Exits:**
-   * **Contracts booked at 50% (%)** (default 50%) of the contracts take profit at **50% of the range**. The rest run to the **opposite end**.
-   * When 50% is reached, the open contracts move to **breakeven** and unfilled limits are cancelled.
+   * Half of the lots (setting) take profit at **50% of the range**. The rest run to the **opposite end**.
+   * At 50%, the stops move to **breakeven** and unfilled limits are cancelled.
 
 ## Add it to TradingView
 
-1. Open your symbol on **5 minute** (or 15 minute) bars. Keep the full session (not regular hours only).
+1. Open **XAUUSD** (for example `OANDA:XAUUSD`) on **5 minute** (or 15 minute) bars.
 2. Open **Pine Editor**, delete everything, and paste the whole of `CrtStrategy.pine`. Then click **Save** and **Add to chart**.
-   If you had the older "MNQ CRT" script on the chart, remove it.
-3. Under **Settings → Properties**, set your **commission**. On a paid plan, turn on **Bar Magnifier** for more accurate fills.
-4. **Strategy Tester** shows the trades. The Pine Editor's **⋯ → Pine Logs** panel shows the reason for every decision, including the size calculation.
-5. To set alerts, create an alert on the strategy and choose **"alert() function calls only"**. You'll get messages when a CRT is confirmed, limits are placed, and stops move to breakeven. Choose **"Order fills and alert() function calls"** to also get every fill.
+3. In **Settings → Properties**, set your commission or spread cost. On a paid plan, turn on **Bar Magnifier**.
+4. **Strategy Tester** shows the trades. The Pine Editor's **⋯ → Pine Logs** panel shows every decision: the entry rule used (`FVG touch`, `Breaker wick 0.5`, ...), the lots and the risk.
+5. To set alerts, create an alert on the strategy and choose **"alert() function calls only"** (or **"Order fills and alert() function calls"**).
 
-> TradingView does not send strategy orders to a broker by itself. To automate, either forward the alerts by webhook to a broker bridge, or run the NinjaTrader version.
+> TradingView does not send strategy orders to a broker by itself. To automate, forward the alerts by webhook to a broker bridge, or run the NinjaTrader version.
 
 ## Settings
 
 | Group | Setting | Default |
 |---|---|---|
-| CRT Range | Time box time zone | America/New_York |
-| | Range start (hour : minute AM/PM) | 2:00 AM |
-| | Only the time-box candle | On |
+| CRT Range | Time box time zone / Range start / Only the time-box candle | America/New_York / 2:00 AM / On |
 | LTF Entry | Swing strength | 1 (3-candle swing) |
 | | Entry model | Breaker + FVG (also Breaker only / FVG only) |
-| | Min FVG size / Stop buffer | 2 ticks / 0 ticks |
-| | FVG entry: before midpoint (% of FVG) | 15 (0 = exactly at the midpoint) |
+| | Min FVG size (points) | 0.2 |
+| | **FVG touch entry: max FVG size (points)** | **4** |
+| | Bigger FVG: entry before midpoint (% of FVG) | 15 |
+| | **Breaker wick entry: max breaker size (points)** | **6** |
+| | Stop buffer (points) | 0 |
 | Risk & Position Size | Position size | Risk per trade ($) (or Fixed 1/2-lot rules) |
 | | Risk per trade ($) | 300 |
-| | Max contracts | 10 |
-| | Contracts booked at 50% (%) | 50 |
-| | Fixed rules: max total risk for 2 lots / max risk per lot | $300 / $215 |
-| | Breakeven offset / Cancel if 50% hit before fill / Allowed direction | 0 ticks / On / Both |
-| Session / Display | Flatten before weekend (Fri 4:45 PM New York) | On (turn off for markets that trade at the weekend) |
+| | Units per lot / Lot step / Max lots | 100 / 0.01 / 1 |
+| | Lots booked at 50% (%) | 50 |
+| | Breakeven offset (points) / Cancel if 50% hit before fill / Allowed direction | 0 / On / Both |
+| Session / Display | Flatten before weekend (Fri 4:45 PM New York) | On |
 | | CRT range box / Sweep candle box (line + fill) | Blue / Orange |
-| Breaker / FVG / MSS drawing | Breaker block / FVG (line + fill) | Purple / Teal |
-| | Show 0.5 middle lines | On |
+| Breaker / FVG / MSS drawing | Breaker block / FVG (line + fill), 0.5 middle lines | Purple / Teal, On |
 | | MSS line colour + width, MSS text + size | Pink, 2, "MSS", small |
 
 ## Differences from the NinjaTrader version
