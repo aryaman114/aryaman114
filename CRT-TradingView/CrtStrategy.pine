@@ -583,7 +583,7 @@ if trd.state == 4
 
 if trd.state == 5
     if time_close >= trd.winEnd or lastOfSession
-        strategy.cancel(trd.id + "_A1")          // unfilled contracts never stay past the entry candle
+        strategy.cancel(trd.id + "_A1")          // unfilled lots never stay past the entry candle
         strategy.cancel(trd.id + "_A2")
         strategy.cancel(trd.id + "_B1")
         strategy.cancel(trd.id + "_B2")
@@ -703,7 +703,7 @@ if (pend.state == 2 or pend.state == 3) and time >= pend.winStart and time < pen
         if pend.state == 3
             showFirstFvg(pend)
 
-        // entry: limit orders at the breaker 0.5 and/or just before the first FVG midpoint, contracts from the risk settings
+        // entry: limit orders at the breaker and/or the first FVG (price rules above), lots from the risk settings
         if pend.state == 3 and canPlace
             if strategy.position_size != 0 or trd.state != 0
                 if not pend.busyLogged
