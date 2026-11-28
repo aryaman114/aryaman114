@@ -1,7 +1,7 @@
 //
 // CRT Strategy - Candle Range Theory for NinjaTrader 8, gold futures (MGC / GC)
 //
-// THIS VERSION FINDS AND MARKS CRT RANGES ONLY - IT DOES NOT PLACE TRADES (no entry rule yet).
+// Marks every CRT range with its status (VALID / INVALID) and trades the valid ones.
 //
 // Install: copy this file to  Documents\NinjaTrader 8\bin\Custom\Strategies\  and press F5 in the NinjaScript
 //          Editor. (If you installed CrtDrawings.cs before, delete it from the Indicators folder.)
@@ -19,7 +19,18 @@
 // Drawn: every range candle (box + "Range" + its status underneath); for valid CRTs also the sweep candle,
 // the MSS line, and the range high / low / 50% and sweep high / low lines through the next candle.
 //
-// Force close: every day at the force-close time (default 4:45 PM New York) any open position is closed.
+// Entry (when "Place trades" is on): as soon as the 15m MSS happens inside the next candle the CRT is valid and
+// ONE limit order is placed at the first zone found in this order: 15m breaker block, 5m breaker block,
+// 15m FVG, 5m FVG (first FVG of the sweep -> MSS move). Breaker <= 6 points: middle of its wick, else its 0.5;
+// FVG <= 4 points: at the touch, else just before its midpoint. The entry must be beyond 50% of the range.
+//   Stop   = the sweep high (sell) / low (buy). Target = the opposite end of the range.
+//   Size   = risk of 1 contract (stop distance x $ per point): <= $160 -> 2 contracts, <= $200 -> 1 contract,
+//            more -> 1 contract with the target at 1:1 (same distance as the stop).
+//   The order waits for the retracement; cancelled if the target is reached first or after 6 hours.
+//   Breakeven: when price reaches 50% of the range the stop moves to the entry. One trade at a time.
+//
+// Force close: every day at the force-close time (default 4:45 PM New York) open orders are cancelled and any
+// open position is closed.
 //
 // This file is provided as-is for educational purposes. Trading involves substantial risk of loss.
 //
@@ -86,6 +97,50 @@ namespace NinjaTrader.NinjaScript.Strategies
 			public LtfBar Building;
 		}
 
+		private enum TradeState { None, Working, InTrade, Done }
+
+		// An entry zone: breaker block or FVG of one timeframe, with its entry price.
+		private class Zone
+		{
+			public string Model, Tf, Rule;
+			public double Top, Bottom, Entry;
+			public DateTime Start;
+		}
+
+		// MSS of one timeframe inside the next candle (indexes into Ser.Bars).
+		private class MssInfo
+		{
+			public LtfSeries Ser;
+			public int SweepIdx, SwingIdx, MssIdx;
+			public double Level, Extreme;
+			public LtfBar Bar(int i) { return Ser.Bars[i]; }
+		}
+
+		// A range candle, its next candle (watched live) and, if there is one, its trade.
+		private class CrtSetup
+		{
+			public HtfCandle Range;
+			public string Tag;
+			public DateTime NextStart, NextEnd;     // range time zone
+			public bool TookHigh, TookLow;
+			public double HighSoFar, LowSoFar, Mid;
+			public bool Decided;                    // entry placed, or decided there is none
+			public int WaitBars = -1;               // 15m closes left to wait for an FVG after the MSS
+			public MssInfo Mss;
+			public string NoEntry, ValidText;
+			// trade
+			public string Id, Signal;
+			public int Dir, Qty;
+			public double Entry, Stop, Target, FillPrice;
+			public bool OneToOne, BeDone, LiveCheck;
+			public DateTime Expiry;                 // range time zone
+			public TradeState State;
+			public Order EntryOrder;
+			public Zone Zone;
+			public string CancelReason, ExitReason, LastExitName;
+			public double LastExitPrice;
+		}
+
 		#endregion
 
 		#region Fields
@@ -111,7 +166,16 @@ namespace NinjaTrader.NinjaScript.Strategies
 		private HtfCandle currentCandle;
 		private HtfCandle prevCandle;
 		private bool firstCandle = true;
-		private int crtCounter;
+		private int tradeCounter;
+		private CrtSetup watching;        // latest range candle, its next candle is forming
+		private CrtSetup active;          // setup with the working order / open trade
+		private bool liveChecked;
+		private const int BreakerLookback = 5;      // how far left of the swing to look for the breaker candles
+		private const int BreakerMaxCandles = 10;   // longest run of consecutive candles taken as one breaker
+		private const double BreakerWickMaxSize = 6;   // points: breaker this size or smaller -> middle of its wick
+		private const double FvgTouchMaxSize = 4;      // points: FVG this size or smaller -> entry at the touch
+		private const double FvgEntryOffsetPercent = 15;
+		private const double MinFvgPoints = 0.2;
 		private string lastResult;
 		private bool weekendExitSent;
 
@@ -126,7 +190,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			if (State == State.SetDefaults)
 			{
-				Description = @"CRT (Candle Range Theory) for MGC / GC: marks every range candle (ICT 4H candles of the CME day, or your own start / end time) and writes under it whether it is a VALID CRT (next candle sweeps one end, closes back inside, 15m MSS - 5m as backup - inside that candle) or an INVALID CRT. No trades in this version.";
+				Description = @"CRT (Candle Range Theory) for MGC / GC: marks every range candle (ICT 4H candles of the CME day, or your own start / end time) with VALID / INVALID CRT, and on the 15m MSS places a limit order at the 15m / 5m breaker block or FVG (stop at the sweep, target the opposite end, 1-2 contracts, breakeven at 50%).";
 				Name = "CrtStrategy";
 				Calculate = Calculate.OnBarClose;
 				EntriesPerDirection = 1;
@@ -160,6 +224,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 				BackupMssTimeframeMinutes = 5;
 				SwingStrength = 1;
 
+				PlaceTrades = true;
+				OrderExpiryHours = 6;
+				TwoContractsMaxRisk = 160;
+				OneContractMaxRisk = 200;
+				BreakevenAt50 = true;
+
 				ForceClose = true;
 				ForceCloseHour = 4;
 				ForceCloseMinute = 45;
@@ -174,6 +244,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 				BoxOpacity = 10;
 				ValidBrush = Brushes.LimeGreen;
 				InvalidBrush = Brushes.IndianRed;
+				BreakerBrush = Brushes.MediumPurple;
+				FvgBrush = Brushes.Goldenrod;
 				MssBrush = Brushes.Magenta;
 				MssLineWidth = 2;
 				MssText = "MSS";
@@ -207,14 +279,25 @@ namespace NinjaTrader.NinjaScript.Strategies
 				}
 				forceCloseTime = To24h(ForceCloseHour, ForceCloseMinute, ForceCloseAmPm);
 				mss1 = new LtfSeries { Minutes = Math.Max(1, MssTimeframeMinutes) };
-				mss2 = UseBackupMss && BackupMssTimeframeMinutes != MssTimeframeMinutes ? new LtfSeries { Minutes = Math.Max(1, BackupMssTimeframeMinutes) } : null;
+				// backup timeframe (5m): backup MSS for the status and backup breaker / FVG zones for the entry
+				mss2 = BackupMssTimeframeMinutes != MssTimeframeMinutes ? new LtfSeries { Minutes = Math.Max(1, BackupMssTimeframeMinutes) } : null;
 				ValidateChart();
+			}
+			else if (State == State.Transition)
+			{
+				// a working order from the historical bars may be cancelled while switching to live: check it then
+				if (active != null && active.State == TradeState.Working)
+					active.LiveCheck = true;
 			}
 			else if (State == State.Realtime)
 			{
 				if (testOrder != null) testOrder = GetRealtimeOrder(testOrder);
-				Print(string.Format("[CRT] ===== LIVE on account {0}, {1} - ranges are marked only, no trades =====",
-					Account != null ? Account.Name : "?", Instrument != null ? Instrument.FullName : "?"));
+				if (active != null && active.EntryOrder != null) active.EntryOrder = GetRealtimeOrder(active.EntryOrder);
+				Print(string.Format("[CRT] ===== LIVE on account {0}, {1} - {2} =====",
+					Account != null ? Account.Name : "?", Instrument != null ? Instrument.FullName : "?", PlaceTrades ? "trading valid CRTs" : "ranges are marked only, trading is off"));
+				if (active != null)
+					Print("[CRT] " + active.Id + ": " + (active.State == TradeState.Working ? "limit order working" : "trade open") + " from the historical bars"
+						+ (Position.MarketPosition != MarketPosition.Flat ? " - with Start behavior 'Wait until flat' NinjaTrader sends live orders only after it is closed" : ""));
 				Print("[CRT] " + RangesText());
 				if (lastResult != null)
 					Print("[CRT] Last range: " + lastResult);
@@ -228,51 +311,62 @@ namespace NinjaTrader.NinjaScript.Strategies
 				ProcessMinuteBar();
 		}
 
-		#region 1-minute series: range candles, MSS candles, force close
+		#region 1-minute series: candles, live entry, trade management
 
 		private void ProcessMinuteBar()
 		{
 			DateTime tLocal = Times[1][0];
 			DateTime tRange = ToRange(tLocal);
+			double h = Highs[1][0], l = Lows[1][0];
 
 			if (CurrentBars[1] == 0 && ShowDrawings)
 				UpdateStatus();
 
+			if (State == State.Realtime && !liveChecked)
+			{
+				liveChecked = true;
+				ResendIfNotLive();
+			}
 			if (SendTestOrder && State == State.Realtime)
 				RunTestOrder();
 
-			// force close: every day at the force-close time; and before the weekend
+			// 1. the working order / open trade
+			ManageActive(tRange, h, l);
+
+			// 2. force close (every day) and the weekend cut-off
 			DateTime tUser = sameTz(userTz) ? tLocal : ConvertTz(tLocal, ntTz, userTz);
 			if (ForceClose && tUser.TimeOfDay >= forceCloseTime && lastForceCloseDay != tUser.Date)
 			{
 				lastForceCloseDay = tUser.Date;
-				if (Position.MarketPosition != MarketPosition.Flat)
-				{
-					Note("Force close " + FormatClock(forceCloseTime) + " (" + TimeBoxTimeZone + ") - closing the open position");
-					if (Position.MarketPosition == MarketPosition.Long) ExitLong();
-					else ExitShort();
-				}
+				CloseEverything("Force close " + FormatClock(forceCloseTime) + " (" + TimeBoxTimeZone + ")");
 			}
-			if (Position.MarketPosition == MarketPosition.Flat)
+			if (Position.MarketPosition == MarketPosition.Flat && (active == null || active.State != TradeState.Working))
 				weekendExitSent = false;
 			else if (FlattenBeforeWeekend && IsWeekendCutoff(tLocal) && !weekendExitSent)
 			{
 				weekendExitSent = true;
-				Note("Friday cut-off - flattening position before the weekend");
-				if (Position.MarketPosition == MarketPosition.Long) ExitLong();
-				else ExitShort();
+				CloseEverything("Friday cut-off before the weekend");
 			}
 
-			// 15m / 5m candles first, so the last ones are complete when a range candle is judged
-			FeedLtf(mss1, tLocal, tRange, Opens[1][0], Highs[1][0], Lows[1][0], Closes[1][0]);
+			// 3. sweep of the range while its next candle is forming
+			UpdateSweep(tRange, h, l);
+
+			// 4. 15m / 5m candles (first, so the last ones are complete when a range candle is judged)
+			bool closed1 = FeedLtf(mss1, tLocal, tRange, Opens[1][0], h, l, Closes[1][0]);
 			if (mss2 != null)
-				FeedLtf(mss2, tLocal, tRange, Opens[1][0], Highs[1][0], Lows[1][0], Closes[1][0]);
-			BuildHtfCandle(tLocal, tRange, Opens[1][0], Highs[1][0], Lows[1][0], Closes[1][0]);
+				FeedLtf(mss2, tLocal, tRange, Opens[1][0], h, l, Closes[1][0]);
+			if (closed1)
+				LiveEntryCheck(tLocal, tRange);
+
+			// 5. range candles: judge the range before, mark a new one
+			BuildHtfCandle(tLocal, tRange, Opens[1][0], h, l, Closes[1][0]);
 		}
 
 		// MSS-timeframe candles, lined up with the range start time (so they fit inside the range candles).
-		private void FeedLtf(LtfSeries x, DateTime tLocal, DateTime tRange, double o, double h, double l, double c)
+		// Returns true when a candle closed on this 1-minute bar.
+		private bool FeedLtf(LtfSeries x, DateTime tLocal, DateTime tRange, double o, double h, double l, double c)
 		{
+			bool closed = false;
 			DateTime openR = tRange.AddMinutes(-1);
 			DateTime a = openR.Date + anchor;
 			if (openR < a) a = a.AddDays(-1);
@@ -280,7 +374,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 			DateTime start = a.AddMinutes((double)k * x.Minutes);
 
 			if (x.Building != null && x.Building.StartUser != start)
+			{
 				CloseLtf(x);   // never reached its end time (session gap)
+				closed = true;
+			}
 			if (x.Building == null)
 			{
 				LtfBar b = new LtfBar();
@@ -302,7 +399,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 				x.Building.Time = tLocal;
 			}
 			if (tRange >= x.Building.EndUser)
+			{
 				CloseLtf(x);
+				closed = true;
+			}
+			return closed;
 		}
 
 		private static void CloseLtf(LtfSeries x)
@@ -371,97 +472,441 @@ namespace NinjaTrader.NinjaScript.Strategies
 			}
 		}
 
-		// New range candle: box + "Range" + status "waiting for the next candle".
+		// New range candle: box + "Range" + status "waiting for the next candle". Its next candle is watched live.
 		private void MarkRange(HtfCandle r)
 		{
+			CrtSetup s = new CrtSetup();
+			s.Range = r;
+			s.Tag = RangeTag(r);
+			s.NextStart = r.WindowEnd;
+			s.NextEnd = r.WindowEnd.AddMinutes(candleMinutes);
+			s.Mid = Instrument.MasterInstrument.RoundToTickSize((r.High + r.Low) / 2.0);
+			s.HighSoFar = double.MinValue;
+			s.LowSoFar = double.MaxValue;
+			watching = s;
+
 			Note(string.Format("Range {0:MM-dd HH:mm}-{1:HH:mm} H {2} L {3} - waiting for the next candle ({1:HH:mm}-{4:HH:mm})",
-				r.WindowStart, r.WindowEnd, P(r.High), P(r.Low), r.WindowEnd.AddMinutes(candleMinutes)));
+				r.WindowStart, r.WindowEnd, P(r.High), P(r.Low), s.NextEnd));
 			if (!ShowDrawings) return;
-			string id = RangeTag(r);
-			DrawRect(id + "_range", r.FirstBarTime, r.High, r.LastBarTime, r.Low, RangeBoxBrush, BoxOpacity);
-			DrawText(id + "_name", "Range " + r.WindowStart.ToString("HH:mm", CultureInfo.InvariantCulture), r.FirstBarTime, r.High, 10, RangeBoxBrush, 9, TextAlignment.Left);
-			DrawText(id + "_status", "waiting for the next candle", r.FirstBarTime, r.Low, -12, Brushes.Gray, 9, TextAlignment.Left);
-			UpdateStatus();
+			DrawRect(s.Tag + "_range", r.FirstBarTime, r.High, r.LastBarTime, r.Low, RangeBoxBrush, BoxOpacity);
+			DrawText(s.Tag + "_name", "Range " + r.WindowStart.ToString("HH:mm", CultureInfo.InvariantCulture), r.FirstBarTime, r.High, 10, RangeBoxBrush, 9, TextAlignment.Left);
+			SetStatus(s, "waiting for the next candle", Brushes.Gray);
 		}
 
-		// The candle after the range candle closed: VALID or INVALID CRT.
+		// While the next candle is forming: has it taken the range high / low, and how far did it go?
+		private void UpdateSweep(DateTime tRange, double h, double l)
+		{
+			CrtSetup s = watching;
+			if (s == null || tRange <= s.NextStart || tRange > s.NextEnd) return;
+			s.HighSoFar = Math.Max(s.HighSoFar, h);
+			s.LowSoFar = Math.Min(s.LowSoFar, l);
+			if (h > s.Range.High) s.TookHigh = true;
+			if (l < s.Range.Low) s.TookLow = true;
+		}
+
+		// On every 15m close during the next candle: 15m MSS after the sweep -> the CRT is valid -> limit order at
+		// the 15m breaker, else the 5m breaker, else the 15m FVG, else the 5m FVG.
+		private void LiveEntryCheck(DateTime tLocal, DateTime tRange)
+		{
+			CrtSetup s = watching;
+			if (s == null || s.Decided || tRange <= s.NextStart || tRange > s.NextEnd) return;
+			if (s.TookHigh && s.TookLow) { s.Decided = true; return; }   // both ends taken: not a CRT
+			if (!s.TookHigh && !s.TookLow) return;
+			int dir = s.TookHigh ? -1 : 1;
+			if ((AllowedDirection == Crt4hDirection.LongOnly && dir < 0) || (AllowedDirection == Crt4hDirection.ShortOnly && dir > 0)) { s.Decided = true; return; }
+
+			string why;
+			MssInfo m1 = FindMssIn(mss1, s.NextStart, s.NextEnd, dir, dir < 0 ? s.Range.High : s.Range.Low, out why);
+			if (m1 == null) return;
+			s.Mss = m1;
+			string valid = "VALID CRT - " + (dir > 0 ? "BUY" : "SELL") + " - " + mss1.Minutes + "m MSS";
+			if (s.WaitBars < 0)
+				Note(string.Format("Range {0:MM-dd HH:mm} -> {1}: the next candle took the {2}; {3}m MSS {4:MM-dd HH:mm} - close {5} {6} the swing {7} {8}",
+					s.Range.WindowStart, valid, dir < 0 ? "high" : "low", mss1.Minutes, m1.Bar(m1.MssIdx).EndUser, P(m1.Bar(m1.MssIdx).Close),
+					dir < 0 ? "below" : "above", dir < 0 ? "low" : "high", P(m1.Level)));
+			if (ShowDrawings) DrawMss(s.Tag, m1, dir);
+
+			if (!PlaceTrades)
+			{
+				s.Decided = true;
+				SetStatus(s, valid + " (trading is off)", ValidBrush);
+				return;
+			}
+			if ((active != null && active.State != TradeState.Done) || Position.MarketPosition != MarketPosition.Flat)
+			{
+				s.Decided = true;
+				s.NoEntry = "another CRT trade is still open";
+				SetStatus(s, valid + " - no entry: " + s.NoEntry, ValidBrush);
+				Note(s.Tag + ": no entry - " + s.NoEntry);
+				return;
+			}
+			if (FlattenBeforeWeekend && IsWeekendCutoff(tLocal))
+			{
+				s.Decided = true;
+				s.NoEntry = "Friday cut-off";
+				SetStatus(s, valid + " - no entry: " + s.NoEntry, ValidBrush);
+				return;
+			}
+
+			double stop = Instrument.MasterInstrument.RoundToTickSize(dir < 0 ? s.HighSoFar : s.LowSoFar);
+			MssInfo m2 = mss2 != null ? FindMssIn(mss2, s.NextStart, s.NextEnd, dir, dir < 0 ? s.Range.High : s.Range.Low, out why) : null;
+			List<string> skipped = new List<string>();
+			Zone z = BreakerZone(m1, s, dir, stop, skipped);
+			if (z == null && m2 != null) z = BreakerZone(m2, s, dir, stop, skipped);
+			if (z == null) z = FvgZone(m1, s, dir, stop, skipped);
+			if (z == null && m2 != null) z = FvgZone(m2, s, dir, stop, skipped);
+
+			if (z == null)
+			{
+				// an FVG of the MSS move can still form on the next 15m candles
+				if (s.WaitBars < 0) s.WaitBars = 2;
+				else s.WaitBars--;
+				if (s.WaitBars > 0) return;
+				s.Decided = true;
+				s.NoEntry = "no breaker block / FVG to enter" + (skipped.Count > 0 ? " (" + string.Join("; ", skipped.ToArray()) + ")" : "");
+				SetStatus(s, valid + " - no entry: no breaker block / FVG", ValidBrush);
+				Note(s.Tag + ": no entry - " + s.NoEntry);
+				return;
+			}
+			s.Decided = true;
+			PlaceTrade(s, dir, z, stop, valid, tLocal, tRange);
+		}
+
+		private void PlaceTrade(CrtSetup s, int dir, Zone z, double stop, string valid, DateTime tLocal, DateTime tRange)
+		{
+			double pv = Instrument.MasterInstrument.PointValue;
+			double riskPts = Math.Abs(stop - z.Entry);
+			double risk1 = riskPts * pv;
+			s.Id = "CRT" + (++tradeCounter);
+			s.Signal = s.Id;
+			s.Dir = dir;
+			s.Zone = z;
+			s.Entry = z.Entry;
+			s.Stop = stop;
+			if (risk1 <= TwoContractsMaxRisk + 1e-9)
+			{
+				s.Qty = 2;
+				s.Target = dir < 0 ? s.Range.Low : s.Range.High;
+			}
+			else if (risk1 <= OneContractMaxRisk + 1e-9)
+			{
+				s.Qty = 1;
+				s.Target = dir < 0 ? s.Range.Low : s.Range.High;
+			}
+			else
+			{
+				s.Qty = 1;
+				s.OneToOne = true;
+				s.Target = Instrument.MasterInstrument.RoundToTickSize(z.Entry + dir * riskPts);
+			}
+			s.Expiry = tRange.AddHours(OrderExpiryHours);
+			s.ValidText = valid;
+			s.State = TradeState.Working;
+			active = s;
+
+			SetStopLoss(s.Signal, CalculationMode.Price, s.Stop, false);
+			SetProfitTarget(s.Signal, CalculationMode.Price, s.Target);
+			s.EntryOrder = dir > 0 ? EnterLongLimit(1, true, s.Qty, s.Entry, s.Signal) : EnterShortLimit(1, true, s.Qty, s.Entry, s.Signal);
+
+			string size = s.Qty + (s.Qty == 1 ? " contract" : " contracts");
+			string sizeWhy = string.Format(CultureInfo.InvariantCulture, "stop {0} pts = ${1:0.00} per contract {2}", P(riskPts), risk1,
+				s.OneToOne ? "> $" + OneContractMaxRisk.ToString("0.##", CultureInfo.InvariantCulture) + " -> 1 contract, target 1:1"
+				: s.Qty == 2 ? "<= $" + TwoContractsMaxRisk.ToString("0.##", CultureInfo.InvariantCulture) + " -> 2 contracts"
+				: "<= $" + OneContractMaxRisk.ToString("0.##", CultureInfo.InvariantCulture) + " -> 1 contract");
+			Note(string.Format(CultureInfo.InvariantCulture, "{0} ({1}): {2} LIMIT {3} @ {4} ({5} {6}), SL {7}, TP {8}{9} | {10} | cancelled if TP is reached first or not filled by {11:MM-dd HH:mm}",
+				s.Tag, s.Id, dir > 0 ? "BUY" : "SELL", size, P(s.Entry), z.Tf, z.Rule, P(s.Stop), P(s.Target), s.OneToOne ? " (1:1)" : " (opposite end)", sizeWhy, s.Expiry));
+			if (s.EntryOrder == null)
+				Note(s.Id + ": the order was IGNORED by NinjaTrader - turn on 'Trace orders (debug)' to see why");
+
+			SetStatus(s, string.Format("{0} - {1} LIMIT {2} @ {3} ({4} {5})", valid, dir > 0 ? "BUY" : "SELL", size, P(s.Entry), z.Tf, z.Model), ValidBrush);
+			if (ShowDrawings)
+			{
+				DateTime end = tLocal.AddHours(OrderExpiryHours);
+				Brush zb = z.Model == "breaker" ? BreakerBrush : FvgBrush;
+				DrawRect(s.Tag + "_zone", z.Start, z.Top, end, z.Bottom, zb, 25);
+				DrawText(s.Tag + "_zonet", (z.Model == "breaker" ? "BB " : "FVG ") + z.Tf + "  " + P(s.Entry), z.Start, z.Top, 8, zb, 9, TextAlignment.Left);
+				DrawLine(s.Tag + "_entry", tLocal, s.Entry, end, s.Entry, Brushes.Cyan, DashStyleHelper.Solid, 2);
+				DrawLine(s.Tag + "_sl", tLocal, s.Stop, end, s.Stop, Brushes.Red, DashStyleHelper.Solid, 2);
+				DrawLine(s.Tag + "_tp", tLocal, s.Target, end, s.Target, Brushes.LimeGreen, DashStyleHelper.Solid, 2);
+				DrawLine(s.Tag + "_rm", s.Range.FirstBarTime, s.Mid, end, s.Mid, Brushes.Gray, DashStyleHelper.Dash, 1);
+			}
+		}
+
+		// Breaker block of one timeframe: the run of CONSECUTIVE opposite-colour candles at/before the swing the MSS broke
+		// (down-close candles for sells, up-close for buys). Entry: block <= 6 points -> middle of the wick price touches
+		// first; bigger -> its 0.5 level.
+		private Zone BreakerZone(MssInfo m, CrtSetup s, int dir, double stop, List<string> skipped)
+		{
+			List<LtfBar> b = m.Ser.Bars;
+			string tf = m.Ser.Minutes + "m";
+			for (int i = m.SwingIdx; i >= Math.Max(0, m.SwingIdx - BreakerLookback); i--)
+			{
+				if (!IsOpposite(dir, b[i])) continue;
+				int first = i;
+				while (first > 0 && i - first + 1 < BreakerMaxCandles && IsOpposite(dir, b[first - 1]))
+					first--;
+				double top = b[first].High, bottom = b[first].Low;
+				double body = dir < 0 ? Math.Min(b[first].Open, b[first].Close) : Math.Max(b[first].Open, b[first].Close);
+				for (int k = first + 1; k <= i; k++)
+				{
+					top = Math.Max(top, b[k].High);
+					bottom = Math.Min(bottom, b[k].Low);
+					body = dir < 0 ? Math.Min(body, Math.Min(b[k].Open, b[k].Close)) : Math.Max(body, Math.Max(b[k].Open, b[k].Close));
+				}
+				Zone z = new Zone();
+				z.Model = "breaker";
+				z.Tf = tf;
+				z.Top = top;
+				z.Bottom = bottom;
+				z.Start = b[first].FirstTime;
+				if (top - bottom <= BreakerWickMaxSize + 1e-9)
+				{
+					z.Rule = "breaker wick 0.5";
+					z.Entry = Instrument.MasterInstrument.RoundToTickSize(((dir < 0 ? bottom : top) + body) / 2.0);
+				}
+				else
+				{
+					z.Rule = "breaker 0.5";
+					z.Entry = Instrument.MasterInstrument.RoundToTickSize((top + bottom) / 2.0);
+				}
+				string why = CheckEntry(s, dir, z.Entry, stop, m.Bar(m.MssIdx).Time);
+				if (why == null) return z;
+				skipped.Add(tf + " breaker: " + why);
+				return null;
+			}
+			skipped.Add(tf + ": no breaker block");
+			return null;
+		}
+
+		// FIRST FVG of the sweep -> MSS move (premium half for sells, discount half for buys). Entry: FVG <= 4 points ->
+		// at the touch (its near edge); bigger -> just before its midpoint (15% of its height).
+		private Zone FvgZone(MssInfo m, CrtSetup s, int dir, double stop, List<string> skipped)
+		{
+			List<LtfBar> b = m.Ser.Bars;
+			string tf = m.Ser.Minutes + "m";
+			double legMid = (m.Extreme + m.Level) / 2.0;
+			int last = b.Count - 1;
+			for (int j = m.SweepIdx + 2; j <= last; j++)
+			{
+				double top = dir < 0 ? b[j - 2].Low : b[j].Low;
+				double bottom = dir < 0 ? b[j].High : b[j - 2].High;
+				if (top - bottom < Math.Max(MinFvgPoints, TickSize) - 1e-9) continue;
+				double mid = (top + bottom) / 2.0;
+				if (dir < 0 ? mid <= legMid : mid >= legMid) continue;
+				Zone z = new Zone();
+				z.Model = "FVG";
+				z.Tf = tf;
+				z.Top = top;
+				z.Bottom = bottom;
+				z.Start = b[j - 2].FirstTime;
+				if (top - bottom <= FvgTouchMaxSize + 1e-9)
+				{
+					z.Rule = "FVG touch";
+					z.Entry = Instrument.MasterInstrument.RoundToTickSize(dir < 0 ? bottom : top);
+				}
+				else
+				{
+					z.Rule = "FVG, before 0.5";
+					z.Entry = Instrument.MasterInstrument.RoundToTickSize(mid + dir * (top - bottom) * FvgEntryOffsetPercent / 100.0);
+				}
+				string why = CheckEntry(s, dir, z.Entry, stop, b[j].Time);
+				if (why == null) return z;
+				skipped.Add(tf + " FVG: " + why);
+			}
+			skipped.Add(tf + ": no FVG");
+			return null;
+		}
+
+		// An entry level must be inside the stop, beyond 50% of the range and not traded yet.
+		private string CheckEntry(CrtSetup s, int dir, double entry, double stop, DateTime sinceLocal)
+		{
+			if ((dir < 0 ? stop - entry : entry - stop) < TickSize) return "entry is beyond the stop";
+			if (dir < 0 ? entry <= s.Mid : entry >= s.Mid) return "entry is not " + (dir < 0 ? "above" : "below") + " 50% of the range";
+			if (dir < 0 ? Closes[1][0] >= entry : Closes[1][0] <= entry) return "price is already through the entry";
+			if (TouchedSince(sinceLocal, entry, dir)) return "price already came back to it";
+			return null;
+		}
+
+		private static bool IsOpposite(int dir, LtfBar b)
+		{
+			return dir < 0 ? b.Close < b.Open : b.Close > b.Open;
+		}
+
+		// Did any 1-minute bar after `afterLocal` (chart time) trade at / beyond the level? (high for sells, low for buys)
+		private bool TouchedSince(DateTime afterLocal, double level, int dir)
+		{
+			for (int i = CurrentBars[1]; i >= 0 && CurrentBars[1] - i < 5000; i--)
+			{
+				if (BarsArray[1].GetTime(i) <= afterLocal) break;
+				if (dir < 0 ? BarsArray[1].GetHigh(i) >= level : BarsArray[1].GetLow(i) <= level) return true;
+			}
+			return false;
+		}
+
+		// Working order: cancelled if the target is reached first or after the expiry. Open trade: breakeven at 50%.
+		private void ManageActive(DateTime tRange, double h, double l)
+		{
+			CrtSetup s = active;
+			if (s == null || s.LiveCheck) return;
+			if (s.State == TradeState.Working)
+			{
+				if (s.Dir < 0 ? l <= s.Target : h >= s.Target)
+					CancelActive("target reached before the retracement");
+				else if (tRange >= s.Expiry)
+					CancelActive("not filled within " + OrderExpiryHours.ToString("0.##", CultureInfo.InvariantCulture) + "h after the MSS");
+			}
+			else if (s.State == TradeState.InTrade && BreakevenAt50 && !s.BeDone && (s.Dir < 0 ? l <= s.Mid : h >= s.Mid))
+			{
+				s.BeDone = true;
+				double be = s.FillPrice;
+				bool valid = s.Dir > 0 ? be < Closes[1][0] : be > Closes[1][0];
+				if (valid)
+				{
+					SetStopLoss(s.Signal, CalculationMode.Price, be, false);
+					s.Stop = be;
+					Note(s.Id + ": price reached 50% of the range - stop moved to breakeven " + P(be));
+					if (ShowDrawings) RedrawStop(s);
+				}
+				else
+				{
+					Note(s.Id + ": price reached 50% of the range and is back at the entry - closing at market (breakeven)");
+					ExitPosition(s.Dir, "CRT BE exit");
+				}
+			}
+		}
+
+		private void CancelActive(string reason)
+		{
+			CrtSetup s = active;
+			if (s == null || s.State != TradeState.Working) return;
+			s.CancelReason = reason;
+			Note(s.Id + ": cancelling the limit order - " + reason);
+			if (IsCancellable(s.EntryOrder)) CancelOrder(s.EntryOrder);
+			else FinishActive("order cancelled: " + reason);
+		}
+
+		private void CloseEverything(string reason)
+		{
+			if (active != null && active.State == TradeState.Working)
+				CancelActive(reason);
+			if (Position.MarketPosition != MarketPosition.Flat)
+			{
+				Note(reason + " - closing the open position");
+				if (active != null) active.ExitReason = reason;
+				ExitPosition(Position.MarketPosition == MarketPosition.Long ? 1 : -1, "CRT force close");
+			}
+		}
+
+		private void ExitPosition(int dir, string name)
+		{
+			if (dir > 0) ExitLong(1, Position.Quantity, name, active != null && active.Signal != null ? active.Signal : "");
+			else ExitShort(1, Position.Quantity, name, active != null && active.Signal != null ? active.Signal : "");
+		}
+
+		private void FinishActive(string result)
+		{
+			CrtSetup s = active;
+			if (s == null) return;
+			s.State = TradeState.Done;
+			lastResult = string.Format("{0:MM-dd HH:mm} {1} {2} - {3}", s.Range.WindowStart, s.Id, s.Dir > 0 ? "BUY" : "SELL", result);
+			Note(s.Id + ": " + result);
+			SetStatus(s, s.ValidText + " - " + result, ValidBrush);
+			active = null;
+			if (ShowDrawings) UpdateStatus();
+		}
+
+		// At the switch from historical bars to live, a limit order placed on the historical bars may not reach the
+		// broker (Start behavior "Wait until flat"). If it is not live, send it again.
+		private void ResendIfNotLive()
+		{
+			CrtSetup s = active;
+			if (s == null || !s.LiveCheck) return;
+			s.LiveCheck = false;
+			if (s.State != TradeState.Working || IsAlive(s.EntryOrder)) return;
+			s.Signal = s.Id + "-L";
+			SetStopLoss(s.Signal, CalculationMode.Price, s.Stop, false);
+			SetProfitTarget(s.Signal, CalculationMode.Price, s.Target);
+			s.EntryOrder = s.Dir > 0 ? EnterLongLimit(1, true, s.Qty, s.Entry, s.Signal) : EnterShortLimit(1, true, s.Qty, s.Entry, s.Signal);
+			Note(s.Id + ": strategy is now live - the limit order from the historical bars did not reach the broker, sending it now");
+		}
+
+		// The candle after the range candle closed: the range's final status.
 		private void JudgeRange(HtfCandle range, HtfCandle next)
 		{
+			CrtSetup s = watching != null && watching.Range == range ? watching : null;
+			bool entered = s != null && s.Id != null;
 			string head = string.Format("Range {0:MM-dd HH:mm}-{1:HH:mm} H {2} L {3}, next candle H {4} L {5} C {6}",
 				range.WindowStart, range.WindowEnd, P(range.High), P(range.Low), P(next.High), P(next.Low), P(next.Close));
 
 			bool tookHigh = next.High > range.High;
 			bool tookLow = next.Low < range.Low;
 			bool closedInside = next.Close < range.High && next.Close > range.Low;
-
-			if (!tookHigh && !tookLow)
-			{
-				Invalid(range, head, "next candle did not take the range high or low");
-				return;
-			}
-			if (tookHigh && tookLow)
-			{
-				Invalid(range, head, "next candle took both the high and the low");
-				return;
-			}
 			int dir = tookHigh ? -1 : 1;
-			if (!closedInside)
+
+			string bad = null;
+			if (!tookHigh && !tookLow) bad = "next candle did not take the range high or low";
+			else if (tookHigh && tookLow) bad = "next candle took both the high and the low";
+			else if (!closedInside) bad = "next candle took the " + (dir < 0 ? "high" : "low") + " but closed outside the range";
+			else if ((AllowedDirection == Crt4hDirection.LongOnly && dir < 0) || (AllowedDirection == Crt4hDirection.ShortOnly && dir > 0))
+				bad = (dir > 0 ? "buy" : "sell") + " setups are switched off (Allowed direction)";
+			if (bad != null)
 			{
-				Invalid(range, head, "next candle took the " + (dir < 0 ? "high" : "low") + " but closed outside the range");
-				return;
-			}
-			if ((AllowedDirection == Crt4hDirection.LongOnly && dir < 0) || (AllowedDirection == Crt4hDirection.ShortOnly && dir > 0))
-			{
-				Invalid(range, head, (dir > 0 ? "buy" : "sell") + " setups are switched off (Allowed direction)");
+				if (entered && active == s && s.State == TradeState.Working)
+					CancelActive("the CRT became invalid: " + bad);
+				if (entered)
+				{
+					Note(head + " -> CRT became INVALID: " + bad + (s.State == TradeState.InTrade ? " (the open trade keeps its stop / target)" : ""));
+					return;
+				}
+				Invalid(range, head, bad);
 				return;
 			}
 
 			// MSS inside the next candle: 15m first, 5m as the backup
-			LtfBar swingBar, mssBar;
-			double level;
 			string why1, why2 = null;
-			LtfSeries used = mss1;
-			bool ok = FindMss(mss1, next, dir, out swingBar, out mssBar, out level, out why1);
-			if (!ok && mss2 != null)
+			MssInfo m = FindMssIn(mss1, next.WindowStart, next.WindowEnd, dir, dir < 0 ? range.High : range.Low, out why1);
+			bool backup = false;
+			if (m == null && mss2 != null && UseBackupMss)
 			{
-				used = mss2;
-				ok = FindMss(mss2, next, dir, out swingBar, out mssBar, out level, out why2);
+				m = FindMssIn(mss2, next.WindowStart, next.WindowEnd, dir, dir < 0 ? range.High : range.Low, out why2);
+				backup = m != null;
 			}
-			if (!ok)
+			if (m == null)
 			{
-				Invalid(range, head, "no MSS on " + mss1.Minutes + "m" + (mss2 != null ? " or " + mss2.Minutes + "m" : "") + " inside the next candle", why1 + (why2 != null ? "; " + why2 : ""));
+				Invalid(range, head, "no MSS on " + mss1.Minutes + "m" + (mss2 != null && UseBackupMss ? " or " + mss2.Minutes + "m" : "") + " inside the next candle",
+					why1 + (why2 != null ? "; " + why2 : ""));
 				return;
 			}
 
-			string id = "CRT" + (++crtCounter);
-			bool backup = used != mss1;
-			string mssTxt = used.Minutes + "m MSS" + (backup ? " (backup)" : "");
+			string mssTxt = m.Ser.Minutes + "m MSS" + (backup ? " (backup)" : "");
+			string status = "VALID CRT - " + (dir > 0 ? "BUY" : "SELL") + " - " + mssTxt;
 			double mid = Instrument.MasterInstrument.RoundToTickSize((range.High + range.Low) / 2.0);
 			double sweepExt = dir < 0 ? next.High : next.Low;
 			double target = dir < 0 ? range.Low : range.High;
-			string status = "VALID CRT - " + (dir > 0 ? "BUY" : "SELL") + " - " + mssTxt;
-
-			lastResult = string.Format("{0:MM-dd HH:mm} {1} ({2}): sweep {3} {4}, 50% {5}, target {6}", range.WindowStart, status, id,
-				dir < 0 ? "high" : "low", P(sweepExt), P(mid), P(target));
-			Note(string.Format("{0} -> {1} ({2}): the next candle took the {3} and closed back inside; {4} {5:MM-dd HH:mm} - close {6} {7} the swing {8} {9}. 50% = {10}, sweep {3} = {11}, target (opposite end) = {12}. No entry rule set - nothing is traded.",
-				head, status, id, dir < 0 ? "high" : "low", mssTxt, mssBar.EndUser, P(mssBar.Close), dir < 0 ? "below" : "above", dir < 0 ? "low" : "high", P(level),
+			if (!entered)
+			{
+				string noEntry = !PlaceTrades ? " (trading is off)"
+					: backup ? " - no entry (entry needs the " + mss1.Minutes + "m MSS)"
+					: s != null && s.NoEntry != null ? " - no entry: " + (s.NoEntry.StartsWith("no breaker") ? "no breaker block / FVG" : s.NoEntry)
+					: "";
+				lastResult = string.Format("{0:MM-dd HH:mm} {1}{2}", range.WindowStart, status, noEntry);
+				if (s != null) SetStatus(s, status + noEntry, ValidBrush);
+			}
+			Note(string.Format("{0} -> {1}: the next candle took the {2} and closed back inside; {3} {4:MM-dd HH:mm} - close {5} {6} the swing {7} {8}. 50% = {9}, sweep {2} = {10}, target (opposite end) = {11}.",
+				head, status, dir < 0 ? "high" : "low", mssTxt, m.Bar(m.MssIdx).EndUser, P(m.Bar(m.MssIdx).Close), dir < 0 ? "below" : "above", dir < 0 ? "low" : "high", P(m.Level),
 				P(mid), P(sweepExt), P(target)));
 
 			if (!ShowDrawings) return;
 			string t = RangeTag(range);
 			DateTime end = next.LastBarTime.AddMinutes(candleMinutes);
-			DrawText(t + "_status", status, range.FirstBarTime, range.Low, -12, ValidBrush, 10, TextAlignment.Left);
 			DrawRect(t + "_sweep", next.FirstBarTime, next.High, next.LastBarTime, next.Low, SweepBoxBrush, BoxOpacity);
-			DrawText(t + "_label", (dir > 0 ? "CRT BUY " : "CRT SELL ") + id, next.FirstBarTime, sweepExt, dir < 0 ? 12 : -12, SweepBoxBrush, 11, TextAlignment.Left);
+			DrawText(t + "_label", dir > 0 ? "CRT BUY" : "CRT SELL", next.FirstBarTime, sweepExt, dir < 0 ? 12 : -12, SweepBoxBrush, 11, TextAlignment.Left);
 			DrawLine(t + "_rh", range.FirstBarTime, range.High, end, range.High, RangeBoxBrush, DashStyleHelper.Solid, 1);
 			DrawLine(t + "_rl", range.FirstBarTime, range.Low, end, range.Low, RangeBoxBrush, DashStyleHelper.Solid, 1);
 			DrawLine(t + "_rm", range.FirstBarTime, mid, end, mid, Brushes.Gray, DashStyleHelper.Dash, 1);
 			DrawLine(t + "_sx", next.FirstBarTime, sweepExt, end, sweepExt, SweepBoxBrush, DashStyleHelper.Dash, 1);
 			DrawText(t + "_sxt", "sweep " + (dir < 0 ? "high " : "low ") + P(sweepExt), end, sweepExt, dir < 0 ? 8 : -8, SweepBoxBrush, 9, TextAlignment.Right);
-			DrawLine(t + "_mss", swingBar.FirstTime, level, mssBar.Time, level, MssBrush, DashStyleHelper.Solid, MssLineWidth);
-			if (!string.IsNullOrWhiteSpace(MssText))
-				DrawText(t + "_msst", MssText + " " + used.Minutes + "m", swingBar.FirstTime.AddTicks((mssBar.Time - swingBar.FirstTime).Ticks / 2), level,
-					dir < 0 ? -(MssTextSize + 4) : MssTextSize + 4, MssBrush, MssTextSize, TextAlignment.Center);
+			if (!entered) DrawMss(t, m, dir);
 			UpdateStatus();
 		}
 
@@ -482,23 +927,18 @@ namespace NinjaTrader.NinjaScript.Strategies
 			UpdateStatus();
 		}
 
-		// Sweep point = the MSS-timeframe candle of the next candle with its high (sell) / low (buy); ties keep the latest.
-		// MSS level   = the FIRST swing low (sell) / swing high (buy) to the LEFT of the sweep point
-		//               (swing strength 1 = 3-candle swing: the middle candle's low below both neighbours).
-		// MSS         = a candle after the sweep point, still inside the next candle, closing beyond that level.
-		private bool FindMss(LtfSeries x, HtfCandle next, int dir, out LtfBar swingBar, out LtfBar mssBar, out double level, out string why)
+		// Sweep point = the candle (of this timeframe, inside [from, to)) with the highest high (sell) / lowest low (buy),
+		// beyond the range end; ties keep the latest. MSS level = the FIRST swing low (sell) / swing high (buy) to the
+		// LEFT of the sweep point (strength 1 = 3-candle swing). MSS = a later candle, still inside, closing beyond it.
+		private MssInfo FindMssIn(LtfSeries x, DateTime from, DateTime to, int dir, double rangeEnd, out string why)
 		{
-			swingBar = null;
-			mssBar = null;
-			level = 0;
 			string tf = x.Minutes + "m";
 			List<LtfBar> b = x.Bars;
-
 			int first = -1, last = -1;
 			for (int i = b.Count - 1; i >= 0; i--)
 			{
-				if (b[i].StartUser < next.WindowStart) break;
-				if (b[i].EndUser <= next.WindowEnd)
+				if (b[i].StartUser < from) break;
+				if (b[i].EndUser <= to)
 				{
 					if (last < 0) last = i;
 					first = i;
@@ -507,13 +947,17 @@ namespace NinjaTrader.NinjaScript.Strategies
 			if (first < 0)
 			{
 				why = "no " + tf + " candles inside the next candle";
-				return false;
+				return null;
 			}
-
 			int sweepIdx = first;
 			for (int i = first; i <= last; i++)
 				if (dir < 0 ? b[i].High >= b[sweepIdx].High : b[i].Low <= b[sweepIdx].Low)
 					sweepIdx = i;
+			if (dir < 0 ? b[sweepIdx].High <= rangeEnd : b[sweepIdx].Low >= rangeEnd)
+			{
+				why = tf + ": the range " + (dir < 0 ? "high" : "low") + " is not taken yet";
+				return null;
+			}
 
 			int n = SwingStrength, swingIdx = -1;
 			for (int i = sweepIdx - n; i - n >= 0 && sweepIdx - i <= 300; i--)
@@ -531,23 +975,27 @@ namespace NinjaTrader.NinjaScript.Strategies
 			if (swingIdx < 0)
 			{
 				why = "no " + tf + " swing " + (dir < 0 ? "low" : "high") + " to the left of the sweep";
-				return false;
+				return null;
 			}
-			swingBar = b[swingIdx];
-			level = dir < 0 ? swingBar.Low : swingBar.High;
-
+			double level = dir < 0 ? b[swingIdx].Low : b[swingIdx].High;
 			for (int j = sweepIdx + 1; j <= last; j++)
 			{
 				if (dir < 0 ? b[j].Close < level : b[j].Close > level)
 				{
-					mssBar = b[j];
+					MssInfo m = new MssInfo();
+					m.Ser = x;
+					m.SweepIdx = sweepIdx;
+					m.SwingIdx = swingIdx;
+					m.MssIdx = j;
+					m.Level = level;
+					m.Extreme = dir < 0 ? b[sweepIdx].High : b[sweepIdx].Low;
 					why = null;
-					return true;
+					return m;
 				}
 			}
 			why = string.Format(CultureInfo.InvariantCulture, "{0}: no close {1} {2} between the sweep at {3:HH:mm} and {4:HH:mm}",
-				tf, dir < 0 ? "below the swing low" : "above the swing high", P(level), b[sweepIdx].EndUser, next.WindowEnd);
-			return false;
+				tf, dir < 0 ? "below the swing low" : "above the swing high", P(level), b[sweepIdx].EndUser, to);
+			return null;
 		}
 
 		private bool IsWeekendCutoff(DateTime tLocal)
@@ -616,19 +1064,74 @@ namespace NinjaTrader.NinjaScript.Strategies
 				}
 				return;
 			}
+
 			if (orderState == OrderState.Rejected)
 				Note("ORDER REJECTED: " + order.Name + " " + error + " " + comment);
+
+			CrtSetup s = active;
+			if (s == null || order.Name != s.Signal) return;
+			s.EntryOrder = order;
+			if (s.State != TradeState.Working || s.LiveCheck) return;
+			if (orderState == OrderState.Rejected)
+				FinishActive("order rejected: " + comment);
+			else if (orderState == OrderState.Cancelled && order.Filled == 0)
+				FinishActive("order cancelled: " + (s.CancelReason ?? "cancelled"));
 		}
 
 		protected override void OnExecutionUpdate(Execution execution, string executionId, double price, int quantity,
 			MarketPosition marketPosition, string orderId, DateTime time)
 		{
 			if (execution == null || execution.Order == null) return;
-			if (execution.Order.Name == TestSignal)
+			Order o = execution.Order;
+			if (o.Name == TestSignal)
 			{
 				Note("TEST ORDER filled unexpectedly - closing it");
 				ExitLong(1, quantity, "CRT test exit", TestSignal);
+				return;
 			}
+			CrtSetup s = active;
+			if (s == null) return;
+			if (o.Name == s.Signal)
+			{
+				if (s.State == TradeState.Working)
+				{
+					s.State = TradeState.InTrade;
+					s.LiveCheck = false;
+				}
+				s.FillPrice = o.AverageFillPrice;
+				Note(string.Format("{0}: entry filled {1}/{2} @ {3}", s.Id, o.Filled, s.Qty, P(o.AverageFillPrice)));
+				SetStatus(s, string.Format("{0} - in trade: {1} @ {2}, SL {3}, TP {4}", s.ValidText, s.Qty, P(s.FillPrice), P(s.Stop), P(s.Target)), ValidBrush);
+				return;
+			}
+			if (o.FromEntrySignal == s.Signal)
+			{
+				s.LastExitName = o.Name;
+				s.LastExitPrice = price;
+				Note(string.Format("{0}: {1} filled {2} @ {3}", s.Id, o.Name, quantity, P(price)));
+			}
+		}
+
+		protected override void OnPositionUpdate(Position position, double averagePrice, int quantity, MarketPosition marketPosition)
+		{
+			CrtSetup s = active;
+			if (marketPosition != MarketPosition.Flat || s == null || s.State != TradeState.InTrade) return;
+			double pnl = (s.LastExitPrice - s.FillPrice) * s.Dir * s.Qty * Instrument.MasterInstrument.PointValue;
+			string how = s.LastExitName == "Profit target" ? "TP hit"
+				: s.LastExitName == "Stop loss" ? (s.BeDone && Math.Abs(s.Stop - s.FillPrice) < TickSize / 2 ? "stopped at breakeven" : "SL hit")
+				: s.ExitReason ?? "closed";
+			FinishActive(string.Format(CultureInfo.InvariantCulture, "{0} @ {1} ({2}${3:0.00})", how, P(s.LastExitPrice), pnl >= 0 ? "+" : "-", Math.Abs(pnl)));
+		}
+
+		private static bool IsAlive(Order o)
+		{
+			if (o == null) return false;
+			OrderState st = o.OrderState;
+			return st != OrderState.Filled && st != OrderState.Cancelled && st != OrderState.Rejected;
+		}
+
+		private static bool IsCancellable(Order o)
+		{
+			return IsAlive(o) && o.OrderState != OrderState.CancelPending && o.OrderState != OrderState.CancelSubmitted;
 		}
 
 		#endregion
@@ -655,10 +1158,31 @@ namespace NinjaTrader.NinjaScript.Strategies
 			Draw.Text(this, tag, false, text, t, y, yOffset, brush, new SimpleFont("Arial", size), align, Brushes.Transparent, Brushes.Transparent, 0);
 		}
 
+		private void SetStatus(CrtSetup s, string text, Brush brush)
+		{
+			if (!ShowDrawings || s == null) return;
+			DrawText(s.Tag + "_status", text, s.Range.FirstBarTime, s.Range.Low, -12, brush, 9, TextAlignment.Left);
+		}
+
+		private void DrawMss(string tag, MssInfo m, int dir)
+		{
+			LtfBar sw = m.Bar(m.SwingIdx), ms = m.Bar(m.MssIdx);
+			DrawLine(tag + "_mss", sw.FirstTime, m.Level, ms.Time, m.Level, MssBrush, DashStyleHelper.Solid, MssLineWidth);
+			if (!string.IsNullOrWhiteSpace(MssText))
+				DrawText(tag + "_msst", MssText + " " + m.Ser.Minutes + "m", sw.FirstTime.AddTicks((ms.Time - sw.FirstTime).Ticks / 2), m.Level,
+					dir < 0 ? -(MssTextSize + 4) : MssTextSize + 4, MssBrush, MssTextSize, TextAlignment.Center);
+		}
+
+		private void RedrawStop(CrtSetup s)
+		{
+			DateTime now = Times[1][0];
+			DrawLine(s.Tag + "_sl", now, s.Stop, now.AddHours(4), s.Stop, Brushes.Red, DashStyleHelper.Solid, 2);
+		}
+
 		private void UpdateStatus()
 		{
-			string mss = "MSS " + mss1.Minutes + "m" + (mss2 != null ? " (backup " + mss2.Minutes + "m)" : "");
-			Draw.TextFixed(this, TagPrefix + "status", "CRT | " + RangesShort() + " | " + mss + " | entries OFF - ranges are marked only\n"
+			string mss = "MSS " + mss1.Minutes + "m" + (mss2 != null && UseBackupMss ? " (backup " + mss2.Minutes + "m)" : "");
+			Draw.TextFixed(this, TagPrefix + "status", "CRT | " + RangesShort() + " | " + mss + " | " + (PlaceTrades ? "trading valid CRTs" : "trading OFF") + "\n"
 				+ (lastResult != null ? "Last: " + lastResult : "Waiting for the first range candle") + (chartWarning != null ? "\n" + chartWarning : ""), TextPosition.TopLeft);
 		}
 
@@ -766,9 +1290,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 				chartWarning = "Note: use a minute chart for the drawings.";
 			if (chartWarning != null)
 				Print("[CRT] " + chartWarning);
-			Print("[CRT] Entries are OFF in this version - the strategy only marks CRT ranges (VALID / INVALID).");
+			Print("[CRT] " + (PlaceTrades
+				? string.Format(CultureInfo.InvariantCulture, "Trading valid CRTs: limit at 15m / 5m breaker or FVG after the 15m MSS; 2 contracts if the stop is <= ${0:0.##}, 1 if <= ${1:0.##}, else 1 at 1:1; order expires after {2:0.##}h; breakeven at 50% {3}.",
+					TwoContractsMaxRisk, OneContractMaxRisk, OrderExpiryHours, BreakevenAt50 ? "on" : "off")
+				: "Trading is OFF - the strategy only marks CRT ranges (VALID / INVALID)."));
 			Print("[CRT] " + RangesText());
-			Print("[CRT] MSS: " + mss1.Minutes + "m" + (mss2 != null ? ", backup " + mss2.Minutes + "m" : "") + " inside the next candle. Force close: "
+			Print("[CRT] MSS: " + mss1.Minutes + "m" + (mss2 != null && UseBackupMss ? ", backup " + mss2.Minutes + "m" : "") + " inside the next candle. Force close: "
 				+ (ForceClose ? "every day at " + FormatClock(forceCloseTime) + " (" + TimeBoxTimeZone + ")" : "off") + ".");
 			if (!everyCandle && candleMinutes < 3 * mss1.Minutes)
 				Print("[CRT] Note: the candle (" + candleMinutes + " min) holds fewer than 3 MSS candles (" + mss1.Minutes + " min) - an MSS inside it is hardly possible.");
@@ -837,7 +1364,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		public int MssTimeframeMinutes { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Use backup MSS timeframe", Description = "If there is no MSS on the MSS timeframe, an MSS on the backup timeframe (default 5m) still makes the CRT valid.", Order = 2, GroupName = "2. CRT Confirmation (MSS)")]
+		[Display(Name = "Use backup MSS timeframe", Description = "If there is no MSS on the MSS timeframe, an MSS on the backup timeframe (default 5m) still marks the CRT valid (no entry: the entry needs the 15m MSS). The backup timeframe also gives the backup breaker / FVG zones.", Order = 2, GroupName = "2. CRT Confirmation (MSS)")]
 		public bool UseBackupMss { get; set; }
 
 		[NinjaScriptProperty]
@@ -851,38 +1378,61 @@ namespace NinjaTrader.NinjaScript.Strategies
 		public int SwingStrength { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Force close", Description = "Every day at the force-close time any open position is closed.", Order = 1, GroupName = "3. Force Close / Session")]
+		[Display(Name = "Place trades", Description = "On: a valid CRT (15m MSS) places a limit order at the breaker block / FVG. Off: ranges are only marked.", Order = 1, GroupName = "3. Entry & Size")]
+		public bool PlaceTrades { get; set; }
+
+		[NinjaScriptProperty]
+		[Range(0.25, 48)]
+		[Display(Name = "Order expiry (hours after the MSS)", Description = "An unfilled limit order is cancelled this long after the MSS (default 6). It is also cancelled if the target is reached first.", Order = 2, GroupName = "3. Entry & Size")]
+		public double OrderExpiryHours { get; set; }
+
+		[NinjaScriptProperty]
+		[Range(1, double.MaxValue)]
+		[Display(Name = "2 contracts if stop <= ($ per contract)", Description = "Risk of 1 contract = stop distance x $ per point. At or below this: 2 contracts.", Order = 3, GroupName = "3. Entry & Size")]
+		public double TwoContractsMaxRisk { get; set; }
+
+		[NinjaScriptProperty]
+		[Range(1, double.MaxValue)]
+		[Display(Name = "1 contract if stop <= ($ per contract)", Description = "At or below this: 1 contract with the normal target. Above it: 1 contract with the target at 1:1 (same distance as the stop).", Order = 4, GroupName = "3. Entry & Size")]
+		public double OneContractMaxRisk { get; set; }
+
+		[NinjaScriptProperty]
+		[Display(Name = "Breakeven at 50% of the range", Description = "When price reaches 50% of the range, the stop moves to the entry price.", Order = 5, GroupName = "3. Entry & Size")]
+		public bool BreakevenAt50 { get; set; }
+
+		[NinjaScriptProperty]
+		[Display(Name = "Force close", Description = "Every day at the force-close time working orders are cancelled and any open position is closed.", Order = 1, GroupName = "4. Force Close / Session")]
 		public bool ForceClose { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(1, 12)]
-		[Display(Name = "Force close - hour (1-12)", Description = "Default 4:45 PM (time zone setting, New York by default) - before the CME daily close at 5 PM New York.", Order = 2, GroupName = "3. Force Close / Session")]
+		[Display(Name = "Force close - hour (1-12)", Description = "Default 4:45 PM (time zone setting, New York by default) - before the CME daily close at 5 PM New York.", Order = 2, GroupName = "4. Force Close / Session")]
 		public int ForceCloseHour { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(0, 59)]
-		[Display(Name = "Force close - minute", Order = 3, GroupName = "3. Force Close / Session")]
+		[Display(Name = "Force close - minute", Order = 3, GroupName = "4. Force Close / Session")]
 		public int ForceCloseMinute { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Force close - AM/PM", Order = 4, GroupName = "3. Force Close / Session")]
+		[Display(Name = "Force close - AM/PM", Order = 4, GroupName = "4. Force Close / Session")]
 		public Crt4hAmPm ForceCloseAmPm { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Flatten before weekend", Description = "Friday 4:45 PM New York: close any open position.", Order = 5, GroupName = "3. Force Close / Session")]
+		[Display(Name = "Flatten before weekend", Description = "Friday 4:45 PM New York: close any open position.", Order = 5, GroupName = "4. Force Close / Session")]
 		public bool FlattenBeforeWeekend { get; set; }
 
-		[Display(Name = "Show drawings", Order = 1, GroupName = "4. Display")]
+		[Display(Name = "Show drawings", Order = 1, GroupName = "5. Display")]
 		public bool ShowDrawings { get; set; }
 
-		[Display(Name = "Show invalid ranges", Description = "Keep INVALID ranges on the chart (with their reason). Off = only valid CRTs stay.", Order = 2, GroupName = "4. Display")]
+		[Display(Name = "Show invalid ranges", Description = "Keep INVALID ranges on the chart (with their reason). Off = only valid CRTs stay.", Order = 2, GroupName = "5. Display")]
 		public bool ShowInvalidRanges { get; set; }
 
-		[Display(Name = "Print log to Output window", Order = 3, GroupName = "4. Display")]
+		[Display(Name = "Print log to Output window", Order = 3, GroupName = "5. Display")]
 		public bool EnableLog { get; set; }
 
 		[XmlIgnore]
-		[Display(Name = "CRT range box colour", Order = 4, GroupName = "4. Display")]
+		[Display(Name = "CRT range box colour", Order = 4, GroupName = "5. Display")]
 		public Brush RangeBoxBrush { get; set; }
 
 		[Browsable(false)]
@@ -893,7 +1443,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		}
 
 		[XmlIgnore]
-		[Display(Name = "Sweep candle box colour", Order = 5, GroupName = "4. Display")]
+		[Display(Name = "Sweep candle box colour", Order = 5, GroupName = "5. Display")]
 		public Brush SweepBoxBrush { get; set; }
 
 		[Browsable(false)]
@@ -904,11 +1454,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 		}
 
 		[Range(0, 100)]
-		[Display(Name = "Box fill opacity (%)", Description = "0 = outline only, 100 = solid.", Order = 6, GroupName = "4. Display")]
+		[Display(Name = "Box fill opacity (%)", Description = "0 = outline only, 100 = solid.", Order = 6, GroupName = "5. Display")]
 		public int BoxOpacity { get; set; }
 
 		[XmlIgnore]
-		[Display(Name = "MSS line colour", Order = 7, GroupName = "4. Display")]
+		[Display(Name = "MSS line colour", Order = 7, GroupName = "5. Display")]
 		public Brush MssBrush { get; set; }
 
 		[Browsable(false)]
@@ -919,18 +1469,40 @@ namespace NinjaTrader.NinjaScript.Strategies
 		}
 
 		[Range(1, 10)]
-		[Display(Name = "MSS line width", Order = 8, GroupName = "4. Display")]
+		[Display(Name = "MSS line width", Order = 8, GroupName = "5. Display")]
 		public int MssLineWidth { get; set; }
 
-		[Display(Name = "MSS text", Description = "Text written on the MSS line (the timeframe is added, e.g. MSS 15m). Leave empty for no text.", Order = 9, GroupName = "4. Display")]
+		[Display(Name = "MSS text", Description = "Text written on the MSS line (the timeframe is added, e.g. MSS 15m). Leave empty for no text.", Order = 9, GroupName = "5. Display")]
 		public string MssText { get; set; }
 
 		[Range(6, 30)]
-		[Display(Name = "MSS text size", Order = 10, GroupName = "4. Display")]
+		[Display(Name = "MSS text size", Order = 10, GroupName = "5. Display")]
 		public int MssTextSize { get; set; }
 
 		[XmlIgnore]
-		[Display(Name = "VALID CRT text colour", Order = 11, GroupName = "4. Display")]
+		[Display(Name = "Breaker block colour", Order = 13, GroupName = "5. Display")]
+		public Brush BreakerBrush { get; set; }
+
+		[Browsable(false)]
+		public string BreakerBrushSerializable
+		{
+			get { return Serialize.BrushToString(BreakerBrush); }
+			set { BreakerBrush = Serialize.StringToBrush(value); }
+		}
+
+		[XmlIgnore]
+		[Display(Name = "FVG colour", Order = 14, GroupName = "5. Display")]
+		public Brush FvgBrush { get; set; }
+
+		[Browsable(false)]
+		public string FvgBrushSerializable
+		{
+			get { return Serialize.BrushToString(FvgBrush); }
+			set { FvgBrush = Serialize.StringToBrush(value); }
+		}
+
+		[XmlIgnore]
+		[Display(Name = "VALID CRT text colour", Order = 11, GroupName = "5. Display")]
 		public Brush ValidBrush { get; set; }
 
 		[Browsable(false)]
@@ -941,7 +1513,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		}
 
 		[XmlIgnore]
-		[Display(Name = "INVALID CRT text colour", Order = 12, GroupName = "4. Display")]
+		[Display(Name = "INVALID CRT text colour", Order = 12, GroupName = "5. Display")]
 		public Brush InvalidBrush { get; set; }
 
 		[Browsable(false)]
@@ -951,10 +1523,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 			set { InvalidBrush = Serialize.StringToBrush(value); }
 		}
 
-		[Display(Name = "Trace orders (debug)", Description = "Also print NinjaTrader's own order messages, e.g. why an order was ignored or rejected.", Order = 1, GroupName = "5. Diagnostics")]
+		[Display(Name = "Trace orders (debug)", Description = "Also print NinjaTrader's own order messages, e.g. why an order was ignored or rejected.", Order = 1, GroupName = "6. Diagnostics")]
 		public bool TraceOrdersDebug { get; set; }
 
-		[Display(Name = "Send test order when live", Description = "When the strategy goes live: a 1-contract BUY LIMIT 5% below the price, cancelled one minute later, to check that orders reach your broker. The result is printed in the Output window.", Order = 2, GroupName = "5. Diagnostics")]
+		[Display(Name = "Send test order when live", Description = "When the strategy goes live: a 1-contract BUY LIMIT 5% below the price, cancelled one minute later, to check that orders reach your broker. The result is printed in the Output window.", Order = 2, GroupName = "6. Diagnostics")]
 		public bool SendTestOrder { get; set; }
 
 		#endregion
