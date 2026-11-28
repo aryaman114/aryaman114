@@ -2,9 +2,12 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // CRT (Candle Range Theory) 4H strategy for XAUUSD (gold) - 5m / 15m MSS + breaker block / FVG entries
 //
-// Point = 1.00 of price (2650.00 -> 2651.00). Sizes are in lots: 1 lot = "Units per lot" (100 oz) on spot / CFD
-// gold; on gold futures (GC, MGC) 1 lot = 1 contract. Chart: 5 minute bars (the 15 minute candles are built from
-// them). On a 15 minute chart only the 15m timeframe can be used.
+// Point = 1.00 of price (2650.00 -> 2651.00). Chart: 5 minute bars (the 15 minute candles are built from them).
+// On a 15 minute chart only the 15m timeframe can be used.
+// Size: CFD / spot gold in lots (1 lot = "CFD: units per lot", 100 oz, 0.01 lot steps, up to "CFD: max lots");
+//       gold futures (GC, MGC) in whole contracts (up to "Futures: max contracts"). "Instrument type" picks the
+//       mode (Auto = futures on futures symbols, CFD on everything else). On CFDs the Strategy Tester shows the
+//       quantity in units (oz): 37 = 0.37 lot.
 //
 // 1. Range candle : the 4H candle that starts at your time box (wicks included).
 // 2. Sweep candle : the next 4H candle must trade beyond ONE end of the range and close back inside.
@@ -52,14 +55,16 @@ float  bbWickMax    = input.float(6, "Breaker wick entry: max breaker size (poin
 float  stopBufPts   = input.float(0, "Stop buffer (points)", minval = 0, group = G2)
 
 G3 = "3. Risk & Position Size"
+string instType     = input.string("Auto", "Instrument type", options = ["Auto", "CFD (lots)", "Futures (contracts)"], group = G3, tooltip = "Auto: futures symbols (GC1!, MGC1!) trade whole contracts, everything else (XAUUSD CFD / spot) trades lots.")
 string lotMode      = input.string("Risk per trade ($)", "Position size", options = ["Risk per trade ($)", "Fixed 1/2-lot rules"], group = G3)
-float  riskPerTrade = input.float(300, "Risk per trade ($)", minval = 1, group = G3, tooltip = "Lots = Risk per trade / (stop distance x point value x units per lot), rounded down to the lot step. No trade if not even one step fits.")
-float  unitsPerLot  = input.float(100, "Units per lot", minval = 1, group = G3, tooltip = "Spot / CFD gold: 100 oz per standard lot. Ignored on futures (1 lot = 1 contract).")
-float  lotStep      = input.float(0.01, "Lot step", minval = 0.001, group = G3, tooltip = "Smallest lot increment (0.01 = 1 oz on XAUUSD). Ignored on futures.")
-float  maxLots      = input.float(1, "Max lots", minval = 0.001, group = G3)
-float  partialPct   = input.float(50, "Lots booked at 50% (%)", minval = 0, maxval = 100, group = G3, tooltip = "Share of the lots that take profit at 50% of the range; the rest run to the opposite end. A one-step trade always runs to the opposite end.")
-float  maxRisk2     = input.float(300, "Fixed rules: max total risk for 2 lots ($)", minval = 1, group = G3)
-float  maxRisk1     = input.float(215, "Fixed rules: max risk per lot ($)", minval = 1, group = G3)
+float  riskPerTrade = input.float(300, "Risk per trade ($)", minval = 1, group = G3, tooltip = "CFD: lots = Risk per trade / (stop points x $ per point per lot), rounded down to the lot step. Futures: contracts = Risk per trade / (stop points x $ per point per contract), rounded down. No trade if not even one fits.")
+float  unitsPerLot  = input.float(100, "CFD: units per lot", minval = 1, group = G3, tooltip = "Contract size of 1.00 lot at your CFD broker. XAUUSD: 100 oz on most brokers. Not used on futures.")
+float  lotStep      = input.float(0.01, "CFD: lot step", minval = 0.001, group = G3, tooltip = "Smallest lot increment (0.01 = 1 oz on XAUUSD). Not used on futures.")
+float  maxLots      = input.float(1, "CFD: max lots", minval = 0.001, group = G3, tooltip = "Upper limit for one CFD trade. Not used on futures.")
+int    maxContracts = input.int(10, "Futures: max contracts", minval = 1, group = G3, tooltip = "Upper limit for one futures trade. Not used on CFDs.")
+float  partialPct   = input.float(50, "Lots booked at 50% (%)", minval = 0, maxval = 100, group = G3, tooltip = "Share of the lots / contracts that take profit at 50% of the range; the rest run to the opposite end. A trade of 0.01 lot or 1 contract always runs to the opposite end.")
+float  maxRisk2     = input.float(300, "Fixed rules: max total risk for 2 lots / contracts ($)", minval = 1, group = G3)
+float  maxRisk1     = input.float(215, "Fixed rules: max risk per lot / contract ($)", minval = 1, group = G3)
 float  beOffPts     = input.float(0, "Breakeven offset (points)", minval = 0, group = G3)
 bool   cancelMid    = input.bool(true, "Cancel if 50% hit before fill", group = G3)
 string allowDir     = input.string("Both", "Allowed direction", options = ["Both", "Long only", "Short only"], group = G3)
@@ -107,13 +112,15 @@ bool   use15       = (chart5 or chart15) and ltfSel != "5m only"
 string midStyle    = midStyleIn == "Dotted" ? line.style_dotted : midStyleIn == "Solid" ? line.style_solid : line.style_dashed
 string tfWarn      = not use5 and not use15 ? "WARNING: use a 5 minute chart" : chart15 and ltfSel == "5m + 15m" ? "Note: 15 minute chart - only 15m is used (5m needs a 5 minute chart)" : ""
 
-// position size: on spot / CFD gold 1 lot = unitsPerLot units (oz); on futures 1 lot = 1 contract
-bool   isFut       = syminfo.type == "futures"
+// position size: CFD / spot gold 1 lot = unitsPerLot units (oz); futures = whole contracts (1 step = 1 contract)
+bool   isFut       = instType == "Futures (contracts)" or (instType == "Auto" and syminfo.type == "futures")
 float  uPerLot     = isFut ? 1.0 : math.max(1.0, unitsPerLot)
 int    uPerStep    = math.max(1, math.round(uPerLot * (isFut ? 1.0 : math.max(lotStep, 1.0 / uPerLot))))
 float  lStep       = uPerStep / uPerLot
 int    stepsPerLot = math.max(1, math.round(1.0 / lStep))
-int    maxSteps    = math.max(1, math.floor(maxLots / lStep + 0.000001))
+int    maxSteps    = isFut ? maxContracts : math.max(1, math.floor(maxLots / lStep + 0.000001))
+string sizeInfo    = isFut ? "Size: FUTURES - whole contracts (max " + str.tostring(maxContracts) + "), 1 contract = $" + str.tostring(syminfo.pointvalue, "#.##") + " per point"
+     : "Size: CFD - 1 lot = " + str.tostring(uPerLot, "#.##") + " units, 1.00 lot = $" + str.tostring(syminfo.pointvalue * uPerLot, "#.##") + " per point (XAUUSD standard = $100). Strategy Tester qty is in units: " + str.tostring(math.round(uPerLot * 0.37)) + " = 0.37 lot"
 bool   notGold     = not str.contains(syminfo.ticker, "XAU") and syminfo.root != "GC" and syminfo.root != "MGC"
 
 // ═════════════════════════════ Types ═════════════════════════════
@@ -346,6 +353,10 @@ bbEntryPrice(Setup s, Track tr) =>
 lotsTxt(int steps) =>
     str.tostring(steps * lStep, "#.##")
 
+// "0.37 lot" (CFD) / "3 contracts" (futures)
+sizeTxt(int steps) =>
+    isFut ? str.tostring(steps) + (steps == 1 ? " contract" : " contracts") : lotsTxt(steps) + " lot"
+
 lvlTxt(Setup s, Lvl v) =>
     v.tf + " " + v.rule + " @ " + fmt(v.entry) + " (" + str.tostring(math.abs(s.stopPx - v.entry), "#.##") + " pt stop)"
 
@@ -500,7 +511,7 @@ allocate(float rA, float rB, bool hasB) =>
             else
                 break
         if nA + nB == 0
-            why := "risk for the smallest size (" + lotsTxt(1) + " lot) $" + str.tostring((hasB ? math.min(rA, rB) : rA) * uPerStep, "#.##") + " is more than Risk per trade $" + str.tostring(riskPerTrade, "#.##")
+            why := "risk for the smallest size (" + sizeTxt(1) + ") $" + str.tostring((hasB ? math.min(rA, rB) : rA) * uPerStep, "#.##") + " is more than Risk per trade $" + str.tostring(riskPerTrade, "#.##")
     else
         float lotA = rA * uPerLot
         float lotB = rB * uPerLot
@@ -515,7 +526,7 @@ allocate(float rA, float rB, bool hasB) =>
         else if hasB and lotB <= maxRisk1 + 0.000001
             nB := stepsPerLot
         else
-            why := "risk per lot $" + str.tostring((hasB ? math.min(lotA, lotB) : lotA), "#.##") + " is more than the max $" + str.tostring(maxRisk1, "#.##")
+            why := "risk per " + (isFut ? "contract" : "lot") + " $" + str.tostring((hasB ? math.min(lotA, lotB) : lotA), "#.##") + " is more than the max $" + str.tostring(maxRisk1, "#.##")
     [nA, nB, why]
 
 isMssClose(Setup s, Track tr, int j) =>
@@ -730,21 +741,22 @@ placeOrders(Setup s, Lvl a, Lvl b, int nA, int nB, bool moving) =>
 
     dirL = s.dir > 0 ? strategy.long : strategy.short
     if s.qA1 > 0
-        strategy.entry(s.id + "_A1", dirL, qty = s.qA1 * uPerStep, limit = s.pxA, comment = s.id + " " + s.mA)
+        strategy.entry(s.id + "_A1", dirL, qty = s.qA1 * uPerStep, limit = s.pxA, comment = s.id + " " + sizeTxt(s.qA1) + " " + s.mA)
         strategy.exit("X" + s.id + "_A1", from_entry = s.id + "_A1", stop = s.stopPx, limit = s.rMid, comment_loss = "SL", comment_profit = "TP1")
     if s.qA2 > 0
-        strategy.entry(s.id + "_A2", dirL, qty = s.qA2 * uPerStep, limit = s.pxA, comment = s.id + " " + s.mA)
+        strategy.entry(s.id + "_A2", dirL, qty = s.qA2 * uPerStep, limit = s.pxA, comment = s.id + " " + sizeTxt(s.qA2) + " " + s.mA)
         strategy.exit("X" + s.id + "_A2", from_entry = s.id + "_A2", stop = s.stopPx, limit = s.finalTgt, comment_loss = "SL", comment_profit = "TP")
     if s.qB1 > 0
-        strategy.entry(s.id + "_B1", dirL, qty = s.qB1 * uPerStep, limit = s.pxB, comment = s.id + " " + s.mB)
+        strategy.entry(s.id + "_B1", dirL, qty = s.qB1 * uPerStep, limit = s.pxB, comment = s.id + " " + sizeTxt(s.qB1) + " " + s.mB)
         strategy.exit("X" + s.id + "_B1", from_entry = s.id + "_B1", stop = s.stopPx, limit = s.rMid, comment_loss = "SL", comment_profit = "TP1")
     if s.qB2 > 0
-        strategy.entry(s.id + "_B2", dirL, qty = s.qB2 * uPerStep, limit = s.pxB, comment = s.id + " " + s.mB)
+        strategy.entry(s.id + "_B2", dirL, qty = s.qB2 * uPerStep, limit = s.pxB, comment = s.id + " " + sizeTxt(s.qB2) + " " + s.mB)
         strategy.exit("X" + s.id + "_B2", from_entry = s.id + "_B2", stop = s.stopPx, limit = s.finalTgt, comment_loss = "SL", comment_profit = "TP")
 
-    string bTxt = hasB ? str.format(" | {0} lot @ {1} ({2}): {3} to TP1, {4} to TP", lotsTxt(nB), fmt(s.pxB), s.mB, lotsTxt(s.qB1), lotsTxt(s.qB2)) : ""
-    log.info("{0}: {1} LIMIT {2} lot(s) ({3} units), SL {4}, total risk ${5} | {6} lot @ {7} ({8}): {9} to TP1, {10} to TP{11}", s.id, dirName(s.dir), lotsTxt(total), total * uPerStep, fmt(s.stopPx), str.tostring(s.totalRisk, "#.##"), lotsTxt(nA), fmt(s.pxA), s.mA, lotsTxt(s.qA1), lotsTxt(s.qA2), bTxt)
-    alert(s.id + ": " + dirName(s.dir) + (moving ? " limit moved: " : " limit ") + lotsTxt(total) + " lot(s) @ " + fmt(s.pxA) + (hasB ? " / " + fmt(s.pxB) : "") + " SL " + fmt(s.stopPx), alert.freq_once_per_bar_close)
+    string bTxt = hasB ? str.format(" | {0} @ {1} ({2}): {3} to TP1, {4} to TP", sizeTxt(nB), fmt(s.pxB), s.mB, sizeTxt(s.qB1), sizeTxt(s.qB2)) : ""
+    string totTxt = isFut ? sizeTxt(total) : lotsTxt(total) + " lot(s) (" + str.tostring(total * uPerStep) + " units)"
+    log.info("{0}: {1} LIMIT {2}, SL {3}, total risk ${4} | {5} @ {6} ({7}): {8} to TP1, {9} to TP{10}", s.id, dirName(s.dir), totTxt, fmt(s.stopPx), str.tostring(s.totalRisk, "#.##"), sizeTxt(nA), fmt(s.pxA), s.mA, sizeTxt(s.qA1), sizeTxt(s.qA2), bTxt)
+    alert(s.id + ": " + dirName(s.dir) + (moving ? " limit moved: " : " limit ") + sizeTxt(total) + " @ " + fmt(s.pxA) + (hasB ? " / " + fmt(s.pxB) : "") + " SL " + fmt(s.stopPx) + " TP1 " + fmt(s.rMid) + " TP " + fmt(s.finalTgt), alert.freq_once_per_bar_close)
     if showDraw
         // an FVG used for the entry that is not the first FVG shown for its timeframe
         Lvl fv = a.model == "FVG" ? a : hasB and b.model == "FVG" ? b : na
@@ -1092,14 +1104,14 @@ if showDraw
     if trd.state == 4 or trd.state == 5
         extendDrawings(trd)
 
-var table tbl = table.new(position.top_right, 1, 3, bgcolor = color.new(color.black, 25), border_width = 1)
+var table tbl = table.new(position.top_right, 1, 4, bgcolor = color.new(color.black, 25), border_width = 1)
 if showTable and barstate.islast
     string sizeTxt = lotMode == "Risk per trade ($)" ? "risk $" + str.tostring(riskPerTrade, "#.##") + " per trade" : "fixed 1/2-lot rules"
     string tfTxt   = use5 and use15 ? "5m + 15m" : use5 ? "5m" : use15 ? "15m" : "-"
     string modeTxt = "CRT 4H XAUUSD | range " + str.tostring(startHour) + ":" + (startMin < 10 ? "0" : "") + str.tostring(startMin) + " " + startAmPm + " (" + tzIn + ") | LTF " + tfTxt + " | " + entryModel + " | " + sizeTxt
     string st = "Waiting for range candle + sweep"
     if trd.state == 4 or trd.state == 5
-        string lv = lotsTxt(trd.qA1 + trd.qA2) + " lot @ " + fmt(trd.pxA) + " (" + trd.mA + ")" + (trd.mB != "" ? ", " + lotsTxt(trd.qB1 + trd.qB2) + " lot @ " + fmt(trd.pxB) + " (" + trd.mB + ")" : "")
+        string lv = sizeTxt(trd.qA1 + trd.qA2) + " @ " + fmt(trd.pxA) + " (" + trd.mA + ")" + (trd.mB != "" ? ", " + sizeTxt(trd.qB1 + trd.qB2) + " @ " + fmt(trd.pxB) + " (" + trd.mB + ")" : "")
         st := trd.id + " " + (trd.state == 4 ? dirName(trd.dir) + " limits working: " : (trd.dir > 0 ? "LONG: " : "SHORT: ")) + lv + ", SL " + fmt(trd.curStop) + ", risk $" + str.tostring(trd.totalRisk, "#.##")
     else if pend.state == 1
         st := pend.id + ": CRT confirmed - waiting for the next 4H candle"
@@ -1109,6 +1121,7 @@ if showTable and barstate.islast
         string mssTfs = (not na(pend.t5) and pend.t5.mss >= 0 ? "5m" : "") + (not na(pend.t15) and pend.t15.mss >= 0 ? (not na(pend.t5) and pend.t5.mss >= 0 ? " + 15m" : "15m") : "")
         st := pend.id + ": MSS confirmed (" + mssTfs + ") - waiting for breaker / FVG entry"
     table.cell(tbl, 0, 0, modeTxt, text_color = color.white, text_size = size.small, text_halign = text.align_left)
-    table.cell(tbl, 0, 1, st, text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(tbl, 0, 1, sizeInfo, text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(tbl, 0, 2, st, text_color = color.white, text_size = size.small, text_halign = text.align_left)
     if tfWarn != "" or notGold
-        table.cell(tbl, 0, 2, tfWarn != "" ? tfWarn : "Note: tuned for XAUUSD (gold)", text_color = color.yellow, text_size = size.small, text_halign = text.align_left)
+        table.cell(tbl, 0, 3, tfWarn != "" ? tfWarn : "Note: tuned for XAUUSD (gold)", text_color = color.yellow, text_size = size.small, text_halign = text.align_left)

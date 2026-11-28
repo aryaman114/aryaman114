@@ -3,9 +3,18 @@
 This is an automated **Candle Range Theory (CRT)** strategy on the **4H** candle, tuned for **XAUUSD (gold)**. It trades both the buy model and the sell model.
 
 * **Point = 1.00 of price** (e.g. 2650.00 → 2651.00).
-* **Size is in lots:**
-  * On spot / CFD gold (XAUUSD), 1 lot = **100 oz** (setting *Units per lot*), in steps of **0.01 lot**.
-  * On gold futures (GC, MGC), 1 lot = 1 contract.
+* **CFD and futures:** the setting **Instrument type** (Auto / CfdLots / FuturesContracts) picks how the size is counted. Auto uses contracts when NinjaTrader lists the instrument as a future, and lots otherwise.
+
+| | CFD (XAUUSD) | Futures (GC / MGC) |
+|---|---|---|
+| Size unit | **lots** (1 lot = 100 oz, setting *CFD: units per lot*) | **whole contracts** |
+| Smallest size | 0.01 lot (*CFD: lot step*) | 1 contract |
+| $ per point | 1.00 lot = $100 (0.01 lot = $1) | GC $100, MGC $10 per contract |
+| Upper limit | *CFD: max lots* (1.00) | *Futures: max contracts* (10) |
+| $300 risk, 28.75-point stop | 300 ÷ 28.75 = 10 oz → **0.10 lot**: 0.05 at 50%, 0.05 runs | MGC: 300 ÷ 287.50 → **1 contract** (runs to the opposite end, breakeven at 50%) |
+| 50% partial | possible from 0.02 lot | needs **2+ contracts** (e.g. MGC with $600 risk) |
+
+The first lines in the NinjaScript Output window show the size mode and the $ per point. CFD example: `Size: CFD - 1 lot = 100 units ... 1.00 lot = $100 per point`. Futures example: `Size: FUTURES - whole contracts, max 10. 1 contract = $10 per point`. Check this once against your broker or contract.
 
 File: [`Strategies/CrtStrategy.cs`](Strategies/CrtStrategy.cs)
 TradingView version with the same rules: [`../CRT-TradingView`](../CRT-TradingView)
@@ -46,13 +55,13 @@ Each level must also pass these checks:
 
 Every zone is drawn per timeframe (`BB 5m`, `BB 15m`, `FVG 5m` ...) as a box with a **0.5 middle line** and a price label. The order price is shown as an aqua line.
 
-### Position size (lots)
+### Position size (lots / contracts)
 
 **Risk per trade ($)** (default $300):
 
-> risk per lot step = (entry − stop) × point value × units per step
+> risk per step = (entry − stop) × point value × units per step   (step = 0.01 lot on a CFD, 1 contract on futures)
 
-Lot steps (0.01 lot) are added one at a time while the **total** risk fits within Risk per trade and the size within **Max lots** (default 1.00). If not even 0.01 lot fits, there is no trade.
+Steps are added one at a time while the **total** risk fits within Risk per trade. The size is capped by **CFD: max lots** (1.00) or **Futures: max contracts** (10). If not even one step fits, there is no trade. The log says so, for example `no trade - risk for the smallest size (1 contract) $287.50 is more than Risk per trade $200.00`.
 
 Example, sell on XAUUSD. Point value is $1 per oz, so 0.01 lot (1 oz) loses $1 per point:
 
@@ -63,11 +72,11 @@ Example, sell on XAUUSD. Point value is $1 per oz, so 0.01 lot (1 oz) loses $1 p
 
 With `EntryModel = BreakerAndFvg`, the lots are split between the breaker and the FVG instead. Steps alternate between the two levels.
 
-**Fixed 1/2-lot rules** are still available as an option (`Position size mode = FixedRules`). With 1 lot = 100 oz, those $300 / $215 limits rarely allow a trade on XAUUSD.
+**Fixed 1/2-lot rules** are still available as an option (`Position size mode = FixedRules`). On futures they mean 2 contracts / 1 contract. On a CFD with 1 lot = 100 oz, the $300 / $215 limits rarely allow a trade.
 
 ### Exits
 
-* **Lots booked at 50% (%)** (default 50%): that share of the lots at each level takes profit at **50% of the range**. The rest run to the **opposite end**. A 0.01-lot trade runs to the opposite end.
+* **Lots booked at 50% (%)** (default 50%): that share of the lots / contracts at each level takes profit at **50% of the range**, rounded down. The rest run to the **opposite end**. A 0.01-lot or 1-contract trade runs to the opposite end. Example with 3 contracts: 1 books at 50%, 2 run.
 * When price reaches 50% of the range, or a 50% target fills, the stops of all open lots move to **breakeven**, and unfilled entry orders are cancelled.
 * Unfilled limits are also cancelled at the end of the entry candle, at the end of the session, or if 50% is reached before any of them fills.
 
@@ -79,7 +88,7 @@ With `EntryModel = BreakerAndFvg`, the lots are split between the breaker and th
 2. **New → NinjaScript Editor**, then press **F5**.
 3. Open an **XAUUSD** chart (from a broker connection that offers spot gold), or GC / MGC futures, with at least **10 days** loaded. Any minute chart works, because the strategy builds its own 5m / 15m candles. **5 minute** bars show the drawings best.
 4. Right-click the chart → **Strategies** → add **CrtStrategy**, set the parameters, use **Sim101** first, tick **Enabled**, then click **OK**.
-5. **New → NinjaScript Output** shows the size setup (`Size: 1 lot = 100 units ...`) and every decision: setup, the 5m / 15m MSS, breaker, FVG, the entry rule used (`15m Breaker 0.5` ...), order moves, lots, orders and exits.
+5. **New → NinjaScript Output** shows the size setup (`Size: CFD - ...` or `Size: FUTURES - ...`) and every decision: setup, the 5m / 15m MSS, breaker, FVG, the entry rule used (`15m Breaker 0.5` ...), order moves, lots, orders and exits.
 
 The strategy adds a **1 minute** series by itself. Don't set *Order Fill Resolution = High* in the Strategy Analyzer.
 
@@ -114,11 +123,13 @@ The strategy adds a **1 minute** series by itself. Don't set *Order Fill Resolut
 |---|---|---|
 | Position size mode | RiskPerTrade | `RiskPerTrade` or `FixedRules`. |
 | Risk per trade ($) | 300 | Maximum total loss if the stop is hit. |
-| Units per lot | 100 | oz per lot on spot / CFD gold (ignored on futures). |
-| Lot step | 0.01 | Smallest lot increment (ignored on futures). |
-| Max lots | 1 | Upper limit for one trade. |
+| **Instrument type** | **Auto** | `Auto`, `CfdLots`, `FuturesContracts`. |
+| CFD: units per lot | 100 | Contract size of 1.00 lot at your CFD broker (not used on futures). |
+| CFD: lot step | 0.01 | Smallest lot increment (not used on futures). |
+| CFD: max lots | 1 | Upper limit for one CFD trade. |
+| **Futures: max contracts** | **10** | Upper limit for one futures trade. |
 | Lots booked at 50% (%) | 50 | Share of lots that take profit at 50% of the range. |
-| Fixed rules: max total risk for 2 lots / max risk per lot ($) | 300 / 215 | FixedRules mode only. |
+| Fixed rules: max total risk for 2 lots / contracts, max risk per lot / contract ($) | 300 / 215 | FixedRules mode only. |
 | Breakeven offset (points) | 0 | 0 = stop exactly at entry. |
 | Cancel if 50% hit before fill | true | |
 | Allowed direction | Both | Both / LongOnly / ShortOnly. |
