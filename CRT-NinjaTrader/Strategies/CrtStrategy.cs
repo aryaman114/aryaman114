@@ -1,27 +1,25 @@
 //
-// CRT Strategy - Candle Range Theory for NinjaTrader 8, gold futures (GC / MGC)
+// CRT Strategy - Candle Range Theory for NinjaTrader 8, gold futures (MGC / GC)
 //
-// THIS VERSION FINDS AND DRAWS CRT SETUPS ONLY - IT DOES NOT PLACE TRADES.
-// The lower-timeframe entry (MSS + breaker / FVG), the risk / position-size rules and "cancel if 50% hit before
-// fill" were removed. A new entry will be added again.
+// THIS VERSION FINDS AND MARKS CRT RANGES ONLY - IT DOES NOT PLACE TRADES (no entry rule yet).
 //
-// Install: copy this file to  Documents\NinjaTrader 8\bin\Custom\Strategies\
-//          (and Indicators\CrtDrawings.cs to the Indicators folder), then press F5 in the NinjaScript Editor.
+// Install: copy this file to  Documents\NinjaTrader 8\bin\Custom\Strategies\  and press F5 in the NinjaScript
+//          Editor. (If you installed CrtDrawings.cs before, delete it from the Indicators folder.)
+// Chart:   any minute chart of MGC / GC. The strategy adds a 1 minute series itself and builds the range candles
+//          and the 15m / 5m candles from it.
 //
-// Chart:   any minute chart. The strategy adds a 1 minute series itself and builds your range / sweep candles
-//          and the MSS-timeframe candles from it.
+// Range candles ("Range mode"):
+//   IctFutures4H (default) = every 4H candle of the CME day: 6 PM, 10 PM, 2 AM, 6 AM, 10 AM, 2 PM New York.
+//   Custom                 = your own candle: start and end time (hour, minute, AM/PM), once a day.
+// The candle right after a range candle (same length) decides its status:
+//   VALID CRT   = it takes ONE end of the range (high -> SELL, low -> BUY), closes back inside the range, AND
+//                 before it closes an MSS happens: a 15m candle closes beyond the FIRST 3-candle swing to the
+//                 left of the sweep point. If there is no 15m MSS, a 5m MSS counts as a backup.
+//   INVALID CRT = anything else; the reason is written under the range.
+// Drawn: every range candle (box + "Range" + its status underneath); for valid CRTs also the sweep candle,
+// the MSS line, and the range high / low / 50% and sweep high / low lines through the next candle.
 //
-// What it marks (buy and sell model) - a CRT is valid only when ALL of this is true:
-//   1. Range candle = YOUR candle: start time and end time (hour, minute, AM/PM) in the settings (wicks included).
-//   2. Sweep candle = the next candle of the same length (it starts when the range candle ends). It must trade
-//                     beyond ONE end of the range and close back inside. High swept -> SELL setup (target: range
-//                     low). Low swept -> BUY setup (target: range high). An inside candle that sweeps neither
-//                     end, both ends swept or a close outside the range -> not a CRT.
-//   3. MSS inside the sweep candle: on the MSS timeframe (default 15 minute) a candle closes beyond the FIRST
-//                     3-candle swing to the LEFT of the sweep point (the candle that made the sweep high / low),
-//                     before the sweep candle closes. No MSS -> not a CRT.
-//   Drawn: range box, sweep box, label, the MSS line, and the range high / low / 50% and sweep high / low lines
-//   through the next candle. The CrtDrawings indicator shows the same drawings on your other charts.
+// Force close: every day at the force-close time (default 4:45 PM New York) any open position is closed.
 //
 // This file is provided as-is for educational purposes. Trading involves substantial risk of loss.
 //
@@ -55,6 +53,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 	public enum Crt4hAmPm { AM, PM }
 	public enum Crt4hTimeZone { NewYork, Chicago, London, India, NinjaTraderLocal }
 	public enum Crt4hDirection { Both, LongOnly, ShortOnly }
+	public enum Crt4hRangeMode { IctFutures4H, Custom }
 
 	public class CrtStrategy : Strategy
 	{
@@ -62,68 +61,63 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		private class HtfCandle
 		{
-			public DateTime WindowStart;   // time box start, in the selected time zone
-			public DateTime WindowEnd;     // time box end, in the selected time zone
+			public DateTime WindowStart;   // candle start, range time zone
+			public DateTime WindowEnd;     // candle end, range time zone
 			public DateTime FirstBarTime;  // chart time of the first 1-minute bar
 			public DateTime LastBarTime;   // chart time of the last 1-minute bar
 			public double Open, High, Low, Close;
-			public bool IsTimeBox;
+			public bool IsTimeBox;         // starts at the custom start time
 			public bool IsPartial;
 			public bool Finalized;
 		}
 
-		// One candle of the MSS timeframe (default 15 minutes), built from the 1-minute series.
+		// One 15m / 5m candle, built from the 1-minute series.
 		private class LtfBar
 		{
-			public DateTime StartUser, EndUser;   // time-box time zone
+			public DateTime StartUser, EndUser;   // range time zone
 			public DateTime FirstTime, Time;      // chart time of its first / last 1-minute bar
 			public double Open, High, Low, Close;
 		}
 
-		private class CrtSetup
+		private class LtfSeries
 		{
-			public string Id;
-			public int Direction;              // +1 = BUY (range low swept), -1 = SELL (range high swept)
-			public HtfCandle Range;
-			public HtfCandle Sweep;
-			public double RangeHigh, RangeLow, RangeMid;
-			public double SweepExtreme;        // sweep candle high (sell) / low (buy)
-			public double FinalTarget;         // opposite end of the range
-			public LtfBar SwingBar, MssBar;    // MSS: the broken swing and the candle that closed beyond it
-			public double MssLevel;
+			public int Minutes;
+			public List<LtfBar> Bars = new List<LtfBar>();
+			public LtfBar Building;
 		}
 
 		#endregion
 
 		#region Fields
 
-		private const string TagPrefix = "CRT4H_";
+		private const string TagPrefix = "CRT_";
 		private static readonly TimeSpan WeekendCutoffNy = new TimeSpan(16, 45, 0);
+		private static readonly TimeSpan IctAnchor = new TimeSpan(18, 0, 0);   // CME day starts 6 PM New York
 
 		private TimeZoneInfo ntTz;
-		private TimeZoneInfo userTz;
+		private TimeZoneInfo userTz;      // time zone setting (custom range, force close)
+		private TimeZoneInfo rangeTz;     // time zone of the range candles (New York in ICT mode)
 		private TimeZoneInfo nyTz;
-		private bool sameTz;
-		private TimeSpan anchor;          // range candle start (time of day, time-box time zone)
-		private int candleMinutes;        // length of the range candle (= length of the sweep candle)
-		private int mssMinutes;           // MSS timeframe
-		private readonly List<LtfBar> ltf = new List<LtfBar>();
-		private LtfBar ltfBuilding;
+		private TimeSpan anchor;          // range candle start (time of day, range time zone)
+		private int candleMinutes;        // range candle length (= length of the next candle)
+		private bool everyCandle;         // ICT mode: every candle is a range candle
+		private TimeSpan forceCloseTime;
+		private DateTime lastForceCloseDay = DateTime.MinValue;
 		private string chartWarning;
+
+		private LtfSeries mss1;           // MSS timeframe (15m)
+		private LtfSeries mss2;           // backup MSS timeframe (5m), null when off
 
 		private HtfCandle currentCandle;
 		private HtfCandle prevCandle;
 		private bool firstCandle = true;
-		private int setupCounter;
-		private string lastResult;    // last CRT found, shown in the status box
+		private int crtCounter;
+		private string lastResult;
 		private bool weekendExitSent;
-
-		private bool hubChecked;
-		private string hubKey;        // instrument the drawings are shared under for the CrtDrawings indicator (null = not shared)
 
 		private const string TestSignal = "CRT_TEST";
 		private Order testOrder;
-		private int testStep;         // 0 = not sent, 1 = sent, 2 = finished
+		private int testStep;             // 0 = not sent, 1 = sent, 2 = finished
 		private bool testWorkingLogged;
 
 		#endregion
@@ -132,7 +126,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			if (State == State.SetDefaults)
 			{
-				Description = @"CRT (Candle Range Theory) for gold futures (GC / MGC): your range candle (start / end time, AM/PM), the next candle sweeping one end and closing back inside, and an MSS (default 15m) inside that sweep candle. Finds and draws valid CRTs only; this version does not place trades.";
+				Description = @"CRT (Candle Range Theory) for MGC / GC: marks every range candle (ICT 4H candles of the CME day, or your own start / end time) and writes under it whether it is a VALID CRT (next candle sweeps one end, closes back inside, 15m MSS - 5m as backup - inside that candle) or an INVALID CRT. No trades in this version.";
 				Name = "CrtStrategy";
 				Calculate = Calculate.OnBarClose;
 				EntriesPerDirection = 1;
@@ -151,6 +145,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				BarsRequiredToTrade = 20;
 				IsInstantiatedOnEachOptimizationIteration = true;
 
+				RangeMode = Crt4hRangeMode.IctFutures4H;
 				TimeBoxTimeZone = Crt4hTimeZone.NewYork;
 				RangeStartHour = 2;
 				RangeStartMinute = 0;
@@ -158,28 +153,36 @@ namespace NinjaTrader.NinjaScript.Strategies
 				RangeEndHour = 6;
 				RangeEndMinute = 0;
 				RangeEndAmPm = Crt4hAmPm.AM;
-				MssTimeframeMinutes = 15;
-				SwingStrength = 1;
-				OnlyTimeBoxCandle = true;
 				AllowedDirection = Crt4hDirection.Both;
 
+				MssTimeframeMinutes = 15;
+				UseBackupMss = true;
+				BackupMssTimeframeMinutes = 5;
+				SwingStrength = 1;
+
+				ForceClose = true;
+				ForceCloseHour = 4;
+				ForceCloseMinute = 45;
+				ForceCloseAmPm = Crt4hAmPm.PM;
 				FlattenBeforeWeekend = true;
+
 				ShowDrawings = true;
+				ShowInvalidRanges = true;
 				EnableLog = true;
-				ShareDrawings = true;
-				TraceOrdersDebug = false;
-				SendTestOrder = false;
 				RangeBoxBrush = Brushes.DodgerBlue;
 				SweepBoxBrush = Brushes.Orange;
 				BoxOpacity = 10;
+				ValidBrush = Brushes.LimeGreen;
+				InvalidBrush = Brushes.IndianRed;
 				MssBrush = Brushes.Magenta;
 				MssLineWidth = 2;
 				MssText = "MSS";
 				MssTextSize = 11;
+				TraceOrdersDebug = false;
+				SendTestOrder = false;
 			}
 			else if (State == State.Configure)
 			{
-				// 1-minute series: builds the time-box candles
 				AddDataSeries(BarsPeriodType.Minute, 1);
 				TraceOrders = TraceOrdersDebug;
 			}
@@ -188,26 +191,33 @@ namespace NinjaTrader.NinjaScript.Strategies
 				ntTz = NinjaTrader.Core.Globals.GeneralOptions.TimeZoneInfo;
 				userTz = ResolveTimeZone(TimeBoxTimeZone);
 				nyTz = FindTimeZone("Eastern Standard Time") ?? ntTz;
-				sameTz = userTz.Id == ntTz.Id;
-				anchor = To24h(RangeStartHour, RangeStartMinute, RangeStartAmPm);
-				candleMinutes = (int)Math.Round((To24h(RangeEndHour, RangeEndMinute, RangeEndAmPm) - anchor).TotalMinutes);
-				if (candleMinutes <= 0) candleMinutes += 1440;      // e.g. 10:00 PM -> 2:00 AM
-				mssMinutes = Math.Max(1, MssTimeframeMinutes);
+				everyCandle = RangeMode == Crt4hRangeMode.IctFutures4H;
+				if (everyCandle)
+				{
+					rangeTz = nyTz;
+					anchor = IctAnchor;
+					candleMinutes = 240;
+				}
+				else
+				{
+					rangeTz = userTz;
+					anchor = To24h(RangeStartHour, RangeStartMinute, RangeStartAmPm);
+					candleMinutes = (int)Math.Round((To24h(RangeEndHour, RangeEndMinute, RangeEndAmPm) - anchor).TotalMinutes);
+					if (candleMinutes <= 0) candleMinutes += 1440;      // e.g. 10:00 PM -> 2:00 AM
+				}
+				forceCloseTime = To24h(ForceCloseHour, ForceCloseMinute, ForceCloseAmPm);
+				mss1 = new LtfSeries { Minutes = Math.Max(1, MssTimeframeMinutes) };
+				mss2 = UseBackupMss && BackupMssTimeframeMinutes != MssTimeframeMinutes ? new LtfSeries { Minutes = Math.Max(1, BackupMssTimeframeMinutes) } : null;
 				ValidateChart();
 			}
 			else if (State == State.Realtime)
 			{
 				if (testOrder != null) testOrder = GetRealtimeOrder(testOrder);
-				Print(string.Format("[CRT] ===== LIVE on account {0}, {1} - setups are marked only, no trades =====",
+				Print(string.Format("[CRT] ===== LIVE on account {0}, {1} - ranges are marked only, no trades =====",
 					Account != null ? Account.Name : "?", Instrument != null ? Instrument.FullName : "?"));
-				Print("[CRT] " + TimeBoxText());
+				Print("[CRT] " + RangesText());
 				if (lastResult != null)
-					Print("[CRT] Last CRT: " + lastResult);
-			}
-			else if (State == State.Terminated)
-			{
-				if (hubKey != null)
-					CrtDrawingHub.SetStatus(hubKey, "CRT | CrtStrategy on " + hubKey + " stopped - drawings kept from the last run");
+					Print("[CRT] Last range: " + lastResult);
 			}
 		}
 
@@ -218,28 +228,31 @@ namespace NinjaTrader.NinjaScript.Strategies
 				ProcessMinuteBar();
 		}
 
-		#region 1-minute series: time box candles
+		#region 1-minute series: range candles, MSS candles, force close
 
 		private void ProcessMinuteBar()
 		{
 			DateTime tLocal = Times[1][0];
-			DateTime tUser = ToUser(tLocal);
+			DateTime tRange = ToRange(tLocal);
 
-			if (!hubChecked)
-			{
-				hubChecked = true;
-				if (ShowDrawings && ShareDrawings && ChartControl != null && Instrument != null)
-				{
-					hubKey = Instrument.MasterInstrument.Name;
-					CrtDrawingHub.Begin(hubKey);
-				}
-				if (ShowDrawings) UpdateStatus();
-			}
+			if (CurrentBars[1] == 0 && ShowDrawings)
+				UpdateStatus();
 
 			if (SendTestOrder && State == State.Realtime)
 				RunTestOrder();
 
-			// safety: no position is kept over the weekend (only the test order could ever open one)
+			// force close: every day at the force-close time; and before the weekend
+			DateTime tUser = sameTz(userTz) ? tLocal : ConvertTz(tLocal, ntTz, userTz);
+			if (ForceClose && tUser.TimeOfDay >= forceCloseTime && lastForceCloseDay != tUser.Date)
+			{
+				lastForceCloseDay = tUser.Date;
+				if (Position.MarketPosition != MarketPosition.Flat)
+				{
+					Note("Force close " + FormatClock(forceCloseTime) + " (" + TimeBoxTimeZone + ") - closing the open position");
+					if (Position.MarketPosition == MarketPosition.Long) ExitLong();
+					else ExitShort();
+				}
+			}
 			if (Position.MarketPosition == MarketPosition.Flat)
 				weekendExitSent = false;
 			else if (FlattenBeforeWeekend && IsWeekendCutoff(tLocal) && !weekendExitSent)
@@ -250,59 +263,63 @@ namespace NinjaTrader.NinjaScript.Strategies
 				else ExitShort();
 			}
 
-			FeedLtf(tLocal, tUser, Opens[1][0], Highs[1][0], Lows[1][0], Closes[1][0]);   // first, so the last MSS candle is complete
-			BuildHtfCandle(tLocal, tUser, Opens[1][0], Highs[1][0], Lows[1][0], Closes[1][0]);
+			// 15m / 5m candles first, so the last ones are complete when a range candle is judged
+			FeedLtf(mss1, tLocal, tRange, Opens[1][0], Highs[1][0], Lows[1][0], Closes[1][0]);
+			if (mss2 != null)
+				FeedLtf(mss2, tLocal, tRange, Opens[1][0], Highs[1][0], Lows[1][0], Closes[1][0]);
+			BuildHtfCandle(tLocal, tRange, Opens[1][0], Highs[1][0], Lows[1][0], Closes[1][0]);
 		}
 
-		// MSS-timeframe candles, lined up with the range start time (so they fit inside the range / sweep candles).
-		private void FeedLtf(DateTime tLocal, DateTime tUser, double o, double h, double l, double c)
+		// MSS-timeframe candles, lined up with the range start time (so they fit inside the range candles).
+		private void FeedLtf(LtfSeries x, DateTime tLocal, DateTime tRange, double o, double h, double l, double c)
 		{
-			DateTime openUser = tUser.AddMinutes(-1);
-			DateTime a = openUser.Date + anchor;
-			if (openUser < a) a = a.AddDays(-1);
-			int k = (int)Math.Floor((openUser - a).TotalMinutes / mssMinutes);
-			DateTime start = a.AddMinutes((double)k * mssMinutes);
+			DateTime openR = tRange.AddMinutes(-1);
+			DateTime a = openR.Date + anchor;
+			if (openR < a) a = a.AddDays(-1);
+			int k = (int)Math.Floor((openR - a).TotalMinutes / x.Minutes);
+			DateTime start = a.AddMinutes((double)k * x.Minutes);
 
-			if (ltfBuilding != null && ltfBuilding.StartUser != start)
-				CloseLtf();   // never reached its end time (session gap)
-			if (ltfBuilding == null)
+			if (x.Building != null && x.Building.StartUser != start)
+				CloseLtf(x);   // never reached its end time (session gap)
+			if (x.Building == null)
 			{
-				ltfBuilding = new LtfBar();
-				ltfBuilding.StartUser = start;
-				ltfBuilding.EndUser = start.AddMinutes(mssMinutes);
-				ltfBuilding.FirstTime = tLocal;
-				ltfBuilding.Time = tLocal;
-				ltfBuilding.Open = o;
-				ltfBuilding.High = h;
-				ltfBuilding.Low = l;
-				ltfBuilding.Close = c;
+				LtfBar b = new LtfBar();
+				b.StartUser = start;
+				b.EndUser = start.AddMinutes(x.Minutes);
+				b.FirstTime = tLocal;
+				b.Time = tLocal;
+				b.Open = o;
+				b.High = h;
+				b.Low = l;
+				b.Close = c;
+				x.Building = b;
 			}
 			else
 			{
-				ltfBuilding.High = Math.Max(ltfBuilding.High, h);
-				ltfBuilding.Low = Math.Min(ltfBuilding.Low, l);
-				ltfBuilding.Close = c;
-				ltfBuilding.Time = tLocal;
+				x.Building.High = Math.Max(x.Building.High, h);
+				x.Building.Low = Math.Min(x.Building.Low, l);
+				x.Building.Close = c;
+				x.Building.Time = tLocal;
 			}
-			if (tUser >= ltfBuilding.EndUser)
-				CloseLtf();
+			if (tRange >= x.Building.EndUser)
+				CloseLtf(x);
 		}
 
-		private void CloseLtf()
+		private static void CloseLtf(LtfSeries x)
 		{
-			ltf.Add(ltfBuilding);
-			ltfBuilding = null;
-			if (ltf.Count > 3000) ltf.RemoveRange(0, 1000);
+			x.Bars.Add(x.Building);
+			x.Building = null;
+			if (x.Bars.Count > 4000) x.Bars.RemoveRange(0, 1500);
 		}
 
-		private void BuildHtfCandle(DateTime tLocal, DateTime tUser, double o, double h, double l, double c)
+		private void BuildHtfCandle(DateTime tLocal, DateTime tRange, double o, double h, double l, double c)
 		{
-			DateTime barOpenUser = tUser.AddMinutes(-1);
-			DateTime windowStart = WindowStartFor(barOpenUser);
+			DateTime barOpen = tRange.AddMinutes(-1);
+			DateTime windowStart = WindowStartFor(barOpen);
 
 			if (currentCandle == null || windowStart != currentCandle.WindowStart)
 			{
-				// a new time box started; close the previous one if it was not closed on time (session gap)
+				// a new candle started; close the previous one if it was not closed on time (session gap)
 				if (currentCandle != null && !currentCandle.Finalized)
 					FinalizeCandle(currentCandle);
 
@@ -316,7 +333,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				currentCandle.Low = l;
 				currentCandle.Close = c;
 				currentCandle.IsTimeBox = windowStart.TimeOfDay == anchor;
-				currentCandle.IsPartial = firstCandle && barOpenUser > windowStart;
+				currentCandle.IsPartial = firstCandle && barOpen > windowStart;
 				firstCandle = false;
 			}
 			else
@@ -327,105 +344,161 @@ namespace NinjaTrader.NinjaScript.Strategies
 				currentCandle.LastBarTime = tLocal;
 			}
 
-			if (!currentCandle.Finalized && tUser >= currentCandle.WindowEnd)
+			if (!currentCandle.Finalized && tRange >= currentCandle.WindowEnd)
 				FinalizeCandle(currentCandle);
 		}
 
+		private bool IsRangeCandle(HtfCandle c)
+		{
+			return everyCandle || c.IsTimeBox;
+		}
+
+		// A candle closed: it decides the status of the range candle before it, and may itself be a new range.
 		private void FinalizeCandle(HtfCandle c)
 		{
 			c.Finalized = true;
 			HtfCandle range = prevCandle;
 			prevCandle = c;
-			if (range != null)
-				EvaluateCrt(range, c);
+			if (range != null && IsRangeCandle(range) && !range.IsPartial)
+				JudgeRange(range, c);
+
+			if (IsRangeCandle(c))
+			{
+				if (c.IsPartial)
+					Note(string.Format("Candle {0:MM-dd HH:mm} is incomplete (first candle after loading) - not used as a range", c.WindowStart));
+				else
+					MarkRange(c);
+			}
 		}
 
-		private void EvaluateCrt(HtfCandle range, HtfCandle sweep)
+		// New range candle: box + "Range" + status "waiting for the next candle".
+		private void MarkRange(HtfCandle r)
 		{
-			if (range.IsPartial || sweep.IsPartial)
+			Note(string.Format("Range {0:MM-dd HH:mm}-{1:HH:mm} H {2} L {3} - waiting for the next candle ({1:HH:mm}-{4:HH:mm})",
+				r.WindowStart, r.WindowEnd, P(r.High), P(r.Low), r.WindowEnd.AddMinutes(candleMinutes)));
+			if (!ShowDrawings) return;
+			string id = RangeTag(r);
+			DrawRect(id + "_range", r.FirstBarTime, r.High, r.LastBarTime, r.Low, RangeBoxBrush, BoxOpacity);
+			DrawText(id + "_name", "Range " + r.WindowStart.ToString("HH:mm", CultureInfo.InvariantCulture), r.FirstBarTime, r.High, 10, RangeBoxBrush, 9, TextAlignment.Left);
+			DrawText(id + "_status", "waiting for the next candle", r.FirstBarTime, r.Low, -12, Brushes.Gray, 9, TextAlignment.Left);
+			UpdateStatus();
+		}
+
+		// The candle after the range candle closed: VALID or INVALID CRT.
+		private void JudgeRange(HtfCandle range, HtfCandle next)
+		{
+			string head = string.Format("Range {0:MM-dd HH:mm}-{1:HH:mm} H {2} L {3}, next candle H {4} L {5} C {6}",
+				range.WindowStart, range.WindowEnd, P(range.High), P(range.Low), P(next.High), P(next.Low), P(next.Close));
+
+			bool tookHigh = next.High > range.High;
+			bool tookLow = next.Low < range.Low;
+			bool closedInside = next.Close < range.High && next.Close > range.Low;
+
+			if (!tookHigh && !tookLow)
 			{
-				Note(string.Format("Candle {0:MM-dd HH:mm} closed - the first candle after loading is incomplete, not used", sweep.WindowStart));
+				Invalid(range, head, "next candle did not take the range high or low");
 				return;
 			}
-			if (OnlyTimeBoxCandle && !range.IsTimeBox)
+			if (tookHigh && tookLow)
 			{
-				Note(string.Format("Candle {0:MM-dd HH:mm}-{1:HH:mm} ({2}) closed - no CRT check: the range candle must start at {3} (time box)",
-					sweep.WindowStart, sweep.WindowEnd, TimeBoxTimeZone, FormatClock(anchor)));
+				Invalid(range, head, "next candle took both the high and the low");
 				return;
 			}
-
-			string label = string.Format("Range {0:MM-dd HH:mm} H {1} L {2} | Sweep candle H {3} L {4} C {5}",
-				range.WindowStart, P(range.High), P(range.Low), P(sweep.High), P(sweep.Low), P(sweep.Close));
-
-			bool sweptHigh = sweep.High > range.High;
-			bool sweptLow = sweep.Low < range.Low;
-			bool closedInside = sweep.Close < range.High && sweep.Close > range.Low;
-
-			if (!sweptHigh && !sweptLow) { Note(label + " -> no sweep, setup ignored"); return; }
-			if (sweptHigh && sweptLow) { Note(label + " -> both ends swept, setup ignored"); return; }
-			if (!closedInside) { Note(label + " -> swept but closed outside the range, setup ignored"); return; }
-
-			int dir = sweptHigh ? -1 : 1;
+			int dir = tookHigh ? -1 : 1;
+			if (!closedInside)
+			{
+				Invalid(range, head, "next candle took the " + (dir < 0 ? "high" : "low") + " but closed outside the range");
+				return;
+			}
 			if ((AllowedDirection == Crt4hDirection.LongOnly && dir < 0) || (AllowedDirection == Crt4hDirection.ShortOnly && dir > 0))
 			{
-				Note(label + " -> " + (dir > 0 ? "BUY" : "SELL") + " setup skipped (direction filter)");
+				Invalid(range, head, (dir > 0 ? "buy" : "sell") + " setups are switched off (Allowed direction)");
 				return;
 			}
 
-			// MSS inside the sweep candle (MSS timeframe): a close beyond the first swing to the left of the sweep point
+			// MSS inside the next candle: 15m first, 5m as the backup
 			LtfBar swingBar, mssBar;
-			double mssLevel;
-			string why;
-			if (!FindMss(sweep, dir, out swingBar, out mssBar, out mssLevel, out why))
+			double level;
+			string why1, why2 = null;
+			LtfSeries used = mss1;
+			bool ok = FindMss(mss1, next, dir, out swingBar, out mssBar, out level, out why1);
+			if (!ok && mss2 != null)
 			{
-				Note(label + " -> " + (dir < 0 ? "high" : "low") + " swept, but " + why + " - not a valid CRT");
+				used = mss2;
+				ok = FindMss(mss2, next, dir, out swingBar, out mssBar, out level, out why2);
+			}
+			if (!ok)
+			{
+				Invalid(range, head, "no MSS on " + mss1.Minutes + "m" + (mss2 != null ? " or " + mss2.Minutes + "m" : "") + " inside the next candle", why1 + (why2 != null ? "; " + why2 : ""));
 				return;
 			}
 
-			CrtSetup s = new CrtSetup();
-			s.Id = "CRT" + (++setupCounter);
-			s.Direction = dir;
-			s.Range = range;
-			s.Sweep = sweep;
-			s.RangeHigh = range.High;
-			s.RangeLow = range.Low;
-			s.RangeMid = Instrument.MasterInstrument.RoundToTickSize((range.High + range.Low) / 2.0);
-			s.SweepExtreme = dir < 0 ? sweep.High : sweep.Low;
-			s.FinalTarget = dir < 0 ? range.Low : range.High;
-			s.SwingBar = swingBar;
-			s.MssBar = mssBar;
-			s.MssLevel = mssLevel;
+			string id = "CRT" + (++crtCounter);
+			bool backup = used != mss1;
+			string mssTxt = used.Minutes + "m MSS" + (backup ? " (backup)" : "");
+			double mid = Instrument.MasterInstrument.RoundToTickSize((range.High + range.Low) / 2.0);
+			double sweepExt = dir < 0 ? next.High : next.Low;
+			double target = dir < 0 ? range.Low : range.High;
+			string status = "VALID CRT - " + (dir > 0 ? "BUY" : "SELL") + " - " + mssTxt;
 
-			lastResult = string.Format("{0} {1} - range {2:MM-dd HH:mm}, sweep {3} {4}, 50% {5}, target {6}", s.Id, dir > 0 ? "BUY" : "SELL",
-				range.WindowStart, dir < 0 ? "high" : "low", P(s.SweepExtreme), P(s.RangeMid), P(s.FinalTarget));
-			Note(string.Format("{0}: {1} CRT confirmed. {2}. {3}m MSS {4:MM-dd HH:mm} - close {5} {6} the swing {7} {8}. 50% = {9}, sweep {10} = {11}, target (opposite end) = {12}. No entry rule set - nothing is traded.",
-				s.Id, dir > 0 ? "BUY" : "SELL", label, mssMinutes, mssBar.EndUser, P(mssBar.Close), dir < 0 ? "below" : "above", dir < 0 ? "low" : "high", P(mssLevel),
-				P(s.RangeMid), dir < 0 ? "high" : "low", P(s.SweepExtreme), P(s.FinalTarget)));
+			lastResult = string.Format("{0:MM-dd HH:mm} {1} ({2}): sweep {3} {4}, 50% {5}, target {6}", range.WindowStart, status, id,
+				dir < 0 ? "high" : "low", P(sweepExt), P(mid), P(target));
+			Note(string.Format("{0} -> {1} ({2}): the next candle took the {3} and closed back inside; {4} {5:MM-dd HH:mm} - close {6} {7} the swing {8} {9}. 50% = {10}, sweep {3} = {11}, target (opposite end) = {12}. No entry rule set - nothing is traded.",
+				head, status, id, dir < 0 ? "high" : "low", mssTxt, mssBar.EndUser, P(mssBar.Close), dir < 0 ? "below" : "above", dir < 0 ? "low" : "high", P(level),
+				P(mid), P(sweepExt), P(target)));
 
-			if (ShowDrawings)
-			{
-				DrawSetup(s);
-				UpdateStatus();
-			}
+			if (!ShowDrawings) return;
+			string t = RangeTag(range);
+			DateTime end = next.LastBarTime.AddMinutes(candleMinutes);
+			DrawText(t + "_status", status, range.FirstBarTime, range.Low, -12, ValidBrush, 10, TextAlignment.Left);
+			DrawRect(t + "_sweep", next.FirstBarTime, next.High, next.LastBarTime, next.Low, SweepBoxBrush, BoxOpacity);
+			DrawText(t + "_label", (dir > 0 ? "CRT BUY " : "CRT SELL ") + id, next.FirstBarTime, sweepExt, dir < 0 ? 12 : -12, SweepBoxBrush, 11, TextAlignment.Left);
+			DrawLine(t + "_rh", range.FirstBarTime, range.High, end, range.High, RangeBoxBrush, DashStyleHelper.Solid, 1);
+			DrawLine(t + "_rl", range.FirstBarTime, range.Low, end, range.Low, RangeBoxBrush, DashStyleHelper.Solid, 1);
+			DrawLine(t + "_rm", range.FirstBarTime, mid, end, mid, Brushes.Gray, DashStyleHelper.Dash, 1);
+			DrawLine(t + "_sx", next.FirstBarTime, sweepExt, end, sweepExt, SweepBoxBrush, DashStyleHelper.Dash, 1);
+			DrawText(t + "_sxt", "sweep " + (dir < 0 ? "high " : "low ") + P(sweepExt), end, sweepExt, dir < 0 ? 8 : -8, SweepBoxBrush, 9, TextAlignment.Right);
+			DrawLine(t + "_mss", swingBar.FirstTime, level, mssBar.Time, level, MssBrush, DashStyleHelper.Solid, MssLineWidth);
+			if (!string.IsNullOrWhiteSpace(MssText))
+				DrawText(t + "_msst", MssText + " " + used.Minutes + "m", swingBar.FirstTime.AddTicks((mssBar.Time - swingBar.FirstTime).Ticks / 2), level,
+					dir < 0 ? -(MssTextSize + 4) : MssTextSize + 4, MssBrush, MssTextSize, TextAlignment.Center);
+			UpdateStatus();
 		}
 
-		// Sweep point = the MSS-timeframe candle of the sweep candle with its high (sell) / low (buy); ties keep the latest.
-		// MSS level   = the FIRST swing low (sell) / swing high (buy) to the LEFT of the sweep point.
-		//               Swing strength 1 = 3-candle swing (the middle candle's low below both neighbours).
-		// MSS         = a candle after the sweep point, still inside the sweep candle, closing beyond that level.
-		private bool FindMss(HtfCandle sweep, int dir, out LtfBar swingBar, out LtfBar mssBar, out double level, out string why)
+		private void Invalid(HtfCandle range, string head, string reason, string detail = null)
+		{
+			lastResult = string.Format("{0:MM-dd HH:mm} INVALID CRT - {1}", range.WindowStart, reason);
+			Note(head + " -> INVALID CRT: " + reason + (detail != null ? " (" + detail + ")" : ""));
+			if (!ShowDrawings) return;
+			string t = RangeTag(range);
+			if (ShowInvalidRanges)
+				DrawText(t + "_status", "INVALID CRT - " + reason, range.FirstBarTime, range.Low, -12, InvalidBrush, 9, TextAlignment.Left);
+			else
+			{
+				RemoveDrawObject(t + "_range");
+				RemoveDrawObject(t + "_name");
+				RemoveDrawObject(t + "_status");
+			}
+			UpdateStatus();
+		}
+
+		// Sweep point = the MSS-timeframe candle of the next candle with its high (sell) / low (buy); ties keep the latest.
+		// MSS level   = the FIRST swing low (sell) / swing high (buy) to the LEFT of the sweep point
+		//               (swing strength 1 = 3-candle swing: the middle candle's low below both neighbours).
+		// MSS         = a candle after the sweep point, still inside the next candle, closing beyond that level.
+		private bool FindMss(LtfSeries x, HtfCandle next, int dir, out LtfBar swingBar, out LtfBar mssBar, out double level, out string why)
 		{
 			swingBar = null;
 			mssBar = null;
 			level = 0;
-			string tf = mssMinutes + "m";
+			string tf = x.Minutes + "m";
+			List<LtfBar> b = x.Bars;
 
 			int first = -1, last = -1;
-			for (int i = ltf.Count - 1; i >= 0; i--)
+			for (int i = b.Count - 1; i >= 0; i--)
 			{
-				LtfBar b = ltf[i];
-				if (b.StartUser < sweep.WindowStart) break;
-				if (b.EndUser <= sweep.WindowEnd)
+				if (b[i].StartUser < next.WindowStart) break;
+				if (b[i].EndUser <= next.WindowEnd)
 				{
 					if (last < 0) last = i;
 					first = i;
@@ -433,47 +506,47 @@ namespace NinjaTrader.NinjaScript.Strategies
 			}
 			if (first < 0)
 			{
-				why = "no " + tf + " candles inside the sweep candle";
+				why = "no " + tf + " candles inside the next candle";
 				return false;
 			}
 
-			int anchorIdx = first;
+			int sweepIdx = first;
 			for (int i = first; i <= last; i++)
-				if (dir < 0 ? ltf[i].High >= ltf[anchorIdx].High : ltf[i].Low <= ltf[anchorIdx].Low)
-					anchorIdx = i;
+				if (dir < 0 ? b[i].High >= b[sweepIdx].High : b[i].Low <= b[sweepIdx].Low)
+					sweepIdx = i;
 
 			int n = SwingStrength, swingIdx = -1;
-			for (int i = anchorIdx - n; i - n >= 0 && anchorIdx - i <= 300; i--)
+			for (int i = sweepIdx - n; i - n >= 0 && sweepIdx - i <= 300; i--)
 			{
 				bool swing = true;
 				for (int k = 1; k <= n && swing; k++)
 				{
 					if (dir < 0)
-						swing = ltf[i - k].Low > ltf[i].Low && ltf[i + k].Low >= ltf[i].Low;
+						swing = b[i - k].Low > b[i].Low && b[i + k].Low >= b[i].Low;
 					else
-						swing = ltf[i - k].High < ltf[i].High && ltf[i + k].High <= ltf[i].High;
+						swing = b[i - k].High < b[i].High && b[i + k].High <= b[i].High;
 				}
 				if (swing) { swingIdx = i; break; }
 			}
 			if (swingIdx < 0)
 			{
-				why = "no " + tf + " swing " + (dir < 0 ? "low" : "high") + " to the left of the sweep point";
+				why = "no " + tf + " swing " + (dir < 0 ? "low" : "high") + " to the left of the sweep";
 				return false;
 			}
-			swingBar = ltf[swingIdx];
+			swingBar = b[swingIdx];
 			level = dir < 0 ? swingBar.Low : swingBar.High;
 
-			for (int j = anchorIdx + 1; j <= last; j++)
+			for (int j = sweepIdx + 1; j <= last; j++)
 			{
-				if (dir < 0 ? ltf[j].Close < level : ltf[j].Close > level)
+				if (dir < 0 ? b[j].Close < level : b[j].Close > level)
 				{
-					mssBar = ltf[j];
+					mssBar = b[j];
 					why = null;
 					return true;
 				}
 			}
-			why = string.Format(CultureInfo.InvariantCulture, "no {0} MSS inside the sweep candle (needed a {0} close {1} {2} after the sweep {3} at {4:HH:mm}, before {5:HH:mm})",
-				tf, dir < 0 ? "below the swing low" : "above the swing high", P(level), dir < 0 ? "high" : "low", ltf[anchorIdx].EndUser, sweep.WindowEnd);
+			why = string.Format(CultureInfo.InvariantCulture, "{0}: no close {1} {2} between the sweep at {3:HH:mm} and {4:HH:mm}",
+				tf, dir < 0 ? "below the swing low" : "above the swing high", P(level), b[sweepIdx].EndUser, next.WindowEnd);
 			return false;
 		}
 
@@ -562,97 +635,80 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		#region Drawing / status
 
-		// Every drawing goes to this chart AND, when "Share drawings" is on, to CrtDrawingHub, from where the
-		// CrtDrawings indicator copies it onto any other chart of the instrument (5m, 15m, 4H ...).
-		private void DrawRect(string tag, bool autoScale, DateTime t1, double y1, DateTime t2, double y2, Brush brush, Brush area, int opacity)
+		private string RangeTag(HtfCandle r)
 		{
-			Draw.Rectangle(this, tag, autoScale, t1, y1, t2, y2, brush, area, opacity);
-			if (hubKey != null)
-				CrtDrawingHub.Put(hubKey, new CrtDrawingHub.Item { Kind = "R", Tag = tag, T1 = t1, Y1 = y1, T2 = t2, Y2 = y2,
-					Brush = Serialize.BrushToString(brush), Opacity = opacity });
+			return TagPrefix + r.WindowStart.ToString("yyyyMMdd_HHmm", CultureInfo.InvariantCulture);
 		}
 
-		private void DrawLine(string tag, bool autoScale, DateTime t1, double y1, DateTime t2, double y2, Brush brush, DashStyleHelper dash, int width)
+		private void DrawRect(string tag, DateTime t1, double y1, DateTime t2, double y2, Brush brush, int opacity)
 		{
-			Draw.Line(this, tag, autoScale, t1, y1, t2, y2, brush, dash, width);
-			if (hubKey != null)
-				CrtDrawingHub.Put(hubKey, new CrtDrawingHub.Item { Kind = "L", Tag = tag, T1 = t1, Y1 = y1, T2 = t2, Y2 = y2,
-					Brush = Serialize.BrushToString(brush), Dash = dash, Width = width });
+			Draw.Rectangle(this, tag, false, t1, y1, t2, y2, brush, brush, opacity);
 		}
 
-		private void DrawText(string tag, bool autoScale, string text, DateTime t, double y, int yOffset, Brush brush, SimpleFont font,
-			TextAlignment align, Brush outline, Brush area, int opacity)
+		private void DrawLine(string tag, DateTime t1, double y1, DateTime t2, double y2, Brush brush, DashStyleHelper dash, int width)
 		{
-			Draw.Text(this, tag, autoScale, text, t, y, yOffset, brush, font, align, outline, area, opacity);
-			if (hubKey != null)
-				CrtDrawingHub.Put(hubKey, new CrtDrawingHub.Item { Kind = "T", Tag = tag, Text = text, T1 = t, Y1 = y, YOffset = yOffset,
-					Brush = Serialize.BrushToString(brush), FontSize = font != null ? font.Size : 10, Align = align });
+			Draw.Line(this, tag, false, t1, y1, t2, y2, brush, dash, width);
 		}
 
-		private void DrawStatus(string tag, string text)
+		private void DrawText(string tag, string text, DateTime t, double y, int yOffset, Brush brush, int size, TextAlignment align)
 		{
-			Draw.TextFixed(this, tag, text, TextPosition.TopLeft);
-			if (hubKey != null)
-				CrtDrawingHub.SetStatus(hubKey, text);
-		}
-
-		// Range box, sweep box, label, MSS line, and the range high / low / 50% and sweep high / low lines through the next candle.
-		private void DrawSetup(CrtSetup s)
-		{
-			string id = TagPrefix + s.Id;
-			HtfCandle range = s.Range, sweep = s.Sweep;
-			DateTime end = sweep.LastBarTime.AddMinutes(candleMinutes);
-
-			DrawRect(id + "_range", false, range.FirstBarTime, range.High, range.LastBarTime, range.Low, RangeBoxBrush, RangeBoxBrush, BoxOpacity);
-			DrawRect(id + "_sweep", false, sweep.FirstBarTime, sweep.High, sweep.LastBarTime, sweep.Low, SweepBoxBrush, SweepBoxBrush, BoxOpacity);
-			DrawText(id + "_label", false, (s.Direction > 0 ? "CRT BUY" : "CRT SELL") + " " + s.Id,
-				sweep.FirstBarTime, s.Direction < 0 ? sweep.High : sweep.Low, s.Direction < 0 ? 12 : -12, SweepBoxBrush,
-				new SimpleFont("Arial", 11), TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
-
-			DrawLine(id + "_rh", false, range.FirstBarTime, s.RangeHigh, end, s.RangeHigh, RangeBoxBrush, DashStyleHelper.Solid, 1);
-			DrawLine(id + "_rl", false, range.FirstBarTime, s.RangeLow, end, s.RangeLow, RangeBoxBrush, DashStyleHelper.Solid, 1);
-			DrawLine(id + "_rm", false, range.FirstBarTime, s.RangeMid, end, s.RangeMid, Brushes.Gray, DashStyleHelper.Dash, 1);
-			DrawLine(id + "_sx", false, sweep.FirstBarTime, s.SweepExtreme, end, s.SweepExtreme, SweepBoxBrush, DashStyleHelper.Dash, 1);
-			DrawText(id + "_sxt", false, "sweep " + (s.Direction < 0 ? "high " : "low ") + P(s.SweepExtreme), end, s.SweepExtreme,
-				s.Direction < 0 ? 8 : -8, SweepBoxBrush, new SimpleFont("Arial", 9), TextAlignment.Right, Brushes.Transparent, Brushes.Transparent, 0);
-
-			// MSS: from the broken swing to the candle that closed beyond it, with your text
-			if (s.SwingBar != null && s.MssBar != null)
-			{
-				DrawLine(id + "_mss", false, s.SwingBar.FirstTime, s.MssLevel, s.MssBar.Time, s.MssLevel, MssBrush, DashStyleHelper.Solid, MssLineWidth);
-				if (!string.IsNullOrWhiteSpace(MssText))
-					DrawText(id + "_msst", false, MssText, s.SwingBar.FirstTime.AddTicks((s.MssBar.Time - s.SwingBar.FirstTime).Ticks / 2), s.MssLevel,
-						s.Direction < 0 ? -(MssTextSize + 4) : MssTextSize + 4, MssBrush, new SimpleFont("Arial", MssTextSize),
-						TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
-			}
+			Draw.Text(this, tag, false, text, t, y, yOffset, brush, new SimpleFont("Arial", size), align, Brushes.Transparent, Brushes.Transparent, 0);
 		}
 
 		private void UpdateStatus()
 		{
-			string mode = string.Format("range candle {0}-{1} ({2}){3} | MSS {4}m inside the sweep candle | entries OFF - CRT setups are marked only",
-				FormatClock(anchor), FormatClock(anchor.Add(TimeSpan.FromMinutes(candleMinutes))), TimeBoxTimeZone,
-				OnlyTimeBoxCandle ? "" : " - every candle of this length", mssMinutes);
-			DrawStatus(TagPrefix + "status", "CRT | " + mode + "\n" + (lastResult != null ? "Last CRT: " + lastResult : "Waiting for range candle + sweep")
-				+ (chartWarning != null ? "\n" + chartWarning : ""));
+			string mss = "MSS " + mss1.Minutes + "m" + (mss2 != null ? " (backup " + mss2.Minutes + "m)" : "");
+			Draw.TextFixed(this, TagPrefix + "status", "CRT | " + RangesShort() + " | " + mss + " | entries OFF - ranges are marked only\n"
+				+ (lastResult != null ? "Last: " + lastResult : "Waiting for the first range candle") + (chartWarning != null ? "\n" + chartWarning : ""), TextPosition.TopLeft);
 		}
 
-		// The time box in its own time zone and on the NinjaTrader clock.
-		private string TimeBoxText()
+		private string RangesShort()
 		{
-			DateTime r = DateTime.Today + anchor;
+			if (everyCandle) return "ICT 4H ranges (MGC/GC): 6 PM, 10 PM, 2 AM, 6 AM, 10 AM, 2 PM New York";
+			return "range candle " + FormatClock(anchor) + "-" + FormatClock(anchor.Add(TimeSpan.FromMinutes(candleMinutes))) + " (" + TimeBoxTimeZone + ")";
+		}
+
+		// The range candles in their own time zone and on the NinjaTrader clock.
+		private string RangesText()
+		{
 			Func<DateTime, string> clock = t => t.ToString("h:mm tt", CultureInfo.InvariantCulture);
-			Func<DateTime, string> nt = t => clock(sameTz ? t : ConvertTz(t, userTz, ntTz));
+			Func<DateTime, string> nt = t => clock(sameTz(rangeTz) ? t : ConvertTz(t, rangeTz, ntTz));
+			DateTime r = DateTime.Today + anchor;
+			if (everyCandle)
+			{
+				string own = "Ranges: every ICT 4H candle of the CME day (6 PM, 10 PM, 2 AM, 6 AM, 10 AM, 2 PM New York)";
+				if (sameTz(rangeTz)) return own;
+				string list = string.Join(", ", Enumerable.Range(0, 6).Select(i => nt(r.AddHours(4 * i))).ToArray());
+				return own + " = " + list + " on your NinjaTrader clock";
+			}
 			DateTime e = r.AddMinutes(candleMinutes), e2 = r.AddMinutes(2 * candleMinutes);
-			string own = string.Format("Time box: range candle {0}-{1}, sweep candle {1}-{2} ({3}), MSS on {4}m candles inside the sweep candle",
-				clock(r), clock(e), clock(e2), TimeBoxTimeZone, mssMinutes);
-			string every = OnlyTimeBoxCandle ? "" : " - every candle of this length is checked";
-			if (sameTz) return own + every;
-			return own + " = range " + nt(r) + "-" + nt(e) + ", sweep " + nt(e) + "-" + nt(e2) + " on your NinjaTrader clock" + every;
+			string txt = string.Format("Range candle {0}-{1}, next candle {1}-{2} ({3})", clock(r), clock(e), clock(e2), TimeBoxTimeZone);
+			if (sameTz(rangeTz)) return txt;
+			return txt + " = range " + nt(r) + "-" + nt(e) + ", next " + nt(e) + "-" + nt(e2) + " on your NinjaTrader clock";
 		}
 
 		#endregion
 
 		#region Utilities
+
+		private bool sameTz(TimeZoneInfo z)
+		{
+			return z == null || ntTz == null || z.Id == ntTz.Id;
+		}
+
+		private DateTime ToRange(DateTime chartTime)
+		{
+			return sameTz(rangeTz) ? chartTime : ConvertTz(chartTime, ntTz, rangeTz);
+		}
+
+		// Start of the range-length candle that contains t (grid anchored at the range start time).
+		private DateTime WindowStartFor(DateTime t)
+		{
+			DateTime a = t.Date + anchor;
+			if (t < a) a = a.AddDays(-1);
+			int k = (int)Math.Floor((t - a).TotalMinutes / candleMinutes);
+			return a.AddMinutes((double)k * candleMinutes);
+		}
 
 		private string P(double price)
 		{
@@ -669,20 +725,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 			int h = hour12 % 12;
 			if (ampm == Crt4hAmPm.PM) h += 12;
 			return new TimeSpan(h, minute, 0);
-		}
-
-		// Start of the range-length window that contains userTime (grid anchored at the range start time).
-		private DateTime WindowStartFor(DateTime userTime)
-		{
-			DateTime a = userTime.Date + anchor;
-			if (userTime < a) a = a.AddDays(-1);
-			int k = (int)Math.Floor((userTime - a).TotalMinutes / candleMinutes);
-			return a.AddMinutes((double)k * candleMinutes);
-		}
-
-		private DateTime ToUser(DateTime chartTime)
-		{
-			return sameTz ? chartTime : ConvertTz(chartTime, ntTz, userTz);
 		}
 
 		private static DateTime ConvertTz(DateTime t, TimeZoneInfo from, TimeZoneInfo to)
@@ -724,17 +766,17 @@ namespace NinjaTrader.NinjaScript.Strategies
 				chartWarning = "Note: use a minute chart for the drawings.";
 			if (chartWarning != null)
 				Print("[CRT] " + chartWarning);
-			Print("[CRT] Entries are OFF in this version - the strategy only finds and draws CRT setups.");
-			Print("[CRT] " + TimeBoxText());
-			if (candleMinutes < 3 * mssMinutes)
-				Print("[CRT] Note: the sweep candle (" + candleMinutes + " min) holds fewer than 3 MSS candles (" + mssMinutes + " min) - an MSS inside it is hardly possible.");
-			else if (candleMinutes % mssMinutes != 0)
-				Print("[CRT] Note: the candle length (" + candleMinutes + " min) is not a multiple of the MSS timeframe (" + mssMinutes + " min); the last MSS candle of the sweep candle is not used.");
+			Print("[CRT] Entries are OFF in this version - the strategy only marks CRT ranges (VALID / INVALID).");
+			Print("[CRT] " + RangesText());
+			Print("[CRT] MSS: " + mss1.Minutes + "m" + (mss2 != null ? ", backup " + mss2.Minutes + "m" : "") + " inside the next candle. Force close: "
+				+ (ForceClose ? "every day at " + FormatClock(forceCloseTime) + " (" + TimeBoxTimeZone + ")" : "off") + ".");
+			if (!everyCandle && candleMinutes < 3 * mss1.Minutes)
+				Print("[CRT] Note: the candle (" + candleMinutes + " min) holds fewer than 3 MSS candles (" + mss1.Minutes + " min) - an MSS inside it is hardly possible.");
 			if (Instrument != null)
 			{
 				string nm = Instrument.MasterInstrument.Name.ToUpperInvariant();
-				if (!nm.Contains("XAU") && nm != "GC" && nm != "MGC")
-					Print("[CRT] Note: this strategy is tuned for gold futures (GC / MGC); running on " + Instrument.MasterInstrument.Name + ".");
+				if (nm != "GC" && nm != "MGC")
+					Print("[CRT] Note: the ICT 4H ranges are made for MGC / GC; running on " + Instrument.MasterInstrument.Name + ".");
 			}
 		}
 
@@ -750,70 +792,97 @@ namespace NinjaTrader.NinjaScript.Strategies
 		#region Properties
 
 		[NinjaScriptProperty]
-		[Display(Name = "Time box time zone", Description = "Time zone of the time box below. NewYork is standard for CME futures.", Order = 1, GroupName = "1. CRT Range (Time Box)")]
+		[Display(Name = "Range mode", Description = "IctFutures4H = every 4H candle of the CME day (6 PM, 10 PM, 2 AM, 6 AM, 10 AM, 2 PM New York) is a range. Custom = your own candle (start / end time below), once a day.", Order = 1, GroupName = "1. CRT Range")]
+		public Crt4hRangeMode RangeMode { get; set; }
+
+		[NinjaScriptProperty]
+		[Display(Name = "Time zone", Description = "Time zone of the custom range candle and of the force-close time. (The ICT 4H ranges always use New York.)", Order = 2, GroupName = "1. CRT Range")]
 		public Crt4hTimeZone TimeBoxTimeZone { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(1, 12)]
-		[Display(Name = "Range candle start - hour (1-12)", Description = "Start of YOUR range candle. The sweep candle is the next candle of the same length.", Order = 2, GroupName = "1. CRT Range (Time Box)")]
+		[Display(Name = "Custom range start - hour (1-12)", Description = "Range mode Custom: start of your range candle. The next candle has the same length.", Order = 3, GroupName = "1. CRT Range")]
 		public int RangeStartHour { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(0, 59)]
-		[Display(Name = "Range candle start - minute", Order = 3, GroupName = "1. CRT Range (Time Box)")]
+		[Display(Name = "Custom range start - minute", Order = 4, GroupName = "1. CRT Range")]
 		public int RangeStartMinute { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Range candle start - AM/PM", Order = 4, GroupName = "1. CRT Range (Time Box)")]
+		[Display(Name = "Custom range start - AM/PM", Order = 5, GroupName = "1. CRT Range")]
 		public Crt4hAmPm RangeStartAmPm { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(1, 12)]
-		[Display(Name = "Range candle end - hour (1-12)", Description = "End of YOUR range candle (e.g. 2:00 AM -> 6:00 AM = a 4H candle). An end before the start crosses midnight.", Order = 5, GroupName = "1. CRT Range (Time Box)")]
+		[Display(Name = "Custom range end - hour (1-12)", Description = "Range mode Custom: end of your range candle (an end before the start crosses midnight).", Order = 6, GroupName = "1. CRT Range")]
 		public int RangeEndHour { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(0, 59)]
-		[Display(Name = "Range candle end - minute", Order = 6, GroupName = "1. CRT Range (Time Box)")]
+		[Display(Name = "Custom range end - minute", Order = 7, GroupName = "1. CRT Range")]
 		public int RangeEndMinute { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Range candle end - AM/PM", Order = 7, GroupName = "1. CRT Range (Time Box)")]
+		[Display(Name = "Custom range end - AM/PM", Order = 8, GroupName = "1. CRT Range")]
 		public Crt4hAmPm RangeEndAmPm { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Only the time-box candle", Description = "True = only the candle that starts at your start time can be a range candle (once a day). False = every candle of this length (grid from your start time).", Order = 8, GroupName = "1. CRT Range (Time Box)")]
-		public bool OnlyTimeBoxCandle { get; set; }
-
-		[NinjaScriptProperty]
-		[Display(Name = "Allowed direction", Description = "Both / LongOnly (low swept, buy setups) / ShortOnly (high swept, sell setups).", Order = 9, GroupName = "1. CRT Range (Time Box)")]
+		[Display(Name = "Allowed direction", Description = "Both / LongOnly (low taken, buy setups) / ShortOnly (high taken, sell setups).", Order = 9, GroupName = "1. CRT Range")]
 		public Crt4hDirection AllowedDirection { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(1, 240)]
-		[Display(Name = "MSS timeframe (minutes)", Description = "Candles the MSS is looked for on (default 15). The MSS must happen inside the sweep candle, or it is not a CRT.", Order = 1, GroupName = "2. CRT Confirmation (MSS)")]
+		[Display(Name = "MSS timeframe (minutes)", Description = "The MSS must happen on these candles inside the next candle (default 15).", Order = 1, GroupName = "2. CRT Confirmation (MSS)")]
 		public int MssTimeframeMinutes { get; set; }
 
 		[NinjaScriptProperty]
+		[Display(Name = "Use backup MSS timeframe", Description = "If there is no MSS on the MSS timeframe, an MSS on the backup timeframe (default 5m) still makes the CRT valid.", Order = 2, GroupName = "2. CRT Confirmation (MSS)")]
+		public bool UseBackupMss { get; set; }
+
+		[NinjaScriptProperty]
+		[Range(1, 240)]
+		[Display(Name = "Backup MSS timeframe (minutes)", Order = 3, GroupName = "2. CRT Confirmation (MSS)")]
+		public int BackupMssTimeframeMinutes { get; set; }
+
+		[NinjaScriptProperty]
 		[Range(1, 10)]
-		[Display(Name = "Swing strength (bars each side)", Description = "1 = 3-candle swing. The MSS level is the first swing to the left of the sweep point.", Order = 2, GroupName = "2. CRT Confirmation (MSS)")]
+		[Display(Name = "Swing strength (bars each side)", Description = "1 = 3-candle swing. The MSS level is the first swing to the left of the sweep point.", Order = 4, GroupName = "2. CRT Confirmation (MSS)")]
 		public int SwingStrength { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Flatten before weekend", Description = "Friday 4:45 PM New York: close any open position (safety; this version opens none). Turn off for markets that trade at the weekend.", Order = 1, GroupName = "4. Session")]
+		[Display(Name = "Force close", Description = "Every day at the force-close time any open position is closed.", Order = 1, GroupName = "3. Force Close / Session")]
+		public bool ForceClose { get; set; }
+
+		[NinjaScriptProperty]
+		[Range(1, 12)]
+		[Display(Name = "Force close - hour (1-12)", Description = "Default 4:45 PM (time zone setting, New York by default) - before the CME daily close at 5 PM New York.", Order = 2, GroupName = "3. Force Close / Session")]
+		public int ForceCloseHour { get; set; }
+
+		[NinjaScriptProperty]
+		[Range(0, 59)]
+		[Display(Name = "Force close - minute", Order = 3, GroupName = "3. Force Close / Session")]
+		public int ForceCloseMinute { get; set; }
+
+		[NinjaScriptProperty]
+		[Display(Name = "Force close - AM/PM", Order = 4, GroupName = "3. Force Close / Session")]
+		public Crt4hAmPm ForceCloseAmPm { get; set; }
+
+		[NinjaScriptProperty]
+		[Display(Name = "Flatten before weekend", Description = "Friday 4:45 PM New York: close any open position.", Order = 5, GroupName = "3. Force Close / Session")]
 		public bool FlattenBeforeWeekend { get; set; }
 
-		[Display(Name = "Show drawings", Order = 1, GroupName = "5. Display")]
+		[Display(Name = "Show drawings", Order = 1, GroupName = "4. Display")]
 		public bool ShowDrawings { get; set; }
 
-		[Display(Name = "Print log to Output window", Order = 2, GroupName = "5. Display")]
+		[Display(Name = "Show invalid ranges", Description = "Keep INVALID ranges on the chart (with their reason). Off = only valid CRTs stay.", Order = 2, GroupName = "4. Display")]
+		public bool ShowInvalidRanges { get; set; }
+
+		[Display(Name = "Print log to Output window", Order = 3, GroupName = "4. Display")]
 		public bool EnableLog { get; set; }
 
-		[Display(Name = "Share drawings (CrtDrawings indicator)", Description = "Lets the CrtDrawings indicator show this strategy's drawings on other charts of the same instrument (5m, 15m, 4H ...).", Order = 3, GroupName = "5. Display")]
-		public bool ShareDrawings { get; set; }
-
 		[XmlIgnore]
-		[Display(Name = "CRT range box colour", Order = 4, GroupName = "5. Display")]
+		[Display(Name = "CRT range box colour", Order = 4, GroupName = "4. Display")]
 		public Brush RangeBoxBrush { get; set; }
 
 		[Browsable(false)]
@@ -824,7 +893,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		}
 
 		[XmlIgnore]
-		[Display(Name = "Sweep candle box colour", Order = 5, GroupName = "5. Display")]
+		[Display(Name = "Sweep candle box colour", Order = 5, GroupName = "4. Display")]
 		public Brush SweepBoxBrush { get; set; }
 
 		[Browsable(false)]
@@ -835,11 +904,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 		}
 
 		[Range(0, 100)]
-		[Display(Name = "Box fill opacity (%)", Description = "0 = outline only, 100 = solid.", Order = 6, GroupName = "5. Display")]
+		[Display(Name = "Box fill opacity (%)", Description = "0 = outline only, 100 = solid.", Order = 6, GroupName = "4. Display")]
 		public int BoxOpacity { get; set; }
 
 		[XmlIgnore]
-		[Display(Name = "MSS line colour", Order = 7, GroupName = "5. Display")]
+		[Display(Name = "MSS line colour", Order = 7, GroupName = "4. Display")]
 		public Brush MssBrush { get; set; }
 
 		[Browsable(false)]
@@ -850,131 +919,44 @@ namespace NinjaTrader.NinjaScript.Strategies
 		}
 
 		[Range(1, 10)]
-		[Display(Name = "MSS line width", Order = 8, GroupName = "5. Display")]
+		[Display(Name = "MSS line width", Order = 8, GroupName = "4. Display")]
 		public int MssLineWidth { get; set; }
 
-		[Display(Name = "MSS text", Description = "Text written on the MSS line. Leave empty for no text.", Order = 9, GroupName = "5. Display")]
+		[Display(Name = "MSS text", Description = "Text written on the MSS line (the timeframe is added, e.g. MSS 15m). Leave empty for no text.", Order = 9, GroupName = "4. Display")]
 		public string MssText { get; set; }
 
 		[Range(6, 30)]
-		[Display(Name = "MSS text size", Order = 10, GroupName = "5. Display")]
+		[Display(Name = "MSS text size", Order = 10, GroupName = "4. Display")]
 		public int MssTextSize { get; set; }
 
-		[Display(Name = "Trace orders (debug)", Description = "Also print NinjaTrader's own order messages, e.g. why an order was ignored or rejected.", Order = 1, GroupName = "6. Diagnostics")]
+		[XmlIgnore]
+		[Display(Name = "VALID CRT text colour", Order = 11, GroupName = "4. Display")]
+		public Brush ValidBrush { get; set; }
+
+		[Browsable(false)]
+		public string ValidBrushSerializable
+		{
+			get { return Serialize.BrushToString(ValidBrush); }
+			set { ValidBrush = Serialize.StringToBrush(value); }
+		}
+
+		[XmlIgnore]
+		[Display(Name = "INVALID CRT text colour", Order = 12, GroupName = "4. Display")]
+		public Brush InvalidBrush { get; set; }
+
+		[Browsable(false)]
+		public string InvalidBrushSerializable
+		{
+			get { return Serialize.BrushToString(InvalidBrush); }
+			set { InvalidBrush = Serialize.StringToBrush(value); }
+		}
+
+		[Display(Name = "Trace orders (debug)", Description = "Also print NinjaTrader's own order messages, e.g. why an order was ignored or rejected.", Order = 1, GroupName = "5. Diagnostics")]
 		public bool TraceOrdersDebug { get; set; }
 
-		[Display(Name = "Send test order when live", Description = "When the strategy goes live: a 1-contract BUY LIMIT 5% below the price, cancelled one minute later, to check that orders reach your broker. The result is printed in the Output window.", Order = 2, GroupName = "6. Diagnostics")]
+		[Display(Name = "Send test order when live", Description = "When the strategy goes live: a 1-contract BUY LIMIT 5% below the price, cancelled one minute later, to check that orders reach your broker. The result is printed in the Output window.", Order = 2, GroupName = "5. Diagnostics")]
 		public bool SendTestOrder { get; set; }
 
 		#endregion
-	}
-
-	// Drawings of a running CrtStrategy, per instrument, for the CrtDrawings indicator on other charts.
-	// Strategy and indicators run on different threads: everything is behind one lock, items are never changed
-	// after they are stored, and brushes travel as strings.
-	public static class CrtDrawingHub
-	{
-		public class Item
-		{
-			public string Kind;          // "R" rectangle, "L" line, "T" text
-			public string Tag, Text, Brush;
-			public DateTime T1, T2;
-			public double Y1, Y2, FontSize;
-			public int Opacity, Width, YOffset;
-			public DashStyleHelper Dash;
-			public TextAlignment Align;
-
-			public bool SameAs(Item o)
-			{
-				return o != null && Kind == o.Kind && Tag == o.Tag && Text == o.Text && Brush == o.Brush && T1 == o.T1 && T2 == o.T2
-					&& Y1 == o.Y1 && Y2 == o.Y2 && FontSize == o.FontSize && Opacity == o.Opacity && Width == o.Width
-					&& YOffset == o.YOffset && Dash == o.Dash && Align == o.Align;
-			}
-		}
-
-		private class Board
-		{
-			public readonly Dictionary<string, Item> Items = new Dictionary<string, Item>();
-			public string Status = "";
-			public long Version = 1;
-		}
-
-		private static readonly object Sync = new object();
-		private static readonly Dictionary<string, Board> Boards = new Dictionary<string, Board>();
-
-		private static Board Get(string key)
-		{
-			Board b;
-			if (!Boards.TryGetValue(key, out b))
-			{
-				b = new Board();
-				Boards[key] = b;
-			}
-			return b;
-		}
-
-		// A strategy (re)starts on this instrument: drop the drawings of an earlier run.
-		public static void Begin(string key)
-		{
-			lock (Sync)
-			{
-				Board b = Get(key);
-				b.Items.Clear();
-				b.Status = "";
-				b.Version++;
-			}
-		}
-
-		public static void Put(string key, Item item)
-		{
-			lock (Sync)
-			{
-				Board b = Get(key);
-				Item old;
-				if (b.Items.TryGetValue(item.Tag, out old) && old.SameAs(item)) return;
-				b.Items[item.Tag] = item;
-				b.Version++;
-			}
-		}
-
-		public static void Remove(string key, string tag)
-		{
-			lock (Sync)
-			{
-				Board b = Get(key);
-				if (b.Items.Remove(tag)) b.Version++;
-			}
-		}
-
-		public static void SetStatus(string key, string text)
-		{
-			lock (Sync)
-			{
-				Board b = Get(key);
-				if (b.Status == text) return;
-				b.Status = text;
-				b.Version++;
-			}
-		}
-
-		// All drawings of the instrument, or null when nothing changed since `version`.
-		public static List<Item> Read(string key, ref long version, out string status)
-		{
-			lock (Sync)
-			{
-				Board b;
-				if (!Boards.TryGetValue(key, out b))
-				{
-					status = "CRT | waiting for CrtStrategy to run on a chart of " + key;
-					if (version == 0) return null;
-					version = 0;
-					return new List<Item>();
-				}
-				status = b.Status;
-				if (b.Version == version) return null;
-				version = b.Version;
-				return new List<Item>(b.Items.Values);
-			}
-		}
 	}
 }

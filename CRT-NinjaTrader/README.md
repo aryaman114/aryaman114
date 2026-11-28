@@ -1,76 +1,73 @@
-# CRT Strategy (4H) for NinjaTrader 8 — Gold futures (GC / MGC)
+# CRT Strategy for NinjaTrader 8 — MGC / GC
 
-**This version finds and draws CRT setups only. It does not place trades.**
+**This version marks CRT ranges only. It does not place trades** (no entry rule yet).
 
-The entry rules (5m / 15m MSS + breaker block / FVG), the risk and position-size rules, and *Cancel if 50% hit before fill* were removed. A new entry will be added again.
+File: [`Strategies/CrtStrategy.cs`](Strategies/CrtStrategy.cs)
 
-Files:
-* [`Strategies/CrtStrategy.cs`](Strategies/CrtStrategy.cs): the strategy.
-* [`Indicators/CrtDrawings.cs`](Indicators/CrtDrawings.cs): shows the strategy's drawings on your other charts (5m, 15m, 4H ...).
-
-TradingView version (still with the earlier entry rules): [`../CRT-TradingView`](../CRT-TradingView)
+TradingView version (older rules, with entries): [`../CRT-TradingView`](../CRT-TradingView)
 
 ---
 
-## 1. What it marks
+## 1. Range candles
 
-A CRT is marked **only when all three are true**:
-
-| Step | Rule |
+| Range mode | Which candles are ranges |
 |---|---|
-| Range candle | **Your candle**: start and end time (hour, minute, **AM/PM**) in the settings, e.g. 2:00 AM → 6:00 AM (a 4H candle) or 9:30 AM → 11:00 AM. Its high and low include the wicks. An end before the start crosses midnight. |
-| Sweep candle | The **next candle of the same length**, starting when the range candle ends. It must trade beyond **one** end of the range and **close back inside**. **High swept → SELL**, target = range low. **Low swept → BUY**, target = range high. |
-| MSS inside the sweep candle | On the **MSS timeframe** (default **15 minute**), a candle must **close beyond the first 3-candle swing to the left of the sweep point** before the sweep candle closes. The sweep point is the 15m candle that made the sweep high / low. Example: 4H range candle → the MSS must happen on 15m within the next 4H. |
+| **IctFutures4H** (default) | **Every 4H candle of the CME day** for MGC / GC: **6 PM, 10 PM, 2 AM, 6 AM, 10 AM, 2 PM** New York. |
+| Custom | **Your own candle**: start and end time (hour, minute, AM/PM), once a day. |
 
-**Not a CRT** (logged, not drawn):
-* the next candle forms inside the range without sweeping it;
-* both ends are swept, or the close is outside the range;
-* no MSS inside the sweep candle. The log names the level and time needed, for example `no 15m MSS inside the sweep candle (needed a 15m close below the swing low … after the sweep high at 08:30, before 10:00)`.
+Each range candle gets a box with **`Range 02:00`** (its start time) on it. Underneath it says **`waiting for the next candle`**. When the next candle (same length) closes, that line changes to the range's **status**.
 
-For each setup it draws:
-* the range box and the sweep candle box, with a `CRT SELL CRT1` / `CRT BUY CRT1` label;
+## 2. Status under each range
+
+| Status | When |
+|---|---|
+| **VALID CRT - SELL - 15m MSS** | The next candle went **above the range high**, came back, and **closed inside the range**. While that candle was still open, a **15m candle closed below the first 3-candle swing low** to the left of the high (the MSS). |
+| **VALID CRT - BUY - 15m MSS** | The same the other way round: below the range low, closed back inside, a 15m candle closed above the swing high. |
+| **VALID CRT - … - 5m MSS (backup)** | There was no 15m MSS inside the next candle, but there was a **5m MSS**. |
+| **INVALID CRT - next candle did not take the range high or low** | The next candle stayed inside the range (an inside candle). |
+| **INVALID CRT - next candle took both the high and the low** | It went above the high **and** below the low. |
+| **INVALID CRT - next candle took the high but closed outside the range** | It went above the high and **closed above it** (or below the low and closed below it). |
+| **INVALID CRT - no MSS on 15m or 5m inside the next candle** | It took one side and closed inside, but there was **no MSS** before it closed. |
+
+**Example, ICT 4H:** the 2 AM candle is the range. The 6 AM candle takes its high, closes back inside at 10 AM, and at 9:15 a 15m candle closed below the swing low. The 2 AM range shows **VALID CRT - SELL - 15m MSS**. If that 15m close had come only at 10:15, after the 6 AM candle closed, the bot checks 5m. With no 5m MSS either, it shows **INVALID CRT - no MSS on 15m or 5m inside the next candle**.
+
+For a **valid CRT** it also draws:
+* the sweep candle box with `CRT SELL CRT1` / `CRT BUY CRT1`;
+* the **MSS line** (`MSS 15m` or `MSS 5m`);
 * the range high, low and 50% lines;
-* the sweep high / low line (where a stop would go);
-* the **MSS line**, from the broken swing to the candle that closed beyond it, with your MSS text.
+* the sweep high / low line.
 
-The range and sweep lines run through the next candle.
+The NinjaScript Output window prints the same status for every range. The status box at the top left shows the last result.
 
-The NinjaScript Output window prints one line for every range-length candle and every setup, for example:
+## 3. Force close
 
-`CRT1: SELL CRT confirmed. Range 01-14 02:00 H … | Sweep candle H … 15m MSS 01-14 09:15 - close … below the swing low …. 50% = …, sweep high = …, target (opposite end) = …. No entry rule set - nothing is traded.`
-
-The status box at the top left shows *entries OFF* and the last CRT.
+Every day at the **force-close time** (default **4:45 PM New York**, before the CME daily close at 5 PM), any open position is closed. *Flatten before weekend* (Friday 4:45 PM New York) is still there too. No positions are opened in this version; the force close is ready for when the entry is added.
 
 ---
 
-## 2. Install in NinjaTrader 8
+## 4. Install in NinjaTrader 8
 
-1. Copy **`CrtStrategy.cs`** to `Documents\NinjaTrader 8\bin\Custom\Strategies\` and **`CrtDrawings.cs`** to `Documents\NinjaTrader 8\bin\Custom\Indicators\`.
+1. Copy **`CrtStrategy.cs`** to `Documents\NinjaTrader 8\bin\Custom\Strategies\`. If you installed **`CrtDrawings.cs`** before, delete it from `...\Custom\Indicators\`.
 2. **New → NinjaScript Editor**, then press **F5**.
-3. Open a **GC or MGC** chart (any minute timeframe) with at least **10 days** loaded. The strategy builds your range / sweep candles and the 15m candles itself from 1-minute data. Right-click → **Strategies** → add **CrtStrategy**, tick **Enabled**, then click **OK**.
-4. On your other charts of the same instrument (for example 15 minute and 4H), right-click → **Indicators** → add **CrtDrawings** to see the same drawings there.
+3. Open an **MGC or GC** chart (any minute timeframe) with at least **10 days** loaded. Right-click → **Strategies** → add **CrtStrategy**, tick **Enabled**, then click **OK**.
 
-Run the strategy on **one chart only**.
-
----
-
-## 3. Settings
+## 5. Settings
 
 | Group | Setting | Default |
 |---|---|---|
-| 1. CRT Range (Time Box) | Time box time zone | NewYork |
-| | **Range candle start** – hour / minute / AM-PM | 2 : 00 AM |
-| | **Range candle end** – hour / minute / AM-PM | 6 : 00 AM (→ sweep candle 6–10 AM) |
-| | Only the time-box candle | true (`false` = every candle of that length is checked) |
-| | Allowed direction | Both (LongOnly / ShortOnly) |
-| 2. CRT Confirmation (MSS) | **MSS timeframe (minutes)** | **15** |
+| 1. CRT Range | **Range mode** | **IctFutures4H** (or Custom) |
+| | Time zone | NewYork (custom range and force close) |
+| | Custom range start / end – hour / minute / AM-PM | 2:00 AM / 6:00 AM (Custom mode only) |
+| | Allowed direction | Both |
+| 2. CRT Confirmation (MSS) | MSS timeframe (minutes) | 15 |
+| | **Use backup MSS timeframe** / Backup MSS timeframe | **on / 5** |
 | | Swing strength | 1 (= 3-candle swing) |
-| 4. Session | Flatten before weekend (Fri 4:45 PM New York) | on (safety only; no positions are opened) |
-| 5. Display | Show drawings / Print log / Share drawings (CrtDrawings indicator) | on / on / on |
-| | CRT range box colour, Sweep candle box colour, Box fill opacity | DodgerBlue, Orange, 10% |
+| 3. Force Close / Session | **Force close** / time | **on / 4:45 PM** |
+| | Flatten before weekend | on |
+| 4. Display | Show drawings / **Show invalid ranges** / Print log | on / on / on |
+| | Range box, sweep box colour, fill opacity | DodgerBlue, Orange, 10% |
 | | MSS line colour, width, text, text size | Magenta, 2, "MSS", 11 |
-| 6. Diagnostics | Trace orders (debug) / Send test order when live | off / off |
-
-*Send test order when live* places a 1-contract BUY LIMIT 5% below the price and cancels it one minute later. It checks that orders reach your broker. The result is printed in the Output window.
+| | VALID / INVALID CRT text colour | LimeGreen / IndianRed |
+| 5. Diagnostics | Trace orders (debug) / Send test order when live | off / off |
 
 > Disclaimer: This code is for education and research. It is not financial advice. Trading carries substantial risk of loss.
