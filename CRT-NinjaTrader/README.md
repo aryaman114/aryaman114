@@ -8,7 +8,7 @@ This is an automated **Candle Range Theory (CRT)** strategy on the **4H** candle
 | $ per point | GC: $100 per contract, MGC: $10 per contract |
 |---|---|
 | Example: $300 risk, 28.75-point stop | GC: $2,875 per contract → **no trade**. MGC: $287.50 → **1 contract** (runs to the opposite end, breakeven at 50%). |
-| 50% partial booking | needs **2 contracts**: 1 books at 50% of the range, 1 runs. On MGC that means a stop of 15 points or less with $300 risk, or a higher *Risk per trade* |
+| Exits | **All contracts** target the opposite end of the range. No partial booking. The stop moves to breakeven when price reaches 50% of the range. |
 
 The first lines in the NinjaScript Output window show the size setup, for example `Size: whole futures contracts, max 2. 1 contract = $10 per point`.
 
@@ -27,9 +27,9 @@ TradingView version with the same rules: [`../CRT-TradingView`](../CRT-TradingVi
 |---|---|
 | Range candle | The 4H candle that starts at your **time box** (start hour, minute, **AM/PM**). Its high and low include the wicks. |
 | Sweep candle | The next 4H candle must trade beyond **one** end of the range and **close back inside**. **High swept → SELL**, target = range low. **Low swept → BUY**, target = range high. Otherwise the setup is ignored. |
-| MSS | Looked for on the **5 minute and the 15 minute** candles separately. The **sweep point** is the candle that made the sweep candle's high (sell) or low (buy). The **MSS level** is the **first 3-candle swing to the left** of it. A candle **closing beyond** that level is the MSS. |
-| Entry | During the **next 4H candle**, a limit order at the **breaker block** if there is one, otherwise at the **first FVG** (price rules below). Breaker on **both 5m and 15m** → the one with the **smaller stop loss** (same for the FVG). |
-| Better level later | The 15m MSS often confirms after the 5m one. If a better zone appears while the limit is **still unfilled**, the order is cancelled and placed again there, with the contracts worked out again. Examples: a 15m breaker with a smaller stop, or a breaker when the order sits on an FVG. The new orders are named `CRT3-2_A1`, ... |
+| MSS | **Only the 15 minute MSS allows an entry** (setting *MSS only on 15m*). The **sweep point** is the candle that made the sweep candle's high (sell) or low (buy). The **MSS level** is the **first 3-candle swing to the left** of it. A **15m candle closing beyond** that level is the MSS. The 5m MSS is still tracked, but only to find **backup zones**. It does not trigger a trade and is not drawn. |
+| Entry | After the 15m MSS, during the **next 4H candle**, one limit order at the first zone found in this order:<br>1. **15m breaker block**<br>2. 5m breaker block<br>3. 15m FVG<br>4. 5m FVG<br>The price rules are below. Setting *Timeframe priority = SmallerStop* uses the zone with the smaller stop instead of 15m first. |
+| Better level later | If a zone higher in that order appears while the limit is **still unfilled** (for example a 15m FVG one candle later), the order is cancelled and placed again there, with the contracts worked out again. The new orders are named `CRT3-2_A2`, ... |
 | Stop loss | The sweep candle **high (sells) / low (buys)**, plus an optional buffer. |
 
 ### Entry price rules
@@ -63,12 +63,12 @@ Every zone is drawn per timeframe (`BB 5m`, `BB 15m`, `FVG 5m` ...) as a box wit
 
 Contracts are added one at a time while the **total** risk fits within Risk per trade, up to **Max contracts** (default 2). If even 1 contract risks too much, there is no trade. The log says so, for example `no trade - risk for the smallest size (1 contract) $287.50 is more than Risk per trade $200.00`.
 
-Example, sell on MGC ($10 per point), Risk per trade $600:
+Example, sell on MGC ($10 per point), Risk per trade $600, after the 15m MSS:
 
 | Level | Entry | Stop | Risk of 1 contract | Contracts |
 |---|---|---|---|---|
-| 5m breaker wick 0.5 (block 4.5 pts) | 2646.0 | 2680.2 | $342 | 1 |
-| 15m breaker 0.5 (block 45.5 pts) | 2652.5 | 2680.2 | $277 | **2** ← smaller stop, used |
+| 15m breaker 0.5 (block 45.5 pts) | 2652.5 | 2680.2 | $277 | **2** ← 15m first, used |
+| 5m breaker wick 0.5 (block 4.5 pts) | 2646.0 | 2680.2 | $342 | backup only |
 
 With `EntryModel = BreakerAndFvg`, the contracts are split between the breaker and the FVG instead, alternating between the two levels.
 
@@ -76,8 +76,8 @@ With `EntryModel = BreakerAndFvg`, the contracts are split between the breaker a
 
 ### Exits
 
-* **Contracts booked at 50% (%)** (default 50%): with 2 contracts, **1 books at 50% of the range** and **1 runs to the opposite end**. A 1-contract trade runs to the opposite end.
-* When price reaches 50% of the range, or the 50% target fills, the stop of the open contracts moves to **breakeven**, and unfilled entry orders are cancelled.
+* **All contracts** have their target at the **opposite end of the range**. There is no partial booking.
+* When price reaches **50% of the range**, the stop of all open contracts moves to **breakeven**, and unfilled entry orders are cancelled.
 * Unfilled limits are also cancelled at the end of the entry candle, at the end of the session, or if 50% is reached before any of them fills.
 
 ---
@@ -88,7 +88,7 @@ With `EntryModel = BreakerAndFvg`, the contracts are split between the breaker a
 2. **New → NinjaScript Editor**, then press **F5**.
 3. Open a **GC or MGC** futures chart with at least **10 days** loaded. Any minute chart works, because the strategy builds its own 5m / 15m candles. **5 minute** bars show the drawings best.
 4. Right-click the chart → **Strategies** → add **CrtStrategy**, set the parameters, use **Sim101** first, tick **Enabled**, then click **OK**.
-5. **New → NinjaScript Output** shows the size setup (`Size: whole futures contracts, max 2 ...`) and every decision: setup, the 5m / 15m MSS, breaker, FVG, the entry rule used (`15m Breaker 0.5` ...), order moves, contracts, orders and exits.
+5. **New → NinjaScript Output** shows the size setup (`Size: whole futures contracts, max 2 ...`) and every decision: setup, the 15m (and backup 5m) MSS, breaker, FVG, the entry rule used (`15m Breaker 0.5` ...), order moves, contracts, orders and exits.
 
 The strategy adds a **1 minute** series by itself. Don't set *Order Fill Resolution = High* in the Strategy Analyzer.
 
@@ -101,7 +101,7 @@ NinjaTrader lets a strategy draw only on the chart it runs on. To see the same d
 
 Each chart then shows everything the strategy draws, and follows it live:
 * the CRT range box, the sweep candle box, and the range high / low / 50% lines;
-* the MSS lines (`MSS 5m`, `MSS 15m`);
+* the 15m MSS line (`MSS 15m`);
 * the breaker blocks and FVGs of both timeframes, with their 0.5 lines;
 * the entry, stop and target lines;
 * the *no entry* labels and the status box.
@@ -122,7 +122,9 @@ The indicator does not trade. The drawings are shared per instrument, for exampl
 
 | Setting | Default | Meaning |
 |---|---|---|
-| **Lower timeframes** | **FiveAndFifteen** | `FiveAndFifteen`, `FiveOnly`, `FifteenOnly`. The 5m / 15m candles are built from the 1 minute series. |
+| Lower timeframes | FiveAndFifteen | `FiveAndFifteen`, `FiveOnly`, `FifteenOnly`. The 5m / 15m candles are built from the 1 minute series. |
+| **MSS only on 15m** | **true** | Entry only after the 15m MSS. The 5m MSS gives backup zones only. `false` = the 5m or the 15m MSS. |
+| **Timeframe priority** | **FifteenMinuteFirst** | 15m breaker / FVG before the 5m one. `SmallerStop` = the one with the smaller stop. |
 | Swing strength | 1 | 1 = 3-candle swing. |
 | **Entry model** | **BreakerElseFvg** | Breaker if present, else FVG. Also `BreakerAndFvg` (split), `BreakerOnly`, `FvgOnly`. |
 | Min FVG size (points) | 0.2 | Smaller gaps are ignored. |
@@ -138,7 +140,6 @@ The indicator does not trade. The drawings are shared per instrument, for exampl
 | Position size mode | RiskPerTrade | `RiskPerTrade` or `FixedRules`. |
 | Risk per trade ($) | 300 | Maximum total loss if the stop is hit. |
 | **Max contracts** | **2** | Upper limit for one trade. |
-| Contracts booked at 50% (%) | 50 | With 2 contracts: 1 at 50% of the range, 1 to the opposite end. |
 | Fixed rules: max total risk for 2 contracts, max risk per contract ($) | 300 / 215 | FixedRules mode only. |
 | Breakeven offset (points) | 0 | 0 = stop exactly at entry. |
 | Cancel if 50% hit before fill | true | |
@@ -166,7 +167,7 @@ Every confirmed CRT that ends without a trade prints **one line starting with `N
 | Message (shortened) | What it means / what to do |
 |---|---|
 | *(no `CRT confirmed` line at all)* | The bot only uses the 4H candle that starts at the **time box** (default **2:00 AM New York**, so the sweep is 6–10 AM and the entry 10 AM–2 PM). A CRT on any other 4H candle is ignored. Check *Time box time zone* and *Range start*, or set **Only the time-box candle = false** to check every 4H candle. Candles that don't sweep, or that close outside the range, print `setup ignored`. |
-| `no MSS - needed a 5m close below …` | Price never closed beyond the MSS level during the entry 4H candle. |
+| `no 15m MSS - needed a 15m close below …` | No 15m candle closed beyond the 15m MSS level during the entry 4H candle. A 5m MSS alone is not enough. |
 | `price traded beyond the sweep candle high (the stop) before an entry` | The sweep high/low was taken out before an order was placed. |
 | `no usable breaker / FVG (…)` | The zones were already traded back into, are not beyond 50% of the range, or there were none. The text in brackets lists each one. |
 | `risk for the smallest size (1 contract) $… is more than Risk per trade` | Even the smallest size risks too much. This is common on **GC** with $300 risk. Use MGC, or raise *Risk per trade*. |

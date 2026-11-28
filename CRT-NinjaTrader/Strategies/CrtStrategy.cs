@@ -17,23 +17,23 @@
 //   2. Sweep candle   = the next 4H candle. It must trade beyond ONE end of the range and close back
 //                       inside the range. High swept -> SELL (target range low). Low swept -> BUY
 //                       (target range high). No sweep -> setup ignored.
-//   3. Entry candle   = the 4H candle after the sweep. On the 5 minute AND the 15 minute candles:
-//                         - MSS level = the first 3-candle swing to the LEFT of the sweep point. A close beyond it = MSS.
+//   3. Entry candle   = the 4H candle after the sweep:
+//                         - MSS level = the first 3-candle swing to the LEFT of the sweep point. MSS = a candle closing
+//                           beyond it. Only the 15 minute MSS allows an entry ("MSS only on 15m").
 //                         - Breaker block = the run of consecutive opposite-colour candles at the broken swing.
 //                             size <= 6 points : entry at the middle of its wick (the wick price touches first)
 //                             bigger           : entry at its 0.5 level
 //                         - FVG = the FIRST FVG of the sweep -> MSS leg (premium half sells / discount half buys).
 //                             size <= 4 points : entry when price touches the FVG (its near edge)
 //                             bigger           : entry just before its midpoint (15% of the FVG height)
-//                       Entry = the breaker block if there is one, otherwise the FVG.
-//                       Breaker on both 5m and 15m -> the one with the smaller stop loss (entry closest to the
-//                       stop). Same for the FVG. If a better zone appears while the limit is still unfilled
-//                       (for example the 15m MSS confirms after the 5m one), the order is moved there.
+//                       Entry zone, in this order: 15m breaker, 5m breaker, 15m FVG, 5m FVG (the 5m zones come
+//                       from the 5m MSS and are only a backup). A better zone that appears while the limit is
+//                       unfilled moves the order there.
 //   4. Stop loss      = previous 4H candle (the sweep candle) high for sells / low for buys.
 //   5. Size           = Risk per trade ($) / risk of 1 contract, rounded down, up to Max contracts (default 2)
 //                       (or the fixed rules: 2 contracts if the total risk <= $300, else 1 if <= $215).
-//                       With 2+ contracts, part of them (default 50%) books at 50% of the range and the rest runs
-//                       to the opposite end. When 50% is reached the stops of the open contracts move to breakeven.
+//                       All contracts target the opposite end of the range; when price reaches 50% of the range
+//                       the stop moves to breakeven.
 //
 // This file is provided as-is for educational purposes. Test it on Sim101 / Strategy Analyzer before
 // using it with real money. Trading involves substantial risk of loss.
@@ -70,6 +70,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 	public enum Crt4hDirection { Both, LongOnly, ShortOnly }
 	public enum Crt4hEntryModel { BreakerElseFvg, BreakerAndFvg, BreakerOnly, FvgOnly }
 	public enum Crt4hLowerTimeframes { FiveAndFifteen, FiveOnly, FifteenOnly }
+	public enum Crt4hTfPriority { FifteenMinuteFirst, SmallerStop }
 	public enum Crt4hLotMode { RiskPerTrade, FixedRules }
 
 	public class CrtStrategy : Strategy
@@ -241,6 +242,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		private readonly List<KeyValuePair<LtfSeries, int>> closedNow = new List<KeyValuePair<LtfSeries, int>>();
 
 		private int maxContracts;     // Max contracts (at least 1)
+		private bool need15mMss;      // MSS only on 15m (and the 15m candles are in use)
 
 		#endregion
 
@@ -274,6 +276,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 				OnlyTimeBoxCandle = true;
 
 				LowerTimeframes = Crt4hLowerTimeframes.FiveAndFifteen;
+				MssOnly15m = true;
+				TfPriority = Crt4hTfPriority.FifteenMinuteFirst;
 				SwingStrength = 1;
 				EntryModel = Crt4hEntryModel.BreakerElseFvg;
 				MinFvgPoints = 0.2;
@@ -285,7 +289,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 				LotMode = Crt4hLotMode.RiskPerTrade;
 				RiskPerTrade = 300;
 				MaxContracts = 2;
-				PartialPercent = 50;
 				MaxRiskTwoLots = 300;
 				MaxRiskPerLot = 215;
 				BreakevenOffsetPoints = 0;
@@ -333,6 +336,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 					ltf.Add(new LtfSeries { Minutes = 5, Name = "5m" });
 				if (LowerTimeframes != Crt4hLowerTimeframes.FiveOnly)
 					ltf.Add(new LtfSeries { Minutes = 15, Name = "15m" });
+				need15mMss = MssOnly15m && ltf.Any(x => x.Minutes == 15);
 				SetupSizing();
 				ValidateChart();
 			}
@@ -775,14 +779,24 @@ namespace NinjaTrader.NinjaScript.Strategies
 					ConfirmMss(s, tr, kv.Value);
 			}
 
-			if (s.State == SetupState.WaitingForMss && s.Tracks.Any(t => t.MssBar >= 0))
+			if (s.State == SetupState.WaitingForMss && s.Tracks.Any(IsEntryMss))
 				s.State = SetupState.WaitingForEntry;
-			if (!s.Tracks.Any(t => t.MssBar >= 0))
-				s.WhyNot = "no MSS - needed " + string.Join(" or ", s.Tracks.Where(t => !t.NoSwing)
+			if (!s.Tracks.Any(IsEntryMss))
+			{
+				s.WhyNot = (need15mMss ? "no 15m MSS - needed " : "no MSS - needed ") + string.Join(" or ", s.Tracks.Where(t => !t.NoSwing && (!need15mMss || t.Ser.Minutes == 15))
 					.Select(t => "a " + t.Ser.Name + " close " + (s.Direction < 0 ? "below " : "above ") + P(t.MssLevel)).ToArray());
+				if (need15mMss && s.Tracks.Any(t => t.MssBar >= 0))
+					s.WhyNot += " (the 5m MSS confirmed, but an entry needs the 15m MSS)";
+			}
 
 			if (tUser < s.WindowEnd && (s.State == SetupState.WaitingForEntry || s.State == SetupState.OrderWorking))
 				TryEntry(s);
+		}
+
+		// an MSS that allows an entry: with "MSS only on 15m" only the 15m one (the 5m MSS only gives backup zones)
+		private bool IsEntryMss(TfTrack t)
+		{
+			return t.MssBar >= 0 && (!need15mMss || t.Ser.Minutes == 15);
 		}
 
 		private static bool IsMssClose(CrtSetup s, TfTrack tr, int j)
@@ -869,11 +883,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 				break;
 			}
 
-			Note(string.Format("{0} {1}: {2} MSS confirmed {3:MM-dd HH:mm} - close {4} beyond {5}. {6}",
+			Note(string.Format("{0} {1}: {2} MSS confirmed {3:MM-dd HH:mm} - close {4} beyond {5}. {6}{7}",
 				s.Id, x.Name, s.Direction < 0 ? "bearish" : "bullish", x[bar].Time, P(x[bar].Close), P(tr.MssLevel),
 				tr.BreakerBar >= 0
 					? "Breaker block (" + tr.BreakerCandles + " candle" + (tr.BreakerCandles > 1 ? "s" : "") + ") " + P(tr.BreakerBottom) + "-" + P(tr.BreakerTop) + " (0.5 = " + P(RoundPrice((tr.BreakerTop + tr.BreakerBottom) / 2.0)) + ")."
-					: "No breaker candle found."));
+					: "No breaker candle found.",
+				need15mMss && x.Minutes != 15 ? " 5m zones are a backup - the entry waits for the 15m MSS." : ""));
 		}
 
 		// down-close candle for sells, up-close candle for buys
@@ -924,9 +939,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 					continue;
 				}
 				if (useBreaker && !HasLevel(s, working, "Breaker", tr))
-					bestB = SmallerStop(bestB, FindBreakerLevel(s, tr));
+					bestB = Prefer(bestB, FindBreakerLevel(s, tr));
 				if (useFvg && !HasLevel(s, working, "FVG", tr))
-					bestF = SmallerStop(bestF, FindFvgLevel(s, tr));
+					bestF = Prefer(bestF, FindFvgLevel(s, tr));
 			}
 
 			List<EntryLevel> levels = new List<EntryLevel>();
@@ -981,11 +996,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 			return false;
 		}
 
-		// the level with the smaller stop loss; on a tie the one already held
-		private static EntryLevel SmallerStop(EntryLevel held, EntryLevel other)
+		// Which of two levels of the same model (breaker / FVG) to use. FifteenMinuteFirst: the 15m one, otherwise
+		// (same timeframe, or priority SmallerStop) the one with the smaller stop loss. On a tie the one already held.
+		private EntryLevel Prefer(EntryLevel held, EntryLevel other)
 		{
 			if (other == null) return held;
 			if (held == null) return other;
+			if (TfPriority == Crt4hTfPriority.FifteenMinuteFirst && held.Tf != other.Tf)
+				return other.Tf == "15m" ? other : held;
 			return other.RiskPerUnit < held.RiskPerUnit - 1e-9 ? other : held;
 		}
 
@@ -1242,18 +1260,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			int total = steps.Sum();
 
-			// steps that book at 50% of the range; the rest run to the opposite end
-			int[] tp1 = new int[levels.Count];
-			if (total >= 2 && PartialPercent > 0)
-			{
-				for (int i = 0; i < levels.Count; i++)
-					tp1[i] = (int)Math.Floor(steps[i] * PartialPercent / 100.0);
-				if (tp1.Sum() == 0)
-				{
-					for (int i = 0; i < levels.Count; i++)
-						if (steps[i] > 0) { tp1[i] = 1; break; }
-				}
-			}
 
 			s.AwaitingSubmit = true;    // set first, so cancelling the old orders does not end the setup
 			if (moveNote != null)
@@ -1276,11 +1282,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 			List<OrderSlot> fresh = new List<OrderSlot>();
 			for (int i = 0; i < levels.Count; i++)
 			{
+				// all contracts of a level in one order, target = opposite end of the range (no partial booking)
 				string letter = i == 0 ? "A" : "B";
-				if (tp1[i] > 0)
-					fresh.Add(NewSlot(prefix + "_" + letter + "1", levels[i], tp1[i], s.RangeMid, false));
-				if (steps[i] - tp1[i] > 0)
-					fresh.Add(NewSlot(prefix + "_" + letter + "2", levels[i], steps[i] - tp1[i], s.FinalTarget, true));
+				if (steps[i] > 0)
+					fresh.Add(NewSlot(prefix + "_" + letter + "2", levels[i], steps[i], s.FinalTarget, true));
 				s.TotalRisk += steps[i] * levels[i].RiskPerUnit;
 			}
 			s.Slots.AddRange(fresh);
@@ -1664,7 +1669,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 				string tf = x.Name;
 
 				// MSS: dashed level while waiting for the break, solid line + text once it is broken
-				if (tr.SwingBar >= 0 && x.Has(tr.SwingBar))
+				// (with "MSS only on 15m" the 5m MSS is not drawn; its zones are)
+				if (tr.SwingBar >= 0 && x.Has(tr.SwingBar) && (!need15mMss || x.Minutes == 15))
 				{
 					DateTime swingTime = x[tr.SwingBar].FirstTime;
 					if (tr.MssBar < 0)
@@ -1772,7 +1778,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			else if (pending != null && pending.State == SetupState.WaitingForWindow)
 				state = pending.Id + ": CRT confirmed - waiting for the next candle";
 			else if (pending != null && pending.State == SetupState.WaitingForMss)
-				state = pending.Id + ": entry window open - waiting for MSS (close beyond the swing left of the sweep)";
+				state = pending.Id + ": entry window open - waiting for the " + (need15mMss ? "15m " : "") + "MSS (close beyond the swing left of the sweep)";
 			else if (pending != null && pending.State == SetupState.WaitingForEntry)
 				state = pending.Id + ": MSS confirmed (" + string.Join(", ", pending.Tracks.Where(t => t.MssBar >= 0).Select(t => t.Ser.Name).ToArray()) + ") - waiting for breaker / FVG entry";
 			else
@@ -1916,41 +1922,49 @@ namespace NinjaTrader.NinjaScript.Strategies
 		public bool OnlyTimeBoxCandle { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Lower timeframes", Description = "FiveAndFifteen = MSS, breaker and FVG are looked for on the 5 minute and the 15 minute candles; when both have one, the one with the smaller stop loss is used.", Order = 0, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
+		[Display(Name = "Lower timeframes", Description = "Candles the MSS, breaker block and FVG are looked for on: 5 minute and 15 minute (default), 5m only or 15m only.", Order = 0, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
 		public Crt4hLowerTimeframes LowerTimeframes { get; set; }
 
 		[NinjaScriptProperty]
+		[Display(Name = "MSS only on 15m", Description = "True = no entry until a 15 minute candle closes beyond the 15m MSS level; the 5m MSS only provides backup zones (5m breaker / FVG) and is not drawn. False = the 5m or the 15m MSS.", Order = 1, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
+		public bool MssOnly15m { get; set; }
+
+		[NinjaScriptProperty]
+		[Display(Name = "Timeframe priority", Description = "FifteenMinuteFirst = a 15m breaker (or FVG) is used before a 5m one. SmallerStop = the one with the smaller stop loss.", Order = 2, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
+		public Crt4hTfPriority TfPriority { get; set; }
+
+		[NinjaScriptProperty]
 		[Range(1, 10)]
-		[Display(Name = "Swing strength (bars each side)", Description = "1 = 3-candle swing. The MSS level is the first swing to the left of the sweep point.", Order = 1, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
+		[Display(Name = "Swing strength (bars each side)", Description = "1 = 3-candle swing. The MSS level is the first swing to the left of the sweep point.", Order = 3, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
 		public int SwingStrength { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Entry model", Description = "BreakerElseFvg = the breaker block if there is one, otherwise the FVG. BreakerAndFvg = limits at both (contracts split). BreakerOnly / FvgOnly = only that one.", Order = 2, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
+		[Display(Name = "Entry model", Description = "BreakerElseFvg = the breaker block if there is one, otherwise the FVG. BreakerAndFvg = limits at both (contracts split). BreakerOnly / FvgOnly = only that one.", Order = 4, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
 		public Crt4hEntryModel EntryModel { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(0, double.MaxValue)]
-		[Display(Name = "Min FVG size (points)", Order = 3, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
+		[Display(Name = "Min FVG size (points)", Order = 5, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
 		public double MinFvgPoints { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(0, double.MaxValue)]
-		[Display(Name = "FVG touch entry: max FVG size (points)", Description = "FVG of this size or smaller: the limit is placed where price first touches the FVG (its bottom for sells, its top for buys).", Order = 4, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
+		[Display(Name = "FVG touch entry: max FVG size (points)", Description = "FVG of this size or smaller: the limit is placed where price first touches the FVG (its bottom for sells, its top for buys).", Order = 6, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
 		public double FvgTouchMaxSize { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(0, 50)]
-		[Display(Name = "Bigger FVG: entry before midpoint (% of FVG)", Description = "FVG bigger than the touch size: the limit sits this % of the FVG height before its midpoint (above it for buys, below it for sells). 0 = exactly at the midpoint.", Order = 5, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
+		[Display(Name = "Bigger FVG: entry before midpoint (% of FVG)", Description = "FVG bigger than the touch size: the limit sits this % of the FVG height before its midpoint (above it for buys, below it for sells). 0 = exactly at the midpoint.", Order = 7, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
 		public double FvgEntryOffsetPercent { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(0, double.MaxValue)]
-		[Display(Name = "Breaker wick entry: max breaker size (points)", Description = "Breaker block of this size or smaller: the limit is placed at the middle of the wick price touches first (lower wick for sells, upper wick for buys). Bigger: at the 0.5 level of the block.", Order = 6, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
+		[Display(Name = "Breaker wick entry: max breaker size (points)", Description = "Breaker block of this size or smaller: the limit is placed at the middle of the wick price touches first (lower wick for sells, upper wick for buys). Bigger: at the 0.5 level of the block.", Order = 8, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
 		public double BreakerWickMaxSize { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(0, double.MaxValue)]
-		[Display(Name = "Stop buffer (points)", Description = "Extra points beyond the sweep candle high/low for the stop loss.", Order = 7, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
+		[Display(Name = "Stop buffer (points)", Description = "Extra points beyond the sweep candle high/low for the stop loss.", Order = 9, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
 		public double StopBufferPoints { get; set; }
 
 		[NinjaScriptProperty]
@@ -1964,35 +1978,30 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		[NinjaScriptProperty]
 		[Range(1, int.MaxValue)]
-		[Display(Name = "Max contracts", Description = "Upper limit on the number of contracts of one trade (default 2: 1 books at 50% of the range, 1 runs to the opposite end).", Order = 3, GroupName = "3. Risk & Position Size")]
+		[Display(Name = "Max contracts", Description = "Upper limit on the number of contracts of one trade (default 2). All contracts target the opposite end of the range.", Order = 3, GroupName = "3. Risk & Position Size")]
 		public int MaxContracts { get; set; }
 
 		[NinjaScriptProperty]
-		[Range(0, 100)]
-		[Display(Name = "Contracts booked at 50% (%)", Description = "Share of the contracts that take profit at 50% of the range (rounded down, at least 1 when there are 2+). The rest run to the opposite end. A 1-contract trade runs to the opposite end.", Order = 4, GroupName = "3. Risk & Position Size")]
-		public int PartialPercent { get; set; }
-
-		[NinjaScriptProperty]
 		[Range(1, double.MaxValue)]
-		[Display(Name = "Fixed rules: max total risk for 2 contracts ($)", Order = 5, GroupName = "3. Risk & Position Size")]
+		[Display(Name = "Fixed rules: max total risk for 2 contracts ($)", Order = 4, GroupName = "3. Risk & Position Size")]
 		public double MaxRiskTwoLots { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(1, double.MaxValue)]
-		[Display(Name = "Fixed rules: max risk per contract ($)", Order = 6, GroupName = "3. Risk & Position Size")]
+		[Display(Name = "Fixed rules: max risk per contract ($)", Order = 5, GroupName = "3. Risk & Position Size")]
 		public double MaxRiskPerLot { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(0, double.MaxValue)]
-		[Display(Name = "Breakeven offset (points)", Description = "0 = stop exactly at entry. A small offset covers spread / commission.", Order = 7, GroupName = "3. Risk & Position Size")]
+		[Display(Name = "Breakeven offset (points)", Description = "0 = stop exactly at entry. A small offset covers spread / commission.", Order = 6, GroupName = "3. Risk & Position Size")]
 		public double BreakevenOffsetPoints { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Cancel if 50% hit before fill", Description = "Cancel the limit entries if price reaches 50% of the range before any of them fills.", Order = 8, GroupName = "3. Risk & Position Size")]
+		[Display(Name = "Cancel if 50% hit before fill", Description = "Cancel the limit entries if price reaches 50% of the range before any of them fills.", Order = 7, GroupName = "3. Risk & Position Size")]
 		public bool CancelIfMidReachedBeforeFill { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Allowed direction", Order = 9, GroupName = "3. Risk & Position Size")]
+		[Display(Name = "Allowed direction", Order = 8, GroupName = "3. Risk & Position Size")]
 		public Crt4hDirection AllowedDirection { get; set; }
 
 		[NinjaScriptProperty]
