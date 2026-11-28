@@ -3,8 +3,8 @@
 //
 // NinjaTrader lets a strategy draw only on the chart it runs on. Run CrtStrategy on ONE chart (for example the
 // 5 minute chart) and add this indicator to your other charts of the same instrument (15 minute, 4H, ...):
-// they then show the same CRT range / sweep boxes, MSS lines, breaker blocks, FVGs with their 0.5 lines,
-// entry / stop / target lines, "no entry" labels and the status box, and follow the strategy live.
+// they then show exactly what the strategy draws (CRT range / sweep boxes, range and sweep lines, labels and
+// the status box) and follow the strategy live.
 //
 // The indicator does not trade and does not calculate anything itself.
 //
