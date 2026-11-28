@@ -139,7 +139,8 @@ The strategy adds a **1 minute** series by itself. Don't set *Order Fill Resolut
 | Setting | Default |
 |---|---|
 | Flatten before weekend (Friday 4:45 PM New York) | on |
-| Show drawings / Print log / Trace orders (debug) | on / on / off |
+| Show drawings / Print log | on / on |
+| Trace orders (debug) / Send test order when live (group 6. Diagnostics) | off / off |
 | CRT range box colour, Sweep candle box colour, Box fill opacity | DodgerBlue, Orange, 10% |
 | Breaker block colour, FVG colour, Breaker / FVG fill opacity | MediumPurple, Goldenrod, 25% |
 | Show 0.5 middle lines | on |
@@ -162,6 +163,13 @@ Every confirmed CRT that ends without a trade prints **one line starting with `N
 | `limit order(s) … not filled - entry window closed` / `price reached 50% of the range before any limit filled` | The order was placed, but price never came back to it in time. |
 | `another CRT trade was still open` | Only one CRT trade at a time. |
 | `rejected or ignored by NinjaTrader` / `ORDER REJECTED` | Turn on **Trace orders (debug)** (Display group) to see NinjaTrader's reason. Common causes: the account or connection is not live, or the order size is below the broker's minimum. |
+
+**Quick health check:**
+1. Open **New → NinjaScript Output**. At start-up the bot prints the time box on *your NinjaTrader clock*, for example `range 12:30 PM-4:30 PM ... on your NinjaTrader clock`. After that it prints one line for every 4H candle that closes, so you can see it is running.
+2. When it switches to live it prints `===== LIVE on account Sim101, ... =====` and what it is doing, for example waiting for a setup, or holding a position from the history.
+3. Turn on **Send test order when live** (group *6. Diagnostics*) and enable the strategy again. A tiny BUY LIMIT 5% below the price is sent and cancelled one minute later. `TEST ORDER is Working at the broker` means orders reach the market. `TEST ORDER REJECTED: ...` gives the broker's reason. Turn the option off again afterwards.
+4. Check the **Account** in the strategy settings. On **Sim101** the orders only appear in NinjaTrader (Orders / Executions tabs), never at your broker.
+5. **CFDs:** NinjaTrader can only send orders to brokers it is connected to. It cannot place trades on a MetaTrader (MT4 / MT5) CFD account. For that, use the TradingView version with an alert bridge, or a MetaTrader EA.
 
 Also check:
 * The strategy must be **Enabled**, and its row in **Control Center → Strategies** must be **green**. **Yellow** means *waiting until flat*: the strategy is holding a trade from the historical bars and will place live orders only after that virtual trade closes.

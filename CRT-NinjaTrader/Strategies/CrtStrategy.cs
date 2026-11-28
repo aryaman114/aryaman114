@@ -231,6 +231,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 		private CrtSetup lastTrade;
 		private bool weekendExitSent;
 		private bool liveChecked;
+		private const string TestSignal = "CRT_TEST";
+		private Order testOrder;
+		private int testStep;         // 0 = not sent, 1 = sent, 2 = finished
+		private bool testWorkingLogged;
 		private string lastResult;    // last setup result, shown in the status box
 
 		// lower timeframes (5m and/or 15m) and the candles that closed on the current 1-minute bar
@@ -303,6 +307,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				ShowDrawings = true;
 				EnableLog = true;
 				TraceOrdersDebug = false;
+				SendTestOrder = false;
 				RangeBoxBrush = Brushes.DodgerBlue;
 				SweepBoxBrush = Brushes.Orange;
 				BoxOpacity = 10;
@@ -357,7 +362,40 @@ namespace NinjaTrader.NinjaScript.Strategies
 				}
 				if (trade != null && trade.State == SetupState.OrderWorking && !trade.AwaitingSubmit)
 					trade.LiveCheck = true;
+				PrintLiveSummary();
 			}
+		}
+
+		// What the bot is doing at the moment it switches from the historical bars to live trading.
+		private void PrintLiveSummary()
+		{
+			Print(string.Format("[CRT] ===== LIVE on account {0}, {1} ({2}) =====",
+				Account != null ? Account.Name : "?", Instrument != null ? Instrument.FullName : "?", isFuture ? "futures, contracts" : "CFD, lots"));
+			if (Position.MarketPosition != MarketPosition.Flat)
+				Print("[CRT] The strategy holds a " + Position.MarketPosition + " position from the historical bars"
+					+ (trade != null ? " (" + trade.Id + ")" : "") + ". With Start behavior 'Wait until flat' NinjaTrader sends NO live orders until that"
+					+ " position is closed (the strategy shows yellow in Control Center > Strategies).");
+			else if (trade != null && trade.State == SetupState.OrderWorking)
+				Print("[CRT] " + trade.Id + ": limit order(s) working - they are checked on the next 1 minute bar.");
+			else if (pending != null && pending.State != SetupState.Done)
+				Print("[CRT] " + pending.Id + " (" + (pending.Direction > 0 ? "BUY" : "SELL") + ") is in progress: " + pending.State + ".");
+			else
+				Print("[CRT] No setup in progress - waiting for the next time-box range candle + sweep. " + TimeBoxText());
+			if (lastResult != null)
+				Print("[CRT] Last setup: " + lastResult);
+		}
+
+		// The time box in its own time zone and on the NinjaTrader clock.
+		private string TimeBoxText()
+		{
+			DateTime r = DateTime.Today + anchor;
+			Func<DateTime, string> clock = t => t.ToString("h:mm tt", CultureInfo.InvariantCulture);
+			Func<DateTime, string> nt = t => clock(sameTz ? t : ConvertTz(t, userTz, ntTz));
+			string own = string.Format("Range candle {0}-{1}, sweep {1}-{2}, entry {2}-{3} ({4})",
+				clock(r), clock(r.AddHours(4)), clock(r.AddHours(8)), clock(r.AddHours(12)), TimeBoxTimeZone);
+			if (sameTz) return own + (OnlyTimeBoxCandle ? "" : " - every 4H candle is checked");
+			return own + " = range " + nt(r) + "-" + nt(r.AddHours(4)) + ", sweep " + nt(r.AddHours(4)) + "-" + nt(r.AddHours(8)) + ", entry "
+				+ nt(r.AddHours(8)) + "-" + nt(r.AddHours(12)) + " on your NinjaTrader clock" + (OnlyTimeBoxCandle ? "" : " - every 4H candle is checked");
 		}
 
 		protected override void OnBarUpdate()
@@ -392,6 +430,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 				liveChecked = true;
 				ResendIfNotLive();
 			}
+			if (SendTestOrder && State == State.Realtime)
+				RunTestOrder();
 
 			ManageTrade(tUser, Highs[1][0], Lows[1][0], sessionEnding);
 
@@ -480,8 +520,17 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		private void EvaluateCrt(HtfCandle range, HtfCandle sweep)
 		{
-			if (range.IsPartial || sweep.IsPartial) return;
-			if (OnlyTimeBoxCandle && !range.IsTimeBox) return;
+			if (range.IsPartial || sweep.IsPartial)
+			{
+				Note(string.Format("4H candle {0:MM-dd HH:mm} closed - the first candle after loading is incomplete, not used", sweep.WindowStart));
+				return;
+			}
+			if (OnlyTimeBoxCandle && !range.IsTimeBox)
+			{
+				Note(string.Format("4H candle {0:MM-dd HH:mm}-{1:HH:mm} ({2}) closed - no CRT check: the range candle must start at {3} (time box)",
+					sweep.WindowStart, sweep.WindowEnd, TimeBoxTimeZone, FormatClock(anchor)));
+				return;
+			}
 
 			string label = string.Format("Range {0:MM-dd HH:mm} H {1} L {2} | Sweep candle H {3} L {4} C {5}",
 				range.WindowStart, P(range.High), P(range.Low), P(sweep.High), P(sweep.Low), P(sweep.Close));
@@ -1295,6 +1344,26 @@ namespace NinjaTrader.NinjaScript.Strategies
 			double averageFillPrice, OrderState orderState, DateTime time, ErrorCode error, string comment)
 		{
 			if (order == null) return;
+			if (order.Name == TestSignal)
+			{
+				testOrder = order;
+				if ((orderState == OrderState.Accepted || orderState == OrderState.Working) && !testWorkingLogged)
+				{
+					testWorkingLogged = true;
+					Note("TEST ORDER is " + orderState + " at the broker - orders from the bot reach the market. It is cancelled on the next bar.");
+				}
+				else if (orderState == OrderState.Rejected)
+				{
+					testStep = 2;
+					Note("TEST ORDER REJECTED: " + error + " " + comment + " - the bot's orders cannot be placed on this account / instrument");
+				}
+				else if (orderState == OrderState.Cancelled)
+				{
+					testStep = 2;
+					Note("TEST ORDER cancelled - test finished");
+				}
+				return;
+			}
 			OrderSlot slot = FindSlot(order.Name);
 			if (slot != null) slot.Order = order;
 
@@ -1309,6 +1378,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			if (execution == null || execution.Order == null) return;
 			Order o = execution.Order;
+			if (o.Name == TestSignal)
+			{
+				Note("TEST ORDER filled unexpectedly - closing it");
+				ExitLong(1, quantity, "CRT test exit", TestSignal);
+				return;
+			}
 
 			OrderSlot entrySlot = FindSlot(o.Name);
 			if (entrySlot != null)
@@ -1461,6 +1536,33 @@ namespace NinjaTrader.NinjaScript.Strategies
 			if (ShowDrawings && CurrentBars[1] >= 0)
 				Draw.Text(this, TagPrefix + s.Id + "_noentry", false, s.Id + " no entry: " + reason, Times[1][0], s.SweepExtreme,
 					s.Direction < 0 ? 14 : -14, Brushes.Gray, new SimpleFont("Arial", 9), TextAlignment.Right, Brushes.Transparent, Brushes.Transparent, 0);
+		}
+
+		// Optional check that orders reach the broker: a tiny BUY LIMIT 5% below the price (it cannot fill in the
+		// minute it is live), cancelled again on the next 1-minute bar. The result is printed in the Output window.
+		private void RunTestOrder()
+		{
+			if (testStep == 0)
+			{
+				testStep = 1;
+				if (trade != null || Position.MarketPosition != MarketPosition.Flat)
+				{
+					testStep = 2;
+					Note("TEST ORDER skipped - a CRT trade / position is active");
+					return;
+				}
+				double px = RoundPrice(Closes[1][0] * 0.95);
+				Note(string.Format("TEST ORDER: sending BUY LIMIT {0} @ {1} (5% below the price, it will not fill) to account {2}",
+					SizeText(1), P(px), Account != null ? Account.Name : "?"));
+				testOrder = EnterLongLimit(1, true, unitsPerStep, px, TestSignal);
+				if (testOrder == null)
+				{
+					testStep = 2;
+					Note("TEST ORDER was IGNORED by NinjaTrader - turn on 'Trace orders (debug)' to see why");
+				}
+			}
+			else if (testStep == 1 && IsCancellable(testOrder))
+				CancelOrder(testOrder);
 		}
 
 		// At the switch from historical bars to live, limit orders placed while the history was processed are not
@@ -1740,6 +1842,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			if (chartWarning != null)
 				Print("[CRT] " + chartWarning);
 			Print("[CRT] Lower timeframes: " + TimeframesText() + " (candles built from the 1 minute series)");
+			Print("[CRT] Time box: " + TimeBoxText());
 			if (Instrument != null)
 			{
 				string nm = Instrument.MasterInstrument.Name.ToUpperInvariant();
@@ -1897,8 +2000,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 		[Display(Name = "Print log to Output window", Order = 2, GroupName = "5. Display")]
 		public bool EnableLog { get; set; }
 
-		[Display(Name = "Trace orders (debug)", Description = "Also print NinjaTrader's own order messages, e.g. why an order was ignored or rejected.", Order = 2, GroupName = "5. Display")]
+		[Display(Name = "Trace orders (debug)", Description = "Also print NinjaTrader's own order messages, e.g. why an order was ignored or rejected.", Order = 1, GroupName = "6. Diagnostics")]
 		public bool TraceOrdersDebug { get; set; }
+
+		[Display(Name = "Send test order when live", Description = "When the strategy goes live: a tiny BUY LIMIT 5% below the price, cancelled one minute later, to check that orders reach your broker. The result is printed in the Output window.", Order = 2, GroupName = "6. Diagnostics")]
+		public bool SendTestOrder { get; set; }
 
 		[XmlIgnore]
 		[Display(Name = "CRT range box colour", Order = 3, GroupName = "5. Display")]
