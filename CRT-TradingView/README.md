@@ -11,8 +11,8 @@ File: [`CrtStrategy.pine`](CrtStrategy.pine)
 2. **Sweep candle:** the next 4H candle must trade beyond **one** end of the range and **close back inside**. **High swept → SELL** (target range low), **low swept → BUY** (target range high). No sweep → no trade.
 3. **MSS:** the first 3-candle swing to the **left of the sweep point** (swing low for sells, swing high for buys). A candle **closing beyond** it = MSS.
 4. **Entry** (during the 4H candle after the sweep): limit orders at
-   * the **breaker block 0.5** level, and
-   * the **first FVG 0.5** level of the sweep → MSS move (premium half for sells, discount half for buys).
+   * the **0.5 level of the breaker block**: the run of **consecutive** down-close candles (sells) or up-close candles (buys) at the broken swing, from their highest high to their lowest low, and
+   * **just before the midpoint of the first FVG** of the sweep → MSS move (premium half for sells, discount half for buys). The limit is above the midpoint for buys and below it for sells, by 15% of the FVG height by default.
 
    **If both are present, the contracts are split between them.** Both are drawn with a dashed **0.5 middle line** and a price label.
 5. **Stop loss:** the sweep candle high (sells) / low (buys).
@@ -42,6 +42,7 @@ File: [`CrtStrategy.pine`](CrtStrategy.pine)
 | LTF Entry | Swing strength | 1 (3-candle swing) |
 | | Entry model | Breaker + FVG (also Breaker only / FVG only) |
 | | Min FVG size / Stop buffer | 2 ticks / 0 ticks |
+| | FVG entry: before midpoint (% of FVG) | 15 (0 = exactly at the midpoint) |
 | Risk & Position Size | Position size | Risk per trade ($) (or Fixed 1/2-lot rules) |
 | | Risk per trade ($) | 300 |
 | | Max contracts | 10 |

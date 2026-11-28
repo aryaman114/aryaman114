@@ -18,8 +18,10 @@
 //   3. Entry candle   = the 4H candle after the sweep. On the lower timeframe:
 //                         - MSS level = the first 3-candle swing to the LEFT of the sweep point.
 //                           A close beyond it = MSS.
-//                         - Entry levels: the breaker block 0.5 level and the 0.5 level of the FIRST FVG of
-//                           the sweep -> MSS leg (premium half for sells, discount half for buys).
+//                         - Entry levels: the 0.5 level of the breaker block (the run of consecutive
+//                           opposite-colour candles at the broken swing) and the FIRST FVG of the sweep -> MSS leg
+//                           (premium half for sells, discount half for buys), with the FVG order placed just
+//                           before its midpoint (default 15% of the FVG height).
 //                           If both are present the contracts are split between the two limit orders.
 //   4. Stop loss      = previous 4H candle (the sweep candle) high for sells / low for buys.
 //   5. Size           = Risk per trade ($) / risk per contract, rounded down (or the fixed 1/2-lot rules).
@@ -128,7 +130,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 			public double ShowFvgTop, ShowFvgBottom;
 			public bool FvgScanDone;
 
-			public int BreakerBar = -1;        // breaker block candle (-1 = none)
+			public int BreakerBar = -1;        // first candle of the breaker block (-1 = none)
+			public int BreakerCandles;         // number of consecutive candles in the breaker block
 			public double BreakerTop, BreakerBottom;
 			public bool BreakerReported;
 			public bool BusyReported;
@@ -151,7 +154,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		private const string TagPrefix = "CRT4H_";
 		private const int HtfMinutes = 240;
-		private const int BreakerLookback = 5;
+		private const int BreakerLookback = 5;      // how far left of the swing to look for the breaker candles
+		private const int BreakerMaxCandles = 10;   // longest run of consecutive candles taken as one breaker
 		private const int MaxScanBars = 300;
 		private static readonly TimeSpan WeekendCutoffNy = new TimeSpan(16, 45, 0);
 
@@ -210,6 +214,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				SwingStrength = 1;
 				EntryModel = Crt4hEntryModel.BreakerAndFvg;
 				MinFvgTicks = 2;
+				FvgEntryOffsetPercent = 15;
 				StopBufferTicks = 0;
 
 				LotMode = Crt4hLotMode.RiskPerTrade;
@@ -608,26 +613,41 @@ namespace NinjaTrader.NinjaScript.Strategies
 			s.MssBar = bar;
 			s.State = SetupState.WaitingForEntry;
 
-			// Breaker block: the last opposite-colour candle at/before the swing that was broken
-			// (down-close candle at the swing low for sells, up-close candle at the swing high for buys).
+			// Breaker block: the run of CONSECUTIVE opposite-colour candles at/before the swing that was broken
+			// (down-close candles at the swing low for sells, up-close candles at the swing high for buys).
+			// Its zone is the highest high to the lowest low of those candles.
 			s.BreakerBar = -1;
+			s.BreakerCandles = 0;
 			s.BreakerReported = false;
 			for (int i = s.MssSwingBar; i >= Math.Max(0, s.MssSwingBar - BreakerLookback); i--)
 			{
-				if (s.Direction < 0 ? BarClose(i) < BarOpen(i) : BarClose(i) > BarOpen(i))
+				if (!IsOpposite(s, i)) continue;
+				int first = i;
+				while (first > 0 && i - first + 1 < BreakerMaxCandles && IsOpposite(s, first - 1))
+					first--;
+				s.BreakerBar = first;
+				s.BreakerCandles = i - first + 1;
+				s.BreakerTop = H(first);
+				s.BreakerBottom = L(first);
+				for (int k = first + 1; k <= i; k++)
 				{
-					s.BreakerBar = i;
-					s.BreakerTop = H(i);
-					s.BreakerBottom = L(i);
-					break;
+					s.BreakerTop = Math.Max(s.BreakerTop, H(k));
+					s.BreakerBottom = Math.Min(s.BreakerBottom, L(k));
 				}
+				break;
 			}
 
 			Note(string.Format("{0}: {1} MSS confirmed {2:MM-dd HH:mm} - close {3} beyond {4}. {5}",
 				s.Id, s.Direction < 0 ? "bearish" : "bullish", BarsArray[0].GetTime(bar), P(BarClose(bar)), P(s.MssLevel),
 				s.BreakerBar >= 0
-					? "Breaker block " + P(s.BreakerBottom) + "-" + P(s.BreakerTop) + " (0.5 = " + P(RoundPrice((s.BreakerTop + s.BreakerBottom) / 2.0)) + ")."
+					? "Breaker block (" + s.BreakerCandles + " candle" + (s.BreakerCandles > 1 ? "s" : "") + ") " + P(s.BreakerBottom) + "-" + P(s.BreakerTop) + " (0.5 = " + P(RoundPrice((s.BreakerTop + s.BreakerBottom) / 2.0)) + ")."
 					: "No breaker candle found."));
+		}
+
+		// down-close candle for sells, up-close candle for buys
+		private bool IsOpposite(CrtSetup s, int i)
+		{
+			return s.Direction < 0 ? BarClose(i) < BarOpen(i) : BarClose(i) > BarOpen(i);
 		}
 
 		// After the MSS: collect the valid entry levels (breaker 0.5 and/or first FVG 0.5), size the trade and place it.
@@ -717,17 +737,17 @@ namespace NinjaTrader.NinjaScript.Strategies
 				}
 				else
 				{
-					double mid = (top + bottom) / 2.0;
+					double entry = FvgEntryPrice(s, top, bottom);
 					bool mitigated = false;
 					for (int k = j + 1; k <= cb; k++)
 					{
-						if (s.Direction < 0 ? H(k) >= mid : L(k) <= mid) { mitigated = true; break; }
+						if (s.Direction < 0 ? H(k) >= entry : L(k) <= entry) { mitigated = true; break; }
 					}
 					if (mitigated)
-						reason = "price already came back to its midpoint";
+						reason = "price already came back to the entry level";
 					else
 					{
-						EntryLevel lv = ValidateLevel(s, "FVG", top, bottom, j - 2, out reason);
+						EntryLevel lv = ValidateLevel(s, "FVG", top, bottom, entry, j - 2, out reason);
 						if (lv != null) return lv;
 					}
 				}
@@ -760,7 +780,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			}
 
 			string reason;
-			EntryLevel lv = ValidateLevel(s, "Breaker", s.BreakerTop, s.BreakerBottom, s.BreakerBar, out reason);
+			EntryLevel lv = ValidateLevel(s, "Breaker", s.BreakerTop, s.BreakerBottom, RoundPrice((s.BreakerTop + s.BreakerBottom) / 2.0), s.BreakerBar, out reason);
 			if (lv == null && !s.BreakerReported)
 			{
 				s.BreakerReported = true;
@@ -769,11 +789,18 @@ namespace NinjaTrader.NinjaScript.Strategies
 			return lv;
 		}
 
-		// Entry at the 0.5 level of a zone: must be inside the stop, beyond 50% of the range and not yet traded through.
-		private EntryLevel ValidateLevel(CrtSetup s, string model, double top, double bottom, int firstBar, out string reason)
+		// FVG limit price: just before the midpoint, so it fills a little earlier
+		// (above the midpoint for buys, below it for sells) by FvgEntryOffsetPercent of the FVG height.
+		private double FvgEntryPrice(CrtSetup s, double top, double bottom)
+		{
+			double mid = (top + bottom) / 2.0;
+			return RoundPrice(mid + s.Direction * (top - bottom) * FvgEntryOffsetPercent / 100.0);
+		}
+
+		// Entry level of a zone: must be inside the stop, beyond 50% of the range and not yet traded through.
+		private EntryLevel ValidateLevel(CrtSetup s, string model, double top, double bottom, double entry, int firstBar, out string reason)
 		{
 			reason = null;
-			double entry = RoundPrice((top + bottom) / 2.0);
 			double riskPoints = s.Direction < 0 ? s.StopPrice - entry : entry - s.StopPrice;
 			if (riskPoints < TickSize)
 			{
@@ -782,13 +809,13 @@ namespace NinjaTrader.NinjaScript.Strategies
 			}
 			if (s.Direction < 0 ? entry <= s.RangeMid : entry >= s.RangeMid)
 			{
-				reason = "0.5 level is not " + (s.Direction < 0 ? "above" : "below") + " 50% of the range";
+				reason = "entry level is not " + (s.Direction < 0 ? "above" : "below") + " 50% of the range";
 				return null;
 			}
 			double last = Closes[0][0];
 			if (s.Direction < 0 ? last >= entry : last <= entry)
 			{
-				reason = "price is already through the 0.5 level";
+				reason = "price is already through the entry level";
 				return null;
 			}
 
@@ -892,8 +919,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 			StringBuilder sb = new StringBuilder();
 			foreach (OrderSlot slot in s.Slots)
-				sb.AppendFormat(CultureInfo.InvariantCulture, " | {0} @ {1} ({2} 0.5) -> {3} {4}",
-					slot.Qty, P(slot.Level.Entry), slot.Level.Model, slot.IsRunner ? "TP" : "TP1", P(slot.Target));
+				sb.AppendFormat(CultureInfo.InvariantCulture, " | {0} @ {1} ({2}) -> {3} {4}",
+					slot.Qty, P(slot.Level.Entry), slot.Level.Model == "FVG" ? "FVG, before 0.5" : "Breaker 0.5", slot.IsRunner ? "TP" : "TP1", P(slot.Target));
 			Note(string.Format(CultureInfo.InvariantCulture, "{0}: {1} LIMIT {2} contract(s), SL {3}, total risk ${4:0.00}{5}",
 				s.Id, s.Direction > 0 ? "BUY" : "SELL", total, P(s.StopPrice), s.TotalRisk, sb));
 		}
@@ -1373,8 +1400,13 @@ namespace NinjaTrader.NinjaScript.Strategies
 		public int MinFvgTicks { get; set; }
 
 		[NinjaScriptProperty]
+		[Range(0, 50)]
+		[Display(Name = "FVG entry: before midpoint (% of FVG)", Description = "The FVG limit sits this % of the FVG height before its midpoint, so it fills a little earlier (above the midpoint for buys, below it for sells). 0 = exactly at the midpoint.", Order = 4, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
+		public double FvgEntryOffsetPercent { get; set; }
+
+		[NinjaScriptProperty]
 		[Range(0, int.MaxValue)]
-		[Display(Name = "Stop buffer (ticks)", Description = "Extra ticks beyond the sweep candle high/low for the stop loss.", Order = 4, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
+		[Display(Name = "Stop buffer (ticks)", Description = "Extra ticks beyond the sweep candle high/low for the stop loss.", Order = 5, GroupName = "2. LTF Entry (MSS + Breaker / FVG)")]
 		public int StopBufferTicks { get; set; }
 
 		[NinjaScriptProperty]

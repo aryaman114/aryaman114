@@ -33,8 +33,8 @@ TradingView version with the same rules: [`../CRT-TradingView`](../CRT-TradingVi
 
 ### Breaker block and FVG
 
-* **Breaker block:** the last down-close candle (sells) or up-close candle (buys) at the swing the MSS broke. The entry is its **0.5 level**, halfway between its high and low, wicks included.
-* **FVG:** the **first** FVG of the move from the sweep point to the MSS. It must lie in the premium half of that move for sells, or the discount half for buys. The entry is its **0.5 (middle) level**.
+* **Breaker block:** the run of **consecutive** down-close candles (sells) or up-close candles (buys) at the swing the MSS broke, not just one candle. Its zone runs from the highest high to the lowest low of those candles, wicks included. The entry is the **0.5 level** of that zone.
+* **FVG:** the **first** FVG of the move from the sweep point to the MSS. It must lie in the premium half of that move for sells, or the discount half for buys. The limit sits **just before the FVG midpoint** so it fills a little earlier: **above** the midpoint for buys, **below** it for sells. The default is 15% of the FVG height (setting *FVG entry: before midpoint*).
 * Both are drawn on the chart as boxes with a dashed **0.5 middle line** and a price label (e.g. `BB 0.5  20099.75`, `FVG 0.5  20124.00`).
 * Each entry level must also pass these checks:
   * It is above 50% of the range for sells (below for buys).
@@ -53,10 +53,10 @@ Example on MNQ ($2 per point), sell:
 
 | Level | Entry | Stop | Risk per contract |
 |---|---|---|---|
-| Breaker 0.5 | 20099.75 | 20130.25 | 30.5 pts = $61 |
-| FVG 0.5 | 20124.00 | 20130.25 | 6.25 pts = $12.50 |
+| Breaker 0.5 (2-candle zone 20097.75–20105.25) | 20101.50 | 20130.25 | 28.75 pts = $57.50 |
+| FVG (20122.25–20125.75, midpoint 20124.00) − 15% | 20123.50 | 20130.25 | 6.75 pts = $13.50 |
 
-With $300 risk that gives **4 contracts at each level** (total risk $294).
+With $300 risk that gives **4 contracts at the breaker and 5 at the FVG** (total risk $297.50).
 
 **Fixed 1/2-lot rules** are still available as an option (`Position size mode = FixedRules`):
 * 2 lots if both together risk ≤ $300 (one per level when both are present).
@@ -101,6 +101,7 @@ The strategy adds a **1 minute** series by itself. Don't set *Order Fill Resolut
 | Swing strength | 1 | Candles on each side of a swing. 1 = 3-candle swing. |
 | Entry model | BreakerAndFvg | `BreakerAndFvg` (limits at both levels, contracts split), `BreakerOnly`, `FvgOnly`. |
 | Min FVG size (ticks) | 2 | Smaller gaps are ignored. |
+| FVG entry: before midpoint (% of FVG) | 15 | The FVG limit sits this % of the FVG height before its midpoint (above it for buys, below it for sells). 0 = exactly at the midpoint. |
 | Stop buffer (ticks) | 0 | Extra ticks beyond the sweep candle high/low. |
 
 ### 3. Risk & Position Size
