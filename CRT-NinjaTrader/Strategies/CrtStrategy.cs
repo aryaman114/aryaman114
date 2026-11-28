@@ -1,5 +1,5 @@
 //
-// CRT Strategy (4H) - Candle Range Theory for NinjaTrader 8, gold futures (GC / MGC)
+// CRT Strategy - Candle Range Theory for NinjaTrader 8, gold futures (GC / MGC)
 //
 // THIS VERSION FINDS AND DRAWS CRT SETUPS ONLY - IT DOES NOT PLACE TRADES.
 // The lower-timeframe entry (MSS + breaker / FVG), the risk / position-size rules and "cancel if 50% hit before
@@ -8,16 +8,20 @@
 // Install: copy this file to  Documents\NinjaTrader 8\bin\Custom\Strategies\
 //          (and Indicators\CrtDrawings.cs to the Indicators folder), then press F5 in the NinjaScript Editor.
 //
-// Chart:   any minute chart. The strategy adds a 1 minute series itself and builds the 4H candles of your
-//          time box from it.
+// Chart:   any minute chart. The strategy adds a 1 minute series itself and builds your range / sweep candles
+//          and the MSS-timeframe candles from it.
 //
-// What it marks (buy and sell model):
-//   1. Range candle = the 4H candle that starts at your time box (wicks included).
-//   2. Sweep candle = the next 4H candle. It must trade beyond ONE end of the range and close back inside.
-//                     High swept -> SELL setup (target: range low). Low swept -> BUY setup (target: range high).
-//                     No sweep, both ends swept or a close outside the range -> ignored.
-//   Drawn: range box, sweep box, label, the range high / low / 50% lines and the sweep high / low through the
-//   next 4H candle. The CrtDrawings indicator shows the same drawings on your other charts (5m, 15m, 4H ...).
+// What it marks (buy and sell model) - a CRT is valid only when ALL of this is true:
+//   1. Range candle = YOUR candle: start time and end time (hour, minute, AM/PM) in the settings (wicks included).
+//   2. Sweep candle = the next candle of the same length (it starts when the range candle ends). It must trade
+//                     beyond ONE end of the range and close back inside. High swept -> SELL setup (target: range
+//                     low). Low swept -> BUY setup (target: range high). An inside candle that sweeps neither
+//                     end, both ends swept or a close outside the range -> not a CRT.
+//   3. MSS inside the sweep candle: on the MSS timeframe (default 15 minute) a candle closes beyond the FIRST
+//                     3-candle swing to the LEFT of the sweep point (the candle that made the sweep high / low),
+//                     before the sweep candle closes. No MSS -> not a CRT.
+//   Drawn: range box, sweep box, label, the MSS line, and the range high / low / 50% and sweep high / low lines
+//   through the next candle. The CrtDrawings indicator shows the same drawings on your other charts.
 //
 // This file is provided as-is for educational purposes. Trading involves substantial risk of loss.
 //
@@ -68,6 +72,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 			public bool Finalized;
 		}
 
+		// One candle of the MSS timeframe (default 15 minutes), built from the 1-minute series.
+		private class LtfBar
+		{
+			public DateTime StartUser, EndUser;   // time-box time zone
+			public DateTime FirstTime, Time;      // chart time of its first / last 1-minute bar
+			public double Open, High, Low, Close;
+		}
+
 		private class CrtSetup
 		{
 			public string Id;
@@ -77,6 +89,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 			public double RangeHigh, RangeLow, RangeMid;
 			public double SweepExtreme;        // sweep candle high (sell) / low (buy)
 			public double FinalTarget;         // opposite end of the range
+			public LtfBar SwingBar, MssBar;    // MSS: the broken swing and the candle that closed beyond it
+			public double MssLevel;
 		}
 
 		#endregion
@@ -84,14 +98,17 @@ namespace NinjaTrader.NinjaScript.Strategies
 		#region Fields
 
 		private const string TagPrefix = "CRT4H_";
-		private const int HtfMinutes = 240;
 		private static readonly TimeSpan WeekendCutoffNy = new TimeSpan(16, 45, 0);
 
 		private TimeZoneInfo ntTz;
 		private TimeZoneInfo userTz;
 		private TimeZoneInfo nyTz;
 		private bool sameTz;
-		private TimeSpan anchor;
+		private TimeSpan anchor;          // range candle start (time of day, time-box time zone)
+		private int candleMinutes;        // length of the range candle (= length of the sweep candle)
+		private int mssMinutes;           // MSS timeframe
+		private readonly List<LtfBar> ltf = new List<LtfBar>();
+		private LtfBar ltfBuilding;
 		private string chartWarning;
 
 		private HtfCandle currentCandle;
@@ -115,7 +132,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			if (State == State.SetDefaults)
 			{
-				Description = @"CRT (Candle Range Theory) on the 4H for gold futures (GC / MGC): finds and draws the range candle from a time box (AM/PM) and the sweep candle that closes back inside. This version does not place trades (the entry rules were removed).";
+				Description = @"CRT (Candle Range Theory) for gold futures (GC / MGC): your range candle (start / end time, AM/PM), the next candle sweeping one end and closing back inside, and an MSS (default 15m) inside that sweep candle. Finds and draws valid CRTs only; this version does not place trades.";
 				Name = "CrtStrategy";
 				Calculate = Calculate.OnBarClose;
 				EntriesPerDirection = 1;
@@ -138,6 +155,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 				RangeStartHour = 2;
 				RangeStartMinute = 0;
 				RangeStartAmPm = Crt4hAmPm.AM;
+				RangeEndHour = 6;
+				RangeEndMinute = 0;
+				RangeEndAmPm = Crt4hAmPm.AM;
+				MssTimeframeMinutes = 15;
+				SwingStrength = 1;
 				OnlyTimeBoxCandle = true;
 				AllowedDirection = Crt4hDirection.Both;
 
@@ -150,6 +172,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 				RangeBoxBrush = Brushes.DodgerBlue;
 				SweepBoxBrush = Brushes.Orange;
 				BoxOpacity = 10;
+				MssBrush = Brushes.Magenta;
+				MssLineWidth = 2;
+				MssText = "MSS";
+				MssTextSize = 11;
 			}
 			else if (State == State.Configure)
 			{
@@ -164,6 +190,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 				nyTz = FindTimeZone("Eastern Standard Time") ?? ntTz;
 				sameTz = userTz.Id == ntTz.Id;
 				anchor = To24h(RangeStartHour, RangeStartMinute, RangeStartAmPm);
+				candleMinutes = (int)Math.Round((To24h(RangeEndHour, RangeEndMinute, RangeEndAmPm) - anchor).TotalMinutes);
+				if (candleMinutes <= 0) candleMinutes += 1440;      // e.g. 10:00 PM -> 2:00 AM
+				mssMinutes = Math.Max(1, MssTimeframeMinutes);
 				ValidateChart();
 			}
 			else if (State == State.Realtime)
@@ -221,7 +250,49 @@ namespace NinjaTrader.NinjaScript.Strategies
 				else ExitShort();
 			}
 
+			FeedLtf(tLocal, tUser, Opens[1][0], Highs[1][0], Lows[1][0], Closes[1][0]);   // first, so the last MSS candle is complete
 			BuildHtfCandle(tLocal, tUser, Opens[1][0], Highs[1][0], Lows[1][0], Closes[1][0]);
+		}
+
+		// MSS-timeframe candles, lined up with the range start time (so they fit inside the range / sweep candles).
+		private void FeedLtf(DateTime tLocal, DateTime tUser, double o, double h, double l, double c)
+		{
+			DateTime openUser = tUser.AddMinutes(-1);
+			DateTime a = openUser.Date + anchor;
+			if (openUser < a) a = a.AddDays(-1);
+			int k = (int)Math.Floor((openUser - a).TotalMinutes / mssMinutes);
+			DateTime start = a.AddMinutes((double)k * mssMinutes);
+
+			if (ltfBuilding != null && ltfBuilding.StartUser != start)
+				CloseLtf();   // never reached its end time (session gap)
+			if (ltfBuilding == null)
+			{
+				ltfBuilding = new LtfBar();
+				ltfBuilding.StartUser = start;
+				ltfBuilding.EndUser = start.AddMinutes(mssMinutes);
+				ltfBuilding.FirstTime = tLocal;
+				ltfBuilding.Time = tLocal;
+				ltfBuilding.Open = o;
+				ltfBuilding.High = h;
+				ltfBuilding.Low = l;
+				ltfBuilding.Close = c;
+			}
+			else
+			{
+				ltfBuilding.High = Math.Max(ltfBuilding.High, h);
+				ltfBuilding.Low = Math.Min(ltfBuilding.Low, l);
+				ltfBuilding.Close = c;
+				ltfBuilding.Time = tLocal;
+			}
+			if (tUser >= ltfBuilding.EndUser)
+				CloseLtf();
+		}
+
+		private void CloseLtf()
+		{
+			ltf.Add(ltfBuilding);
+			ltfBuilding = null;
+			if (ltf.Count > 3000) ltf.RemoveRange(0, 1000);
 		}
 
 		private void BuildHtfCandle(DateTime tLocal, DateTime tUser, double o, double h, double l, double c)
@@ -237,7 +308,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 				currentCandle = new HtfCandle();
 				currentCandle.WindowStart = windowStart;
-				currentCandle.WindowEnd = windowStart.AddMinutes(HtfMinutes);
+				currentCandle.WindowEnd = windowStart.AddMinutes(candleMinutes);
 				currentCandle.FirstBarTime = tLocal;
 				currentCandle.LastBarTime = tLocal;
 				currentCandle.Open = o;
@@ -273,12 +344,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			if (range.IsPartial || sweep.IsPartial)
 			{
-				Note(string.Format("4H candle {0:MM-dd HH:mm} closed - the first candle after loading is incomplete, not used", sweep.WindowStart));
+				Note(string.Format("Candle {0:MM-dd HH:mm} closed - the first candle after loading is incomplete, not used", sweep.WindowStart));
 				return;
 			}
 			if (OnlyTimeBoxCandle && !range.IsTimeBox)
 			{
-				Note(string.Format("4H candle {0:MM-dd HH:mm}-{1:HH:mm} ({2}) closed - no CRT check: the range candle must start at {3} (time box)",
+				Note(string.Format("Candle {0:MM-dd HH:mm}-{1:HH:mm} ({2}) closed - no CRT check: the range candle must start at {3} (time box)",
 					sweep.WindowStart, sweep.WindowEnd, TimeBoxTimeZone, FormatClock(anchor)));
 				return;
 			}
@@ -301,6 +372,16 @@ namespace NinjaTrader.NinjaScript.Strategies
 				return;
 			}
 
+			// MSS inside the sweep candle (MSS timeframe): a close beyond the first swing to the left of the sweep point
+			LtfBar swingBar, mssBar;
+			double mssLevel;
+			string why;
+			if (!FindMss(sweep, dir, out swingBar, out mssBar, out mssLevel, out why))
+			{
+				Note(label + " -> " + (dir < 0 ? "high" : "low") + " swept, but " + why + " - not a valid CRT");
+				return;
+			}
+
 			CrtSetup s = new CrtSetup();
 			s.Id = "CRT" + (++setupCounter);
 			s.Direction = dir;
@@ -311,17 +392,89 @@ namespace NinjaTrader.NinjaScript.Strategies
 			s.RangeMid = Instrument.MasterInstrument.RoundToTickSize((range.High + range.Low) / 2.0);
 			s.SweepExtreme = dir < 0 ? sweep.High : sweep.Low;
 			s.FinalTarget = dir < 0 ? range.Low : range.High;
+			s.SwingBar = swingBar;
+			s.MssBar = mssBar;
+			s.MssLevel = mssLevel;
 
 			lastResult = string.Format("{0} {1} - range {2:MM-dd HH:mm}, sweep {3} {4}, 50% {5}, target {6}", s.Id, dir > 0 ? "BUY" : "SELL",
 				range.WindowStart, dir < 0 ? "high" : "low", P(s.SweepExtreme), P(s.RangeMid), P(s.FinalTarget));
-			Note(string.Format("{0}: {1} CRT confirmed. {2}. 50% = {3}, sweep {4} = {5}, target (opposite end) = {6}. No entry rule set - nothing is traded.",
-				s.Id, dir > 0 ? "BUY" : "SELL", label, P(s.RangeMid), dir < 0 ? "high" : "low", P(s.SweepExtreme), P(s.FinalTarget)));
+			Note(string.Format("{0}: {1} CRT confirmed. {2}. {3}m MSS {4:MM-dd HH:mm} - close {5} {6} the swing {7} {8}. 50% = {9}, sweep {10} = {11}, target (opposite end) = {12}. No entry rule set - nothing is traded.",
+				s.Id, dir > 0 ? "BUY" : "SELL", label, mssMinutes, mssBar.EndUser, P(mssBar.Close), dir < 0 ? "below" : "above", dir < 0 ? "low" : "high", P(mssLevel),
+				P(s.RangeMid), dir < 0 ? "high" : "low", P(s.SweepExtreme), P(s.FinalTarget)));
 
 			if (ShowDrawings)
 			{
 				DrawSetup(s);
 				UpdateStatus();
 			}
+		}
+
+		// Sweep point = the MSS-timeframe candle of the sweep candle with its high (sell) / low (buy); ties keep the latest.
+		// MSS level   = the FIRST swing low (sell) / swing high (buy) to the LEFT of the sweep point.
+		//               Swing strength 1 = 3-candle swing (the middle candle's low below both neighbours).
+		// MSS         = a candle after the sweep point, still inside the sweep candle, closing beyond that level.
+		private bool FindMss(HtfCandle sweep, int dir, out LtfBar swingBar, out LtfBar mssBar, out double level, out string why)
+		{
+			swingBar = null;
+			mssBar = null;
+			level = 0;
+			string tf = mssMinutes + "m";
+
+			int first = -1, last = -1;
+			for (int i = ltf.Count - 1; i >= 0; i--)
+			{
+				LtfBar b = ltf[i];
+				if (b.StartUser < sweep.WindowStart) break;
+				if (b.EndUser <= sweep.WindowEnd)
+				{
+					if (last < 0) last = i;
+					first = i;
+				}
+			}
+			if (first < 0)
+			{
+				why = "no " + tf + " candles inside the sweep candle";
+				return false;
+			}
+
+			int anchorIdx = first;
+			for (int i = first; i <= last; i++)
+				if (dir < 0 ? ltf[i].High >= ltf[anchorIdx].High : ltf[i].Low <= ltf[anchorIdx].Low)
+					anchorIdx = i;
+
+			int n = SwingStrength, swingIdx = -1;
+			for (int i = anchorIdx - n; i - n >= 0 && anchorIdx - i <= 300; i--)
+			{
+				bool swing = true;
+				for (int k = 1; k <= n && swing; k++)
+				{
+					if (dir < 0)
+						swing = ltf[i - k].Low > ltf[i].Low && ltf[i + k].Low >= ltf[i].Low;
+					else
+						swing = ltf[i - k].High < ltf[i].High && ltf[i + k].High <= ltf[i].High;
+				}
+				if (swing) { swingIdx = i; break; }
+			}
+			if (swingIdx < 0)
+			{
+				why = "no " + tf + " swing " + (dir < 0 ? "low" : "high") + " to the left of the sweep point";
+				return false;
+			}
+			swingBar = ltf[swingIdx];
+			level = dir < 0 ? swingBar.Low : swingBar.High;
+
+			for (int j = anchorIdx + 1; j <= last; j++)
+			{
+				if (dir < 0 ? ltf[j].Close < level : ltf[j].Close > level)
+				{
+					mssBar = ltf[j];
+					why = null;
+					return true;
+				}
+			}
+			why = string.Format(CultureInfo.InvariantCulture, "no {0} MSS inside the sweep candle (needed a {0} close {1} {2} after the sweep {3} at {4:HH:mm}, before {5:HH:mm})",
+				tf, dir < 0 ? "below the swing low" : "above the swing high", P(level), dir < 0 ? "high" : "low", ltf[anchorIdx].EndUser, sweep.WindowEnd);
+			return false;
 		}
 
 		private bool IsWeekendCutoff(DateTime tLocal)
@@ -443,12 +596,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 				CrtDrawingHub.SetStatus(hubKey, text);
 		}
 
-		// Range box, sweep box, label, and the range high / low / 50% and sweep high / low lines through the next 4H candle.
+		// Range box, sweep box, label, MSS line, and the range high / low / 50% and sweep high / low lines through the next candle.
 		private void DrawSetup(CrtSetup s)
 		{
 			string id = TagPrefix + s.Id;
 			HtfCandle range = s.Range, sweep = s.Sweep;
-			DateTime end = sweep.LastBarTime.AddMinutes(HtfMinutes);
+			DateTime end = sweep.LastBarTime.AddMinutes(candleMinutes);
 
 			DrawRect(id + "_range", false, range.FirstBarTime, range.High, range.LastBarTime, range.Low, RangeBoxBrush, RangeBoxBrush, BoxOpacity);
 			DrawRect(id + "_sweep", false, sweep.FirstBarTime, sweep.High, sweep.LastBarTime, sweep.Low, SweepBoxBrush, SweepBoxBrush, BoxOpacity);
@@ -462,12 +615,23 @@ namespace NinjaTrader.NinjaScript.Strategies
 			DrawLine(id + "_sx", false, sweep.FirstBarTime, s.SweepExtreme, end, s.SweepExtreme, SweepBoxBrush, DashStyleHelper.Dash, 1);
 			DrawText(id + "_sxt", false, "sweep " + (s.Direction < 0 ? "high " : "low ") + P(s.SweepExtreme), end, s.SweepExtreme,
 				s.Direction < 0 ? 8 : -8, SweepBoxBrush, new SimpleFont("Arial", 9), TextAlignment.Right, Brushes.Transparent, Brushes.Transparent, 0);
+
+			// MSS: from the broken swing to the candle that closed beyond it, with your text
+			if (s.SwingBar != null && s.MssBar != null)
+			{
+				DrawLine(id + "_mss", false, s.SwingBar.FirstTime, s.MssLevel, s.MssBar.Time, s.MssLevel, MssBrush, DashStyleHelper.Solid, MssLineWidth);
+				if (!string.IsNullOrWhiteSpace(MssText))
+					DrawText(id + "_msst", false, MssText, s.SwingBar.FirstTime.AddTicks((s.MssBar.Time - s.SwingBar.FirstTime).Ticks / 2), s.MssLevel,
+						s.Direction < 0 ? -(MssTextSize + 4) : MssTextSize + 4, MssBrush, new SimpleFont("Arial", MssTextSize),
+						TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
+			}
 		}
 
 		private void UpdateStatus()
 		{
-			string mode = string.Format("4H range starts {0} ({1}){2} | entries OFF - CRT setups are marked only", FormatClock(anchor), TimeBoxTimeZone,
-				OnlyTimeBoxCandle ? "" : " - every 4H candle");
+			string mode = string.Format("range candle {0}-{1} ({2}){3} | MSS {4}m inside the sweep candle | entries OFF - CRT setups are marked only",
+				FormatClock(anchor), FormatClock(anchor.Add(TimeSpan.FromMinutes(candleMinutes))), TimeBoxTimeZone,
+				OnlyTimeBoxCandle ? "" : " - every candle of this length", mssMinutes);
 			DrawStatus(TagPrefix + "status", "CRT | " + mode + "\n" + (lastResult != null ? "Last CRT: " + lastResult : "Waiting for range candle + sweep")
 				+ (chartWarning != null ? "\n" + chartWarning : ""));
 		}
@@ -478,12 +642,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 			DateTime r = DateTime.Today + anchor;
 			Func<DateTime, string> clock = t => t.ToString("h:mm tt", CultureInfo.InvariantCulture);
 			Func<DateTime, string> nt = t => clock(sameTz ? t : ConvertTz(t, userTz, ntTz));
-			string own = string.Format("Time box: range candle {0}-{1}, sweep candle {1}-{2} ({3})",
-				clock(r), clock(r.AddHours(4)), clock(r.AddHours(8)), TimeBoxTimeZone);
-			string every = OnlyTimeBoxCandle ? "" : " - every 4H candle is checked";
+			DateTime e = r.AddMinutes(candleMinutes), e2 = r.AddMinutes(2 * candleMinutes);
+			string own = string.Format("Time box: range candle {0}-{1}, sweep candle {1}-{2} ({3}), MSS on {4}m candles inside the sweep candle",
+				clock(r), clock(e), clock(e2), TimeBoxTimeZone, mssMinutes);
+			string every = OnlyTimeBoxCandle ? "" : " - every candle of this length is checked";
 			if (sameTz) return own + every;
-			return own + " = range " + nt(r) + "-" + nt(r.AddHours(4)) + ", sweep " + nt(r.AddHours(4)) + "-" + nt(r.AddHours(8))
-				+ " on your NinjaTrader clock" + every;
+			return own + " = range " + nt(r) + "-" + nt(e) + ", sweep " + nt(e) + "-" + nt(e2) + " on your NinjaTrader clock" + every;
 		}
 
 		#endregion
@@ -507,13 +671,13 @@ namespace NinjaTrader.NinjaScript.Strategies
 			return new TimeSpan(h, minute, 0);
 		}
 
-		// Start of the 4H window (time box grid anchored at the chosen start time).
+		// Start of the range-length window that contains userTime (grid anchored at the range start time).
 		private DateTime WindowStartFor(DateTime userTime)
 		{
 			DateTime a = userTime.Date + anchor;
 			if (userTime < a) a = a.AddDays(-1);
-			int k = (int)Math.Floor((userTime - a).TotalMinutes / HtfMinutes);
-			return a.AddMinutes((double)k * HtfMinutes);
+			int k = (int)Math.Floor((userTime - a).TotalMinutes / candleMinutes);
+			return a.AddMinutes((double)k * candleMinutes);
 		}
 
 		private DateTime ToUser(DateTime chartTime)
@@ -562,6 +726,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 				Print("[CRT] " + chartWarning);
 			Print("[CRT] Entries are OFF in this version - the strategy only finds and draws CRT setups.");
 			Print("[CRT] " + TimeBoxText());
+			if (candleMinutes < 3 * mssMinutes)
+				Print("[CRT] Note: the sweep candle (" + candleMinutes + " min) holds fewer than 3 MSS candles (" + mssMinutes + " min) - an MSS inside it is hardly possible.");
+			else if (candleMinutes % mssMinutes != 0)
+				Print("[CRT] Note: the candle length (" + candleMinutes + " min) is not a multiple of the MSS timeframe (" + mssMinutes + " min); the last MSS candle of the sweep candle is not used.");
 			if (Instrument != null)
 			{
 				string nm = Instrument.MasterInstrument.Name.ToUpperInvariant();
@@ -587,25 +755,49 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		[NinjaScriptProperty]
 		[Range(1, 12)]
-		[Display(Name = "Range start - hour (1-12)", Description = "Start of the 4H range candle. Sweep candle = the next 4H candle.", Order = 2, GroupName = "1. CRT Range (Time Box)")]
+		[Display(Name = "Range candle start - hour (1-12)", Description = "Start of YOUR range candle. The sweep candle is the next candle of the same length.", Order = 2, GroupName = "1. CRT Range (Time Box)")]
 		public int RangeStartHour { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(0, 59)]
-		[Display(Name = "Range start - minute", Order = 3, GroupName = "1. CRT Range (Time Box)")]
+		[Display(Name = "Range candle start - minute", Order = 3, GroupName = "1. CRT Range (Time Box)")]
 		public int RangeStartMinute { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Range start - AM/PM", Order = 4, GroupName = "1. CRT Range (Time Box)")]
+		[Display(Name = "Range candle start - AM/PM", Order = 4, GroupName = "1. CRT Range (Time Box)")]
 		public Crt4hAmPm RangeStartAmPm { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Only the time-box candle", Description = "True = only the 4H candle that starts at the time box can be a range candle. False = every 4H candle (grid anchored at the time box).", Order = 5, GroupName = "1. CRT Range (Time Box)")]
+		[Range(1, 12)]
+		[Display(Name = "Range candle end - hour (1-12)", Description = "End of YOUR range candle (e.g. 2:00 AM -> 6:00 AM = a 4H candle). An end before the start crosses midnight.", Order = 5, GroupName = "1. CRT Range (Time Box)")]
+		public int RangeEndHour { get; set; }
+
+		[NinjaScriptProperty]
+		[Range(0, 59)]
+		[Display(Name = "Range candle end - minute", Order = 6, GroupName = "1. CRT Range (Time Box)")]
+		public int RangeEndMinute { get; set; }
+
+		[NinjaScriptProperty]
+		[Display(Name = "Range candle end - AM/PM", Order = 7, GroupName = "1. CRT Range (Time Box)")]
+		public Crt4hAmPm RangeEndAmPm { get; set; }
+
+		[NinjaScriptProperty]
+		[Display(Name = "Only the time-box candle", Description = "True = only the candle that starts at your start time can be a range candle (once a day). False = every candle of this length (grid from your start time).", Order = 8, GroupName = "1. CRT Range (Time Box)")]
 		public bool OnlyTimeBoxCandle { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Allowed direction", Description = "Both / LongOnly (low swept, buy setups) / ShortOnly (high swept, sell setups).", Order = 6, GroupName = "1. CRT Range (Time Box)")]
+		[Display(Name = "Allowed direction", Description = "Both / LongOnly (low swept, buy setups) / ShortOnly (high swept, sell setups).", Order = 9, GroupName = "1. CRT Range (Time Box)")]
 		public Crt4hDirection AllowedDirection { get; set; }
+
+		[NinjaScriptProperty]
+		[Range(1, 240)]
+		[Display(Name = "MSS timeframe (minutes)", Description = "Candles the MSS is looked for on (default 15). The MSS must happen inside the sweep candle, or it is not a CRT.", Order = 1, GroupName = "2. CRT Confirmation (MSS)")]
+		public int MssTimeframeMinutes { get; set; }
+
+		[NinjaScriptProperty]
+		[Range(1, 10)]
+		[Display(Name = "Swing strength (bars each side)", Description = "1 = 3-candle swing. The MSS level is the first swing to the left of the sweep point.", Order = 2, GroupName = "2. CRT Confirmation (MSS)")]
+		public int SwingStrength { get; set; }
 
 		[NinjaScriptProperty]
 		[Display(Name = "Flatten before weekend", Description = "Friday 4:45 PM New York: close any open position (safety; this version opens none). Turn off for markets that trade at the weekend.", Order = 1, GroupName = "4. Session")]
@@ -645,6 +837,28 @@ namespace NinjaTrader.NinjaScript.Strategies
 		[Range(0, 100)]
 		[Display(Name = "Box fill opacity (%)", Description = "0 = outline only, 100 = solid.", Order = 6, GroupName = "5. Display")]
 		public int BoxOpacity { get; set; }
+
+		[XmlIgnore]
+		[Display(Name = "MSS line colour", Order = 7, GroupName = "5. Display")]
+		public Brush MssBrush { get; set; }
+
+		[Browsable(false)]
+		public string MssBrushSerializable
+		{
+			get { return Serialize.BrushToString(MssBrush); }
+			set { MssBrush = Serialize.StringToBrush(value); }
+		}
+
+		[Range(1, 10)]
+		[Display(Name = "MSS line width", Order = 8, GroupName = "5. Display")]
+		public int MssLineWidth { get; set; }
+
+		[Display(Name = "MSS text", Description = "Text written on the MSS line. Leave empty for no text.", Order = 9, GroupName = "5. Display")]
+		public string MssText { get; set; }
+
+		[Range(6, 30)]
+		[Display(Name = "MSS text size", Order = 10, GroupName = "5. Display")]
+		public int MssTextSize { get; set; }
 
 		[Display(Name = "Trace orders (debug)", Description = "Also print NinjaTrader's own order messages, e.g. why an order was ignored or rejected.", Order = 1, GroupName = "6. Diagnostics")]
 		public bool TraceOrdersDebug { get; set; }
