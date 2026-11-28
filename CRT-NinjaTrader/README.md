@@ -35,7 +35,7 @@ For each setup it draws:
 
 The range and sweep lines run through the next candle.
 
-The NinjaScript Output window prints one line for every 4H candle and every setup, for example:
+The NinjaScript Output window prints one line for every range-length candle and every setup, for example:
 
 `CRT1: SELL CRT confirmed. Range 01-14 02:00 H … | Sweep candle H … 15m MSS 01-14 09:15 - close … below the swing low …. 50% = …, sweep high = …, target (opposite end) = …. No entry rule set - nothing is traded.`
 
