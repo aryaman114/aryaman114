@@ -117,7 +117,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 WindowEndHour     = 10;
                 FlatHour          = 12;
 
-
                 EntryAtMarket     = false;
                 EntryAt50         = true;
                 BreakerBody       = true;
@@ -270,7 +269,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 rLo = Math.Min(rLo, Low[0]);
             }
 
-            // Lock range when the range candle closes, pick entry timeframe
+            // Lock range when the range candle closes
             if (!inRange && prevInRange && !double.IsNaN(rHi) && sawRangeStart)
             {
                 rangeLocked = true;
@@ -687,104 +686,104 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Close all trades at (hour)", Order = 3, GroupName = "1. Session (New York)")]
         public int FlatHour { get; set; }
 
-        // 3. Entry
+        // 2. Entry
         [NinjaScriptProperty]
-        [Display(Name = "Enter at market on MSS close (no breaker/FVG)", Order = 1, GroupName = "3. Entry")]
+        [Display(Name = "Enter at market on MSS close (no breaker/FVG)", Order = 1, GroupName = "2. Entry")]
         public bool EntryAtMarket { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Entry at 50% of zone (off = proximal edge)", Order = 2, GroupName = "3. Entry")]
+        [Display(Name = "Entry at 50% of zone (off = proximal edge)", Order = 2, GroupName = "2. Entry")]
         public bool EntryAt50 { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Breaker = L->H leg body to body (off = wick to wick)", Order = 3, GroupName = "3. Entry")]
+        [Display(Name = "Breaker = L->H leg body to body (off = wick to wick)", Order = 3, GroupName = "2. Entry")]
         public bool BreakerBody { get; set; }
 
         [NinjaScriptProperty, Range(1, 10)]
-        [Display(Name = "Swing strength (bars each side)", Order = 4, GroupName = "3. Entry")]
+        [Display(Name = "Swing strength (bars each side)", Order = 4, GroupName = "2. Entry")]
         public int SwingStrength { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "MSS candle must close back inside the range", Order = 5, GroupName = "3. Entry")]
+        [Display(Name = "MSS candle must close back inside the range", Order = 5, GroupName = "2. Entry")]
         public bool NeedInside { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "No breaker -> use FVG", Order = 8, GroupName = "3. Entry")]
+        [Display(Name = "No breaker -> use FVG", Order = 6, GroupName = "2. Entry")]
         public bool FvgFallback { get; set; }
 
-        // 4. Position & exits
+        // 3. Position & exits
         [NinjaScriptProperty, Range(1, int.MaxValue)]
-        [Display(Name = "Contracts per trade", Order = 1, GroupName = "4. Position & exits")]
+        [Display(Name = "Contracts per trade", Order = 1, GroupName = "3. Position & exits")]
         public int Contracts { get; set; }
 
         [NinjaScriptProperty, Range(0, 100)]
-        [Display(Name = "TP1 size (% of position)", Order = 2, GroupName = "4. Position & exits")]
+        [Display(Name = "TP1 size (% of position)", Order = 2, GroupName = "3. Position & exits")]
         public int Tp1Percent { get; set; }
 
         [NinjaScriptProperty, Range(0, int.MaxValue)]
-        [Display(Name = "Stop buffer beyond 4H sweep candle (ticks)", Order = 3, GroupName = "4. Position & exits")]
+        [Display(Name = "Stop buffer beyond 4H sweep candle (ticks)", Order = 3, GroupName = "3. Position & exits")]
         public int SlBufferTicks { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Entry past midpoint -> full size to TP2 (off = skip)", Order = 4, GroupName = "4. Position & exits")]
+        [Display(Name = "Entry past midpoint -> full size to TP2 (off = skip)", Order = 4, GroupName = "3. Position & exits")]
         public bool PastMidFullToTP2 { get; set; }
 
-        // 5. Filters
+        // 4. Filters
         [NinjaScriptProperty]
-        [Display(Name = "Daily bias filter", Order = 1, GroupName = "5. Filters")]
+        [Display(Name = "Daily bias filter", Order = 1, GroupName = "4. Filters")]
         public bool UseBias { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Bias: price vs daily open (off = previous daily candle)", Order = 2, GroupName = "5. Filters")]
+        [Display(Name = "Bias: price vs daily open (off = previous daily candle)", Order = 2, GroupName = "4. Filters")]
         public bool BiasPriceVsOpen { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Range size filter", Order = 3, GroupName = "5. Filters")]
+        [Display(Name = "Range size filter", Order = 3, GroupName = "4. Filters")]
         public bool UseSizeFilter { get; set; }
 
         [NinjaScriptProperty, Range(0, double.MaxValue)]
-        [Display(Name = "Min range size (points)", Order = 4, GroupName = "5. Filters")]
+        [Display(Name = "Min range size (points)", Order = 4, GroupName = "4. Filters")]
         public double MinRangePoints { get; set; }
 
         [NinjaScriptProperty, Range(0, double.MaxValue)]
-        [Display(Name = "Max range size (points)", Order = 5, GroupName = "5. Filters")]
+        [Display(Name = "Max range size (points)", Order = 5, GroupName = "4. Filters")]
         public double MaxRangePoints { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Block news days", Order = 6, GroupName = "5. Filters")]
+        [Display(Name = "Block news days", Order = 6, GroupName = "4. Filters")]
         public bool UseNewsBlock { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Blocked dates (YYYY-MM-DD, comma separated)", Order = 7, GroupName = "5. Filters")]
+        [Display(Name = "Blocked dates (YYYY-MM-DD, comma separated)", Order = 7, GroupName = "4. Filters")]
         public string NewsDates { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Day-of-week filter", Order = 8, GroupName = "5. Filters")]
+        [Display(Name = "Day-of-week filter", Order = 8, GroupName = "4. Filters")]
         public bool UseDowFilter { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Trade Monday", Order = 9, GroupName = "5. Filters")]
+        [Display(Name = "Trade Monday", Order = 9, GroupName = "4. Filters")]
         public bool TradeMon { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Trade Tuesday", Order = 10, GroupName = "5. Filters")]
+        [Display(Name = "Trade Tuesday", Order = 10, GroupName = "4. Filters")]
         public bool TradeTue { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Trade Wednesday", Order = 11, GroupName = "5. Filters")]
+        [Display(Name = "Trade Wednesday", Order = 11, GroupName = "4. Filters")]
         public bool TradeWed { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Trade Thursday", Order = 12, GroupName = "5. Filters")]
+        [Display(Name = "Trade Thursday", Order = 12, GroupName = "4. Filters")]
         public bool TradeThu { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Trade Friday", Order = 13, GroupName = "5. Filters")]
+        [Display(Name = "Trade Friday", Order = 13, GroupName = "4. Filters")]
         public bool TradeFri { get; set; }
 
-        // 6. Chart
+        // 5. Chart
         [NinjaScriptProperty]
-        [Display(Name = "Show range / MSS / zones / labels / panel", Order = 1, GroupName = "6. Chart")]
+        [Display(Name = "Show range / MSS / zones / labels / panel", Order = 1, GroupName = "5. Chart")]
         public bool ShowMarks { get; set; }
         #endregion
     }
