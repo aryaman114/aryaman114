@@ -550,8 +550,8 @@ if goLong or goShort
                  (q1 > 0 ? "\nTP1: " + f_px(mid) + "  (" + str.tostring(q1) + " ct)" : "") +
                  "\nTP2: " + f_px(bull ? rHi : rLo) + "  (" + str.tostring(qtyTotal - q1) + " ct)" +
                  "\nRisk: " + f_px(math.abs(e - sl)) + " pts"
-            label.new(bar_index, bull ? low : high, txt, yloc = bull ? yloc.belowbar : yloc.abovebar,
-                 style = bull ? label.style_label_up : label.style_label_down,
+            // text box sits slightly above the candle (buy and sell)
+            label.new(bar_index, high, txt, yloc = yloc.abovebar, style = label.style_label_down,
                  color = bull ? color.new(color.green, 100 - lblOpac) : color.new(color.maroon, 100 - lblOpac), textcolor = color.white,
                  size = size.small, textalign = text.align_left)
 

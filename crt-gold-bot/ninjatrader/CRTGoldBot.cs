@@ -664,8 +664,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                               + (tQ1 > 0 ? "\nTP1: " + Px(tTP1) + "  (" + tQ1 + " ct)" : "")
                               + "\nTP2: "   + Px(tTP2) + "  (" + tQ2 + " ct)"
                               + "\nRisk: "  + Px(Math.Abs(tEntry - tSL)) + " pts";
-                double y = bull ? Lows[s][0] - 20 * TickSize : Highs[s][0] + 20 * TickSize;
-                Draw.Text(this, "crtSetup" + dayKey, false, txt, Times[s][0], y, 0,
+                // text box sits slightly above the candle (buy and sell): anchored just above the high, shifted up by its half height
+                double y = Highs[s][0] + 4 * TickSize;
+                Draw.Text(this, "crtSetup" + dayKey, false, txt, Times[s][0], y, 50,
                           Brushes.White, new SimpleFont("Arial", 11), TextAlignment.Left,
                           Brushes.Transparent, bull ? Brushes.DarkGreen : Brushes.Maroon, LabelOpacity);
             }
