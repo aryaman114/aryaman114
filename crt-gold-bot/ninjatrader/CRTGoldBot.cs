@@ -153,6 +153,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TradeMon = TradeTue = TradeWed = TradeThu = TradeFri = true;
 
                 ShowMarks         = true;
+                BoxOpacity        = 15;
             }
             else if (State == State.Configure)
             {
@@ -681,16 +682,25 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
+        // Brush with the box opacity (used for the outline; the fill uses areaOpacity)
+        private Brush Faded(Brush b)
+        {
+            SolidColorBrush sb = b as SolidColorBrush;
+            Brush f = sb != null ? new SolidColorBrush(sb.Color) { Opacity = BoxOpacity / 100.0 } : b;
+            if (f.CanFreeze) f.Freeze();
+            return f;
+        }
+
         // Breaker / FVG boxes. Extended to the current bar while the order waits, grey when cancelled.
         private void DrawZones(DateTime right, bool cancelled)
         {
             if (!ShowMarks) return;
+            Brush bbCol = cancelled ? Brushes.Gray : bbBrush;
+            Brush fvCol = cancelled ? Brushes.Gray : Brushes.DodgerBlue;
             if (bbTag != "")
-                Draw.Rectangle(this, bbTag, false, bbStart, bbTop, right, bbBot,
-                               cancelled ? Brushes.Gray : bbBrush, cancelled ? Brushes.Gray : bbBrush, 20);
+                Draw.Rectangle(this, bbTag, false, bbStart, bbTop, right, bbBot, Faded(bbCol), bbCol, BoxOpacity);
             if (fvTag != "")
-                Draw.Rectangle(this, fvTag, false, fvStart, fvTop, right, fvBot,
-                               cancelled ? Brushes.Gray : Brushes.DodgerBlue, cancelled ? Brushes.Gray : Brushes.DodgerBlue, 20);
+                Draw.Rectangle(this, fvTag, false, fvStart, fvTop, right, fvBot, Faded(fvCol), fvCol, BoxOpacity);
         }
 
         private void DrawPanel(bool inRange, bool inPos)
@@ -873,6 +883,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Show range / MSS / zones / labels / panel", Order = 1, GroupName = "6. Chart")]
         public bool ShowMarks { get; set; }
+
+        [NinjaScriptProperty, Range(0, 100)]
+        [Display(Name = "Box fill + outline opacity (%)", Order = 2, GroupName = "6. Chart")]
+        public int BoxOpacity { get; set; }
         #endregion
     }
 }

@@ -93,6 +93,9 @@ string newsDates   = input.text_area("", "Blocked dates (YYYY-MM-DD, comma separ
 string G_VIS = "Chart marks"
 bool   showMSS  = input.bool(true, "Mark MSS (line + label)", group = G_VIS)
 bool   showBB   = input.bool(true, "Show breaker / FVG boxes", group = G_VIS)
+int    boxOpac  = input.int(15, "Box fill + outline opacity (%)", minval = 0, maxval = 100, step = 5, group = G_VIS,
+     tooltip = "Opacity of the breaker / FVG boxes and their outlines. 15 = very light, 100 = solid.")
+int    boxTr    = 100 - boxOpac      // Pine colours use transparency (100 - opacity)
 bool   showLvls = input.bool(true, "Show entry / SL / TP prices", group = G_VIS)
 
 string G_HOOK = "TradersPost webhook"
@@ -332,12 +335,12 @@ if pending
             pending := false
             tDir    := 0
             if not na(bbBox)
-                box.set_bgcolor(bbBox, color.new(color.gray, 85))
-                box.set_border_color(bbBox, color.new(color.gray, 50))
+                box.set_bgcolor(bbBox, color.new(color.gray, boxTr))
+                box.set_border_color(bbBox, color.new(color.gray, boxTr))
                 box.set_right(bbBox, time)
             if not na(fvBox)
-                box.set_bgcolor(fvBox, color.new(color.gray, 85))
-                box.set_border_color(fvBox, color.new(color.gray, 50))
+                box.set_bgcolor(fvBox, color.new(color.gray, boxTr))
+                box.set_border_color(fvBox, color.new(color.gray, boxTr))
                 box.set_right(fvBox, time)
         else
             if not na(bbBox)
@@ -533,12 +536,12 @@ if goLong or goShort
             bbBox := na
             if showBB and hasBB
                 color c = bull ? color.lime : color.red
-                bbBox := box.new(bStartT, bTop, time, bBot, xloc = xloc.bar_time, border_color = color.new(c, 30), bgcolor = color.new(c, 85),
+                bbBox := box.new(bStartT, bTop, time, bBot, xloc = xloc.bar_time, border_color = color.new(c, boxTr), bgcolor = color.new(c, boxTr),
                      text = (bull ? "Bullish breaker " : "Bearish breaker ") + tfTxt, text_size = size.tiny, text_color = color.new(c, 0),
                      text_halign = text.align_left, text_valign = bull ? text.align_bottom : text.align_top)
             fvBox := na
             if showBB and hasFvg
-                fvBox := box.new(fT, fTop, time, fBot, xloc = xloc.bar_time, border_color = color.new(color.blue, 30), bgcolor = color.new(color.blue, 85),
+                fvBox := box.new(fT, fTop, time, fBot, xloc = xloc.bar_time, border_color = color.new(color.blue, boxTr), bgcolor = color.new(color.blue, boxTr),
                      text = "FVG " + tfTxt, text_size = size.tiny, text_color = color.new(color.blue, 0),
                      text_halign = text.align_right, text_valign = bull ? text.align_top : text.align_bottom)
         else
