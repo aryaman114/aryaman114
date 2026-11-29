@@ -16,12 +16,13 @@ File: [`crt_gold_bot.pine`](crt_gold_bot.pine)
 | Breaker block | The run of **consecutive** same-colour candles (up to 5) that formed the broken swing: up-close candles at the swing high for a buy, down-close candles at the swing low for a sell. Entry at the proximal edge (or 50%, setting) |
 | Unfilled order | Cancelled at 10:00 AM NY, if price trades through the stop level first, or if price reaches TP1 without retracing |
 | Stop loss | Beyond the sweep wick (lowest low / highest high of the sweep) plus a buffer of 2 ticks |
-| TP1 | Range **midpoint**, 50% of the position. The stop then moves to **breakeven** |
+| TP1 | Range **midpoint**, 50% of the position. The stop **stays at the original SL** (no breakeven) |
 | TP2 | **Opposite side** of the range, the remaining 50% |
 | Time exit | Any open trade is closed at **12:00 PM NY** |
 | Size | A fixed number of contracts, 2 by default (1 to TP1, 1 to TP2) |
 | Trades per day | **1** |
 | Skip rule | If the entry is already past the midpoint, the trade is skipped. This can be changed to send the full size to TP2 |
+| Chart marks | Each setup gets a label with **Entry, SL, TP1, TP2** prices and the risk in points. While a trade is live, price tags sit at the right end of the lines, and the panel (top right) lists the levels |
 | Old entry | Set *Entry type* to **MSS candle close** to enter at market on the MSS candle instead of waiting for the breaker |
 
 ### Optional filters (all OFF by default)
@@ -39,7 +40,7 @@ File: [`crt_gold_bot.pine`](crt_gold_bot.pine)
              bullish breaker = consecutive up candles that made that swing high (green box)
              limit BUY (qty 2) at top of breaker; filled when price retraces into it
              Stop = sweep low − 2 ticks
-             TP1  = M (1 contract) → stop moves to entry
+             TP1  = M (1 contract), stop stays at sweep low
              TP2  = H (1 contract)
 12:00        anything still open is closed
 ```
@@ -74,7 +75,7 @@ File: [`crt_gold_bot.pine`](crt_gold_bot.pine)
 | Sell entry | `{"ticker":"MGC1!","action":"sell","quantity":2,"stopLoss":{"type":"stop","stopPrice":2671.1}}` |
 | TP1 on a long (partial) | `{"ticker":"MGC1!","action":"sell","sentiment":"bullish","quantity":1}` |
 | TP1 on a short (partial) | `{"ticker":"MGC1!","action":"buy","sentiment":"bearish","quantity":1}` |
-| SL / BE / TP2 / time exit | `{"ticker":"MGC1!","action":"exit","sentiment":"flat"}` |
+| SL / TP2 / time exit | `{"ticker":"MGC1!","action":"exit","sentiment":"flat"}` |
 
 ## ⚠️ Test in paper mode first
 
@@ -82,7 +83,6 @@ File: [`crt_gold_bot.pine`](crt_gold_bot.pine)
   - the entry fills with the attached stop loss,
   - the TP1 partial closes **1** contract and does **not** flip or close the whole position,
   - the broker-side stop is reduced to the remaining contract after TP1. If it stays at 2 contracts it could open a reverse position. If that happens, turn off *Attach stop loss to entry signal* and let TradingView manage the exits.
-- The **breakeven move** happens in TradingView: when price comes back to the entry, TradingView sends an `exit`. A stop attached on the broker side stays at the original level as a safety stop.
 - When the stop is hit, TradingView may send `exit` twice, once for each half. A second `exit` when you're already flat should be ignored; check this in paper mode too.
 - Webhooks require a paid TradingView plan. The breaker limit order lives in **TradingView**, not at the broker: when TradingView fills it, the alert sends a **market** order, so the real fill can differ from the breaker price. Check how quickly fills arrive in paper mode.
 - Prop firm rules (daily loss limit, consistency rules, news trading bans) are **not** enforced by the script.

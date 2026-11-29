@@ -10,7 +10,7 @@
 //                 -> limit sell on the retrace into the BEARISH BREAKER
 //                    (the run of consecutive down-close candles that formed the broken swing low)
 //  Stop loss    : beyond the sweep wick + buffer ticks
-//  TP1          : range midpoint (50%), then stop -> breakeven
+//  TP1          : range midpoint (50%) - stop stays at the original SL (no breakeven)
 //  TP2          : opposite side of the range (50%)
 //  Time exit    : everything flat at 12:00 PM NY
 //  Max trades   : 1 per day
@@ -52,7 +52,6 @@ int    qtyTotal = input.int(2, "Contracts per trade", minval = 1, group = G_RISK
      tooltip = "Fixed size. Needs at least 2 for the TP1/TP2 split; with 1 contract the whole position goes to TP2.")
 int    tp1Pct   = input.int(50, "TP1 size (% of position)", minval = 0, maxval = 100, step = 5, group = G_RISK)
 int    slBuf    = input.int(2, "Stop buffer beyond sweep wick (ticks)", minval = 0, group = G_RISK)
-bool   moveBE   = input.bool(true, "Move stop to breakeven after TP1", group = G_RISK)
 string pastMid  = input.string("Skip trade", "If entry is already past the midpoint", options = ["Skip trade", "Send full size to TP2"], group = G_RISK)
 
 string G_FILT = "Filters (all OFF by default)"
@@ -75,6 +74,7 @@ bool   tradeFri  = input.bool(true, "Fri", group = G_FILT, inline = "dow")
 string G_VIS = "Chart marks"
 bool   showMSS = input.bool(true, "Mark MSS (line + label)", group = G_VIS)
 bool   showBB  = input.bool(true, "Show breaker blocks", group = G_VIS)
+bool   showLvls = input.bool(true, "Show entry / SL / TP prices", group = G_VIS)
 
 string G_HOOK = "TradersPost webhook"
 string tickerIn   = input.string("", "TradersPost ticker (blank = chart ticker)", group = G_HOOK,
@@ -326,12 +326,22 @@ if goLong or goShort
                  comment = bull ? "CRT Buy" : "CRT Sell", alert_message = msg)
             tradedToday := true
 
+        // Entry / SL / TP price label on the chart
+        if showLvls
+            string side = bull ? (useBreaker ? "BUY LIMIT (breaker)" : "BUY") : (useBreaker ? "SELL LIMIT (breaker)" : "SELL")
+            string txt  = side + "\nEntry: " + f_px(e) + "\nSL: " + f_px(sl) +
+                 (q1 > 0 ? "\nTP1: " + f_px(mid) + "  (" + str.tostring(q1) + " ct)" : "") +
+                 "\nTP2: " + f_px(bull ? rHi : rLo) + "  (" + str.tostring(qtyTotal - q1) + " ct)" +
+                 "\nRisk: " + f_px(math.abs(e - sl)) + " pts"
+            label.new(bar_index, bull ? low : high, txt, yloc = bull ? yloc.belowbar : yloc.abovebar,
+                 style = bull ? label.style_label_up : label.style_label_down,
+                 color = bull ? color.new(color.green, 15) : color.new(color.maroon, 15), textcolor = color.white,
+                 size = size.small, textalign = text.align_left)
+
 // ───────────────────────────── Exit management ─────────────────────────────
 // TP1 filled -> position smaller than full size
 if inPos and tDir != 0 and not tp1Done and tQ1 > 0 and math.abs(strategy.position_size) < qtyTotal
     tp1Done := true
-
-float activeStop = tp1Done and moveBE and inPos ? strategy.position_avg_price : tSL
 
 if tDir != 0 and (inPos or pending or placedNow)
     string idE    = tDir == 1 ? "CRT Long" : "CRT Short"
@@ -342,8 +352,8 @@ if tDir != 0 and (inPos or pending or placedNow)
              comment_profit = "TP1 mid", comment_loss = "SL",
              alert_profit = f_partialMsg(partAc, partSt, tQ1), alert_loss = exitMsg)
     if tQ2 > 0
-        strategy.exit("TP2", idE, qty = tQ2, limit = tTP2, stop = activeStop,
-             comment_profit = "TP2 range", comment_loss = tp1Done and moveBE ? "BE" : "SL",
+        strategy.exit("TP2", idE, qty = tQ2, limit = tTP2, stop = tSL,
+             comment_profit = "TP2 range", comment_loss = "SL",
              alert_profit = exitMsg, alert_loss = exitMsg)
 
 // Time exit at 12 PM NY
@@ -368,15 +378,32 @@ plotshape(newSweepHi, "Range high swept", shape.triangledown, location.abovebar,
 
 bool showTrade = inPos or pending or placedNow
 plot(showTrade and (pending or placedNow) and useBreaker ? tEntry : na, "Entry limit", color.yellow, 1, plot.style_linebr)
-plot(showTrade ? activeStop : na, "Stop", color.red, 2, plot.style_linebr)
+plot(showTrade ? tSL : na, "Stop", color.red, 2, plot.style_linebr)
 plot(showTrade and tQ1 > 0 and not tp1Done ? tTP1 : na, "TP1", color.new(color.green, 30), 1, plot.style_linebr)
 plot(showTrade ? tTP2 : na, "TP2", color.green, 2, plot.style_linebr)
 
+// Price tags at the right end of the trade lines
+var label lblE  = na
+var label lblSL = na
+var label lblT1 = na
+var label lblT2 = na
+label.delete(lblE)
+label.delete(lblSL)
+label.delete(lblT1)
+label.delete(lblT2)
+if showLvls and showTrade and barstate.islast
+    if useBreaker and (pending or placedNow)
+        lblE := label.new(bar_index + 2, tEntry, "Entry " + f_px(tEntry), style = label.style_label_left, color = color.yellow, textcolor = color.black, size = size.small)
+    lblSL := label.new(bar_index + 2, tSL, "SL " + f_px(tSL), style = label.style_label_left, color = color.red, textcolor = color.white, size = size.small)
+    if tQ1 > 0 and not tp1Done
+        lblT1 := label.new(bar_index + 2, tTP1, "TP1 " + f_px(tTP1), style = label.style_label_left, color = color.new(color.green, 30), textcolor = color.white, size = size.small)
+    lblT2 := label.new(bar_index + 2, tTP2, "TP2 " + f_px(tTP2), style = label.style_label_left, color = color.green, textcolor = color.white, size = size.small)
+
 // Status panel
-var table panel = table.new(position.top_right, 2, 5, bgcolor = color.new(color.black, 25), border_width = 1)
+var table panel = table.new(position.top_right, 2, 9, bgcolor = color.new(color.black, 25), border_width = 1)
 if barstate.islast
     bool   tfOK   = timeframe.period == "15"
-    string state  = inPos ? (strategy.position_size > 0 ? "LONG" : "SHORT") + (tp1Done ? " (TP1 hit, BE)" : "") :
+    string state  = inPos ? (strategy.position_size > 0 ? "LONG" : "SHORT") + (tp1Done ? " (TP1 hit)" : "") :
          pending ? "Waiting for breaker retrace @ " + f_px(tEntry) :
          tradedToday ? "Done for today" : rangeLocked and inWindow ? "Hunting " + (sweptLo ? "| low swept " : "") + (sweptHi ? "| high swept" : "") :
          inRange ? "Building range" : "Waiting"
@@ -390,3 +417,12 @@ if barstate.islast
     table.cell(panel, 1, 3, f_px(mid),    text_color = color.gray)
     table.cell(panel, 0, 4, "State",      text_color = color.white)
     table.cell(panel, 1, 4, state,        text_color = color.yellow)
+    bool hasT = not na(tSL)
+    table.cell(panel, 0, 5, "Entry",      text_color = color.white)
+    table.cell(panel, 1, 5, hasT ? f_px(tEntry) : "-", text_color = color.yellow)
+    table.cell(panel, 0, 6, "Stop loss",  text_color = color.white)
+    table.cell(panel, 1, 6, hasT ? f_px(tSL) : "-",    text_color = color.red)
+    table.cell(panel, 0, 7, "TP1",        text_color = color.white)
+    table.cell(panel, 1, 7, hasT and tQ1 > 0 ? f_px(tTP1) : "-", text_color = color.lime)
+    table.cell(panel, 0, 8, "TP2",        text_color = color.white)
+    table.cell(panel, 1, 8, hasT ? f_px(tTP2) : "-",   text_color = color.lime)
