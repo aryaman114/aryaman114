@@ -4,7 +4,8 @@
 //  Chart        : 5-MINUTE MGC or GC chart (a 15-minute series is added automatically; 1/3/15-minute charts also work)
 //  Range candle : the 4H candle that opens at 2:00 AM New York time (02:00-06:00 NY)
 //  Entry TF     : 15m MSS + 15m breaker / FVG
-//  Entry window : 06:00-10:00 NY (the next 4H candle)
+//  Entry window : CLASSIC CRT (default): C2 = 06-10 4H candle must sweep the range high/low and CLOSE back inside,
+//                 then setups 10:00-13:00 in C3 (10-14), flat at 14:00. Off = old model: setups 06-10, flat at 12:00
 //  Buy  model   : range LOW  swept -> entry-TF candle CLOSES above last swing high (MSS)
 //                 -> limit buy at the BULLISH BREAKER (low L -> high H -> lower low -> close above H; breaker = L->H leg, body to body)
 //  Sell model   : range HIGH swept -> entry-TF candle CLOSES below last swing low (MSS)
@@ -63,7 +64,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ── day state ──
         private bool     tradedToday, sweptHi, sweptLo, huntNow, inWindow;
-        private bool     prevInRange, prevInWindow;
+        private bool     prevInRange, prevInWindow, prevC2Win;
+        private int      crtDir;                 // classic CRT: 1 = buy (C2 swept low, closed inside), -1 = sell, 0 = no setup
         private double   c4Hi = double.NaN, c4Lo = double.NaN;   // 4H sweep candle high / low so far
         private DateTime c4HiTime, c4LoTime;                       // local close time of the 5m bar that made it
         private double   c4LoBarHigh = double.NaN;                 // high of the candle that made the sweep low (label position for buys)
@@ -128,6 +130,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RangeStartHour    = 2;
                 WindowEndHour     = 10;
                 FlatHour          = 12;
+                ClassicCRT        = true;
+                ClassicWindowEnd  = 13;
+                ClassicFlatHour   = 14;
 
                 EntryAtMarket     = false;
                 EntryAt50         = true;
@@ -174,9 +179,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 nyTz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");   // handles EST/EDT
 
-                settingsOK = RangeStartHour + 4 < WindowEndHour && WindowEndHour <= FlatHour;
+                settingsOK = ClassicCRT
+                    ? RangeStartHour + 8 < ClassicWindowEnd && ClassicWindowEnd <= ClassicFlatHour
+                    : RangeStartHour + 4 < WindowEndHour && WindowEndHour <= FlatHour;
                 if (!settingsOK)
-                    Print("CRTGoldBot: time settings must satisfy range start + 4 < window end <= flat hour.");
+                    Print(ClassicCRT ? "CRTGoldBot: classic times must satisfy range start + 8 < entries-until hour <= close-all hour."
+                                     : "CRTGoldBot: time settings must satisfy range start + 4 < window end <= flat hour.");
 
                 // News times "YYYY-MM-DD HH:MM" (New York) -> local windows
                 newsStart.Clear(); newsEnd.Clear();
@@ -308,8 +316,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             int      h       = openNy.Hour;
 
             bool inRange  = h >= RangeStartHour && h < RangeStartHour + 4;
-            inWindow      = h >= RangeStartHour + 4 && h < WindowEndHour;
-            bool flatTime = closeNy.Hour >= FlatHour && closeNy.Hour < 18;
+            bool baseWin  = h >= RangeStartHour + 4 && h < WindowEndHour;                  // old model entry window (06-10)
+            bool c2Win    = h >= RangeStartHour + 4 && h < RangeStartHour + 8;             // C2 = 4H sweep candle (06-10)
+            inWindow      = ClassicCRT ? (h >= RangeStartHour + 8 && h < ClassicWindowEnd) : baseWin;   // window for new setups
+            bool trackWin = ClassicCRT ? c2Win : baseWin;                                  // window where the sweep candle is tracked
+            int  flatHour = ClassicCRT ? ClassicFlatHour : FlatHour;
+            bool flatTime = closeNy.Hour >= flatHour && closeNy.Hour < 18;
 
             // ── news windows: this bar or the next bar touches a window -> no position ──
             DateTime barOpen  = Time[0].AddMinutes(-BarsPeriod.Value);
@@ -338,6 +350,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 rangeLocked   = false;
                 tradedToday   = false;
                 sweptHi = sweptLo = false;
+                crtDir  = 0;
                 c4Hi = c4Lo = double.NaN;
             }
             else if (inRange && !double.IsNaN(rHi))
@@ -355,13 +368,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             double mid = (rHi + rLo) / 2;
 
             // ── 4H sweep candle (06:00-10:00) high / low ──
-            if (inWindow && !prevInWindow)
+            if (trackWin && !prevInWindow)
             {
                 c4Hi = High[0]; c4Lo = Low[0];
                 c4HiTime = c4LoTime = Time[0];
                 c4LoBarHigh = High[0];
             }
-            else if (inWindow && !double.IsNaN(c4Hi))
+            else if (trackWin && !double.IsNaN(c4Hi))
             {
                 if (High[0] > c4Hi) { c4Hi = High[0]; c4HiTime = Time[0]; }
                 if (Low[0]  < c4Lo) { c4Lo = Low[0];  c4LoTime = Time[0]; c4LoBarHigh = High[0]; }
@@ -397,15 +410,40 @@ namespace NinjaTrader.NinjaScript.Strategies
             if ((flatTime || newsBlock) && (IsLive(l1Order) || IsLive(l2Order)) && !pending)
                 CancelEntries();
 
+            // ── classic CRT: at the close of C2 (10:00) check sweep + close back inside the range ──
+            if (ClassicCRT && prevC2Win && !c2Win && rangeLocked && !double.IsNaN(c4Hi))
+            {
+                bool upSw   = c4Hi > rHi;
+                bool dnSw   = c4Lo < rLo;
+                bool backIn = Close[1] > rLo && Close[1] < rHi;
+                crtDir  = backIn && dnSw && !upSw ? 1 : backIn && upSw && !dnSw ? -1 : 0;
+                sweptLo = crtDir == 1;
+                sweptHi = crtDir == -1;
+                if (crtDir != 0 && ShowMarks)
+                {
+                    if (crtDir == 1) Draw.TriangleUp(this, "crtSwL" + dayKey, false, c4LoTime, c4Lo - 4 * TickSize, Brushes.Lime);
+                    else             Draw.TriangleDown(this, "crtSwH" + dayKey, false, c4HiTime, c4Hi + 4 * TickSize, Brushes.Red);
+                }
+                Print(string.Format("CRTGoldBot {0:yyyy-MM-dd}: C2 {1}", openNy,
+                      crtDir == 1 ? "swept LOW and closed inside -> BUY setup" : crtDir == -1 ? "swept HIGH and closed inside -> SELL setup"
+                      : "no valid CRT (no sweep / both sides / closed outside)"));
+            }
+            // ── classic CRT: C3 trading beyond C2's extreme before the entry kills the setup ──
+            if (ClassicCRT && crtDir != 0 && inWindow && !tradedToday && !inPos && !pending
+                && ((crtDir == 1 && Low[0] < c4Lo) || (crtDir == -1 && High[0] > c4Hi)))
+            {
+                crtDir = 0; sweptLo = sweptHi = false;
+            }
+
             // ── sweeps ──
-            huntNow = rangeLocked && inWindow && !tradedToday && !inPos && !pending;
-            if (huntNow && High[0] > rHi)
+            huntNow = rangeLocked && inWindow && !tradedToday && !inPos && !pending && (!ClassicCRT || crtDir != 0);
+            if (!ClassicCRT && huntNow && High[0] > rHi)
             {
                 if (!sweptHi && ShowMarks)
                     Draw.TriangleDown(this, "crtSwH" + dayKey, false, Time[0], High[0] + 4 * TickSize, Brushes.Red);
                 sweptHi = true;
             }
-            if (huntNow && Low[0] < rLo)
+            if (!ClassicCRT && huntNow && Low[0] < rLo)
             {
                 if (!sweptLo && ShowMarks)
                     Draw.TriangleUp(this, "crtSwL" + dayKey, false, Time[0], Low[0] - 4 * TickSize, Brushes.Lime);
@@ -435,7 +473,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 tDir = 0;
 
             // ── visuals ──
-            bool showRange = inRange || (rangeLocked && h >= RangeStartHour && h < FlatHour);
+            bool showRange = inRange || (rangeLocked && h >= RangeStartHour && h < flatHour);
             if (ShowMarks && showRange && !double.IsNaN(rHi))
             {
                 Draw.Line(this, "crtRH" + dayKey, false, rStartOpen, rHi, Time[0], rHi, Brushes.Teal, DashStyleHelper.Solid, 2);
@@ -446,7 +484,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             DrawPanel(inRange, inPos);
 
             prevInRange  = inRange;
-            prevInWindow = inWindow;
+            prevInWindow = trackWin;
+            prevC2Win    = c2Win;
         }
 
         // ───────────────────────────── MSS + entry ─────────────────────────────
@@ -457,7 +496,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             int      tf     = entryTF;
             DateTime openNy = ToNy(Times[s][0]).AddMinutes(-tf);
-            if (openNy.Hour < RangeStartHour + 4 || openNy.Hour >= WindowEndHour)
+            int hs = ClassicCRT ? RangeStartHour + 8 : RangeStartHour + 4;
+            int he = ClassicCRT ? ClassicWindowEnd : WindowEndHour;
+            if (openNy.Hour < hs || openNy.Hour >= he)
                 return;
 
             double c        = Closes[s][0];
@@ -791,6 +832,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                          : inPos ? (Position.MarketPosition == MarketPosition.Long ? "LONG" : "SHORT") + (tp1Done ? " (TP1 hit)" : "")
                          : pending ? "Waiting for retrace @ " + Px(tEntry)
                          : tradedToday ? "Done for today"
+                         : ClassicCRT && inWindow && crtDir == 0 ? "No CRT setup today"
                          : rangeLocked && inWindow ? "Hunting" + (sweptLo ? " | low swept" : "") + (sweptHi ? " | high swept" : "")
                          : inRange ? "Building range" : "Waiting";
             bool hasT = !double.IsNaN(tSL);
@@ -846,8 +888,20 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int WindowEndHour { get; set; }
 
         [NinjaScriptProperty, Range(1, 17)]
-        [Display(Name = "Close all trades at (hour)", Order = 3, GroupName = "1. Session (New York)")]
+        [Display(Name = "Close all trades at (hour) - old model", Order = 3, GroupName = "1. Session (New York)")]
         public int FlatHour { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Classic CRT: C2 must close back inside, enter in C3 (10-14)", Order = 4, GroupName = "1. Session (New York)")]
+        public bool ClassicCRT { get; set; }
+
+        [NinjaScriptProperty, Range(1, 23)]
+        [Display(Name = "Classic: entries until (hour)", Order = 5, GroupName = "1. Session (New York)")]
+        public int ClassicWindowEnd { get; set; }
+
+        [NinjaScriptProperty, Range(1, 17)]
+        [Display(Name = "Classic: close all trades at (hour)", Order = 6, GroupName = "1. Session (New York)")]
+        public int ClassicFlatHour { get; set; }
 
         // 2. Entry
         [NinjaScriptProperty]

@@ -108,3 +108,16 @@ This is not financial advice. Backtest it, forward test it on a demo account, an
 
 The setup label shows **R:R to TP2**. NinjaTrader prints one `CRTGoldBot SETUP ...` line per setup in the NinjaScript Output window.
 
+## Classic CRT mode (on by default)
+| Candle (4H, New York) | Role |
+|---|---|
+| **C1** 02:00–06:00 | Range: high / low / midpoint |
+| **C2** 06:00–10:00 | Must **sweep** the range high **or** low and **close back inside** the range |
+| **C3** 10:00–14:00 | Entry: 15m MSS + breaker / FVG limit order, new setups 10:00–13:00, everything flat at 14:00 |
+
+- C2 swept the **low** and closed inside → **buy only**. C2 swept the **high** and closed inside → **sell only**.
+- Both sides swept, no sweep, or C2 closed outside the range → **no trade** that day.
+- If C3 trades beyond C2's extreme before the entry, the setup is cancelled.
+- SL = C2's low (buy) / high (sell). TP1 = range midpoint, TP2 = opposite side of the range.
+- Setting **Classic CRT** off → old model (setups 06:00–10:00, flat at 12:00).
+

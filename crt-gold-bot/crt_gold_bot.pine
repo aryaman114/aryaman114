@@ -4,7 +4,8 @@
 //  Range candle : the 4H candle that opens at 2:00 AM New York time (02:00-06:00 NY)
 //  Entry TF     : 15m MSS + 15m breaker / FVG
 //                 (run the script on a 5-MINUTE chart; 15m candles are built internally, fills checked on 5m)
-//  Entry window : 06:00-10:00 NY (the next 4H candle)
+//  Entry window : CLASSIC CRT (default): C2 = 06-10 4H candle must sweep the range high/low and CLOSE back inside,
+//                 then setups 10:00-13:00 in C3 (10-14), flat at 14:00. Off = old model: setups 06-10, flat at 12:00
 //  Buy  model   : range LOW  swept -> entry-TF candle CLOSES above last swing high (MSS)
 //                 -> limit buy on the retrace into the BULLISH BREAKER
 //                    structure: low L -> high H -> lower low (sweep) -> close above H; breaker = L->H leg, body to body
@@ -43,7 +44,15 @@ int rangeStartH = input.int(2,  "Range candle opens at (hour)", minval = 0, maxv
 int windowEndH  = input.int(10, "Entry window ends at (hour)", minval = 1, maxval = 23, group = G_TIME,
      tooltip = "Setups are allowed from the range close until this hour. 10 = 06:00-10:00 NY. A limit order placed in this window stays live after it (until target, SL level or the close-all time).")
 int flatH       = input.int(12, "Close all trades at (hour)", minval = 1, maxval = 17, group = G_TIME,
-     tooltip = "Any open position is closed at this time. 12 = 12:00 PM NY.")
+     tooltip = "Any open position is closed at this time. 12 = 12:00 PM NY. (Not used in classic CRT mode.)")
+
+string G_CRT = "Classic CRT (3-candle model)"
+bool classic  = input.bool(true, "Classic CRT: C2 must close back inside, enter in C3", group = G_CRT,
+     tooltip = "C1 = 02-06 range. C2 = 06-10 candle must sweep the range high OR low and CLOSE back inside the range.\nC3 = 10-14 candle: 15m MSS + breaker / FVG entry in the direction of the CRT (low swept -> buy, high swept -> sell).\nOff = old model: entries 06-10, flat at the 'Close all trades' hour.")
+int  clWinEnd = input.int(13, "Classic: entries until (hour)", minval = 1, maxval = 23, group = G_CRT,
+     tooltip = "New setups (MSS + limit order) only from 10:00 until this hour. A waiting order stays live until target, SL level, news or the close-all time.")
+int  clFlatH  = input.int(14, "Classic: close all trades at (hour)", minval = 1, maxval = 17, group = G_CRT,
+     tooltip = "End of C3 (10:00-14:00 NY). Any open position is closed at this time.")
 
 string G_ENTRY = "Entry - MSS + breaker / FVG"
 string entryType = input.string("Breaker block retrace", "Entry type", options = ["Breaker block retrace", "MSS candle close"], group = G_ENTRY,
@@ -123,8 +132,10 @@ string tickerIn   = input.string("", "TradersPost ticker (blank = chart ticker)"
 bool   brokerStop = input.bool(true, "Attach stop loss to entry signal", group = G_HOOK,
      tooltip = "Sends the stop loss with the entry, so the broker holds a protective stop even if TradingView loses connection.")
 
-if rangeStartH + 4 >= windowEndH or windowEndH > flatH
+if not classic and (rangeStartH + 4 >= windowEndH or windowEndH > flatH)
     runtime.error("Time settings must satisfy: range start + 4 < window end <= flat time (all in NY hours, same day).")
+if classic and (rangeStartH + 8 >= clWinEnd or clWinEnd > clFlatH)
+    runtime.error("Classic CRT times must satisfy: range start + 8 < entries-until hour <= close-all hour.")
 
 bool useBreaker = entryType == "Breaker block retrace"
 
@@ -247,8 +258,12 @@ s15.feed()
 int  nyH      = hour(time, TZ)
 int  nyCloseH = hour(time_close, TZ)
 bool inRange  = nyH >= rangeStartH and nyH < rangeStartH + 4
-bool inWindow = nyH >= rangeStartH + 4 and nyH < windowEndH
-bool flatTime = nyCloseH >= flatH and nyCloseH < 18
+bool baseWin  = nyH >= rangeStartH + 4 and nyH < windowEndH                                // old model entry window (06-10)
+bool c2Win    = nyH >= rangeStartH + 4 and nyH < rangeStartH + 8                           // C2 = 4H sweep candle (06-10)
+bool inWindow = classic ? (nyH >= rangeStartH + 8 and nyH < clWinEnd) : baseWin            // window for new setups
+bool trackWin = classic ? c2Win : baseWin                                                  // window where the sweep candle high/low is tracked
+int  flatHour = classic ? clFlatH : flatH
+bool flatTime = nyCloseH >= flatHour and nyCloseH < 18
 
 f_pad(int v) => v < 10 ? "0" + str.tostring(v) : str.tostring(v)
 string nyDate = str.tostring(year(time, TZ)) + "-" + f_pad(month(time, TZ)) + "-" + f_pad(dayofmonth(time, TZ))
@@ -295,6 +310,7 @@ var float c4Lo        = na   // low  of the 4H sweep candle (06:00-10:00 NY) so 
 var int   c4HiT       = na
 var int   c4LoT       = na
 var float c4LoBarHi   = na   // high of the candle that made the sweep low (label position for buys)
+var int   crtDir      = 0    // classic CRT: 1 = buy (C2 swept low, closed inside), -1 = sell, 0 = no setup
 var int   usedPHT     = na   // swing already used for an MSS (each swing counts once)
 var int   usedPLT     = na
 
@@ -321,6 +337,7 @@ if newRange
     tradedToday := false
     sweptHi     := false
     sweptLo     := false
+    crtDir      := 0
     c4Hi        := na
     c4Lo        := na
 else if inRange and not na(rHi)
@@ -336,14 +353,14 @@ int   entryTF = 15
 LTF   s       = s15
 
 // 4H sweep candle = the 4H candle right after the range (06:00-10:00 NY). Track its high/low.
-bool newWindow = inWindow and not inWindow[1]
+bool newWindow = trackWin and not trackWin[1]
 if newWindow
     c4Hi  := high
     c4Lo  := low
     c4HiT := time
     c4LoT := time
     c4LoBarHi := high
-else if inWindow and not na(c4Hi)
+else if trackWin and not na(c4Hi)
     if high > c4Hi
         c4Hi  := high
         c4HiT := time
@@ -386,14 +403,41 @@ if pending
                 box.set_right(fvBox, time)
 
 // ───────────────────────────── Sweeps (checked on every 5m bar) ─────────────────────────────
-bool hunt = rangeLocked and inWindow and not tradedToday and not inPos and not pending
-
 bool newSweepHi = false
 bool newSweepLo = false
-if hunt and high > rHi
+
+// Classic CRT: at the close of C2 (10:00) check sweep + close back inside the range
+if classic and c2Win[1] and not c2Win and rangeLocked and not na(c4Hi)
+    bool upSw   = c4Hi > rHi
+    bool dnSw   = c4Lo < rLo
+    bool backIn = close[1] > rLo and close[1] < rHi
+    crtDir  := backIn and dnSw and not upSw ? 1 : backIn and upSw and not dnSw ? -1 : 0
+    sweptLo := crtDir == 1
+    sweptHi := crtDir == -1
+    if crtDir != 0
+        if crtDir == 1
+            newSweepLo := true
+        else
+            newSweepHi := true
+        if showMSS
+            label.new(crtDir == 1 ? c4LoT : c4HiT, crtDir == 1 ? c4Lo : c4Hi, crtDir == 1 ? "CRT ▲ buy" : "CRT ▼ sell",
+                 xloc = xloc.bar_time, style = crtDir == 1 ? label.style_label_up : label.style_label_down,
+                 color = color.new(color.gray, 100), textcolor = crtDir == 1 ? color.lime : color.red, size = size.small)
+
+// Classic CRT: C3 trading beyond C2's extreme before the entry kills the setup
+if classic and crtDir != 0 and inWindow and not tradedToday and not inPos and not pending
+    if (crtDir == 1 and low < c4Lo) or (crtDir == -1 and high > c4Hi)
+        crtDir  := 0
+        sweptLo := false
+        sweptHi := false
+
+bool hunt = rangeLocked and inWindow and not tradedToday and not inPos and not pending and (not classic or crtDir != 0)
+
+// Old model: sweeps found live during the 06-10 window
+if not classic and hunt and high > rHi
     newSweepHi := not sweptHi
     sweptHi    := true
-if hunt and low < rLo
+if not classic and hunt and low < rLo
     newSweepLo := not sweptLo
     sweptLo    := true
 
@@ -678,7 +722,7 @@ if tDir != 0 and not inPos and not pending and not placedNow
     tDir := 0
 
 // ───────────────────────────── Visuals ─────────────────────────────
-bool showRange = inRange or (rangeLocked and nyH >= rangeStartH and nyH < flatH)
+bool showRange = inRange or (rangeLocked and nyH >= rangeStartH and nyH < flatHour)
 plot(showRange ? rHi : na, "CRT Range High", color.new(color.teal, 0), 2, plot.style_linebr)
 plot(showRange ? rLo : na, "CRT Range Low",  color.new(color.teal, 0), 2, plot.style_linebr)
 plot(showRange and rangeLocked ? mid : na, "CRT Midpoint", color.new(color.gray, 0), 1, plot.style_linebr)
@@ -720,7 +764,8 @@ if barstate.islast
     string state  = newsBlock and not inPos ? "News window - no trading" :
          inPos ? (strategy.position_size > 0 ? "LONG" : "SHORT") + (tp1Done ? " (TP1 hit)" : "") :
          pending ? "Waiting for retrace @ " + f_px(tEntry) :
-         tradedToday ? "Done for today" : rangeLocked and inWindow ? "Hunting " + (sweptLo ? "| low swept " : "") + (sweptHi ? "| high swept" : "") :
+         tradedToday ? "Done for today" : classic and inWindow and crtDir == 0 ? "No CRT setup today" :
+         rangeLocked and inWindow ? "Hunting " + (sweptLo ? "| low swept " : "") + (sweptHi ? "| high swept" : "") :
          inRange ? "Building range" : "Waiting"
     table.cell(panel, 0, 0, "CRT Gold",    text_color = color.white)
     table.cell(panel, 1, 0, tfOK ? timeframe.period + "m chart OK" : "Use 5m chart!", text_color = tfOK ? color.lime : color.orange)
