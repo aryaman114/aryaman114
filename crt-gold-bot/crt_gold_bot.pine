@@ -255,7 +255,7 @@ else if inRange and not na(rHi)
     rHi := math.max(rHi, high)
     rLo := math.min(rLo, low)
 
-// Lock the range when the range candle closes (only if we saw it from its first minute) and pick the entry timeframe
+// Lock the range when the range candle closes (only if we saw it from its first minute)
 if inRange[1] and not inRange and not na(rHi) and rStartMin == 0
     rangeLocked := true
 
