@@ -12,7 +12,8 @@
 //                 -> limit sell on the retrace into the BEARISH BREAKER
 //                    structure: high H -> low L -> higher high (sweep) -> close below L; breaker = H->L leg, body to body
 //  MSS filter   : a swing inside a mother candle is internal - the MSS must close beyond the mother candle's high / low
-//  Breaker leg  : must be continuous - an opposite candle in the leg must be completely inside the previous candle
+//  Breaker leg  : sell = RED candles of the H->L leg only, buy = GREEN candles of the L->H leg only (body to body)
+//                 must be continuous - an opposite candle inside the leg must be completely inside the previous candle
 //  Entry level  : 50% of the breaker (or FVG)
 //  Zone choice  : breaker present -> entry in the BREAKER (15m FVG ignored)
 //                 no breaker      -> 15m FVG from the MSS leg
@@ -493,24 +494,36 @@ if goLong or goShort
         int  aIdx   = na(p0T) ? -1 : s.t.indexof(p0T)
         int  hIdx   = s.t.indexof(brokenT)
         bool lowerLowOK = bull ? c4Lo < p0 : c4Hi > p0           // sweep made a lower low / higher high
+        // Breaker = only the breaker-colour candles of the leg (sell: RED candles of H->L, buy: GREEN candles of L->H).
+        // Opposite-colour candles at the start / end of the leg (e.g. the big rally candle that made the swing) are left out.
+        int i0 = aIdx
+        int i1 = hIdx
+        if aIdx >= 0 and hIdx > aIdx
+            while i0 <= i1 and (bull ? s.c.get(i0) <= s.o.get(i0) : s.c.get(i0) >= s.o.get(i0))
+                i0 += 1
+            while i1 >= i0 and (bull ? s.c.get(i1) <= s.o.get(i1) : s.c.get(i1) >= s.o.get(i1))
+                i1 -= 1
+        bool legOK = aIdx >= 0 and hIdx > aIdx and i0 <= i1
         // Continuous leg: an opposite-colour candle inside the leg must sit completely inside the previous candle
         bool contOK = true
-        if bbCont and aIdx >= 0 and hIdx > aIdx
-            for i = aIdx + 1 to hIdx
+        if bbCont and legOK and i1 > i0
+            for i = i0 + 1 to i1
                 bool against = bull ? s.c.get(i) <= s.o.get(i) : s.c.get(i) >= s.o.get(i)
                 if against and (s.h.get(i) > s.h.get(i - 1) or s.l.get(i) < s.l.get(i - 1))
                     contOK := false
                     break
-        if aIdx >= 0 and hIdx > aIdx and lowerLowOK and contOK
+        if legOK and lowerLowOK and contOK
             hasBB   := true
-            bStartT := s.t.get(aIdx)
+            bStartT := s.t.get(i0)
             bTop    := -1e10
             bBot    := 1e10
-            for i = aIdx to hIdx
-                float cTop = bbBody ? math.max(s.o.get(i), s.c.get(i)) : s.h.get(i)
-                float cBot = bbBody ? math.min(s.o.get(i), s.c.get(i)) : s.l.get(i)
-                bTop := math.max(bTop, cTop)
-                bBot := math.min(bBot, cBot)
+            for i = i0 to i1
+                bool withLeg = bull ? s.c.get(i) > s.o.get(i) : s.c.get(i) < s.o.get(i)
+                if withLeg
+                    float cTop = bbBody ? math.max(s.o.get(i), s.c.get(i)) : s.h.get(i)
+                    float cBot = bbBody ? math.min(s.o.get(i), s.c.get(i)) : s.l.get(i)
+                    bTop := math.max(bTop, cTop)
+                    bBot := math.min(bBot, cBot)
 
         // Entry zone:
         //   breaker present -> breaker (any FVG is ignored)

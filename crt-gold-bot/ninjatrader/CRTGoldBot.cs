@@ -10,7 +10,8 @@
 //  Sell model   : range HIGH swept -> entry-TF candle CLOSES below last swing low (MSS)
 //                 -> limit sell at the BEARISH BREAKER (high H -> low L -> higher high -> close below L; breaker = H->L leg, body to body)
 //  MSS filter   : a swing inside a mother candle is internal - the MSS must close beyond the mother candle's high / low
-//  Breaker leg  : must be continuous - an opposite candle in the leg must be completely inside the previous candle
+//  Breaker leg  : sell = RED candles of the H->L leg only, buy = GREEN candles of the L->H leg only (body to body)
+//                 must be continuous - an opposite candle inside the leg must be completely inside the previous candle
 //  Entry level  : 50% of the breaker (or FVG)
 //  Zone choice  : breaker present -> breaker (15m FVG ignored) | no breaker -> 15m FVG | neither -> no trade
 //  Stop loss    : 4H sweep candle (06:00-10:00 NY) LOW for buys / HIGH for sells (+ optional buffer)
@@ -558,11 +559,21 @@ namespace NinjaTrader.NinjaScript.Strategies
                 bool   lowerLowOK = ai >= 0 && (bull ? c4Lo < p0 : c4Hi > p0);
                 int    aAgo = CurrentBars[s] - aBar;
                 int    hAgo = CurrentBars[s] - hBar;
+                // Breaker = only the breaker-colour candles of the leg (sell: RED candles of H->L, buy: GREEN candles of L->H).
+                // Opposite-colour candles at the start / end of the leg (e.g. the big rally candle that made the swing) are left out.
+                bool legOK = aBar >= 0 && hBar > aBar && aAgo <= 250;
+                int  i0 = aAgo, i1 = hAgo;                          // i0 = oldest, i1 = newest (bars ago)
+                if (legOK)
+                {
+                    while (i0 >= i1 && !(bull ? IsUp(s, i0) : IsDown(s, i0))) i0--;
+                    while (i1 <= i0 && !(bull ? IsUp(s, i1) : IsDown(s, i1))) i1++;
+                    legOK = i0 >= i1;
+                }
                 // Continuous leg: an opposite-colour candle inside the leg must sit completely inside the previous candle
                 bool contOK = true;
-                if (BreakerContinuous && aBar >= 0 && hBar > aBar && aAgo <= 250)
+                if (BreakerContinuous && legOK)
                 {
-                    for (int i = aAgo - 1; i >= hAgo; i--)          // i+1 = previous (older) candle
+                    for (int i = i0 - 1; i >= i1; i--)          // i+1 = previous (older) candle
                     {
                         bool against = bull ? Closes[s][i] <= Opens[s][i] : Closes[s][i] >= Opens[s][i];
                         if (against && (Highs[s][i] > Highs[s][i + 1] || Lows[s][i] < Lows[s][i + 1]))
@@ -573,14 +584,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                         }
                     }
                 }
-                if (aBar >= 0 && hBar > aBar && lowerLowOK && aAgo <= 250 && contOK)
+                if (legOK && lowerLowOK && contOK)
                 {
                     hasBB     = true;
-                    bStartAgo = aAgo;
+                    bStartAgo = i0;
                     bTop      = double.MinValue;
                     bBot      = double.MaxValue;
-                    for (int i = hAgo; i <= aAgo; i++)
+                    for (int i = i1; i <= i0; i++)
                     {
+                        if (!(bull ? IsUp(s, i) : IsDown(s, i))) continue;     // only breaker-colour candles
                         double cTop = BreakerBody ? Math.Max(Opens[s][i], Closes[s][i]) : Highs[s][i];
                         double cBot = BreakerBody ? Math.Min(Opens[s][i], Closes[s][i]) : Lows[s][i];
                         bTop = Math.Max(bTop, cTop);
