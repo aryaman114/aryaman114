@@ -23,8 +23,10 @@
 //
 // Entry (when "Place trades" is on): as soon as the 15m MSS happens inside the next candle the CRT is valid and
 // ONE limit order is placed at the first zone found in this order: 15m breaker block, 5m breaker block,
-// 15m FVG, 5m FVG (first FVG of the sweep -> MSS move). Breaker <= 6 points: middle of its wick, else its 0.5;
-// FVG <= 4 points: at the touch, else just before its midpoint. The entry must be beyond 50% of the range.
+// 15m FVG, 5m FVG (first FVG of the sweep -> MSS move). Breaker <= 6 points: at the touch, else its 0.5;
+// FVG <= 4 points: at the touch, else just before its midpoint. The entry must be in DISCOUNT for a buy (below 50%
+// of the 15m move from the sweep low up to the MSS high) / in PREMIUM for a sell (above 50% of the move from the
+// sweep high down to the MSS low). If no breaker / FVG is there, the limit goes at that 50% level itself.
 //   Stop   = 1 tick ABOVE the sweep candle high (sell) / BELOW the sweep candle low (buy) (+ optional buffer).
 //            Target = the opposite end of the range.
 //   Size   = a fixed number of contracts (setting "Contracts per trade", default 1).
@@ -128,6 +130,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			public DateTime NextStart, NextEnd;     // range time zone
 			public bool TookHigh, TookLow;
 			public double HighSoFar, LowSoFar, Mid;
+			public double LegMid;                   // 50% of the 15m sweep -> MSS move (discount / premium line)
 			public bool Decided;                    // entry placed, or decided there is none
 			public int WaitBars = -1;               // 15m closes left to wait for an FVG after the MSS
 			public MssInfo Mss;
@@ -176,7 +179,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		private bool liveChecked;
 		private const int BreakerLookback = 5;      // how far left of the swing to look for the breaker candles
 		private const int BreakerMaxCandles = 10;   // longest run of consecutive candles taken as one breaker
-		private const double BreakerWickMaxSize = 6;   // points: breaker this size or smaller -> middle of its wick
+		private const double BreakerTouchMaxSize = 6;  // points: breaker this size or smaller -> entry at the touch
 		private const double FvgTouchMaxSize = 4;      // points: FVG this size or smaller -> entry at the touch
 		private const double FvgEntryOffsetPercent = 15;
 		private const double MinFvgPoints = 0.2;
@@ -194,7 +197,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			if (State == State.SetDefaults)
 			{
-				Description = @"CRT (Candle Range Theory) for MGC / GC: marks the 2 AM 4H range candle (or every ICT 4H candle / your own start - end time) and decides VALID / INVALID CRT, and on the 15m MSS places a limit order at the 15m / 5m breaker block or FVG (stop above the sweep candle high / below its low, target the opposite end, fixed contracts, no trailing stop).";
+				Description = @"CRT (Candle Range Theory) for MGC / GC: marks the 2 AM 4H range candle (or every ICT 4H candle / your own start - end time) and decides VALID / INVALID CRT, and on the 15m MSS places a limit order at the 15m / 5m breaker block or FVG in discount (buy) / premium (sell) of the sweep-MSS move, else at its 50% level (stop above the sweep candle high / below its low, target the opposite end, fixed contracts, no trailing stop).";
 				Name = "CrtStrategy";
 				Calculate = Calculate.OnBarClose;
 				EntriesPerDirection = 1;
@@ -560,11 +563,18 @@ namespace NinjaTrader.NinjaScript.Strategies
 			// stop: 1 tick above the sweep candle high (sell) / below its low (buy), plus the optional buffer
 			double stop = Instrument.MasterInstrument.RoundToTickSize(dir < 0 ? s.HighSoFar + TickSize + StopBufferPoints : s.LowSoFar - TickSize - StopBufferPoints);
 			MssInfo m2 = mss2 != null ? FindMssIn(mss2, s.NextStart, s.NextEnd, dir, dir < 0 ? s.Range.High : s.Range.Low, out why) : null;
+			// the 15m move from the sweep to the MSS: buy -> sweep low up to the highest high so far; sell -> mirrored
+			double legEnd = dir > 0 ? m1.Bar(m1.SweepIdx).High : m1.Bar(m1.SweepIdx).Low;
+			for (int k = m1.SweepIdx; k <= m1.MssIdx; k++)
+				legEnd = dir > 0 ? Math.Max(legEnd, m1.Bar(k).High) : Math.Min(legEnd, m1.Bar(k).Low);
+			s.LegMid = Instrument.MasterInstrument.RoundToTickSize((m1.Extreme + legEnd) / 2.0);
+
 			List<string> skipped = new List<string>();
 			Zone z = BreakerZone(m1, s, dir, stop, skipped);
 			if (z == null && m2 != null) z = BreakerZone(m2, s, dir, stop, skipped);
 			if (z == null) z = FvgZone(m1, s, dir, stop, skipped);
 			if (z == null && m2 != null) z = FvgZone(m2, s, dir, stop, skipped);
+			if (z == null) z = LevelZone(m1, s, dir, stop, skipped);   // no zone in discount / premium -> the 50% level
 
 			if (z == null)
 			{
@@ -573,7 +583,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				else s.WaitBars--;
 				if (s.WaitBars > 0) return;
 				s.Decided = true;
-				s.NoEntry = "no breaker block / FVG to enter" + (skipped.Count > 0 ? " (" + string.Join("; ", skipped.ToArray()) + ")" : "");
+				s.NoEntry = "no breaker block / FVG / 50% level to enter" + (skipped.Count > 0 ? " (" + string.Join("; ", skipped.ToArray()) + ")" : "");
 				Note(s.Tag + ": no entry - " + s.NoEntry);
 				return;
 			}
@@ -621,8 +631,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 			}
 			string size = s.Qty + (s.Qty == 1 ? " contract" : " contracts");
 			string sizeWhy = string.Format(CultureInfo.InvariantCulture, "stop {0} pts = ${1:0.00} per contract, ${2:0.00} in total", P(riskPts), risk1, risk1 * s.Qty);
-			Note(string.Format(CultureInfo.InvariantCulture, "{0} ({1}): {2} LIMIT {3} @ {4} ({5} {6}), SL {7}, TP {8}{9} | {10} | cancelled if TP is reached first or {11}",
-				s.Tag, s.Id, dir > 0 ? "BUY" : "SELL", size, P(s.Entry), z.Tf, z.Rule, P(s.Stop), P(s.Target), " (opposite end)", sizeWhy, deadline));
+			Note(string.Format(CultureInfo.InvariantCulture, "{0} ({1}): {2} LIMIT {3} @ {4} ({5} {6}), SL {7}, TP {8}{9} | {10} | cancelled if TP is reached first or {11} | {12} {13} (50% of the sweep-MSS move)",
+				s.Tag, s.Id, dir > 0 ? "BUY" : "SELL", size, P(s.Entry), z.Tf, z.Rule, P(s.Stop), P(s.Target), " (opposite end)", sizeWhy, deadline,
+				dir > 0 ? "discount below" : "premium above", P(s.LegMid)));
 			if (s.EntryOrder == null)
 				Note(s.Id + ": the order was IGNORED by NinjaTrader - turn on 'Trace orders (debug)' to see why");
 			if (ShowDrawings) UpdateStatus();
@@ -630,9 +641,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 			if (ShowDrawings)
 			{
 				DateTime end = endLocal;
-				Brush zb = z.Model == "breaker" ? BreakerBrush : FvgBrush;
-				DrawRect(s.Tag + "_zone", z.Start, z.Top, end, z.Bottom, zb, 25);
-				DrawText(s.Tag + "_zonet", (z.Model == "breaker" ? "BB " : "FVG ") + z.Tf + "  " + P(s.Entry), z.Start, z.Top, 8, zb, 9, TextAlignment.Left);
+				Brush zb = z.Model == "breaker" ? BreakerBrush : z.Model == "FVG" ? FvgBrush : Brushes.Gray;
+				if (z.Model != "level") DrawRect(s.Tag + "_zone", z.Start, z.Top, end, z.Bottom, zb, 25);
+				DrawText(s.Tag + "_zonet", (z.Model == "breaker" ? "BB " : z.Model == "FVG" ? "FVG " : "50% ") + z.Tf + "  " + P(s.Entry), z.Start, z.Top, 8, zb, 9, TextAlignment.Left);
+				DrawLine(s.Tag + "_eq", s.Mss.Bar(s.Mss.SweepIdx).FirstTime, s.LegMid, end, s.LegMid, Brushes.Gray, DashStyleHelper.Dot, 1);
+				DrawText(s.Tag + "_eqt", dir > 0 ? "discount below" : "premium above", end, s.LegMid, 8, Brushes.Gray, 8, TextAlignment.Right);
 				DrawLine(s.Tag + "_entry", tLocal, s.Entry, end, s.Entry, Brushes.Cyan, DashStyleHelper.Solid, 2);
 				DrawLine(s.Tag + "_sl", tLocal, s.Stop, end, s.Stop, Brushes.Red, DashStyleHelper.Solid, 2);
 				DrawLine(s.Tag + "_tp", tLocal, s.Target, end, s.Target, Brushes.LimeGreen, DashStyleHelper.Solid, 2);
@@ -641,8 +654,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 		}
 
 		// Breaker block of one timeframe: the run of CONSECUTIVE opposite-colour candles at/before the swing the MSS broke
-		// (down-close candles for sells, up-close for buys). Entry: block <= 6 points -> middle of the wick price touches
-		// first; bigger -> its 0.5 level.
+		// (down-close candles for sells, up-close / buying candles for buys - the whole run, not one candle).
+		// Entry: block <= 6 points -> at the touch (its top for a buy, its bottom for a sell); bigger -> its 0.5 level.
 		private Zone BreakerZone(MssInfo m, CrtSetup s, int dir, double stop, List<string> skipped)
 		{
 			List<LtfBar> b = m.Ser.Bars;
@@ -654,12 +667,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 				while (first > 0 && i - first + 1 < BreakerMaxCandles && IsOpposite(dir, b[first - 1]))
 					first--;
 				double top = b[first].High, bottom = b[first].Low;
-				double body = dir < 0 ? Math.Min(b[first].Open, b[first].Close) : Math.Max(b[first].Open, b[first].Close);
 				for (int k = first + 1; k <= i; k++)
 				{
 					top = Math.Max(top, b[k].High);
 					bottom = Math.Min(bottom, b[k].Low);
-					body = dir < 0 ? Math.Min(body, Math.Min(b[k].Open, b[k].Close)) : Math.Max(body, Math.Max(b[k].Open, b[k].Close));
 				}
 				Zone z = new Zone();
 				z.Model = "breaker";
@@ -667,10 +678,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 				z.Top = top;
 				z.Bottom = bottom;
 				z.Start = b[first].FirstTime;
-				if (top - bottom <= BreakerWickMaxSize + 1e-9)
+				if (top - bottom <= BreakerTouchMaxSize + 1e-9)
 				{
-					z.Rule = "breaker wick 0.5";
-					z.Entry = Instrument.MasterInstrument.RoundToTickSize(((dir < 0 ? bottom : top) + body) / 2.0);
+					z.Rule = "breaker touch";
+					z.Entry = Instrument.MasterInstrument.RoundToTickSize(dir < 0 ? bottom : top);
 				}
 				else
 				{
@@ -692,7 +703,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			List<LtfBar> b = m.Ser.Bars;
 			string tf = m.Ser.Minutes + "m";
-			double legMid = (m.Extreme + m.Level) / 2.0;
+			double legMid = s.LegMid;
 			int last = b.Count - 1;
 			for (int j = m.SweepIdx + 2; j <= last; j++)
 			{
@@ -725,11 +736,28 @@ namespace NinjaTrader.NinjaScript.Strategies
 			return null;
 		}
 
-		// An entry level must be inside the stop, beyond 50% of the range and not traded yet.
+		// No breaker / FVG in discount (buy) / premium (sell): the limit goes at the 50% level of the sweep -> MSS move.
+		private Zone LevelZone(MssInfo m, CrtSetup s, int dir, double stop, List<string> skipped)
+		{
+			Zone z = new Zone();
+			z.Model = "level";
+			z.Tf = m.Ser.Minutes + "m";
+			z.Rule = "50% of the sweep-MSS move";
+			z.Top = z.Bottom = z.Entry = s.LegMid;
+			z.Start = m.Bar(m.SweepIdx).FirstTime;
+			string why = CheckEntry(s, dir, z.Entry, stop, m.Bar(m.MssIdx).Time);
+			if (why == null) return z;
+			skipped.Add("50% level: " + why);
+			return null;
+		}
+
+		// An entry level must be inside the stop, in discount (buy) / premium (sell) of the 15m sweep -> MSS move, and
+		// not traded yet.
 		private string CheckEntry(CrtSetup s, int dir, double entry, double stop, DateTime sinceLocal)
 		{
 			if ((dir < 0 ? stop - entry : entry - stop) < TickSize) return "entry is beyond the stop";
-			if (dir < 0 ? entry <= s.Mid : entry >= s.Mid) return "entry is not " + (dir < 0 ? "above" : "below") + " 50% of the range";
+			if (dir < 0 ? entry < s.LegMid : entry > s.LegMid)
+				return "entry is not in " + (dir < 0 ? "premium (above" : "discount (below") + " 50% of the sweep-MSS move, " + P(s.LegMid) + ")";
 			if (dir < 0 ? Closes[1][0] >= entry : Closes[1][0] <= entry) return "price is already through the entry";
 			if (TouchedSince(sinceLocal, entry, dir)) return "price already came back to it";
 			return null;
@@ -870,7 +898,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				: !PlaceTrades ? " (trading is off)"
 				: s != null && s.NoEntry != null ? " - no entry: " + (s.NoEntry.StartsWith("no breaker") ? "no breaker block / FVG" : s.NoEntry)
 				: "";
-			Note(string.Format("{0} -> {1}: the next candle took the {2} and closed back inside; {3} {4:MM-dd HH:mm} - close {5} {6} the swing {7} {8}. 50% = {9}, sweep {2} = {10}, target (opposite end) = {11}.",
+			Note(string.Format("{0} -> {1}: the next candle took the {2} and closed back inside; {3} {4:MM-dd HH:mm} - close {5} {6} the swing {7} {8}. Range 50% = {9}, sweep {2} = {10}, target (opposite end) = {11}.",
 				head, status + noEntry, dir < 0 ? "high" : "low", mssTxt, m.Bar(m.MssIdx).EndUser, P(m.Bar(m.MssIdx).Close), dir < 0 ? "below" : "above", dir < 0 ? "low" : "high", P(m.Level),
 				P(mid), P(sweepExt), P(target)));
 

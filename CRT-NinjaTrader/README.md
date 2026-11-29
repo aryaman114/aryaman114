@@ -44,10 +44,12 @@ An invalid range keeps only its box (turn *Show invalid ranges* off to remove th
 | | Rule |
 |---|---|
 | When | **As soon as the 15m MSS happens** inside the next candle, the CRT counts as valid and **one limit order** is placed. The bot does not wait for that candle to close. |
-| Where | The first zone found, in this order: **1. 15m breaker block → 2. 5m breaker block → 3. 15m FVG → 4. 5m FVG**. A breaker block is used before an FVG. If there is no 15m FVG after the MSS, the **5m FVG is the backup**. |
-| Breaker block | The run of consecutive opposite-colour candles at the swing the MSS broke. Block **≤ 6 points** → middle of the wick price touches first. Bigger → its **0.5** level. |
+| Discount / premium | Measured on the **15m move from the sweep to the MSS**. **Buy:** from the sweep low up to the highest high up to the MSS candle. The entry must be in **discount**, at or below 50% of that move. **Sell:** from the sweep high down to the lowest low; the entry must be in **premium**, at or above 50%. |
+| Where | The first zone found **in discount (buy) / premium (sell)**, in this order: **1. 15m breaker block → 2. 5m breaker block → 3. 15m FVG → 4. 5m FVG**. A breaker block is used before an FVG. If there is no 15m FVG after the MSS, the **5m FVG is the backup**. |
+| No zone there | If no breaker block or FVG is in discount / premium, the limit goes **at the 50% level** of the move itself (`15m 50% of the sweep-MSS move`). So there is always an entry when price retraces to discount (buy) / premium (sell). |
+| Breaker block | The **whole run of consecutive candles**, not one candle, at the swing the MSS broke. **Buy:** the up-close (buying) candles at the broken swing high. **Sell:** the down-close candles at the broken swing low. Block **≤ 6 points** → entry **at the touch** (its top for a buy, its bottom for a sell). Bigger → its **50% level**. |
 | FVG | The **first FVG** of the move from the sweep to the MSS (premium half for sells, discount half for buys). FVG **≤ 4 points** → at the touch. Bigger → **just before its midpoint**. |
-| Checks | The entry must be beyond 50% of the range, inside the stop, and not traded yet. |
+| Checks | The entry must be in discount / premium, inside the stop, and not traded yet. |
 | Stop / target | Stop = **1 tick above the sweep candle high** (sell) / **1 tick below the sweep candle low** (buy), plus *Stop buffer* (default 0 points). The sweep candle is the next candle that took the range high / low, and its high / low is the highest / lowest price it reached up to the MSS. Target = the **opposite end of the range**: the CRT candle **low** for a sell, its **high** for a buy. A zone between the range high and the sweep high can be used. |
 | Size | A fixed number of contracts: setting **Contracts per trade** (default **1**). The size does not depend on the stop. |
 | Exit | The trade is **intraday**: it stays open until the **target** (CRT candle low for a sell / high for a buy) or the stop is hit. If neither is hit, it is **closed at the force close, 1:00 PM New York**. |
@@ -62,7 +64,7 @@ The Output window logs every step, for example:
 
 The status box at the top left shows the working order or open trade, and the last trade's result.
 
-On the chart: the zone box (`BB 15m` / `FVG 5m` …), and the entry (cyan), stop (red) and target (green) lines.
+On the chart: the zone box (`BB 15m` / `FVG 5m` …, or the label `50% 15m` with no box), the entry (cyan), stop (red) and target (green) lines, and a grey dotted line at 50% of the sweep → MSS move (`discount below` / `premium above`). The order log also shows that level, e.g. `| discount below 20124.00 (50% of the sweep-MSS move)`.
 
 ## 4. Force close
 
