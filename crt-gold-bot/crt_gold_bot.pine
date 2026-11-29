@@ -52,9 +52,9 @@ string bbLevel   = input.string("50% of block", "Entry level in zone", options =
      tooltip = "Proximal edge = top of a bullish zone / bottom of a bearish zone (first touch, more fills).\n50% = middle of the zone (better price, fewer fills).")
 bool   bbBody    = input.bool(true, "Breaker = candle bodies (off = full wicks)", group = G_ENTRY,
      tooltip = "Breaker = the leg from the low to the high (buy) / high to low (sell) before the sweep.\nOn: box from the lowest body to the highest body of that leg (wicks ignored). Off: lowest low to highest high.")
-int    swingL    = input.int(1, "Swing: candles before (left)", minval = 1, maxval = 10, group = G_ENTRY,
+int    swingL    = input.int(2, "Swing: candles before (left)", minval = 1, maxval = 10, group = G_ENTRY,
      tooltip = "A swing high needs this many lower highs BEFORE it (swing low: higher lows). 1 = a lower high in a falling market still counts as a swing.")
-int    swingLen  = input.int(1, "Swing: candles after (right)", minval = 1, maxval = 10, group = G_ENTRY,
+int    swingLen  = input.int(2, "Swing: candles after (right)", minval = 1, maxval = 10, group = G_ENTRY,
      tooltip = "A swing high needs this many lower highs AFTER it (swing low: higher lows). The swing is confirmed this many candles later.")
 bool   needInside = input.bool(true, "MSS candle must close back inside the range", group = G_ENTRY)
 bool   bbCont     = input.bool(true, "Breaker leg must be continuous", group = G_ENTRY,
