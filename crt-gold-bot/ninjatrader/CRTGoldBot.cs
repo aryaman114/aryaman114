@@ -66,6 +66,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private bool     prevInRange, prevInWindow;
         private double   c4Hi = double.NaN, c4Lo = double.NaN;   // 4H sweep candle high / low so far
         private DateTime c4HiTime, c4LoTime;                       // local close time of the 5m bar that made it
+        private double   c4LoBarHigh = double.NaN;                 // high of the candle that made the sweep low (label position for buys)
 
         // ── confirmed swings per series (price / bar index / close time) ──
         private readonly List<double>[]   phP = { new List<double>(),   new List<double>() };
@@ -354,11 +355,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 c4Hi = High[0]; c4Lo = Low[0];
                 c4HiTime = c4LoTime = Time[0];
+                c4LoBarHigh = High[0];
             }
             else if (inWindow && !double.IsNaN(c4Hi))
             {
                 if (High[0] > c4Hi) { c4Hi = High[0]; c4HiTime = Time[0]; }
-                if (Low[0]  < c4Lo) { c4Lo = Low[0];  c4LoTime = Time[0]; }
+                if (Low[0]  < c4Lo) { c4Lo = Low[0];  c4LoTime = Time[0]; c4LoBarHigh = High[0]; }
             }
 
             bool inPos = Position.MarketPosition != MarketPosition.Flat;
@@ -727,9 +729,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                               + (tQ1 > 0 ? "\nTP1: " + Px(tTP1) + "  (" + tQ1 + " ct)" : "")
                               + "\nTP2: "   + Px(tTP2) + "  (" + tQ2 + " ct)"
                               + "\nRisk: "  + Px(Math.Abs(tEntry - tSL)) + " pts";
-                // text box sits slightly above the candle (buy and sell): anchored just above the high, shifted up by its half height
-                double y = Highs[s][0] + 4 * TickSize;
-                Draw.Text(this, "crtSetup" + dayKey, false, txt, Times[s][0], y, 50,
+                // text box sits just above the sweep candle (sell: candle of the sweep high, buy: candle of the sweep low),
+                // anchored above its high and shifted up by half the box height
+                DateTime lblT = bull ? c4LoTime : c4HiTime;
+                double   y    = (bull ? c4LoBarHigh : c4Hi) + 4 * TickSize;
+                Draw.Text(this, "crtSetup" + dayKey, false, txt, lblT, y, 50,
                           Brushes.White, new SimpleFont("Arial", 11), TextAlignment.Left,
                           Brushes.Transparent, bull ? Brushes.DarkGreen : Brushes.Maroon, LabelOpacity);
             }

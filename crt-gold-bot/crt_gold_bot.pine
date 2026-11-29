@@ -284,6 +284,7 @@ var float c4Hi        = na   // high of the 4H sweep candle (06:00-10:00 NY) so 
 var float c4Lo        = na   // low  of the 4H sweep candle (06:00-10:00 NY) so far
 var int   c4HiT       = na
 var int   c4LoT       = na
+var float c4LoBarHi   = na   // high of the candle that made the sweep low (label position for buys)
 var int   usedPHT     = na   // swing already used for an MSS (each swing counts once)
 var int   usedPLT     = na
 
@@ -331,6 +332,7 @@ if newWindow
     c4Lo  := low
     c4HiT := time
     c4LoT := time
+    c4LoBarHi := high
 else if inWindow and not na(c4Hi)
     if high > c4Hi
         c4Hi  := high
@@ -338,6 +340,7 @@ else if inWindow and not na(c4Hi)
     if low < c4Lo
         c4Lo  := low
         c4LoT := time
+        c4LoBarHi := high
 
 bool inPos = strategy.position_size != 0
 
@@ -614,8 +617,10 @@ if goLong or goShort
                  (q1 > 0 ? "\nTP1: " + f_px(mid) + "  (" + str.tostring(q1) + " ct)" : "") +
                  "\nTP2: " + f_px(bull ? rHi : rLo) + "  (" + str.tostring(qtyTotal - q1) + " ct)" +
                  "\nRisk: " + f_px(math.abs(e - sl)) + " pts"
-            // text box sits slightly above the candle (buy and sell)
-            label.new(bar_index, high, txt, yloc = yloc.abovebar, style = label.style_label_down,
+            // text box sits just above the sweep candle (sell: candle of the sweep high, buy: candle of the sweep low)
+            int   lblT = bull ? c4LoT : c4HiT
+            float lblY = (bull ? c4LoBarHi : c4Hi) + 2 * syminfo.mintick
+            label.new(lblT, lblY, txt, xloc = xloc.bar_time, yloc = yloc.price, style = label.style_label_down,
                  color = bull ? color.new(color.green, 100 - lblOpac) : color.new(color.maroon, 100 - lblOpac), textcolor = color.white,
                  size = size.small, textalign = text.align_left)
 
