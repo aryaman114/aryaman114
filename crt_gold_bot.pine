@@ -1,0 +1,623 @@
+//@version=6
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+// ICT Candle Range Theory (CRT) bot for COMEX Gold - MGC (micro) / GC (full size)
+// TradingView Pine Script v6 strategy. Port of CRTGoldBot.cs (NinjaTrader 8).
+//
+//  Chart        : 5-MINUTE MGC1! or GC1! chart (1 / 3 / 15-minute charts also work).
+//                 The 15-minute candles are built from the chart bars, so nothing repaints.
+//  Range candle : the 4H candle that opens at 2:00 AM New York time (02:00-06:00 NY)
+//  Entry TF     : 15m MSS + 15m breaker / FVG
+//  Entry window : 06:00-10:00 NY (the next 4H candle)
+//  Buy  model   : range LOW  swept -> 15m candle CLOSES above last swing high (MSS)
+//                 -> limit buy at the BULLISH BREAKER (low L -> high H -> lower low -> close above H; breaker = L->H leg, body to body)
+//  Sell model   : range HIGH swept -> 15m candle CLOSES below last swing low (MSS)
+//                 -> limit sell at the BEARISH BREAKER (high H -> low L -> higher high -> close below L; breaker = H->L leg, body to body)
+//  Zone choice  : breaker present -> breaker (15m FVG ignored) | no breaker -> 15m FVG | neither -> no trade
+//  Stop loss    : 4H sweep candle (06:00-10:00 NY) LOW for buys / HIGH for sells (+ optional buffer)
+//  TP1          : range midpoint (50%), stop stays at the original SL (no breakeven)
+//  TP2          : opposite side of the range (50%)
+//  Time exit    : everything flat at 12:00 PM NY
+//  Max trades   : 1 per day. If that trade closes at a net LOSS, one 2nd trade is allowed
+//                 (same rules, still inside the entry window) at 50% of the contracts (setting).
+//
+//  Alerts       : create an alert on this strategy ("Order fills") to get / forward every order (webhook optional).
+// ═══════════════════════════════════════════════════════════════════════════════════════════
+strategy("CRT Gold Bot", "CRT Gold", overlay = true, pyramiding = 2, default_qty_type = strategy.fixed, default_qty_value = 1, initial_capital = 10000, slippage = 1, backtest_fill_limits_assumption = 1, margin_long = 0, margin_short = 0, process_orders_on_close = false, max_labels_count = 500, max_lines_count = 500, max_boxes_count = 500)
+
+// ───────────────────────────── inputs ─────────────────────────────
+const string G1 = "1. Session (New York)"
+const string G2 = "2. Entry"
+const string G3 = "3. Position & exits"
+const string G4 = "4. Filters"
+const string G5 = "5. Chart"
+
+rangeStartHour   = input.int(2,  "Range candle opens at (hour)", minval = 0, maxval = 19, group = G1)
+windowEndHour    = input.int(10, "Entry window ends at (hour)",  minval = 1, maxval = 23, group = G1)
+flatHour         = input.int(12, "Close all trades at (hour)",   minval = 1, maxval = 17, group = G1)
+
+entryAtMarket    = input.bool(false, "Enter at market on MSS close (no breaker/FVG)", group = G2)
+entryAt50        = input.bool(true,  "Entry at 50% of zone (off = proximal edge)", group = G2)
+breakerBody      = input.bool(true,  "Breaker = L->H leg body to body (off = wick to wick)", group = G2)
+swingStrength    = input.int(2, "Swing strength (bars each side)", minval = 1, maxval = 10, group = G2)
+needInside       = input.bool(true,  "MSS candle must close back inside the range", group = G2)
+fvgFallback      = input.bool(true,  "No breaker -> use FVG", group = G2)
+
+contracts        = input.int(2,  "Contracts per trade", minval = 1, group = G3)
+tp1Percent       = input.int(50, "TP1 size (% of position)", minval = 0, maxval = 100, group = G3)
+slBufferTicks    = input.int(0,  "Stop buffer beyond 4H sweep candle (ticks)", minval = 0, group = G3)
+pastMidFullToTP2 = input.bool(false, "Entry past midpoint -> full size to TP2 (off = skip)", group = G3)
+secondAfterLoss  = input.bool(true,  "1st trade loses -> allow a 2nd trade", group = G3)
+secondPercent    = input.int(50, "2nd trade size (% of contracts)", minval = 1, maxval = 100, group = G3)
+
+useBias          = input.bool(false, "Daily bias filter", group = G4)
+biasPriceVsOpen  = input.bool(false, "Bias: price vs daily open (off = previous daily candle)", group = G4)
+useSizeFilter    = input.bool(false, "Range size filter", group = G4)
+minRangePoints   = input.float(3.0,  "Min range size (points)", minval = 0, group = G4)
+maxRangePoints   = input.float(30.0, "Max range size (points)", minval = 0, group = G4)
+useNewsBlock     = input.bool(false, "Block news days", group = G4)
+newsDates        = input.string("", "Blocked dates (YYYY-MM-DD, comma separated)", group = G4)
+useDowFilter     = input.bool(false, "Day-of-week filter", group = G4)
+tradeMon         = input.bool(true, "Trade Monday", group = G4)
+tradeTue         = input.bool(true, "Trade Tuesday", group = G4)
+tradeWed         = input.bool(true, "Trade Wednesday", group = G4)
+tradeThu         = input.bool(true, "Trade Thursday", group = G4)
+tradeFri         = input.bool(true, "Trade Friday", group = G4)
+
+showMarks        = input.bool(true, "Show range / MSS / zones / labels / panel", group = G5)
+
+// ───────────────────────────── constants ─────────────────────────────
+const string NY            = "America/New_York"     // handles EST / EDT
+const int    TF_MS         = 900000                 // 15 minutes in ms (entry timeframe)
+const int    ZONE_OPACITY  = 15                     // breaker / FVG box fill + outline opacity (%)
+const int    LABEL_OPACITY = 25                     // entry / SL / TP label background opacity (%)
+tick = syminfo.mintick
+
+settingsOK = rangeStartHour + 4 < windowEndHour and windowEndHour <= flatHour
+chartOK    = timeframe.isminutes and 15 % timeframe.multiplier == 0
+
+// filter inputs (daily)
+[priorOpen, priorClose] = request.security(syminfo.tickerid, "D", [open[1], close[1]], lookahead = barmerge.lookahead_on)
+dayOpen = request.security(syminfo.tickerid, "D", open, lookahead = barmerge.lookahead_on)
+
+// ───────────────────────────── types ─────────────────────────────
+type Candle
+    float o
+    float h
+    float l
+    float c
+    int   t     // open time
+    int   tc    // close time
+
+type Swing
+    float p
+    int   b     // absolute 15m candle index
+    int   t     // open time of the swing candle (drawing)
+    int   tc    // close time of the swing candle (logic)
+
+// ───────────────────────────── state ─────────────────────────────
+// 15m candles + confirmed swings
+var array<Candle> c15 = array.new<Candle>()
+var int           n15 = 0
+var array<Swing>  phs = array.new<Swing>()
+var array<Swing>  pls = array.new<Swing>()
+var int usedPHTime = 0
+var int usedPLTime = 0
+
+// CRT range
+var float rHi = na
+var float rLo = na
+var int   rStartOpen    = 0
+var bool  sawRangeStart = false
+var bool  rangeLocked   = false
+
+// day state
+var bool  tradedToday  = false
+var bool  sweptHi      = false
+var bool  sweptLo      = false
+var bool  huntNow      = false
+var bool  prevInRange  = false
+var bool  prevInWindow = false
+var float c4Hi = na
+var float c4Lo = na
+var int   c4HiTime = 0
+var int   c4LoTime = 0
+
+// trade state
+var int   tDir    = 0
+var bool  pending = false
+var bool  tp1Done = false
+var float tEntry  = na
+var float tSL     = na
+var float tTP1    = na
+var float tTP2    = na
+var int   tQ1     = 0
+var int   tQ2     = 0
+var int   placedBar = -1
+
+// trades per day / 2nd trade after a loss
+var int   tradesToday       = 0
+var bool  setupActive       = false
+var int   tradeCountAtPlace = 0
+var bool  lastTradeLost     = false
+var int   seenClosed        = 0
+
+// drawings
+var line  rhLine = na
+var line  rlLine = na
+var line  rmLine = na
+var box   bbBox  = na
+var box   fvBox  = na
+var table panel  = table.new(position.top_right, 2, 12, bgcolor = color.new(color.black, 30), border_width = 0)
+
+// ───────────────────────────── helpers ─────────────────────────────
+f_px(float p) =>
+    na(p) ? "-" : str.tostring(p, format.mintick)
+
+// 15m candle 'ago' candles back (0 = newest)
+f_c(int ago) =>
+    c15.get(c15.size() - 1 - ago)
+
+// Latest confirmed swing whose candle closed before 'before' (= before the candle holding the sweep extreme)
+f_swingBefore(array<Swing> arr, int before) =>
+    int idx = -1
+    int n   = arr.size()
+    if n > 0
+        for i = n - 1 to 0
+            if arr.get(i).tc < before
+                idx := i
+                break
+    idx
+
+// Breaker / FVG boxes. Extended to the current bar while the order waits, grey when cancelled.
+f_zones(int right, bool cancelled) =>
+    if showMarks
+        color g = color.new(color.gray, 100 - ZONE_OPACITY)
+        if not na(bbBox)
+            box.set_right(bbBox, right)
+            if cancelled
+                box.set_bgcolor(bbBox, g)
+                box.set_border_color(bbBox, g)
+        if not na(fvBox)
+            box.set_right(fvBox, right)
+            if cancelled
+                box.set_bgcolor(fvBox, g)
+                box.set_border_color(fvBox, g)
+
+f_row(int r, string k, string v) =>
+    table.cell(panel, 0, r, k, text_color = color.white, text_halign = text.align_left, text_size = size.small)
+    table.cell(panel, 1, r, v, text_color = color.white, text_halign = text.align_left, text_size = size.small)
+
+// ───────────────────────────── 5-minute logic ─────────────────────────────
+int   h        = hour(time, NY)
+int   hClose   = hour(time_close, NY)
+bool  inRange  = h >= rangeStartHour and h < rangeStartHour + 4
+bool  inWindow = h >= rangeStartHour + 4 and h < windowEndHour
+bool  flatTime = hClose >= flatHour and hClose < 18
+bool  ready    = settingsOK and chartOK and bar_index >= 20
+bool  inPos    = strategy.position_size != 0
+float mid      = (rHi + rLo) / 2
+
+// TP1 hit? (a closed L1 piece from its own exit with a profit)
+if strategy.closedtrades > seenClosed
+    for i = seenClosed to strategy.closedtrades - 1
+        if strategy.closedtrades.entry_id(i) == "L1" and strategy.closedtrades.exit_id(i) == "X1" and strategy.closedtrades.profit(i) > 0
+            tp1Done := true
+    seenClosed := strategy.closedtrades
+
+if ready
+    // ── CRT range 2-6 AM ──
+    if inRange and not prevInRange
+        rHi           := high
+        rLo           := low
+        rStartOpen    := time
+        sawRangeStart := minute(time, NY) == 0
+        rangeLocked   := false
+        tradedToday   := false
+        tradesToday   := 0
+        setupActive   := false
+        lastTradeLost := false
+        sweptHi       := false
+        sweptLo       := false
+        c4Hi          := na
+        c4Lo          := na
+        rhLine        := na
+        rlLine        := na
+        rmLine        := na
+    else if inRange and not na(rHi)
+        rHi := math.max(rHi, high)
+        rLo := math.min(rLo, low)
+
+    // Lock range when the range candle closes
+    if not inRange and prevInRange and not na(rHi) and sawRangeStart
+        rangeLocked := true
+
+    mid := (rHi + rLo) / 2
+
+    // ── 4H sweep candle (06:00-10:00) high / low ──
+    if inWindow and not prevInWindow
+        c4Hi     := high
+        c4Lo     := low
+        c4HiTime := time_close
+        c4LoTime := time_close
+    else if inWindow and not na(c4Hi)
+        if high > c4Hi
+            c4Hi     := high
+            c4HiTime := time_close
+        if low < c4Lo
+            c4Lo     := low
+            c4LoTime := time_close
+
+    // ── pending limit entry ──
+    if pending
+        if inPos
+            pending     := false
+            tradedToday := true
+        else
+            float runLvl = tQ1 > 0 ? tTP1 : tTP2
+            bool  ran    = tDir == 1 ? high >= runLvl : low <= runLvl
+            bool  broke  = tDir == 1 ? low <= tSL : high >= tSL
+            if flatTime or ran or broke          // no cancel at the end of the entry window
+                strategy.cancel("L1")
+                strategy.cancel("L2")
+                pending := false
+                tDir    := 0
+                f_zones(time, true)
+            else
+                f_zones(time, false)
+
+    // any half-filled entry still working at the close-all time is cancelled
+    if flatTime and not pending
+        strategy.cancel("L1")
+        strategy.cancel("L2")
+
+    // ── result of the setup -> allow a 2nd trade only after a losing 1st trade ──
+    if setupActive and not inPos and not pending and bar_index > placedBar
+        setupActive := false
+        strategy.cancel("L1")
+        strategy.cancel("L2")
+        int n = strategy.closedtrades
+        if n > tradeCountAtPlace                 // something actually filled (also catches fill + exit inside one bar)
+            float pnl = 0.0
+            for i = tradeCountAtPlace to n - 1
+                pnl += strategy.closedtrades.profit(i)
+            tradesToday   += 1
+            lastTradeLost := pnl < 0
+            tradedToday   := not (secondAfterLoss and lastTradeLost and tradesToday == 1)
+        // nothing filled (limit cancelled) -> no trade taken, keep hunting
+
+    // ── trade finished ──
+    if tDir != 0 and not inPos and not pending and bar_index > placedBar
+        tDir := 0
+
+    // ── sweeps ──
+    huntNow := rangeLocked and inWindow and not tradedToday and not inPos and not pending
+    if huntNow and high > rHi
+        if not sweptHi and showMarks
+            label.new(time, high + 4 * tick, "", xloc = xloc.bar_time, style = label.style_triangledown, color = color.red, size = size.tiny)
+        sweptHi := true
+    if huntNow and low < rLo
+        if not sweptLo and showMarks
+            label.new(time, low - 4 * tick, "", xloc = xloc.bar_time, style = label.style_triangleup, color = color.lime, size = size.tiny)
+        sweptLo := true
+
+    // ── time exit 12 PM ──
+    if inPos and flatTime
+        strategy.close_all(comment = "Time exit")
+
+    // ── visuals ──
+    bool showRange = inRange or (rangeLocked and h >= rangeStartHour and h < flatHour)
+    if showMarks and showRange and not na(rHi)
+        if na(rhLine)
+            rhLine := line.new(rStartOpen, rHi, time, rHi, xloc = xloc.bar_time, color = color.teal, width = 2)
+            rlLine := line.new(rStartOpen, rLo, time, rLo, xloc = xloc.bar_time, color = color.teal, width = 2)
+        else
+            line.set_xy1(rhLine, rStartOpen, rHi)
+            line.set_xy2(rhLine, time, rHi)
+            line.set_xy1(rlLine, rStartOpen, rLo)
+            line.set_xy2(rlLine, time, rLo)
+        if rangeLocked
+            if na(rmLine)
+                rmLine := line.new(rStartOpen, mid, time, mid, xloc = xloc.bar_time, color = color.gray, style = line.style_dotted, width = 1)
+            else
+                line.set_xy2(rmLine, time, mid)
+
+    prevInRange  := inRange
+    prevInWindow := inWindow
+
+// ───────────────────────────── build 15m candles from the chart bars ─────────────────────────────
+var float aO = na
+var float aH = na
+var float aL = na
+var float aC = na
+var int   aBucket = -1
+
+int bucket = math.floor(time / 900000.0)
+array<Candle> done = array.new<Candle>()
+if aBucket >= 0 and bucket != aBucket            // previous 15m candle missed its last bar (data gap) -> close it now
+    done.push(Candle.new(aO, aH, aL, aC, aBucket * TF_MS, (aBucket + 1) * TF_MS))
+    aBucket := -1
+if aBucket < 0
+    aO      := open
+    aH      := high
+    aL      := low
+    aC      := close
+    aBucket := bucket
+else
+    aH := math.max(aH, high)
+    aL := math.min(aL, low)
+    aC := close
+if time_close % TF_MS == 0                       // this bar closes the 15m candle
+    done.push(Candle.new(aO, aH, aL, aC, aBucket * TF_MS, time_close))
+    aBucket := -1
+
+// ───────────────────────────── 15m: swings, MSS, entry ─────────────────────────────
+for cd in done
+    c15.push(cd)
+    n15 += 1
+    if c15.size() > 400
+        c15.shift()
+
+    if ready
+        // Swing high / low confirmed swingStrength candles after it formed
+        int L = swingStrength
+        if c15.size() > 2 * L
+            Candle pc = f_c(L)
+            bool isPH = true
+            bool isPL = true
+            for i = 0 to 2 * L
+                if i != L
+                    Candle x = f_c(i)
+                    if x.h >= pc.h
+                        isPH := false
+                    if x.l <= pc.l
+                        isPL := false
+            if isPH
+                phs.push(Swing.new(pc.h, n15 - 1 - L, pc.t, pc.tc))
+                if phs.size() > 100
+                    phs.shift()
+            if isPL
+                pls.push(Swing.new(pc.l, n15 - 1 - L, pc.t, pc.tc))
+                if pls.size() > 100
+                    pls.shift()
+
+        // ── MSS ──
+        int oh = hour(cd.t, NY)
+        if huntNow and rangeLocked and not tradedToday and not pending and n15 >= 20 and oh >= rangeStartHour + 4 and oh < windowEndHour
+            float c        = cd.c
+            bool  insideOK = not needInside or (c > rLo and c < rHi)
+
+            // The swing to break is the swing the move came FROM before it swept the range:
+            //   buy : last swing high before the candle that made the sweep low
+            //   sell: last swing low  before the candle that made the sweep high
+            int   ih      = f_swingBefore(phs, c4LoTime)
+            int   il      = f_swingBefore(pls, c4HiTime)
+            float swH     = na
+            float swL     = na
+            int   swHT    = 0
+            int   swLT    = 0
+            int   swHBar  = -1
+            int   swLBar  = -1
+            int   swHOpen = 0
+            int   swLOpen = 0
+            if ih >= 0
+                Swing sh = phs.get(ih)
+                swH     := sh.p
+                swHT    := sh.tc
+                swHBar  := sh.b
+                swHOpen := sh.t
+            if il >= 0
+                Swing sl0 = pls.get(il)
+                swL     := sl0.p
+                swLT    := sl0.tc
+                swLBar  := sl0.b
+                swLOpen := sl0.t
+
+            bool mssLong  = sweptLo and ih >= 0 and swHT > rStartOpen and swHT != usedPHTime and c > swH and insideOK
+            bool mssShort = sweptHi and il >= 0 and swLT > rStartOpen and swLT != usedPLTime and c < swL and insideOK
+
+            if mssLong
+                usedPHTime := swHT
+                if showMarks
+                    line.new(swHOpen, swH, time, swH, xloc = xloc.bar_time, color = color.lime, style = line.style_dashed, width = 1)
+                    label.new(math.round((swHOpen + time) / 2.0), swH + 6 * tick, "MSS ▲ 15m", xloc = xloc.bar_time, style = label.style_none, textcolor = color.lime, size = size.small)
+            if mssShort
+                usedPLTime := swLT
+                if showMarks
+                    line.new(swLOpen, swL, time, swL, xloc = xloc.bar_time, color = color.red, style = line.style_dashed, width = 1)
+                    label.new(math.round((swLOpen + time) / 2.0), swL - 6 * tick, "MSS ▼ 15m", xloc = xloc.bar_time, style = label.style_none, textcolor = color.red, size = size.small)
+
+            // filters
+            float rangeSize   = rHi - rLo
+            bool  biasLongOK  = not useBias or (biasPriceVsOpen ? c > dayOpen : priorClose > priorOpen)
+            bool  biasShortOK = not useBias or (biasPriceVsOpen ? c < dayOpen : priorClose < priorOpen)
+            bool  sizeOK      = not useSizeFilter or (rangeSize >= minRangePoints and rangeSize <= maxRangePoints)
+            bool  newsOK      = not useNewsBlock or not str.contains(newsDates, str.format_time(cd.tc, "yyyy-MM-dd", NY))
+            int   d           = dayofweek(cd.tc, NY)
+            bool  dowOK       = not useDowFilter or (d == dayofweek.monday and tradeMon) or (d == dayofweek.tuesday and tradeTue) or (d == dayofweek.wednesday and tradeWed) or (d == dayofweek.thursday and tradeThu) or (d == dayofweek.friday and tradeFri)
+            bool  commonOK    = sizeOK and newsOK and dowOK
+
+            bool goLong  = mssLong and not mssShort and biasLongOK and commonOK
+            bool goShort = mssShort and not mssLong and biasShortOK and commonOK
+
+            // ── place the setup ──
+            if goLong or goShort
+                bool   bull    = goLong
+                float  sl      = math.round_to_mintick(bull ? c4Lo - slBufferTicks * tick : c4Hi + slBufferTicks * tick)   // 4H sweep candle low / high
+                float  e       = na
+                bool   hasBB   = false
+                bool   hasFvg  = false
+                float  bTop    = na
+                float  bBot    = na
+                float  fTop    = na
+                float  fBot    = na
+                int    bStartT = 0
+                int    fStartT = 0
+                string zSrc    = "breaker"
+
+                if not entryAtMarket
+                    // Breaker structure (buy):  low L -> high H -> lower low (sweep) -> close above H (MSS)
+                    //   breaker = the whole L -> H leg, body to body
+                    // Breaker structure (sell): high H -> low L -> higher high (sweep) -> close below L (MSS)
+                    //   breaker = the whole H -> L leg, body to body
+                    int   hBar  = bull ? swHBar : swLBar                 // swing broken by the MSS
+                    int   hTime = bull ? swHT : swLT
+                    int   ai    = -1
+                    int   aBar  = -1
+                    float p0    = na
+                    if bull
+                        ai := f_swingBefore(pls, hTime)                  // swing before it
+                        if ai >= 0
+                            aBar := pls.get(ai).b
+                            p0   := pls.get(ai).p
+                    else
+                        ai := f_swingBefore(phs, hTime)
+                        if ai >= 0
+                            aBar := phs.get(ai).b
+                            p0   := phs.get(ai).p
+                    bool lowerLowOK = ai >= 0 and (bull ? c4Lo < p0 : c4Hi > p0)
+                    int  aAgo = n15 - 1 - aBar
+                    int  hAgo = n15 - 1 - hBar
+                    if aBar >= 0 and hBar > aBar and lowerLowOK and aAgo <= 250 and aAgo < c15.size()
+                        hasBB   := true
+                        bStartT := f_c(aAgo).t
+                        for i = hAgo to aAgo
+                            Candle x    = f_c(i)
+                            float  cTop = breakerBody ? math.max(x.o, x.c) : x.h
+                            float  cBot = breakerBody ? math.min(x.o, x.c) : x.l
+                            bTop := na(bTop) ? cTop : math.max(bTop, cTop)
+                            bBot := na(bBot) ? cBot : math.min(bBot, cBot)
+
+                    // Entry zone:
+                    //   breaker present -> breaker (any FVG is ignored)
+                    //   no breaker      -> nearest open 15m FVG from the move between the sweep and the MSS (if fvgFallback)
+                    float zTop = bTop
+                    float zBot = bBot
+                    int   extT = bull ? c4LoTime : c4HiTime              // leg = candle of the sweep extreme -> MSS candle
+                    if not hasBB and fvgFallback and c15.size() >= 3
+                        for j = 0 to c15.size() - 3
+                            Candle cj  = f_c(j)
+                            Candle cj2 = f_c(j + 2)
+                            if cj2.tc < extT
+                                break
+                            // 3-candle FVG: j+2 (oldest), j+1, j (newest)
+                            float gTop = bull ? cj.l : cj2.l
+                            float gBot = bull ? cj2.h : cj.h
+                            if gTop > gBot
+                                bool stillOpen = true
+                                if j > 0
+                                    for m = j - 1 to 0
+                                        Candle cm = f_c(m)
+                                        if bull ? cm.l <= gBot : cm.h >= gTop
+                                            stillOpen := false
+                                            break
+                                if stillOpen
+                                    hasFvg  := true
+                                    fTop    := gTop
+                                    fBot    := gBot
+                                    fStartT := cj2.t
+                                    zTop    := gTop
+                                    zBot    := gBot
+                                    zSrc    := "FVG"
+                                    break
+
+                    if hasBB or hasFvg
+                        e := entryAt50 ? (zTop + zBot) / 2 : (bull ? zTop : zBot)
+                        e := math.round_to_mintick(bull ? math.min(e, c) : math.max(e, c))    // never a limit through the market
+                else
+                    e := c
+
+                bool ok   = not na(e) and (bull ? sl < e : sl > e)
+                bool past = bull ? e >= mid : e <= mid
+                // 2nd trade of the day (only reachable after a losing 1st trade) -> reduced size
+                int  qty  = tradesToday >= 1 ? math.max(1, math.floor(contracts * secondPercent / 100.0)) : contracts
+                int  q1   = math.floor(qty * tp1Percent / 100.0)
+                if ok and past
+                    if pastMidFullToTP2
+                        q1 := 0
+                    else
+                        ok := false
+
+                if ok
+                    tDir              := bull ? 1 : -1
+                    tEntry            := e
+                    tSL               := sl
+                    tTP1              := math.round_to_mintick(mid)
+                    tTP2              := bull ? rHi : rLo
+                    tQ1               := q1
+                    tQ2               := qty - q1
+                    tp1Done           := false
+                    placedBar         := bar_index
+                    setupActive       := true
+                    tradeCountAtPlace := strategy.closedtrades
+
+                    if not entryAtMarket
+                        if tQ1 > 0
+                            strategy.entry("L1", bull ? strategy.long : strategy.short, qty = tQ1, limit = tEntry)
+                        if tQ2 > 0
+                            strategy.entry("L2", bull ? strategy.long : strategy.short, qty = tQ2, limit = tEntry)
+                        pending := true
+
+                        if showMarks
+                            bbBox := na
+                            fvBox := na
+                            color zc = color.new(bull ? color.lime : color.red, 100 - ZONE_OPACITY)
+                            color fc = color.new(#1E90FF, 100 - ZONE_OPACITY)
+                            if hasBB
+                                bbBox := box.new(bStartT, bTop, time, bBot, xloc = xloc.bar_time, border_color = zc, bgcolor = zc)
+                            if hasFvg
+                                fvBox := box.new(fStartT, fTop, time, fBot, xloc = xloc.bar_time, border_color = fc, bgcolor = fc)
+                    else
+                        if tQ1 > 0
+                            strategy.entry("L1", bull ? strategy.long : strategy.short, qty = tQ1)
+                        if tQ2 > 0
+                            strategy.entry("L2", bull ? strategy.long : strategy.short, qty = tQ2)
+                        tradedToday := true
+
+                    // Entry / SL / TP label: below the MSS candle for buys, above it for sells
+                    if showMarks
+                        string side = bull ? (entryAtMarket ? "BUY" : "BUY LIMIT (" + zSrc + ")") : (entryAtMarket ? "SELL" : "SELL LIMIT (" + zSrc + ")")
+                        string txt  = side + "  15m" + (tradesToday >= 1 ? "  [2nd trade, " + str.tostring(qty) + " ct]" : "")
+                        txt += "\nEntry: " + f_px(tEntry)
+                        txt += "\nSL: " + f_px(tSL)
+                        if tQ1 > 0
+                            txt += "\nTP1: " + f_px(tTP1) + "  (" + str.tostring(tQ1) + " ct)"
+                        txt += "\nTP2: " + f_px(tTP2) + "  (" + str.tostring(tQ2) + " ct)"
+                        txt += "\nRisk: " + f_px(math.abs(tEntry - tSL)) + " pts"
+                        label.new(time, bull ? cd.l : cd.h, txt, xloc = xloc.bar_time, style = bull ? label.style_label_up : label.style_label_down, color = color.new(bull ? #006400 : #800000, 100 - LABEL_OPACITY), textcolor = color.white, textalign = text.align_left, size = size.normal)
+
+// ───────────────────────────── brackets (SL / TP per entry) ─────────────────────────────
+if tDir != 0
+    if tQ1 > 0
+        strategy.exit("X1", from_entry = "L1", stop = tSL, limit = tTP1, comment_profit = "TP1", comment_loss = "SL")
+    if tQ2 > 0
+        strategy.exit("X2", from_entry = "L2", stop = tSL, limit = tTP2, comment_profit = "TP2", comment_loss = "SL")
+
+// ───────────────────────────── info panel ─────────────────────────────
+if barstate.islast and showMarks
+    if not settingsOK or not chartOK
+        f_row(0, "CRT Gold", not chartOK ? "Use a 5-minute chart (1/3/15 also work)" : "Times: range start + 4 < window end <= flat hour")
+    else
+        string st = "Waiting"
+        if strategy.position_size != 0
+            st := (strategy.position_size > 0 ? "LONG" : "SHORT") + (tp1Done ? " (TP1 hit)" : "")
+        else if pending
+            st := "Waiting for retrace @ " + f_px(tEntry)
+        else if tradedToday
+            st := "Done for today"
+        else if rangeLocked and inWindow
+            st := "Hunting" + (tradesToday >= 1 ? " 2nd trade (" + str.tostring(secondPercent) + "%)" : "") + (sweptLo ? " | low swept" : "") + (sweptHi ? " | high swept" : "")
+        else if inRange
+            st := "Building range"
+        bool hasT = not na(tSL)
+        f_row(0,  "CRT Gold", "")
+        f_row(1,  "Range High", f_px(rHi))
+        f_row(2,  "Range Low", f_px(rLo))
+        f_row(3,  "Midpoint", f_px((rHi + rLo) / 2))
+        f_row(4,  "Range size", f_px(rHi - rLo) + " pts")
+        f_row(5,  "Entry TF", rangeLocked ? "15m" : "-")
+        f_row(6,  "State", st)
+        f_row(7,  "Trades", str.tostring(tradesToday) + (lastTradeLost ? " (last = loss)" : ""))
+        f_row(8,  "Entry", hasT ? f_px(tEntry) : "-")
+        f_row(9,  "Stop loss", hasT ? f_px(tSL) : "-")
+        f_row(10, "TP1", hasT and tQ1 > 0 ? f_px(tTP1) : "-")
+        f_row(11, "TP2", hasT ? f_px(tTP2) : "-")
