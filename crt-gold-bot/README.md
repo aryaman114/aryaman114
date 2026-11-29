@@ -16,8 +16,7 @@ NinjaTrader 8 version: [`ninjatrader/CRTGoldBot.cs`](ninjatrader/CRTGoldBot.cs) 
 | **Buy model** | Price sweeps the range **low**, then an entry-timeframe candle **closes above** the last swing high (MSS) back inside the range → **limit buy** at the **bullish breaker block** |
 | **Sell model** | Price sweeps the range **high**, then an entry-timeframe candle **closes below** the last swing low (MSS) back inside the range → **limit sell** at the **bearish breaker block** |
 | Breaker block | **Buy:** low L → high H → lower low (sweep) → close above H (MSS). Breaker = the whole **L → H leg**, **body to body** (lowest body to highest body). **Sell:** high H → low L → higher high (sweep) → close below L; breaker = **H → L leg**, body to body. Entry at **50% of the breaker** (setting: proximal edge) |
-| Breaker first | If a breaker and an FVG are both present and the **breaker is nearer to price** (reached first on the retrace), the entry goes in the **breaker** (50%) and the FVG is ignored |
-| FVG confluence | Looks for an **open FVG** in the move from the sweep to the MSS. If it **overlaps the breaker**, the limit order goes in the **overlap zone** (proximal edge or 50%). No FVG, or no overlap → breaker only. The FVG is drawn as a blue box |
+| Breaker vs FVG | **Breaker present → entry in the breaker** (50%), any 15m FVG is ignored |
 | No breaker | If no breaker block is found after the MSS, the limit order goes at the **nearest open FVG (on the entry timeframe)** from the move between the sweep and the MSS. No breaker and no FVG → no trade |
 | Unfilled order | Cancelled at 10:00 AM NY, if price trades through the stop level first, or if price reaches TP1 without retracing |
 | Stop loss | **4H sweep candle** (the 06:00–10:00 NY candle) **low** for a buy, **high** for a sell, measured up to the entry. Buffer is 0 ticks by default (setting) |
