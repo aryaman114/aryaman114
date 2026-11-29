@@ -24,6 +24,7 @@ NinjaTrader 8 version: [`ninjatrader/CRTGoldBot.cs`](ninjatrader/CRTGoldBot.cs) 
 | TP1 | Range **midpoint**, 50% of the position. The stop **stays at the original SL** (no breakeven) |
 | TP2 | **Opposite side** of the range, the remaining 50% |
 | Time exit | Any open trade is closed at **12:00 PM NY** |
+| News filter | On/off. Type news times (New York, `YYYY-MM-DD HH:MM`). From **2 min before to 2 min after** each time: no new setups, unfilled limit orders cancelled, open trades closed. Because the bot works on 5m bar closes, it goes flat at the close of the last 5m bar before the window |
 | Size | A fixed number of contracts, 2 by default (1 to TP1, 1 to TP2) |
 | Trades per day | **1** |
 | Skip rule | If the entry is already past the midpoint, the trade is skipped. This can be changed to send the full size to TP2 |

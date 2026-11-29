@@ -18,6 +18,7 @@
 //                 setup ignored if the stop is more than 30 points from the entry
 //  TP1          : range midpoint (50%) - stop stays at the original SL (no breakeven)
 //  TP2          : opposite side of the range (50%)
+//  News filter  : flat from 2 min before to 2 min after each news time you enter (on/off setting)
 //  Time exit    : everything flat at 12:00 PM NY
 //  Max trades   : 1 per day
 //
@@ -71,15 +72,23 @@ string biasMode  = input.string("Previous daily candle", "", options = ["Previou
 bool   useSize   = input.bool(false, "Range size filter", group = G_FILT)
 float  minRange  = input.float(3.0,  "Min range size (points)", minval = 0, step = 0.5, group = G_FILT)
 float  maxRange  = input.float(30.0, "Max range size (points)", minval = 0, step = 0.5, group = G_FILT)
-bool   useNews   = input.bool(false, "Block news days", group = G_FILT)
-string newsDates = input.text_area("", "Blocked dates (YYYY-MM-DD, comma separated)", group = G_FILT,
-     tooltip = "Type in your CPI / FOMC / NFP dates. TradingView cannot read a news calendar.")
 bool   useDow    = input.bool(false, "Day-of-week filter", group = G_FILT)
 bool   tradeMon  = input.bool(true, "Mon", group = G_FILT, inline = "dow")
 bool   tradeTue  = input.bool(true, "Tue", group = G_FILT, inline = "dow")
 bool   tradeWed  = input.bool(true, "Wed", group = G_FILT, inline = "dow")
 bool   tradeThu  = input.bool(true, "Thu", group = G_FILT, inline = "dow")
 bool   tradeFri  = input.bool(true, "Fri", group = G_FILT, inline = "dow")
+
+string G_NEWS = "News filter"
+bool   useNewsTime = input.bool(true, "News time filter (on / off)", group = G_NEWS,
+     tooltip = "No position around the news times below: no new setups, unfilled limit orders are cancelled and open trades are closed before the window starts.\nTradingView cannot read a news calendar - type the times in.")
+int    newsBefore  = input.int(2, "Flat before news (minutes)", minval = 0, group = G_NEWS)
+int    newsAfter   = input.int(2, "No trading after news (minutes)", minval = 0, group = G_NEWS)
+string newsTimes   = input.text_area("", "News times (New York): YYYY-MM-DD HH:MM", group = G_NEWS,
+     tooltip = "One per line or comma separated, New York time. Example:\n2026-12-04 08:30\n2026-12-10 08:30\n2026-12-16 14:00")
+bool   useNews     = input.bool(false, "Block whole news days", group = G_NEWS)
+string newsDates   = input.text_area("", "Blocked dates (YYYY-MM-DD, comma separated)", group = G_NEWS,
+     tooltip = "No trading at all on these dates.")
 
 string G_VIS = "Chart marks"
 bool   showMSS  = input.bool(true, "Mark MSS (line + label)", group = G_VIS)
@@ -207,6 +216,34 @@ bool flatTime = nyCloseH >= flatH and nyCloseH < 18
 f_pad(int v) => v < 10 ? "0" + str.tostring(v) : str.tostring(v)
 string nyDate = str.tostring(year(time, TZ)) + "-" + f_pad(month(time, TZ)) + "-" + f_pad(dayofmonth(time, TZ))
 
+// ───────────────────────────── News time filter ─────────────────────────────
+// Parse "YYYY-MM-DD HH:MM" (New York time) once, then flag bars that touch a news window.
+var array<int> newsTs = array.new<int>()
+if barstate.isfirst
+    for item in str.split(str.replace_all(newsTimes, "\n", ","), ",")
+        string t = str.trim(item)
+        if str.length(t) >= 16
+            float y  = str.tonumber(str.substring(t, 0, 4))
+            float mo = str.tonumber(str.substring(t, 5, 7))
+            float d  = str.tonumber(str.substring(t, 8, 10))
+            float hh = str.tonumber(str.substring(t, 11, 13))
+            float mi = str.tonumber(str.substring(t, 14, 16))
+            if not na(y) and not na(mo) and not na(d) and not na(hh) and not na(mi)
+                newsTs.push(timestamp(TZ, int(y), int(mo), int(d), int(hh), int(mi)))
+
+int  barMs    = time_close - time
+bool newsNow  = false    // this bar overlaps a news window
+bool newsNext = false    // the next bar overlaps a news window -> be flat at this bar's close
+if useNewsTime and newsTs.size() > 0
+    for nt in newsTs
+        int ws = nt - newsBefore * 60000
+        int we = nt + newsAfter * 60000
+        if time < we and time_close > ws
+            newsNow := true
+        if time_close < we and time_close + barMs > ws
+            newsNext := true
+bool newsBlock = newsNow or newsNext
+
 // ───────────────────────────── State ─────────────────────────────
 var float rHi         = na
 var float rLo         = na
@@ -279,7 +316,7 @@ bool inPos = strategy.position_size != 0
 
 // ───────────────────────────── Pending limit order ─────────────────────────────
 // Filled -> trade is live. Not filled -> cancel if price runs to the target without retracing,
-// if the stop level trades first, or at the close-all time (12 PM NY). No cancel at the end of the entry window.
+// if the stop level trades first, at the close-all time (12 PM NY) or before a news window. No cancel at the end of the entry window.
 if pending
     if inPos
         pending     := false
@@ -288,7 +325,7 @@ if pending
         float runLvl = tQ1 > 0 ? tTP1 : tTP2
         bool  ran    = tDir == 1 ? high >= runLvl : low <= runLvl
         bool  broke  = tDir == 1 ? low <= tSL : high >= tSL
-        if flatTime or ran or broke
+        if flatTime or ran or broke or newsBlock
             strategy.cancel(tDir == 1 ? "CRT Long" : "CRT Short")
             strategy.cancel("TP1")
             strategy.cancel("TP2")
@@ -363,8 +400,8 @@ if mssShort
         label.new(math.round((swLT + time) / 2), swL, "MSS ▼ " + tfTxt, xloc = xloc.bar_time, style = label.style_label_up,
              color = color.new(color.red, 100), textcolor = color.red, size = size.small)
 
-bool goLong  = mssLong and not mssShort and biasLongOK and commonOK
-bool goShort = mssShort and not mssLong and biasShortOK and commonOK
+bool goLong  = mssLong and not mssShort and biasLongOK and commonOK and not newsBlock
+bool goShort = mssShort and not mssLong and biasShortOK and commonOK and not newsBlock
 
 // ───────────────────────────── TradersPost messages ─────────────────────────────
 string tkr = tickerIn == "" ? syminfo.ticker : tickerIn
@@ -544,6 +581,10 @@ if tDir != 0 and (inPos or pending or placedNow)
 if inPos and flatTime
     strategy.close_all(comment = "Time exit", alert_message = exitMsg)
 
+// News exit: be flat before the news window starts
+if inPos and newsBlock and not flatTime
+    strategy.close_all(comment = "News exit", alert_message = exitMsg)
+
 // Trade finished -> clear trade state
 if tDir != 0 and not inPos and not pending and not placedNow
     tDir := 0
@@ -556,6 +597,7 @@ plot(showRange and rangeLocked ? mid : na, "CRT Midpoint", color.new(color.gray,
 
 bgcolor(inRange ? color.new(color.blue, 90) : na, title = "Range candle (2-6 AM)")
 bgcolor(inWindow and rangeLocked ? color.new(color.orange, 94) : na, title = "Entry window")
+bgcolor(newsNow ? color.new(color.purple, 75) : na, title = "News window")
 
 plotshape(newSweepLo, "Range low swept",  shape.triangleup,   location.belowbar, color.lime, size = size.tiny)
 plotshape(newSweepHi, "Range high swept", shape.triangledown, location.abovebar, color.red,  size = size.tiny)
@@ -587,7 +629,8 @@ if showLvls and showTrade and barstate.islast
 var table panel = table.new(position.top_right, 2, 11, bgcolor = color.new(color.black, 25), border_width = 1)
 if barstate.islast
     bool   tfOK   = timeframe.isminutes and 15 % timeframe.multiplier == 0
-    string state  = inPos ? (strategy.position_size > 0 ? "LONG" : "SHORT") + (tp1Done ? " (TP1 hit)" : "") :
+    string state  = newsBlock and not inPos ? "News window - no trading" :
+         inPos ? (strategy.position_size > 0 ? "LONG" : "SHORT") + (tp1Done ? " (TP1 hit)" : "") :
          pending ? "Waiting for retrace @ " + f_px(tEntry) :
          tradedToday ? "Done for today" : rangeLocked and inWindow ? "Hunting " + (sweptLo ? "| low swept " : "") + (sweptHi ? "| high swept" : "") :
          inRange ? "Building range" : "Waiting"

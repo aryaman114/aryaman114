@@ -14,6 +14,7 @@
 //                 setup ignored if the stop is more than 30 points from the entry
 //  TP1          : range midpoint (50%), stop stays at the original SL (no breakeven)
 //  TP2          : opposite side of the range (50%)
+//  News filter  : flat from 2 min before to 2 min after each news time you enter (on/off setting)
 //  Time exit    : everything flat at 12:00 PM NY
 //  Max trades   : 1 per day
 //
@@ -23,6 +24,7 @@
 #region Using declarations
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Windows;
@@ -72,6 +74,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         private DateTime usedPHTime = DateTime.MinValue, usedPLTime = DateTime.MinValue;
         private int      swHBar = -1, swLBar = -1;     // swing used by the current setup
         private DateTime swHTime, swLTime;
+
+        // ── news windows (local chart time) ──
+        private readonly List<DateTime> newsStart = new List<DateTime>();
+        private readonly List<DateTime> newsEnd   = new List<DateTime>();
+        private bool     newsNow, newsBlock;
 
         // ── filters (computed on the 5m series) ──
         private double priorOpen = double.NaN, priorClose = double.NaN, dayOpen = double.NaN;
@@ -136,6 +143,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 UseSizeFilter     = false;
                 MinRangePoints    = 3;
                 MaxRangePoints    = 30;
+                UseNewsTime       = true;
+                NewsMinutesBefore = 2;
+                NewsMinutesAfter  = 2;
+                NewsTimes         = "";
                 UseNewsBlock      = false;
                 NewsDates         = "";
                 UseDowFilter      = false;
@@ -154,6 +165,24 @@ namespace NinjaTrader.NinjaScript.Strategies
                 settingsOK = RangeStartHour + 4 < WindowEndHour && WindowEndHour <= FlatHour;
                 if (!settingsOK)
                     Print("CRTGoldBot: time settings must satisfy range start + 4 < window end <= flat hour.");
+
+                // News times "YYYY-MM-DD HH:MM" (New York) -> local windows
+                newsStart.Clear(); newsEnd.Clear();
+                if (!string.IsNullOrEmpty(NewsTimes))
+                {
+                    foreach (string raw in NewsTimes.Split(new[] { ',', ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        DateTime ny;
+                        if (DateTime.TryParseExact(raw.Trim(), "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out ny))
+                        {
+                            DateTime local = TimeZoneInfo.ConvertTime(ny, nyTz, Core.Globals.GeneralOptions.TimeZoneInfo);
+                            newsStart.Add(local.AddMinutes(-NewsMinutesBefore));
+                            newsEnd.Add(local.AddMinutes(NewsMinutesAfter));
+                        }
+                        else
+                            Print("CRTGoldBot: could not read news time '" + raw.Trim() + "' (use YYYY-MM-DD HH:MM)");
+                    }
+                }
 
                 chartOK = BarsArray[0].BarsPeriod.BarsPeriodType == BarsPeriodType.Minute && 15 % BarsArray[0].BarsPeriod.Value == 0;
                 if (!chartOK)
@@ -253,6 +282,23 @@ namespace NinjaTrader.NinjaScript.Strategies
             inWindow      = h >= RangeStartHour + 4 && h < WindowEndHour;
             bool flatTime = closeNy.Hour >= FlatHour && closeNy.Hour < 18;
 
+            // ── news windows: this bar or the next bar touches a window -> no position ──
+            DateTime barOpen  = Time[0].AddMinutes(-BarsPeriod.Value);
+            DateTime nextEnd  = Time[0].AddMinutes(BarsPeriod.Value);
+            bool     newsNext = false;
+            newsNow = false;
+            if (UseNewsTime)
+            {
+                for (int k = 0; k < newsStart.Count; k++)
+                {
+                    if (barOpen < newsEnd[k] && Time[0] > newsStart[k]) newsNow  = true;
+                    if (Time[0] < newsEnd[k] && nextEnd > newsStart[k]) newsNext = true;
+                }
+            }
+            newsBlock = newsNow || newsNext;
+            if (ShowMarks && newsNow)
+                BackBrushes[0] = new SolidColorBrush(Color.FromArgb(60, 128, 0, 128));
+
             // ── CRT range 2-6 AM ──
             if (inRange && !prevInRange)
             {
@@ -306,7 +352,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     double runLvl = tQ1 > 0 ? tTP1 : tTP2;
                     bool   ran    = tDir == 1 ? High[0] >= runLvl : Low[0] <= runLvl;
                     bool   broke  = tDir == 1 ? Low[0] <= tSL : High[0] >= tSL;
-                    if (flatTime || ran || broke)      // no cancel at the end of the entry window
+                    if (flatTime || ran || broke || newsBlock)      // no cancel at the end of the entry window
                     {
                         CancelEntries();
                         pending = false;
@@ -317,8 +363,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                         DrawZones(Time[0], false);
                 }
             }
-            // any half-filled entry still working at the close-all time is cancelled
-            if (flatTime && (IsLive(l1Order) || IsLive(l2Order)) && !pending)
+            // any half-filled entry still working at the close-all time / before news is cancelled
+            if ((flatTime || newsBlock) && (IsLive(l1Order) || IsLive(l2Order)) && !pending)
                 CancelEntries();
 
             // ── sweeps ──
@@ -346,6 +392,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 if (Position.MarketPosition == MarketPosition.Long)  ExitLong("Time exit");
                 if (Position.MarketPosition == MarketPosition.Short) ExitShort("Time exit");
+            }
+            // ── news exit: flat before the news window ──
+            else if (inPos && newsBlock)
+            {
+                if (Position.MarketPosition == MarketPosition.Long)  ExitLong("News exit");
+                if (Position.MarketPosition == MarketPosition.Short) ExitShort("News exit");
             }
 
             // ── trade finished ──
@@ -437,8 +489,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                                  || (d == DayOfWeek.Friday && TradeFri);
             bool   commonOK    = sizeOK && newsOK && dowOK;
 
-            bool goLong  = mssLong && !mssShort && biasLongOK && commonOK;
-            bool goShort = mssShort && !mssLong && biasShortOK && commonOK;
+            bool goLong  = mssLong && !mssShort && biasLongOK && commonOK && !newsBlock;
+            bool goShort = mssShort && !mssLong && biasShortOK && commonOK && !newsBlock;
 
             if (goLong || goShort)
                 PlaceSetup(s, goLong ? 1 : -1, tfTxt);
@@ -643,7 +695,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void DrawPanel(bool inRange, bool inPos)
         {
-            string state = inPos ? (Position.MarketPosition == MarketPosition.Long ? "LONG" : "SHORT") + (tp1Done ? " (TP1 hit)" : "")
+            string state = newsBlock && !inPos ? "News window - no trading"
+                         : inPos ? (Position.MarketPosition == MarketPosition.Long ? "LONG" : "SHORT") + (tp1Done ? " (TP1 hit)" : "")
                          : pending ? "Waiting for retrace @ " + Px(tEntry)
                          : tradedToday ? "Done for today"
                          : rangeLocked && inWindow ? "Hunting" + (sweptLo ? " | low swept" : "") + (sweptHi ? " | high swept" : "")
@@ -766,13 +819,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Max range size (points)", Order = 5, GroupName = "4. Filters")]
         public double MaxRangePoints { get; set; }
 
-        [NinjaScriptProperty]
-        [Display(Name = "Block news days", Order = 6, GroupName = "4. Filters")]
-        public bool UseNewsBlock { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "Blocked dates (YYYY-MM-DD, comma separated)", Order = 7, GroupName = "4. Filters")]
-        public string NewsDates { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "Day-of-week filter", Order = 8, GroupName = "4. Filters")]
@@ -798,9 +844,34 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Trade Friday", Order = 13, GroupName = "4. Filters")]
         public bool TradeFri { get; set; }
 
-        // 5. Chart
+        // 5. News
         [NinjaScriptProperty]
-        [Display(Name = "Show range / MSS / zones / labels / panel", Order = 1, GroupName = "5. Chart")]
+        [Display(Name = "News time filter (on / off)", Order = 1, GroupName = "5. News")]
+        public bool UseNewsTime { get; set; }
+
+        [NinjaScriptProperty, Range(0, 240)]
+        [Display(Name = "Flat before news (minutes)", Order = 2, GroupName = "5. News")]
+        public int NewsMinutesBefore { get; set; }
+
+        [NinjaScriptProperty, Range(0, 240)]
+        [Display(Name = "No trading after news (minutes)", Order = 3, GroupName = "5. News")]
+        public int NewsMinutesAfter { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "News times (New York): YYYY-MM-DD HH:MM, comma separated", Order = 4, GroupName = "5. News")]
+        public string NewsTimes { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Block whole news days", Order = 5, GroupName = "5. News")]
+        public bool UseNewsBlock { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Blocked dates (YYYY-MM-DD, comma separated)", Order = 6, GroupName = "5. News")]
+        public string NewsDates { get; set; }
+
+        // 6. Chart
+        [NinjaScriptProperty]
+        [Display(Name = "Show range / MSS / zones / labels / panel", Order = 1, GroupName = "6. Chart")]
         public bool ShowMarks { get; set; }
         #endregion
     }
