@@ -28,9 +28,9 @@
 //   Stop   = the range HIGH (sell) / range LOW (buy) (+ optional buffer). Target = the opposite end of the range.
 //            An entry zone beyond the stop (e.g. above the range high for a sell) cannot be used.
 //   Size   = a fixed number of contracts (setting "Contracts per trade", default 1).
-//   Exit   = always the opposite end of the range (or the stop / breakeven / force close).
+//   Exit   = the opposite end of the range, the stop, or the force close. The stop is never moved (no trailing).
 //   The order waits for the retracement; cancelled if the target is reached first or after 6 hours.
-//   Breakeven: when price reaches 50% of the range the stop moves to the entry. One trade at a time.
+//   One trade at a time.
 //
 // Force close: every day at the force-close time (default 4:45 PM New York) open orders are cancelled and any
 // open position is closed.
@@ -135,7 +135,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			public string Id, Signal;
 			public int Dir, Qty;
 			public double Entry, Stop, Target, FillPrice;
-			public bool BeDone, LiveCheck;
+			public bool LiveCheck;
 			public DateTime Expiry;                 // range time zone
 			public TradeState State;
 			public Order EntryOrder;
@@ -193,7 +193,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			if (State == State.SetDefaults)
 			{
-				Description = @"CRT (Candle Range Theory) for MGC / GC: marks the 2 AM 4H range candle (or every ICT 4H candle / your own start - end time) and decides VALID / INVALID CRT, and on the 15m MSS places a limit order at the 15m / 5m breaker block or FVG (stop at the range high / low, target the opposite end, 1-2 contracts, breakeven at 50%).";
+				Description = @"CRT (Candle Range Theory) for MGC / GC: marks the 2 AM 4H range candle (or every ICT 4H candle / your own start - end time) and decides VALID / INVALID CRT, and on the 15m MSS places a limit order at the 15m / 5m breaker block or FVG (stop at the range high / low, target the opposite end, fixed contracts, no trailing stop).";
 				Name = "CrtStrategy";
 				Calculate = Calculate.OnBarClose;
 				EntriesPerDirection = 1;
@@ -230,7 +230,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 				OrderExpiryHours = 6;
 				StopBufferPoints = 0;
 				Contracts = 1;
-				BreakevenAt50 = true;
 
 				ForceClose = true;
 				ForceCloseHour = 4;
@@ -729,7 +728,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 			return false;
 		}
 
-		// Working order: cancelled if the target is reached first or after the expiry. Open trade: breakeven at 50%.
+		// Working order: cancelled if the target is reached first or after the expiry. (An open trade keeps its stop and
+		// target - the stop is not trailed.)
 		private void ManageActive(DateTime tRange, double h, double l)
 		{
 			CrtSetup s = active;
@@ -740,24 +740,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 					CancelActive("target reached before the retracement");
 				else if (tRange >= s.Expiry)
 					CancelActive("not filled within " + OrderExpiryHours.ToString("0.##", CultureInfo.InvariantCulture) + "h after the MSS");
-			}
-			else if (s.State == TradeState.InTrade && BreakevenAt50 && !s.BeDone && (s.Dir < 0 ? l <= s.Mid : h >= s.Mid))
-			{
-				s.BeDone = true;
-				double be = s.FillPrice;
-				bool valid = s.Dir > 0 ? be < Closes[1][0] : be > Closes[1][0];
-				if (valid)
-				{
-					SetStopLoss(s.Signal, CalculationMode.Price, be, false);
-					s.Stop = be;
-					Note(s.Id + ": price reached 50% of the range - stop moved to breakeven " + P(be));
-					if (ShowDrawings) RedrawStop(s);
-				}
-				else
-				{
-					Note(s.Id + ": price reached 50% of the range and is back at the entry - closing at market (breakeven)");
-					ExitPosition(s.Dir, "CRT BE exit");
-				}
 			}
 		}
 
@@ -1082,7 +1064,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			if (marketPosition != MarketPosition.Flat || s == null || s.State != TradeState.InTrade) return;
 			double pnl = (s.LastExitPrice - s.FillPrice) * s.Dir * s.Qty * Instrument.MasterInstrument.PointValue;
 			string how = s.LastExitName == "Profit target" ? "TP hit"
-				: s.LastExitName == "Stop loss" ? (s.BeDone && Math.Abs(s.Stop - s.FillPrice) < TickSize / 2 ? "stopped at breakeven" : "SL hit")
+				: s.LastExitName == "Stop loss" ? "SL hit"
 				: s.ExitReason ?? "closed";
 			FinishActive(string.Format(CultureInfo.InvariantCulture, "{0} @ {1} ({2}${3:0.00})", how, P(s.LastExitPrice), pnl >= 0 ? "+" : "-", Math.Abs(pnl)));
 		}
@@ -1130,12 +1112,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 			if (!string.IsNullOrWhiteSpace(MssText))
 				DrawText(tag + "_msst", MssText + " " + m.Ser.Minutes + "m", sw.FirstTime.AddTicks((ms.Time - sw.FirstTime).Ticks / 2), m.Level,
 					dir < 0 ? -(MssTextSize + 4) : MssTextSize + 4, MssBrush, MssTextSize, TextAlignment.Center);
-		}
-
-		private void RedrawStop(CrtSetup s)
-		{
-			DateTime now = Times[1][0];
-			DrawLine(s.Tag + "_sl", now, s.Stop, now.AddHours(4), s.Stop, Brushes.Red, DashStyleHelper.Solid, 2);
 		}
 
 		private void UpdateStatus()
@@ -1258,8 +1234,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 			if (chartWarning != null)
 				Print("[CRT] " + chartWarning);
 			Print("[CRT] " + (PlaceTrades
-				? string.Format(CultureInfo.InvariantCulture, "Trading valid CRTs: limit at 15m / 5m breaker or FVG after the 15m MSS; {0} contract(s) per trade; exit at the opposite end of the range; order expires after {1:0.##}h; breakeven at 50% {2}.",
-					Math.Max(1, Contracts), OrderExpiryHours, BreakevenAt50 ? "on" : "off")
+				? string.Format(CultureInfo.InvariantCulture, "Trading valid CRTs: limit at 15m / 5m breaker or FVG after the 15m MSS; {0} contract(s) per trade; stop at the range high / low (not trailed); exit at the opposite end of the range; order expires after {1:0.##}h.",
+					Math.Max(1, Contracts), OrderExpiryHours)
 				: "Trading is OFF - the strategy only marks CRT ranges (VALID / INVALID)."));
 			Print("[CRT] " + RangesText());
 			Print("[CRT] MSS: " + mss1.Minutes + "m inside the next candle; entry zones " + mss1.Minutes + "m" + (mss2 != null ? ", then " + mss2.Minutes + "m" : "") + ". Force close: "
@@ -1358,10 +1334,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 		[Range(1, 100)]
 		[Display(Name = "Contracts per trade", Description = "Every trade uses this many MGC / GC contracts (default 1). The exit is always the opposite end of the range.", Order = 4, GroupName = "3. Entry & Size")]
 		public int Contracts { get; set; }
-
-		[NinjaScriptProperty]
-		[Display(Name = "Breakeven at 50% of the range", Description = "When price reaches 50% of the range, the stop moves to the entry price.", Order = 5, GroupName = "3. Entry & Size")]
-		public bool BreakevenAt50 { get; set; }
 
 		[NinjaScriptProperty]
 		[Display(Name = "Force close", Description = "Every day at the force-close time working orders are cancelled and any open position is closed.", Order = 1, GroupName = "4. Force Close / Session")]

@@ -50,15 +50,15 @@ An invalid range keeps only its box (turn *Show invalid ranges* off to remove th
 | Checks | The entry must be beyond 50% of the range, inside the stop, and not traded yet. |
 | Stop / target | Stop = the **range high** (sell) / **range low** (buy), plus *Stop buffer* (default 0 points). Target = the **opposite end of the range**. A zone beyond the stop cannot be used: for a sell, a breaker / FVG **above the range high** is skipped and the next zone in the order is taken. If none is left, there is no trade (`no breaker block / FVG to enter (… entry is beyond the stop)`). |
 | Size | A fixed number of contracts: setting **Contracts per trade** (default **1**). The size does not depend on the stop. |
-| Exit | Always the **opposite end of the range** (or the stop, breakeven or the force close). |
+| Exit | The **opposite end of the range**, the stop, or the force close. |
 | Waiting | The order waits for the retracement. It is **cancelled if the target is reached first**, if it is **not filled within 6 hours** of the MSS, at the force-close time, or if the next candle closes outside the range. |
-| Breakeven | When price reaches **50% of the range**, the stop moves to the entry price. |
+| Stop management | The stop is **not trailed** and not moved to breakeven. It stays at the range high / low until the trade ends. |
 | One at a time | While a trade is open, a new valid CRT gets `no entry: another CRT trade is still open`. |
 
 The Output window logs every step, for example:
 * `CRT1: SELL LIMIT 1 contract @ 2652.5 (15m breaker 0.5), SL 2665.0, TP 2600.0 (opposite end) …`;
 * then `CRT1: entry filled 1/1 @ 2652.5`;
-* then `CRT1: TP hit @ 2600.0 (+$525.00)`, `stopped at breakeven`, `SL hit`, `Force close 4:45 PM …` or `order cancelled: target reached before the retracement`.
+* then `CRT1: TP hit @ 2600.0 (+$525.00)`, `SL hit`, `Force close 4:45 PM …` or `order cancelled: target reached before the retracement`.
 
 The status box at the top left shows the working order or open trade, and the last trade's result.
 
@@ -91,7 +91,6 @@ Every day at the **force-close time** (default **4:45 PM New York**, before the 
 | | Order expiry (hours after the MSS) | 6 |
 | | **Stop buffer (points)** | **0** (stop exactly at the range high / low) |
 | | **Contracts per trade** | **1** |
-| | Breakeven at 50% of the range | on |
 | 4. Force Close / Session | **Force close** / time | **on / 4:45 PM** |
 | | Flatten before weekend | on |
 | 5. Display | Show drawings / **Show invalid ranges** / Print log | on / on / on |
