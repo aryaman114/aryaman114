@@ -25,15 +25,16 @@
 // ONE limit order is placed at the first zone found in this order: 15m breaker block, 5m breaker block,
 // 15m FVG, 5m FVG (first FVG of the sweep -> MSS move). Breaker <= 6 points: middle of its wick, else its 0.5;
 // FVG <= 4 points: at the touch, else just before its midpoint. The entry must be beyond 50% of the range.
-//   Stop   = the range HIGH (sell) / range LOW (buy) (+ optional buffer). Target = the opposite end of the range.
-//            An entry zone beyond the stop (e.g. above the range high for a sell) cannot be used.
+//   Stop   = 1 tick ABOVE the sweep candle high (sell) / BELOW the sweep candle low (buy) (+ optional buffer).
+//            Target = the opposite end of the range.
 //   Size   = a fixed number of contracts (setting "Contracts per trade", default 1).
 //   Exit   = the opposite end of the range, the stop, or the force close. The stop is never moved (no trailing).
-//   The order waits for the retracement; cancelled if the target is reached first or after 6 hours.
+//   The order waits for the retracement; cancelled if the target is reached first, after 6 hours or at the force close.
 //   One trade at a time.
 //
-// Force close: every day at the force-close time (default 4:45 PM New York) open orders are cancelled and any
-// open position is closed.
+// Force close: every day at the force-close time (default 1:00 PM New York) a working order is cancelled and any
+// open position is closed (the trade is intraday: it runs until the target or the stop, at the latest until the
+// force close). No new order is placed after the force-close time on the same day.
 //
 // This file is provided as-is for educational purposes. Trading involves substantial risk of loss.
 //
@@ -193,7 +194,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			if (State == State.SetDefaults)
 			{
-				Description = @"CRT (Candle Range Theory) for MGC / GC: marks the 2 AM 4H range candle (or every ICT 4H candle / your own start - end time) and decides VALID / INVALID CRT, and on the 15m MSS places a limit order at the 15m / 5m breaker block or FVG (stop at the range high / low, target the opposite end, fixed contracts, no trailing stop).";
+				Description = @"CRT (Candle Range Theory) for MGC / GC: marks the 2 AM 4H range candle (or every ICT 4H candle / your own start - end time) and decides VALID / INVALID CRT, and on the 15m MSS places a limit order at the 15m / 5m breaker block or FVG (stop above the sweep candle high / below its low, target the opposite end, fixed contracts, no trailing stop).";
 				Name = "CrtStrategy";
 				Calculate = Calculate.OnBarClose;
 				EntriesPerDirection = 1;
@@ -232,8 +233,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 				Contracts = 1;
 
 				ForceClose = true;
-				ForceCloseHour = 4;
-				ForceCloseMinute = 45;
+				ForceCloseHour = 1;
+				ForceCloseMinute = 0;
 				ForceCloseAmPm = Crt4hAmPm.PM;
 				FlattenBeforeWeekend = true;
 
@@ -339,7 +340,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			ManageActive(tRange, h, l);
 
 			// 2. force close (every day) and the weekend cut-off
-			DateTime tUser = sameTz(userTz) ? tLocal : ConvertTz(tLocal, ntTz, userTz);
+			DateTime tUser = UserTime(tLocal);
 			if (ForceClose && tUser.TimeOfDay >= forceCloseTime && lastForceCloseDay != tUser.Date)
 			{
 				lastForceCloseDay = tUser.Date;
@@ -548,9 +549,16 @@ namespace NinjaTrader.NinjaScript.Strategies
 				s.NoEntry = "Friday cut-off";
 				return;
 			}
+			if (ForceClose && UserTime(tLocal).TimeOfDay >= forceCloseTime)
+			{
+				s.Decided = true;
+				s.NoEntry = "after the force-close time " + FormatClock(forceCloseTime) + " (" + TimeBoxTimeZone + ")";
+				Note(s.Tag + ": no entry - " + s.NoEntry);
+				return;
+			}
 
-			// stop: range high for sells, range low for buys (plus the optional buffer)
-			double stop = Instrument.MasterInstrument.RoundToTickSize(dir < 0 ? s.Range.High + StopBufferPoints : s.Range.Low - StopBufferPoints);
+			// stop: 1 tick above the sweep candle high (sell) / below its low (buy), plus the optional buffer
+			double stop = Instrument.MasterInstrument.RoundToTickSize(dir < 0 ? s.HighSoFar + TickSize + StopBufferPoints : s.LowSoFar - TickSize - StopBufferPoints);
 			MssInfo m2 = mss2 != null ? FindMssIn(mss2, s.NextStart, s.NextEnd, dir, dir < 0 ? s.Range.High : s.Range.Low, out why) : null;
 			List<string> skipped = new List<string>();
 			Zone z = BreakerZone(m1, s, dir, stop, skipped);
@@ -596,17 +604,32 @@ namespace NinjaTrader.NinjaScript.Strategies
 			SetProfitTarget(s.Signal, CalculationMode.Price, s.Target);
 			s.EntryOrder = dir > 0 ? EnterLongLimit(1, true, s.Qty, s.Entry, s.Signal) : EnterShortLimit(1, true, s.Qty, s.Entry, s.Signal);
 
+			// the order lives until the expiry or the force close, whichever comes first
+			DateTime endLocal = tLocal.AddHours(OrderExpiryHours);
+			string deadline = string.Format(CultureInfo.InvariantCulture, "not filled by {0:MM-dd HH:mm}", s.Expiry);
+			if (ForceClose)
+			{
+				DateTime tUser = UserTime(tLocal);
+				DateTime fcUser = tUser.Date + forceCloseTime;
+				if (fcUser <= tUser) fcUser = fcUser.AddDays(1);
+				DateTime fcLocal = sameTz(userTz) ? fcUser : ConvertTz(fcUser, userTz, ntTz);
+				if (fcLocal < endLocal)
+				{
+					endLocal = fcLocal;
+					deadline = string.Format(CultureInfo.InvariantCulture, "not filled by the force close {0} ({1})", FormatClock(forceCloseTime), TimeBoxTimeZone);
+				}
+			}
 			string size = s.Qty + (s.Qty == 1 ? " contract" : " contracts");
 			string sizeWhy = string.Format(CultureInfo.InvariantCulture, "stop {0} pts = ${1:0.00} per contract, ${2:0.00} in total", P(riskPts), risk1, risk1 * s.Qty);
-			Note(string.Format(CultureInfo.InvariantCulture, "{0} ({1}): {2} LIMIT {3} @ {4} ({5} {6}), SL {7}, TP {8}{9} | {10} | cancelled if TP is reached first or not filled by {11:MM-dd HH:mm}",
-				s.Tag, s.Id, dir > 0 ? "BUY" : "SELL", size, P(s.Entry), z.Tf, z.Rule, P(s.Stop), P(s.Target), " (opposite end)", sizeWhy, s.Expiry));
+			Note(string.Format(CultureInfo.InvariantCulture, "{0} ({1}): {2} LIMIT {3} @ {4} ({5} {6}), SL {7}, TP {8}{9} | {10} | cancelled if TP is reached first or {11}",
+				s.Tag, s.Id, dir > 0 ? "BUY" : "SELL", size, P(s.Entry), z.Tf, z.Rule, P(s.Stop), P(s.Target), " (opposite end)", sizeWhy, deadline));
 			if (s.EntryOrder == null)
 				Note(s.Id + ": the order was IGNORED by NinjaTrader - turn on 'Trace orders (debug)' to see why");
 			if (ShowDrawings) UpdateStatus();
 
 			if (ShowDrawings)
 			{
-				DateTime end = tLocal.AddHours(OrderExpiryHours);
+				DateTime end = endLocal;
 				Brush zb = z.Model == "breaker" ? BreakerBrush : FvgBrush;
 				DrawRect(s.Tag + "_zone", z.Start, z.Top, end, z.Bottom, zb, 25);
 				DrawText(s.Tag + "_zonet", (z.Model == "breaker" ? "BB " : "FVG ") + z.Tf + "  " + P(s.Entry), z.Start, z.Top, 8, zb, 9, TextAlignment.Left);
@@ -1158,6 +1181,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		#region Utilities
 
+		private DateTime UserTime(DateTime tLocal)
+		{
+			return sameTz(userTz) ? tLocal : ConvertTz(tLocal, ntTz, userTz);
+		}
+
 		private bool sameTz(TimeZoneInfo z)
 		{
 			return z == null || ntTz == null || z.Id == ntTz.Id;
@@ -1234,7 +1262,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 			if (chartWarning != null)
 				Print("[CRT] " + chartWarning);
 			Print("[CRT] " + (PlaceTrades
-				? string.Format(CultureInfo.InvariantCulture, "Trading valid CRTs: limit at 15m / 5m breaker or FVG after the 15m MSS; {0} contract(s) per trade; stop at the range high / low (not trailed); exit at the opposite end of the range; order expires after {1:0.##}h.",
+				? string.Format(CultureInfo.InvariantCulture, "Trading valid CRTs: limit at 15m / 5m breaker or FVG after the 15m MSS; {0} contract(s) per trade; stop 1 tick above the sweep candle high / below its low (not trailed); exit at the opposite end of the range; order expires after {1:0.##}h.",
 					Math.Max(1, Contracts), OrderExpiryHours)
 				: "Trading is OFF - the strategy only marks CRT ranges (VALID / INVALID)."));
 			Print("[CRT] " + RangesText());
@@ -1327,7 +1355,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		[NinjaScriptProperty]
 		[Range(0, double.MaxValue)]
-		[Display(Name = "Stop buffer (points)", Description = "Stop = range high (sell) / range low (buy). This many points further away (default 0).", Order = 3, GroupName = "3. Entry & Size")]
+		[Display(Name = "Stop buffer (points)", Description = "Stop = 1 tick above the sweep candle high (sell) / below its low (buy). This many points further away (default 0).", Order = 3, GroupName = "3. Entry & Size")]
 		public double StopBufferPoints { get; set; }
 
 		[NinjaScriptProperty]
@@ -1341,7 +1369,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 		[NinjaScriptProperty]
 		[Range(1, 12)]
-		[Display(Name = "Force close - hour (1-12)", Description = "Default 4:45 PM (time zone setting, New York by default) - before the CME daily close at 5 PM New York.", Order = 2, GroupName = "4. Force Close / Session")]
+		[Display(Name = "Force close - hour (1-12)", Description = "Default 1:00 PM (time zone setting, New York by default). The open position is closed and a working order cancelled; no new order after this time on the same day.", Order = 2, GroupName = "4. Force Close / Session")]
 		public int ForceCloseHour { get; set; }
 
 		[NinjaScriptProperty]

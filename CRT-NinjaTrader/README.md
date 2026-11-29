@@ -48,17 +48,17 @@ An invalid range keeps only its box (turn *Show invalid ranges* off to remove th
 | Breaker block | The run of consecutive opposite-colour candles at the swing the MSS broke. Block **≤ 6 points** → middle of the wick price touches first. Bigger → its **0.5** level. |
 | FVG | The **first FVG** of the move from the sweep to the MSS (premium half for sells, discount half for buys). FVG **≤ 4 points** → at the touch. Bigger → **just before its midpoint**. |
 | Checks | The entry must be beyond 50% of the range, inside the stop, and not traded yet. |
-| Stop / target | Stop = the **range high** (sell) / **range low** (buy), plus *Stop buffer* (default 0 points). Target = the **opposite end of the range**. A zone beyond the stop cannot be used: for a sell, a breaker / FVG **above the range high** is skipped and the next zone in the order is taken. If none is left, there is no trade (`no breaker block / FVG to enter (… entry is beyond the stop)`). |
+| Stop / target | Stop = **1 tick above the sweep candle high** (sell) / **1 tick below the sweep candle low** (buy), plus *Stop buffer* (default 0 points). The sweep candle is the next candle that took the range high / low, and its high / low is the highest / lowest price it reached up to the MSS. Target = the **opposite end of the range**: the CRT candle **low** for a sell, its **high** for a buy. A zone between the range high and the sweep high can be used. |
 | Size | A fixed number of contracts: setting **Contracts per trade** (default **1**). The size does not depend on the stop. |
-| Exit | The **opposite end of the range**, the stop, or the force close. |
-| Waiting | The order waits for the retracement. It is **cancelled if the target is reached first**, if it is **not filled within 6 hours** of the MSS, at the force-close time, or if the next candle closes outside the range. |
-| Stop management | The stop is **not trailed** and not moved to breakeven. It stays at the range high / low until the trade ends. |
+| Exit | The trade is **intraday**: it stays open until the **target** (CRT candle low for a sell / high for a buy) or the stop is hit. If neither is hit, it is **closed at the force close, 1:00 PM New York**. |
+| Waiting | The order waits for the retracement. It is **cancelled if the target is reached first**, if it is **not filled within 6 hours** of the MSS, at the **1:00 PM New York force close**, or if the next candle closes outside the range. With the 1:00 PM force close the order in practice lives until 1:00 PM, because the 6 hours after the MSS always end later. |
+| Stop management | The stop is **not trailed** and not moved to breakeven. It stays above the sweep high / below the sweep low until the trade ends. |
 | One at a time | While a trade is open, a new valid CRT gets `no entry: another CRT trade is still open`. |
 
 The Output window logs every step, for example:
 * `CRT1: SELL LIMIT 1 contract @ 2652.5 (15m breaker 0.5), SL 2665.0, TP 2600.0 (opposite end) …`;
 * then `CRT1: entry filled 1/1 @ 2652.5`;
-* then `CRT1: TP hit @ 2600.0 (+$525.00)`, `SL hit`, `Force close 4:45 PM …` or `order cancelled: target reached before the retracement`.
+* then `CRT1: TP hit @ 2600.0 (+$525.00)`, `SL hit`, `Force close 1:00 PM …` or `order cancelled: target reached before the retracement`.
 
 The status box at the top left shows the working order or open trade, and the last trade's result.
 
@@ -66,7 +66,7 @@ On the chart: the zone box (`BB 15m` / `FVG 5m` …), and the entry (cyan), stop
 
 ## 4. Force close
 
-Every day at the **force-close time** (default **4:45 PM New York**, before the CME daily close at 5 PM), a working order is cancelled and any open position is closed. *Flatten before weekend* (Friday 4:45 PM New York) is still there too.
+Every day at the **force-close time** (default **1:00 PM New York**), a working order is cancelled and any open position whose target was not hit is closed. No new order is placed after the force-close time on the same day, so a trade is never held overnight. You can change the time in the settings. *Flatten before weekend* (Friday 4:45 PM New York) is still there too, for when the force close is off.
 
 ---
 
@@ -89,9 +89,9 @@ Every day at the **force-close time** (default **4:45 PM New York**, before the 
 | | Swing strength | 1 (= 3-candle swing) |
 | 3. Entry & Size | **Place trades** | **on** |
 | | Order expiry (hours after the MSS) | 6 |
-| | **Stop buffer (points)** | **0** (stop exactly at the range high / low) |
+| | **Stop buffer (points)** | **0** (stop 1 tick above the sweep high / below the sweep low) |
 | | **Contracts per trade** | **1** |
-| 4. Force Close / Session | **Force close** / time | **on / 4:45 PM** |
+| 4. Force Close / Session | **Force close** / time | **on / 1:00 PM** (New York) |
 | | Flatten before weekend | on |
 | 5. Display | Show drawings / **Show invalid ranges** / Print log | on / on / on |
 | | Range box, sweep box colour, fill opacity | DodgerBlue, Orange, 10% |
