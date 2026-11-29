@@ -12,7 +12,8 @@ TradingView version (older rules, with entries): [`../CRT-TradingView`](../CRT-T
 
 | Range mode | Which candles are ranges |
 |---|---|
-| **IctFutures4H** (default) | **Every 4H candle of the CME day** for MGC / GC: **6 PM, 10 PM, 2 AM, 6 AM, 10 AM, 2 PM** New York. |
+| **Ict2AmOnly** (default) | **Only the 2 AM 4H candle**: **2:00–6:00 AM New York**. The next candle is 6:00–10:00 AM. |
+| IctFutures4H | Every 4H candle of the CME day for MGC / GC: 6 PM, 10 PM, 2 AM, 6 AM, 10 AM, 2 PM New York. |
 | Custom | **Your own candle**: start and end time (hour, minute, AM/PM), once a day. |
 
 Each range candle gets a box with **`Range 02:00`** (its start time) on it. When the next candle (same length) closes, the range gets its **status**. The status is printed in the Output window only; nothing is written under the range.
@@ -78,7 +79,7 @@ Every day at the **force-close time** (default **4:45 PM New York**, before the 
 
 | Group | Setting | Default |
 |---|---|---|
-| 1. CRT Range | **Range mode** | **IctFutures4H** (or Custom) |
+| 1. CRT Range | **Range mode** | **Ict2AmOnly** (or IctFutures4H / Custom) |
 | | Time zone | NewYork (custom range and force close) |
 | | Custom range start / end – hour / minute / AM-PM | 2:00 AM / 6:00 AM (Custom mode only) |
 | | Allowed direction | Both |

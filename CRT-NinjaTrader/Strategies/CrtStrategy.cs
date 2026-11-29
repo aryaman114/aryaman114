@@ -9,7 +9,8 @@
 //          and the 15m / 5m candles from it.
 //
 // Range candles ("Range mode"):
-//   IctFutures4H (default) = every 4H candle of the CME day: 6 PM, 10 PM, 2 AM, 6 AM, 10 AM, 2 PM New York.
+//   Ict2AmOnly (default)   = only the 2 AM 4H candle: 2:00-6:00 AM New York (next candle 6:00-10:00 AM).
+//   IctFutures4H           = every 4H candle of the CME day: 6 PM, 10 PM, 2 AM, 6 AM, 10 AM, 2 PM New York.
 //   Custom                 = your own candle: start and end time (hour, minute, AM/PM), once a day.
 // The candle right after a range candle (same length) decides its status:
 //   VALID CRT   = it takes ONE end of the range (high -> SELL, low -> BUY), closes back inside the range, AND
@@ -65,7 +66,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 	public enum Crt4hAmPm { AM, PM }
 	public enum Crt4hTimeZone { NewYork, Chicago, London, India, NinjaTraderLocal }
 	public enum Crt4hDirection { Both, LongOnly, ShortOnly }
-	public enum Crt4hRangeMode { IctFutures4H, Custom }
+	public enum Crt4hRangeMode { Ict2AmOnly, IctFutures4H, Custom }
 
 	public class CrtStrategy : Strategy
 	{
@@ -191,7 +192,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			if (State == State.SetDefaults)
 			{
-				Description = @"CRT (Candle Range Theory) for MGC / GC: marks every range candle (ICT 4H candles of the CME day, or your own start / end time) with VALID / INVALID CRT, and on the 15m MSS places a limit order at the 15m / 5m breaker block or FVG (stop at the sweep, target the opposite end, 1-2 contracts, breakeven at 50%).";
+				Description = @"CRT (Candle Range Theory) for MGC / GC: marks the 2 AM 4H range candle (or every ICT 4H candle / your own start - end time) and decides VALID / INVALID CRT, and on the 15m MSS places a limit order at the 15m / 5m breaker block or FVG (stop at the sweep, target the opposite end, 1-2 contracts, breakeven at 50%).";
 				Name = "CrtStrategy";
 				Calculate = Calculate.OnBarClose;
 				EntriesPerDirection = 1;
@@ -210,7 +211,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 				BarsRequiredToTrade = 20;
 				IsInstantiatedOnEachOptimizationIteration = true;
 
-				RangeMode = Crt4hRangeMode.IctFutures4H;
+				RangeMode = Crt4hRangeMode.Ict2AmOnly;
 				TimeBoxTimeZone = Crt4hTimeZone.NewYork;
 				RangeStartHour = 2;
 				RangeStartMinute = 0;
@@ -266,6 +267,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 				{
 					rangeTz = nyTz;
 					anchor = IctAnchor;
+					candleMinutes = 240;
+				}
+				else if (RangeMode == Crt4hRangeMode.Ict2AmOnly)
+				{
+					rangeTz = nyTz;                       // only the 2:00-6:00 AM New York 4H candle
+					anchor = new TimeSpan(2, 0, 0);
 					candleMinutes = 240;
 				}
 				else
@@ -1160,6 +1167,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		private string RangesShort()
 		{
 			if (everyCandle) return "ICT 4H ranges (MGC/GC): 6 PM, 10 PM, 2 AM, 6 AM, 10 AM, 2 PM New York";
+			if (RangeMode == Crt4hRangeMode.Ict2AmOnly) return "range: the 2 AM 4H candle (2:00-6:00 AM New York)";
 			return "range candle " + FormatClock(anchor) + "-" + FormatClock(anchor.Add(TimeSpan.FromMinutes(candleMinutes))) + " (" + TimeBoxTimeZone + ")";
 		}
 
@@ -1177,7 +1185,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 				return own + " = " + list + " on your NinjaTrader clock";
 			}
 			DateTime e = r.AddMinutes(candleMinutes), e2 = r.AddMinutes(2 * candleMinutes);
-			string txt = string.Format("Range candle {0}-{1}, next candle {1}-{2} ({3})", clock(r), clock(e), clock(e2), TimeBoxTimeZone);
+			string txt = RangeMode == Crt4hRangeMode.Ict2AmOnly
+				? string.Format("Range: only the 2 AM 4H candle - range candle {0}-{1}, next candle {1}-{2} (New York)", clock(r), clock(e), clock(e2))
+				: string.Format("Range candle {0}-{1}, next candle {1}-{2} ({3})", clock(r), clock(e), clock(e2), TimeBoxTimeZone);
 			if (sameTz(rangeTz)) return txt;
 			return txt + " = range " + nt(r) + "-" + nt(e) + ", next " + nt(e) + "-" + nt(e2) + " on your NinjaTrader clock";
 		}
@@ -1290,7 +1300,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		#region Properties
 
 		[NinjaScriptProperty]
-		[Display(Name = "Range mode", Description = "IctFutures4H = every 4H candle of the CME day (6 PM, 10 PM, 2 AM, 6 AM, 10 AM, 2 PM New York) is a range. Custom = your own candle (start / end time below), once a day.", Order = 1, GroupName = "1. CRT Range")]
+		[Display(Name = "Range mode", Description = "Ict2AmOnly (default) = only the 2:00-6:00 AM New York 4H candle is a range. IctFutures4H = every 4H candle of the CME day (6 PM, 10 PM, 2 AM, 6 AM, 10 AM, 2 PM New York). Custom = your own candle (start / end time below), once a day.", Order = 1, GroupName = "1. CRT Range")]
 		public Crt4hRangeMode RangeMode { get; set; }
 
 		[NinjaScriptProperty]
