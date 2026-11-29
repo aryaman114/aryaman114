@@ -49,15 +49,16 @@ An invalid range keeps only its box (turn *Show invalid ranges* off to remove th
 | FVG | The **first FVG** of the move from the sweep to the MSS (premium half for sells, discount half for buys). FVG **≤ 4 points** → at the touch. Bigger → **just before its midpoint**. |
 | Checks | The entry must be beyond 50% of the range, inside the stop, and not traded yet. |
 | Stop / target | Stop = the **range high** (sell) / **range low** (buy), plus *Stop buffer* (default 0 points). Target = the **opposite end of the range**. A zone beyond the stop cannot be used: for a sell, a breaker / FVG **above the range high** is skipped and the next zone in the order is taken. If none is left, there is no trade (`no breaker block / FVG to enter (… entry is beyond the stop)`). |
-| Size | Risk of 1 contract = stop distance × $ per point. **≤ $160 → 2 contracts**. **≤ $200 → 1 contract**. **More than $200 → 1 contract, target 1:1** (target at the same distance as the stop). On MGC ($10 a point): 16 points → 2 contracts, 20 points → 1 contract. |
+| Size | A fixed number of contracts: setting **Contracts per trade** (default **1**). The size does not depend on the stop. |
+| Exit | Always the **opposite end of the range** (or the stop, breakeven or the force close). |
 | Waiting | The order waits for the retracement. It is **cancelled if the target is reached first**, if it is **not filled within 6 hours** of the MSS, at the force-close time, or if the next candle closes outside the range. |
 | Breakeven | When price reaches **50% of the range**, the stop moves to the entry price. |
 | One at a time | While a trade is open, a new valid CRT gets `no entry: another CRT trade is still open`. |
 
 The Output window logs every step, for example:
-* `CRT1: SELL LIMIT 2 contracts @ 2652.5 (15m breaker 0.5), SL 2665.0, TP 2600.0 …`;
-* then `CRT1: entry filled 2/2 @ 2652.5`;
-* then `CRT1: TP hit @ 2600.0 (+$1050.00)`, `stopped at breakeven`, `SL hit`, `Force close 4:45 PM …` or `order cancelled: target reached before the retracement`.
+* `CRT1: SELL LIMIT 1 contract @ 2652.5 (15m breaker 0.5), SL 2665.0, TP 2600.0 (opposite end) …`;
+* then `CRT1: entry filled 1/1 @ 2652.5`;
+* then `CRT1: TP hit @ 2600.0 (+$525.00)`, `stopped at breakeven`, `SL hit`, `Force close 4:45 PM …` or `order cancelled: target reached before the retracement`.
 
 The status box at the top left shows the working order or open trade, and the last trade's result.
 
@@ -89,7 +90,7 @@ Every day at the **force-close time** (default **4:45 PM New York**, before the 
 | 3. Entry & Size | **Place trades** | **on** |
 | | Order expiry (hours after the MSS) | 6 |
 | | **Stop buffer (points)** | **0** (stop exactly at the range high / low) |
-| | 2 contracts if stop ≤ / 1 contract if stop ≤ ($ per contract) | 160 / 200 (above: 1 contract, target 1:1) |
+| | **Contracts per trade** | **1** |
 | | Breakeven at 50% of the range | on |
 | 4. Force Close / Session | **Force close** / time | **on / 4:45 PM** |
 | | Flatten before weekend | on |
