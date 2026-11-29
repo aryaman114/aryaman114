@@ -8,14 +8,15 @@ File: [`crt_gold_bot.pine`](crt_gold_bot.pine)
 
 | Item | Rule |
 |---|---|
-| Instrument | MGC (micro gold) or GC (gold). Run it on a **15-minute** chart, e.g. `MGC1!` |
+| Instrument | MGC (micro gold) or GC (gold). Run it on a **5-minute** chart, e.g. `MGC1!`. The bot builds its own 15m candles from the 5m bars |
 | Range candle | The 4H candle that opens at **2:00 AM New York** time (02:00–06:00 NY). Daylight saving is handled automatically |
+| **Entry timeframe** | Range **below 25 points** → MSS, breaker and FVG on **5m** candles. Range **25 points or more** → on **15m** candles. Chosen at 06:00 when the range closes and shown in the panel ("Entry TF") |
 | Entry window | 06:00–10:00 NY (the next 4H candle) |
-| **Buy model** | Price sweeps the range **low**, then a 15m candle **closes above** the last 15m swing high (MSS) back inside the range → **limit buy** at the **bullish breaker block** |
-| **Sell model** | Price sweeps the range **high**, then a 15m candle **closes below** the last 15m swing low (MSS) back inside the range → **limit sell** at the **bearish breaker block** |
+| **Buy model** | Price sweeps the range **low**, then an entry-timeframe candle **closes above** the last swing high (MSS) back inside the range → **limit buy** at the **bullish breaker block** |
+| **Sell model** | Price sweeps the range **high**, then an entry-timeframe candle **closes below** the last swing low (MSS) back inside the range → **limit sell** at the **bearish breaker block** |
 | Breaker block | The run of **consecutive** same-colour candles (up to 5) that formed the broken swing: up-close candles at the swing high for a buy, down-close candles at the swing low for a sell. Entry at the proximal edge (or 50%, setting) |
 | FVG confluence | Looks for an **open FVG** in the move from the sweep to the MSS. If it **overlaps the breaker**, the limit order goes in the **overlap zone** (proximal edge or 50%). No FVG, or no overlap → breaker only. The FVG is drawn as a blue box |
-| No breaker | If no breaker block is found after the MSS, the limit order goes at the **nearest open 15m FVG** from the move between the sweep and the MSS. No breaker and no FVG → no trade |
+| No breaker | If no breaker block is found after the MSS, the limit order goes at the **nearest open FVG (on the entry timeframe)** from the move between the sweep and the MSS. No breaker and no FVG → no trade |
 | Unfilled order | Cancelled at 10:00 AM NY, if price trades through the stop level first, or if price reaches TP1 without retracing |
 | Stop loss | **4H sweep candle** (the 06:00–10:00 NY candle) **low** for a buy, **high** for a sell, measured up to the entry. Buffer is 0 ticks by default (setting) |
 | TP1 | Range **midpoint**, 50% of the position. The stop **stays at the original SL** (no breakeven) |
@@ -38,7 +39,7 @@ File: [`crt_gold_bot.pine`](crt_gold_bot.pine)
 ```
 02:00–06:00  4H range candle forms  ──► High H, Low L, Mid M
 06:00–10:00  price trades below L  (sweep)          ▲ triangle marker
-             15m candle closes above last swing high ──► "MSS ▲" dashed line + label
+             15m/5m candle closes above last swing high ──► "MSS ▲" dashed line + label
              bullish breaker = consecutive up candles that made that swing high (green box)
              limit BUY (qty 2) at top of breaker; filled when price retraces into it
              Stop = low of the 4H sweep candle (06:00–10:00)
@@ -50,7 +51,7 @@ File: [`crt_gold_bot.pine`](crt_gold_bot.pine)
 ## Setup
 
 ### 1. TradingView
-1. Open a **15-minute** chart of `MGC1!` (or `GC1!`).
+1. Open a **5-minute** chart of `MGC1!` (or `GC1!`).
 2. Open the Pine Editor, paste in `crt_gold_bot.pine`, and click **Add to chart**.
 3. In the strategy **Settings → Properties**, check the commission (the default is $0.62 per contract, for MGC; GC is higher) and the slippage.
 4. Run the backtest in the **Strategy Tester** before you connect a live account.
