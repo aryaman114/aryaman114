@@ -143,6 +143,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Tp1Percent        = 50;
                 SlBufferTicks     = 0;
                 PastMidFullToTP2  = false;
+                MinRR             = 0;
+                MaxSlPoints       = 0;
+                BreakevenAfterTP1 = false;
+                CancelAtWindowEnd = false;
 
                 UseBias           = false;
                 BiasPriceVsOpen   = false;
@@ -378,7 +382,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     double runLvl = tQ1 > 0 ? tTP1 : tTP2;
                     bool   ran    = tDir == 1 ? High[0] >= runLvl : Low[0] <= runLvl;
                     bool   broke  = tDir == 1 ? Low[0] <= tSL : High[0] >= tSL;
-                    if (flatTime || ran || broke || newsBlock)      // no cancel at the end of the entry window
+                    if (flatTime || ran || broke || newsBlock || (CancelAtWindowEnd && !inWindow))
                     {
                         CancelEntries();
                         pending = false;
@@ -641,6 +645,22 @@ namespace NinjaTrader.NinjaScript.Strategies
                 e = c;
 
             bool ok   = !double.IsNaN(e) && (bull ? sl < e : sl > e);
+            double riskPts = double.IsNaN(e) ? 0 : Math.Abs(e - sl);
+            double rr2     = riskPts > 0 ? Math.Abs((bull ? rHi : rLo) - e) / riskPts : 0;
+            string skipWhy = "";
+            if (ok && MaxSlPoints > 0 && riskPts > MaxSlPoints)
+                skipWhy = "SL " + riskPts.ToString("0.00") + " pts > " + MaxSlPoints + " max";
+            if (ok && skipWhy == "" && MinRR > 0 && rr2 < MinRR)
+                skipWhy = "R:R " + rr2.ToString("0.00") + " < " + MinRR + " min";
+            if (skipWhy != "")
+            {
+                ok = false;
+                Print(string.Format("CRTGoldBot {0}: {1} setup skipped - {2}", Times[s][0], bull ? "BUY" : "SELL", skipWhy));
+                if (ShowMarks)
+                    Draw.Text(this, "crtSkip" + dayKey + CurrentBars[s], false, "Skipped: " + skipWhy,
+                              Times[s][0], bull ? Lows[s][0] - 20 * TickSize : Highs[s][0] + 20 * TickSize, 0,
+                              Brushes.White, new SimpleFont("Arial", 10), TextAlignment.Left, Brushes.Transparent, Brushes.DimGray, 60);
+            }
             bool past = bull ? e >= mid : e <= mid;
             int  q1   = (int)Math.Floor(Contracts * Tp1Percent / 100.0);
             if (ok && past)
@@ -660,6 +680,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             tQ2       = Contracts - q1;
             tp1Done   = false;
             placedBar = CurrentBars[S5];
+
+            // one-line setup log (NinjaScript Output window)
+            Print(string.Format("CRTGoldBot SETUP {0:yyyy-MM-dd HH:mm} {1} zone={2} entry={3} SL={4} TP1={5} TP2={6} risk={7:0.00} RR2={8:0.00} range={9:0.00}",
+                                ToNy(Times[s][0]), bull ? "BUY" : "SELL", zSrc, Px(tEntry), Px(tSL), Px(tTP1), Px(tTP2),
+                                riskPts, rr2, rHi - rLo));
 
             // brackets per entry signal (must be set before the entry)
             if (tQ1 > 0)
@@ -728,7 +753,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                               + "\nSL: "    + Px(tSL)
                               + (tQ1 > 0 ? "\nTP1: " + Px(tTP1) + "  (" + tQ1 + " ct)" : "")
                               + "\nTP2: "   + Px(tTP2) + "  (" + tQ2 + " ct)"
-                              + "\nRisk: "  + Px(Math.Abs(tEntry - tSL)) + " pts";
+                              + "\nRisk: "  + Px(Math.Abs(tEntry - tSL)) + " pts   R:R to TP2: " + rr2.ToString("0.00");
                 // text box at the sweep candle: sell -> just ABOVE the sweep-high candle, buy -> just BELOW the sweep-low candle
                 // (anchored 4 ticks beyond the wick and shifted by half the box height so it does not cover the candle)
                 DateTime lblT = bull ? c4LoTime : c4HiTime;
@@ -802,7 +827,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                                                   MarketPosition marketPosition, string orderId, DateTime time)
         {
             if (execution.Order != null && execution.Order.Name == "Profit target" && execution.Order.FromEntrySignal == "L1")
+            {
                 tp1Done = true;
+                // Breakeven: move the stop of the remaining TP2 contracts to the entry price
+                if (BreakevenAfterTP1 && tQ2 > 0 && Position.MarketPosition != MarketPosition.Flat)
+                    SetStopLoss("L2", CalculationMode.Price, Position.AveragePrice, false);
+            }
         }
 
         #region Properties
@@ -872,6 +902,23 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Entry past midpoint -> full size to TP2 (off = skip)", Order = 4, GroupName = "3. Position & exits")]
         public bool PastMidFullToTP2 { get; set; }
+
+        // 3b. Test switches (all off by default)
+        [NinjaScriptProperty, Range(0, double.MaxValue)]
+        [Display(Name = "Min R:R to TP2 (0 = off)", Order = 10, GroupName = "3. Position & exits")]
+        public double MinRR { get; set; }
+
+        [NinjaScriptProperty, Range(0, double.MaxValue)]
+        [Display(Name = "Max stop loss in points (0 = off)", Order = 11, GroupName = "3. Position & exits")]
+        public double MaxSlPoints { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Breakeven after TP1", Order = 12, GroupName = "3. Position & exits")]
+        public bool BreakevenAfterTP1 { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Cancel unfilled order at entry-window end (10 AM)", Order = 13, GroupName = "3. Position & exits")]
+        public bool CancelAtWindowEnd { get; set; }
 
         // 4. Filters
         [NinjaScriptProperty]

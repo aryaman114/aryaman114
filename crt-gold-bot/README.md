@@ -97,3 +97,14 @@ NinjaTrader 8 version: [`ninjatrader/CRTGoldBot.cs`](ninjatrader/CRTGoldBot.cs) 
 - Prop firm rules (daily loss limit, consistency rules, news trading bans) are **not** enforced by the script.
 
 This is not financial advice. Backtest it, forward test it on a demo account, and size it to fit your prop firm's drawdown rules.
+
+## Test switches (all off by default)
+| Setting | What it does |
+|---|---|
+| Min R:R to TP2 | Skip the setup if (entry → TP2) / (entry → SL) is below this value |
+| Max stop loss (points) | Skip the setup if the stop is more than X points from the entry |
+| Breakeven after TP1 | When TP1 fills, the TP2 contracts' stop moves to the entry price |
+| Cancel at entry-window end | Unfilled limit order is also cancelled at 10:00 AM NY |
+
+The setup label shows **R:R to TP2**. NinjaTrader prints one `CRTGoldBot SETUP ...` line per setup in the NinjaScript Output window.
+

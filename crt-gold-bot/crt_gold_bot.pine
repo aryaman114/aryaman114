@@ -72,6 +72,16 @@ int    slBuf    = input.int(0, "Stop buffer beyond 4H sweep candle (ticks)", min
      tooltip = "SL = low of the 4H sweep candle (buy) / high of the 4H sweep candle (sell). 0 = exactly at the candle low/high.")
 string pastMid  = input.string("Skip trade", "If entry is already past the midpoint", options = ["Skip trade", "Send full size to TP2"], group = G_RISK)
 
+string G_TEST  = "Test switches (all OFF by default)"
+float  minRR     = input.float(0.0, "Min R:R to TP2 (0 = off)", minval = 0, step = 0.25, group = G_TEST,
+     tooltip = "Skip the setup if (distance entry -> TP2) / (distance entry -> SL) is below this. Example 2 = TP2 must be at least 2x the risk.")
+float  maxSlPts  = input.float(0.0, "Max stop loss in points (0 = off)", minval = 0, step = 0.5, group = G_TEST,
+     tooltip = "Skip the setup if the stop loss is more than this many points from the entry.")
+bool   useBE     = input.bool(false, "Breakeven after TP1", group = G_TEST,
+     tooltip = "When TP1 fills, the stop of the remaining (TP2) contracts moves to the entry price.")
+bool   cancelWE  = input.bool(false, "Cancel unfilled order at entry-window end (10 AM)", group = G_TEST,
+     tooltip = "Off: a waiting limit order stays live until target, SL level, news or 12 PM.\nOn: it is also cancelled when the entry window ends.")
+
 string G_FILT = "Filters (all OFF by default)"
 bool   useBias   = input.bool(false, "Daily bias filter", group = G_FILT, inline = "bias")
 string biasMode  = input.string("Previous daily candle", "", options = ["Previous daily candle", "Price vs daily open"], group = G_FILT, inline = "bias",
@@ -355,7 +365,7 @@ if pending
         float runLvl = tQ1 > 0 ? tTP1 : tTP2
         bool  ran    = tDir == 1 ? high >= runLvl : low <= runLvl
         bool  broke  = tDir == 1 ? low <= tSL : high >= tSL
-        if flatTime or ran or broke or newsBlock
+        if flatTime or ran or broke or newsBlock or (cancelWE and not inWindow)
             strategy.cancel(tDir == 1 ? "CRT Long" : "CRT Short")
             strategy.cancel("TP1")
             strategy.cancel("TP2")
@@ -568,6 +578,19 @@ if goLong or goShort
         e := close
 
     bool ok   = not na(e) and (bull ? sl < e : sl > e)
+    float riskPts = math.abs(e - sl)
+    float rr2     = riskPts > 0 ? math.abs((bull ? rHi : rLo) - e) / riskPts : 0.0
+    string skipWhy = ""
+    if ok and maxSlPts > 0 and riskPts > maxSlPts
+        skipWhy := "SL " + str.tostring(riskPts, "#.##") + " pts > " + str.tostring(maxSlPts) + " max"
+    if ok and skipWhy == "" and minRR > 0 and rr2 < minRR
+        skipWhy := "R:R " + str.tostring(rr2, "#.##") + " < " + str.tostring(minRR) + " min"
+    if skipWhy != ""
+        ok := false
+        if showLvls
+            label.new(bar_index, bull ? low : high, "Skipped: " + skipWhy, yloc = bull ? yloc.belowbar : yloc.abovebar,
+                 style = bull ? label.style_label_up : label.style_label_down, color = color.new(color.gray, 40),
+                 textcolor = color.white, size = size.small)
     bool past = bull ? e >= mid : e <= mid
     int  q1   = q1Base
     if ok and past
@@ -616,7 +639,7 @@ if goLong or goShort
             string txt  = side + "  " + tfTxt + "\nEntry: " + f_px(e) + "\nSL: " + f_px(sl) +
                  (q1 > 0 ? "\nTP1: " + f_px(mid) + "  (" + str.tostring(q1) + " ct)" : "") +
                  "\nTP2: " + f_px(bull ? rHi : rLo) + "  (" + str.tostring(qtyTotal - q1) + " ct)" +
-                 "\nRisk: " + f_px(math.abs(e - sl)) + " pts"
+                 "\nRisk: " + f_px(math.abs(e - sl)) + " pts   R:R to TP2: " + str.tostring(rr2, "#.##")
             // text box at the sweep candle: sell -> just ABOVE the sweep-high candle, buy -> just BELOW the sweep-low candle
             int   lblT = bull ? c4LoT : c4HiT
             float lblY = bull ? c4Lo - 2 * syminfo.mintick : c4Hi + 2 * syminfo.mintick
@@ -638,7 +661,7 @@ if tDir != 0 and (inPos or pending or placedNow)
              comment_profit = "TP1 mid", comment_loss = "SL",
              alert_profit = f_partialMsg(partAc, partSt, tQ1), alert_loss = exitMsg)
     if tQ2 > 0
-        strategy.exit("TP2", idE, qty = tQ2, limit = tTP2, stop = tSL,
+        strategy.exit("TP2", idE, qty = tQ2, limit = tTP2, stop = useBE and tp1Done ? strategy.position_avg_price : tSL,
              comment_profit = "TP2 range", comment_loss = "SL",
              alert_profit = exitMsg, alert_loss = exitMsg)
 
@@ -669,7 +692,7 @@ plotshape(newSweepHi, "Range high swept", shape.triangledown, location.abovebar,
 
 bool showTrade = inPos or pending or placedNow
 plot(showTrade and (pending or placedNow) and useBreaker ? tEntry : na, "Entry limit", color.yellow, 1, plot.style_linebr)
-plot(showTrade ? tSL : na, "Stop", color.red, 2, plot.style_linebr)
+plot(showTrade ? (useBE and tp1Done and inPos ? strategy.position_avg_price : tSL) : na, "Stop", color.red, 2, plot.style_linebr)
 plot(showTrade and tQ1 > 0 and not tp1Done ? tTP1 : na, "TP1", color.new(color.green, 30), 1, plot.style_linebr)
 plot(showTrade ? tTP2 : na, "TP2", color.green, 2, plot.style_linebr)
 
