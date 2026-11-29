@@ -96,6 +96,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private DateTime bbStart, fvStart;
         private double   bbTop, bbBot, fvTop, fvBot;
         private Brush    bbBrush = Brushes.Lime;
+        private const int ZoneOpacity = 15;     // breaker / FVG box fill + outline opacity (%)
 
         protected override void OnStateChange()
         {
@@ -643,10 +644,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                               + (tQ1 > 0 ? "\nTP1: " + Px(tTP1) + "  (" + tQ1 + " ct)" : "")
                               + "\nTP2: "   + Px(tTP2) + "  (" + tQ2 + " ct)"
                               + "\nRisk: "  + Px(Math.Abs(tEntry - tSL)) + " pts";
-                double y = bull ? Lows[s][0] - 20 * TickSize : Highs[s][0] + 20 * TickSize;
-                Draw.Text(this, "crtSetup" + dayKey + tradesToday, false, txt, Times[s][0], y, 0,
+                // NinjaTrader centres the text box on its anchor, so shift it by half its height (+ a gap):
+                // buy -> box sits fully BELOW the MSS candle, sell -> box sits fully ABOVE it
+                int    lines = txt.Split('\n').Length;
+                int    shift = lines * 9 + 15;                          // ~half the box height (Arial 11) + gap, in pixels
+                double y     = bull ? Lows[s][0] - 4 * TickSize : Highs[s][0] + 4 * TickSize;
+                Draw.Text(this, "crtSetup" + dayKey + tradesToday, false, txt, Times[s][0], y, bull ? -shift : shift,
                           Brushes.White, new SimpleFont("Arial", 11), TextAlignment.Left,
-                          Brushes.Transparent, bull ? Brushes.DarkGreen : Brushes.Maroon, 80);
+                          Brushes.Transparent, bull ? Brushes.DarkGreen : Brushes.Maroon, 25);
             }
         }
 
@@ -655,11 +660,24 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (!ShowMarks) return;
             if (bbTag != "")
-                Draw.Rectangle(this, bbTag, false, bbStart, bbTop, right, bbBot,
-                               cancelled ? Brushes.Gray : bbBrush, cancelled ? Brushes.Gray : bbBrush, 20);
+            {
+                Brush b = cancelled ? Brushes.Gray : bbBrush;
+                Draw.Rectangle(this, bbTag, false, bbStart, bbTop, right, bbBot, Faded(b, ZoneOpacity), b, ZoneOpacity);
+            }
             if (fvTag != "")
-                Draw.Rectangle(this, fvTag, false, fvStart, fvTop, right, fvBot,
-                               cancelled ? Brushes.Gray : Brushes.DodgerBlue, cancelled ? Brushes.Gray : Brushes.DodgerBlue, 20);
+            {
+                Brush b = cancelled ? Brushes.Gray : Brushes.DodgerBlue;
+                Draw.Rectangle(this, fvTag, false, fvStart, fvTop, right, fvBot, Faded(b, ZoneOpacity), b, ZoneOpacity);
+            }
+        }
+
+        // Copy of a brush at the given opacity (0-100 %), used for the zone outlines
+        private static Brush Faded(Brush b, int pct)
+        {
+            Brush c = b.Clone();
+            c.Opacity = pct / 100.0;
+            c.Freeze();
+            return c;
         }
 
         private void DrawPanel(bool inRange, bool inPos)
