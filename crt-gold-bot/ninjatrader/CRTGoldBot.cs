@@ -9,7 +9,7 @@
 //                 -> limit buy at the BULLISH BREAKER (low L -> high H -> lower low -> close above H; breaker = L->H leg, body to body)
 //  Sell model   : range HIGH swept -> entry-TF candle CLOSES below last swing low (MSS)
 //                 -> limit sell at the BEARISH BREAKER (high H -> low L -> higher high -> close below L; breaker = H->L leg, body to body)
-//  Entry level  : breaker <= 10 points tall -> limit at the breaker edge (first touch); bigger -> 50% of the breaker
+//  Entry level  : 50% of the breaker (or FVG)
 //  Zone choice  : breaker present -> breaker (15m FVG ignored) | no breaker -> 15m FVG | neither -> no trade
 //  Stop loss    : 4H sweep candle (06:00-10:00 NY) LOW for buys / HIGH for sells (+ optional buffer)
 //  TP1          : range midpoint (50%), stop stays at the original SL (no breakeven)
@@ -128,7 +128,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EntryAtMarket     = false;
                 EntryAt50         = true;
                 BreakerBody       = true;
-                BreakerTouchPoints = 10;
                 SwingStrength     = 2;
                 NeedInside        = true;
                 FvgFallback       = true;
@@ -566,13 +565,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                     }
                 }
 
-                // Small breaker (<= BreakerTouchPoints) -> enter on the first touch of the breaker (proximal edge)
-                bool touchEntry = hasBB && BreakerTouchPoints > 0 && (bTop - bBot) <= BreakerTouchPoints;
-                if (touchEntry)
-                    zSrc = "breaker touch";
                 if (hasBB || hasFvg)
                 {
-                    e = (EntryAt50 && !touchEntry) ? (zTop + zBot) / 2 : (bull ? zTop : zBot);
+                    e = EntryAt50 ? (zTop + zBot) / 2 : (bull ? zTop : zBot);
                     e = Rt(bull ? Math.Min(e, c) : Math.Max(e, c));    // never a limit through the market
                 }
             }
@@ -767,10 +762,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Breaker = L->H leg body to body (off = wick to wick)", Order = 3, GroupName = "2. Entry")]
         public bool BreakerBody { get; set; }
-
-        [NinjaScriptProperty, Range(0, double.MaxValue)]
-        [Display(Name = "Breaker up to (points) -> enter on first touch (0 = off)", Order = 7, GroupName = "2. Entry")]
-        public double BreakerTouchPoints { get; set; }
 
         [NinjaScriptProperty, Range(1, 10)]
         [Display(Name = "Swing strength (bars each side)", Order = 4, GroupName = "2. Entry")]
