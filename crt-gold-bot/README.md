@@ -1,0 +1,85 @@
+# ICT CRT Gold Bot (MGC / GC)
+
+This is a TradingView Pine Script v6 strategy for COMEX Gold futures, based on ICT **Candle Range Theory (CRT)**. It trades both buys and sells. TradingView sends the alerts to **TradersPost**, which places the orders on your **Tradovate / prop firm** account.
+
+File: [`crt_gold_bot.pine`](crt_gold_bot.pine)
+
+## Strategy rules
+
+| Item | Rule |
+|---|---|
+| Instrument | MGC (micro gold) or GC (gold). Run it on a **5-minute** chart, e.g. `MGC1!` |
+| Range candle | The 4H candle that opens at **2:00 AM New York** time (02:00–06:00 NY). Daylight saving is handled automatically |
+| Entry window | 06:00–10:00 NY (the next 4H candle) |
+| **Buy model** | Price sweeps the range **low**, then a 5m candle **closes above** the last 5m swing high (MSS) back inside the range → buy at that close |
+| **Sell model** | Price sweeps the range **high**, then a 5m candle **closes below** the last 5m swing low (MSS) back inside the range → sell at that close |
+| Stop loss | Beyond the sweep wick (lowest low / highest high of the sweep) plus a buffer of 2 ticks |
+| TP1 | Range **midpoint**, 50% of the position. The stop then moves to **breakeven** |
+| TP2 | **Opposite side** of the range, the remaining 50% |
+| Time exit | Any open trade is closed at **12:00 PM NY** |
+| Size | A fixed number of contracts, 2 by default (1 to TP1, 1 to TP2) |
+| Trades per day | **1** |
+| Skip rule | If the entry is already past the midpoint, the trade is skipped. This can be changed to send the full size to TP2 |
+
+### Optional filters (all OFF by default)
+- **Daily bias**: buys only after a bullish previous day, or only above the daily open; the reverse for sells.
+- **Range size**: skip days when the 2 AM range is smaller or larger than a set number of points.
+- **News days**: type in the dates to skip (e.g. CPI, FOMC, NFP) as `YYYY-MM-DD`. TradingView can't read a news calendar.
+- **Day of week**: choose which weekdays to trade.
+
+## How a setup looks (buy example)
+
+```
+02:00–06:00  4H range candle forms  ──► High H, Low L, Mid M
+06:00–10:00  price trades below L  (sweep)          ▲ triangle marker
+             5m candle closes above last swing high  ──► BUY (qty 2)
+             Stop = sweep low − 2 ticks
+             TP1  = M (1 contract) → stop moves to entry
+             TP2  = H (1 contract)
+12:00        anything still open is closed
+```
+
+## Setup
+
+### 1. TradingView
+1. Open a **5-minute** chart of `MGC1!` (or `GC1!`).
+2. Open the Pine Editor, paste in `crt_gold_bot.pine`, and click **Add to chart**.
+3. In the strategy **Settings → Properties**, check the commission (the default is $0.62 per contract, for MGC; GC is higher) and the slippage.
+4. Run the backtest in the **Strategy Tester** before you connect a live account.
+
+### 2. TradersPost
+1. Connect your Tradovate / prop firm account in TradersPost and create a **Strategy** for the gold contract.
+2. Copy the strategy's **webhook URL**.
+3. If TradersPost wants a different symbol than the chart ticker (`MGC1!`), type it into the input **TradersPost ticker**.
+
+### 3. TradingView alert
+1. Click **Alert** and set *Condition* to `CRT Gold`, with **Order fills only**.
+2. **Message**: delete the default text and put only:
+   ```
+   {{strategy.order.alert_message}}
+   ```
+3. **Notifications → Webhook URL**: paste the TradersPost URL.
+4. Set the expiration to open-ended and save.
+
+### Messages the bot sends
+
+| Event | JSON |
+|---|---|
+| Buy entry | `{"ticker":"MGC1!","action":"buy","quantity":2,"stopLoss":{"type":"stop","stopPrice":2650.3}}` |
+| Sell entry | `{"ticker":"MGC1!","action":"sell","quantity":2,"stopLoss":{"type":"stop","stopPrice":2671.1}}` |
+| TP1 on a long (partial) | `{"ticker":"MGC1!","action":"sell","sentiment":"bullish","quantity":1}` |
+| TP1 on a short (partial) | `{"ticker":"MGC1!","action":"buy","sentiment":"bearish","quantity":1}` |
+| SL / BE / TP2 / time exit | `{"ticker":"MGC1!","action":"exit","sentiment":"flat"}` |
+
+## ⚠️ Test in paper mode first
+
+- **The webhook format is not verified.** It was written from my knowledge of TradersPost's JSON format; their documentation site couldn't be reached from the environment this was built in. Before going live, run it on a **TradersPost paper / Tradovate demo** account and confirm that:
+  - the entry fills with the attached stop loss,
+  - the TP1 partial closes **1** contract and does **not** flip or close the whole position,
+  - the broker-side stop is reduced to the remaining contract after TP1. If it stays at 2 contracts it could open a reverse position. If that happens, turn off *Attach stop loss to entry signal* and let TradingView manage the exits.
+- The **breakeven move** happens in TradingView: when price comes back to the entry, TradingView sends an `exit`. A stop attached on the broker side stays at the original level as a safety stop.
+- When the stop is hit, TradingView may send `exit` twice, once for each half. A second `exit` when you're already flat should be ignored; check this in paper mode too.
+- Webhooks require a paid TradingView plan. Alerts fire when a **5m bar closes**, so the fill can differ slightly from the backtest price.
+- Prop firm rules (daily loss limit, consistency rules, news trading bans) are **not** enforced by the script.
+
+This is not financial advice. Backtest it, forward test it on a demo account, and size it to fit your prop firm's drawdown rules.

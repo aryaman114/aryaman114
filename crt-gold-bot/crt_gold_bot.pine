@@ -1,0 +1,285 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// ICT Candle Range Theory (CRT) bot for COMEX Gold - MGC (micro) / GC (full size)
+//
+//  Range candle : the 4H candle that opens at 2:00 AM New York time (02:00-06:00 NY)
+//  Entry window : 06:00-10:00 NY (the next 4H candle)
+//  Buy  model   : range LOW  swept -> 5m candle CLOSES above last 5m swing high (MSS) -> buy
+//  Sell model   : range HIGH swept -> 5m candle CLOSES below last 5m swing low  (MSS) -> sell
+//  Stop loss    : beyond the sweep wick + buffer ticks
+//  TP1          : range midpoint (50%), then stop -> breakeven
+//  TP2          : opposite side of the range (50%)
+//  Time exit    : everything flat at 12:00 PM NY
+//  Max trades   : 1 per day
+//
+//  Run it on a 5-minute chart of MGC1! or GC1!.
+//  Alerts are TradersPost JSON. Alert message box must contain only:  {{strategy.order.alert_message}}
+
+//@version=6
+strategy("ICT CRT Gold Bot - 2AM NY 4H Range", shorttitle = "CRT Gold", overlay = true,
+     pyramiding = 0, default_qty_type = strategy.fixed, default_qty_value = 2,
+     process_orders_on_close = true, initial_capital = 50000, currency = currency.USD,
+     commission_type = strategy.commission.cash_per_contract, commission_value = 0.62,
+     slippage = 1, max_labels_count = 500)
+
+const string TZ = "America/New_York"
+
+// ───────────────────────────── Inputs ─────────────────────────────
+string G_TIME = "Session times (New York)"
+int rangeStartH = input.int(2,  "Range candle opens at (hour)", minval = 0, maxval = 19, group = G_TIME,
+     tooltip = "The 4H CRT range candle. 2 = the 02:00-06:00 NY candle.")
+int windowEndH  = input.int(10, "Entry window ends at (hour)", minval = 1, maxval = 23, group = G_TIME,
+     tooltip = "Entries are allowed from the range close until this hour. 10 = 06:00-10:00 NY.")
+int flatH       = input.int(12, "Close all trades at (hour)", minval = 1, maxval = 17, group = G_TIME,
+     tooltip = "Any open position is closed at this time. 12 = 12:00 PM NY.")
+
+string G_ENTRY = "Entry - 5m market structure shift"
+int  swingLen   = input.int(2, "Swing strength (bars each side)", minval = 1, maxval = 10, group = G_ENTRY,
+     tooltip = "A 5m swing high/low needs this many lower highs / higher lows on each side.")
+bool needInside = input.bool(true, "MSS candle must close back inside the range", group = G_ENTRY)
+
+string G_RISK = "Position & exits"
+int    qtyTotal = input.int(2, "Contracts per trade", minval = 1, group = G_RISK,
+     tooltip = "Fixed size. Needs at least 2 for the TP1/TP2 split; with 1 contract the whole position goes to TP2.")
+int    tp1Pct   = input.int(50, "TP1 size (% of position)", minval = 0, maxval = 100, step = 5, group = G_RISK)
+int    slBuf    = input.int(2, "Stop buffer beyond sweep wick (ticks)", minval = 0, group = G_RISK)
+bool   moveBE   = input.bool(true, "Move stop to breakeven after TP1", group = G_RISK)
+string pastMid  = input.string("Skip trade", "If entry is already past the midpoint", options = ["Skip trade", "Send full size to TP2"], group = G_RISK)
+
+string G_FILT = "Filters (all OFF by default)"
+bool   useBias   = input.bool(false, "Daily bias filter", group = G_FILT, inline = "bias")
+string biasMode  = input.string("Previous daily candle", "", options = ["Previous daily candle", "Price vs daily open"], group = G_FILT, inline = "bias",
+     tooltip = "Previous daily candle: buys only after a bullish day, sells only after a bearish day.\nPrice vs daily open: buys only above today's open, sells only below it.")
+bool   useSize   = input.bool(false, "Range size filter", group = G_FILT)
+float  minRange  = input.float(3.0,  "Min range size (points)", minval = 0, step = 0.5, group = G_FILT)
+float  maxRange  = input.float(30.0, "Max range size (points)", minval = 0, step = 0.5, group = G_FILT)
+bool   useNews   = input.bool(false, "Block news days", group = G_FILT)
+string newsDates = input.text_area("", "Blocked dates (YYYY-MM-DD, comma separated)", group = G_FILT,
+     tooltip = "Type in your CPI / FOMC / NFP dates. TradingView cannot read a news calendar.")
+bool   useDow    = input.bool(false, "Day-of-week filter", group = G_FILT)
+bool   tradeMon  = input.bool(true, "Mon", group = G_FILT, inline = "dow")
+bool   tradeTue  = input.bool(true, "Tue", group = G_FILT, inline = "dow")
+bool   tradeWed  = input.bool(true, "Wed", group = G_FILT, inline = "dow")
+bool   tradeThu  = input.bool(true, "Thu", group = G_FILT, inline = "dow")
+bool   tradeFri  = input.bool(true, "Fri", group = G_FILT, inline = "dow")
+
+string G_HOOK = "TradersPost webhook"
+string tickerIn   = input.string("", "TradersPost ticker (blank = chart ticker)", group = G_HOOK,
+     tooltip = "Leave blank to send the chart ticker (e.g. MGC1!). Type the exact symbol if your TradersPost strategy expects another format.")
+bool   brokerStop = input.bool(true, "Attach stop loss to entry signal", group = G_HOOK,
+     tooltip = "Sends the stop loss with the entry, so the broker holds a protective stop even if TradingView loses connection.")
+
+if rangeStartH + 4 >= windowEndH or windowEndH > flatH
+    runtime.error("Time settings must satisfy: range start + 4 < window end <= flat time (all in NY hours, same day).")
+
+// ───────────────────────────── Time ─────────────────────────────
+int  nyH      = hour(time, TZ)
+int  nyCloseH = hour(time_close, TZ)
+bool inRange  = nyH >= rangeStartH and nyH < rangeStartH + 4
+bool inWindow = nyH >= rangeStartH + 4 and nyH < windowEndH
+bool flatTime = nyCloseH >= flatH and nyCloseH < 18
+
+f_pad(int v) => v < 10 ? "0" + str.tostring(v) : str.tostring(v)
+string nyDate = str.tostring(year(time, TZ)) + "-" + f_pad(month(time, TZ)) + "-" + f_pad(dayofmonth(time, TZ))
+
+// ───────────────────────────── State ─────────────────────────────
+var float rHi         = na
+var float rLo         = na
+var int   rStartBar   = na
+var int   rStartMin   = na
+var bool  rangeLocked = false
+var bool  tradedToday = false
+var bool  sweptHi     = false
+var bool  sweptLo     = false
+var float hiExt       = na   // highest price of the high sweep
+var float loExt       = na   // lowest price of the low sweep
+
+var float lastPH    = na
+var int   lastPHBar = na
+var float lastPL    = na
+var int   lastPLBar = na
+
+var int   tDir    = 0    // 1 long, -1 short, 0 none
+var float tSL     = na
+var float tTP1    = na
+var float tTP2    = na
+var int   tQ1     = 0
+var int   tQ2     = 0
+var bool  tp1Done = false
+
+// ───────────────────────────── CRT range (2-6 AM NY) ─────────────────────────────
+bool newRange = inRange and not inRange[1]
+if newRange
+    rHi         := high
+    rLo         := low
+    rStartBar   := bar_index
+    rStartMin   := minute(time, TZ)
+    rangeLocked := false
+    tradedToday := false
+    sweptHi     := false
+    sweptLo     := false
+    hiExt       := na
+    loExt       := na
+else if inRange and not na(rHi)
+    rHi := math.max(rHi, high)
+    rLo := math.min(rLo, low)
+
+// Lock the range when the range candle closes. Only if we saw the range from its first minute.
+if inRange[1] and not inRange and not na(rHi) and rStartMin == 0
+    rangeLocked := true
+
+float mid = (rHi + rLo) / 2
+
+// ───────────────────────────── 5m swings ─────────────────────────────
+float ph = ta.pivothigh(high, swingLen, swingLen)
+float pl = ta.pivotlow(low, swingLen, swingLen)
+if not na(ph)
+    lastPH    := ph
+    lastPHBar := bar_index - swingLen
+if not na(pl)
+    lastPL    := pl
+    lastPLBar := bar_index - swingLen
+
+// ───────────────────────────── Sweeps ─────────────────────────────
+bool inPos = strategy.position_size != 0
+bool hunt  = rangeLocked and inWindow and not tradedToday and not inPos
+
+bool newSweepHi = false
+bool newSweepLo = false
+if hunt and high > rHi
+    newSweepHi := not sweptHi
+    sweptHi    := true
+    hiExt      := na(hiExt) ? high : math.max(hiExt, high)
+if hunt and low < rLo
+    newSweepLo := not sweptLo
+    sweptLo    := true
+    loExt      := na(loExt) ? low : math.min(loExt, low)
+
+// ───────────────────────────── Filters ─────────────────────────────
+[dPrevO, dPrevC, dOpen] = request.security(syminfo.tickerid, "D", [open[1], close[1], open], lookahead = barmerge.lookahead_on)
+
+bool biasLongOK  = not useBias or (biasMode == "Previous daily candle" ? dPrevC > dPrevO : close > dOpen)
+bool biasShortOK = not useBias or (biasMode == "Previous daily candle" ? dPrevC < dPrevO : close < dOpen)
+bool sizeOK      = not useSize or (rHi - rLo >= minRange and rHi - rLo <= maxRange)
+bool newsOK      = not useNews or not str.contains(newsDates, nyDate)
+int  dow         = dayofweek(time, TZ)
+bool dowOK       = not useDow or (dow == dayofweek.monday and tradeMon) or (dow == dayofweek.tuesday and tradeTue) or
+     (dow == dayofweek.wednesday and tradeWed) or (dow == dayofweek.thursday and tradeThu) or (dow == dayofweek.friday and tradeFri)
+bool commonOK    = sizeOK and newsOK and dowOK
+
+// ───────────────────────────── MSS signals ─────────────────────────────
+bool insideOK = not needInside or (close > rLo and close < rHi)
+bool mssLong  = hunt and sweptLo and not na(lastPH) and lastPHBar >= rStartBar and close > lastPH and insideOK
+bool mssShort = hunt and sweptHi and not na(lastPL) and lastPLBar >= rStartBar and close < lastPL and insideOK
+
+bool goLong  = mssLong and not mssShort and biasLongOK and commonOK
+bool goShort = mssShort and not mssLong and biasShortOK and commonOK
+
+// ───────────────────────────── TradersPost messages ─────────────────────────────
+string tkr = tickerIn == "" ? syminfo.ticker : tickerIn
+f_px(float p) => str.tostring(p, format.mintick)
+
+f_entryMsg(string action, int q, float sl) =>
+    string m = '{"ticker":"' + tkr + '","action":"' + action + '","quantity":' + str.tostring(q)
+    if brokerStop
+        m += ',"stopLoss":{"type":"stop","stopPrice":' + f_px(sl) + '}'
+    m + '}'
+
+// Partial close: reduce the position but stay in it (sentiment = side still held)
+f_partialMsg(string action, string sentiment, int q) =>
+    '{"ticker":"' + tkr + '","action":"' + action + '","sentiment":"' + sentiment + '","quantity":' + str.tostring(q) + '}'
+
+string exitMsg = '{"ticker":"' + tkr + '","action":"exit","sentiment":"flat"}'
+
+// ───────────────────────────── Entries ─────────────────────────────
+bool enteredNow = false
+int  q1Base     = math.floor(qtyTotal * tp1Pct / 100.0)
+
+if goLong or goShort
+    int   dir  = goLong ? 1 : -1
+    float e    = close
+    float sl   = dir == 1 ? loExt - slBuf * syminfo.mintick : hiExt + slBuf * syminfo.mintick
+    bool  past = dir == 1 ? e >= mid : e <= mid
+    bool  ok   = dir == 1 ? sl < e : sl > e
+    int   q1   = q1Base
+    if past
+        if pastMid == "Skip trade"
+            ok := false
+        else
+            q1 := 0
+    if ok
+        tDir        := dir
+        tSL         := sl
+        tTP1        := mid
+        tTP2        := dir == 1 ? rHi : rLo
+        tQ1         := q1
+        tQ2         := qtyTotal - q1
+        tp1Done     := false
+        tradedToday := true
+        enteredNow  := true
+        if dir == 1
+            strategy.entry("CRT Long", strategy.long, qty = qtyTotal, comment = "CRT Buy", alert_message = f_entryMsg("buy", qtyTotal, sl))
+        else
+            strategy.entry("CRT Short", strategy.short, qty = qtyTotal, comment = "CRT Sell", alert_message = f_entryMsg("sell", qtyTotal, sl))
+
+// ───────────────────────────── Exit management ─────────────────────────────
+// TP1 filled -> position smaller than full size
+if inPos and tDir != 0 and not tp1Done and tQ1 > 0 and math.abs(strategy.position_size) < qtyTotal
+    tp1Done := true
+
+float activeStop = tp1Done and moveBE and inPos ? strategy.position_avg_price : tSL
+
+if tDir != 0 and (inPos or enteredNow)
+    string idE    = tDir == 1 ? "CRT Long" : "CRT Short"
+    string partAc = tDir == 1 ? "sell" : "buy"
+    string partSt = tDir == 1 ? "bullish" : "bearish"
+    if tQ1 > 0 and not tp1Done
+        strategy.exit("TP1", idE, qty = tQ1, limit = tTP1, stop = tSL,
+             comment_profit = "TP1 mid", comment_loss = "SL",
+             alert_profit = f_partialMsg(partAc, partSt, tQ1), alert_loss = exitMsg)
+    if tQ2 > 0
+        strategy.exit("TP2", idE, qty = tQ2, limit = tTP2, stop = activeStop,
+             comment_profit = "TP2 range", comment_loss = tp1Done and moveBE ? "BE" : "SL",
+             alert_profit = exitMsg, alert_loss = exitMsg)
+
+// Time exit at 12 PM NY
+if inPos and flatTime
+    strategy.close_all(comment = "Time exit", alert_message = exitMsg)
+
+// Trade finished -> clear trade state
+if tDir != 0 and not inPos and not enteredNow
+    tDir := 0
+
+// ───────────────────────────── Visuals ─────────────────────────────
+bool showRange = inRange or (rangeLocked and nyH >= rangeStartH and nyH < flatH)
+plot(showRange ? rHi : na, "CRT Range High", color.new(color.teal, 0), 2, plot.style_linebr)
+plot(showRange ? rLo : na, "CRT Range Low",  color.new(color.teal, 0), 2, plot.style_linebr)
+plot(showRange and rangeLocked ? mid : na, "CRT Midpoint", color.new(color.gray, 0), 1, plot.style_linebr)
+
+bgcolor(inRange ? color.new(color.blue, 90) : na, title = "Range candle (2-6 AM)")
+bgcolor(inWindow and rangeLocked ? color.new(color.orange, 94) : na, title = "Entry window")
+
+plotshape(newSweepLo, "Range low swept",  shape.triangleup,   location.belowbar, color.lime, size = size.tiny)
+plotshape(newSweepHi, "Range high swept", shape.triangledown, location.abovebar, color.red,  size = size.tiny)
+
+bool showTrade = inPos or enteredNow
+plot(showTrade ? activeStop : na, "Stop",       color.red,                 2, plot.style_linebr)
+plot(showTrade and tQ1 > 0 and not tp1Done ? tTP1 : na, "TP1", color.new(color.green, 30), 1, plot.style_linebr)
+plot(showTrade ? tTP2 : na, "TP2",              color.green,               2, plot.style_linebr)
+
+// Status panel
+var table panel = table.new(position.top_right, 2, 5, bgcolor = color.new(color.black, 25), border_width = 1)
+if barstate.islast
+    string tfNote = timeframe.period == "5" ? "5m OK" : "Use 5m chart!"
+    string state  = inPos ? (strategy.position_size > 0 ? "LONG" : "SHORT") + (tp1Done ? " (TP1 hit, BE)" : "") :
+         tradedToday ? "Done for today" : rangeLocked and inWindow ? "Hunting " + (sweptLo ? "| low swept " : "") + (sweptHi ? "| high swept" : "") :
+         inRange ? "Building range" : "Waiting"
+    table.cell(panel, 0, 0, "CRT Gold",   text_color = color.white)
+    table.cell(panel, 1, 0, tfNote,       text_color = timeframe.period == "5" ? color.lime : color.orange)
+    table.cell(panel, 0, 1, "Range High", text_color = color.white)
+    table.cell(panel, 1, 1, f_px(rHi),    text_color = color.teal)
+    table.cell(panel, 0, 2, "Range Low",  text_color = color.white)
+    table.cell(panel, 1, 2, f_px(rLo),    text_color = color.teal)
+    table.cell(panel, 0, 3, "Midpoint",   text_color = color.white)
+    table.cell(panel, 1, 3, f_px(mid),    text_color = color.gray)
+    table.cell(panel, 0, 4, "State",      text_color = color.white)
+    table.cell(panel, 1, 4, state,        text_color = color.yellow)
