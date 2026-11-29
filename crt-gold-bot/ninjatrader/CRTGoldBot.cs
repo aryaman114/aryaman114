@@ -131,7 +131,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EntryAtMarket     = false;
                 EntryAt50         = true;
                 BreakerBody       = true;
-                SwingStrength     = 2;
+                SwingStrength     = 1;
                 SwingLeft         = 1;
                 NeedInside        = true;
                 UseMotherCandle   = true;
