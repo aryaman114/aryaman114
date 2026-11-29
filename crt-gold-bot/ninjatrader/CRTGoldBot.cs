@@ -7,9 +7,9 @@
 //                 range >= 25 points -> 15m MSS + 15m breaker / FVG
 //  Entry window : 06:00-10:00 NY (the next 4H candle)
 //  Buy  model   : range LOW  swept -> entry-TF candle CLOSES above last swing high (MSS)
-//                 -> limit buy at the BULLISH BREAKER (consecutive up-close candles that formed the broken swing high)
+//                 -> limit buy at the BULLISH BREAKER (low L -> high H -> lower low -> close above H; breaker = L->H leg, body to body)
 //  Sell model   : range HIGH swept -> entry-TF candle CLOSES below last swing low (MSS)
-//                 -> limit sell at the BEARISH BREAKER (consecutive down-close candles that formed the broken swing low)
+//                 -> limit sell at the BEARISH BREAKER (high H -> low L -> higher high -> close below L; breaker = H->L leg, body to body)
 //  Zone choice  : breaker + overlapping FVG -> overlap zone | breaker only -> breaker | no breaker -> FVG | none -> no trade
 //  Stop loss    : 4H sweep candle (06:00-10:00 NY) LOW for buys / HIGH for sells (+ optional buffer)
 //  TP1          : range midpoint (50%), stop stays at the original SL (no breakeven)
@@ -71,6 +71,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private readonly List<DateTime>[] plT = { new List<DateTime>(), new List<DateTime>() };
         private DateTime usedPHTime = DateTime.MinValue, usedPLTime = DateTime.MinValue;
         private int      swHBar = -1, swLBar = -1;     // swing used by the current setup
+        private DateTime swHTime, swLTime;
 
         // ── filters (computed on the 5m series) ──
         private double priorOpen = double.NaN, priorClose = double.NaN, dayOpen = double.NaN;
@@ -123,7 +124,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EntryAtMarket     = false;
                 EntryAt50         = false;
                 BreakerBody       = true;
-                BreakerMaxCandles = 5;
                 SwingStrength     = 2;
                 NeedInside        = true;
                 UseFvgOverlap     = true;
@@ -396,8 +396,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             double   swL  = il >= 0 ? plP[s][il] : double.NaN;
             DateTime swHT = ih >= 0 ? phT[s][ih] : DateTime.MinValue;
             DateTime swLT = il >= 0 ? plT[s][il] : DateTime.MinValue;
-            swHBar = ih >= 0 ? phB[s][ih] : -1;
-            swLBar = il >= 0 ? plB[s][il] : -1;
+            swHBar  = ih >= 0 ? phB[s][ih] : -1;
+            swLBar  = il >= 0 ? plB[s][il] : -1;
+            swHTime = swHT;
+            swLTime = swLT;
 
             bool mssLong  = sweptLo && ih >= 0 && swHT > rStartOpen && swHT != usedPHTime && c > swH && insideOK;
             bool mssShort = sweptHi && il >= 0 && swLT > rStartOpen && swLT != usedPLTime && c < swL && insideOK;
@@ -461,29 +463,29 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (!EntryAtMarket)
             {
-                // Breaker = last up-close candle(s) at the swing high the price fell from before sweeping the low (buy),
-                //           last down-close candle(s) at the swing low the price rose from before sweeping the high (sell)
-                int pBar   = bull ? swHBar : swLBar;
-                int pAgo   = CurrentBars[s] - pBar;
-                int endAgo = -1;
-                for (int i = pAgo; i <= pAgo + 10 && i <= CurrentBars[s]; i++)
-                {
-                    if (bull ? IsUp(s, i) : IsDown(s, i)) { endAgo = i; break; }
-                }
-                if (endAgo >= 0)
+                // Breaker structure (buy):  low L -> high H -> lower low (sweep) -> close above H (MSS)
+                //   breaker = the whole L -> H leg, body to body
+                // Breaker structure (sell): high H -> low L -> higher high (sweep) -> close below L (MSS)
+                //   breaker = the whole H -> L leg, body to body
+                int    hBar = bull ? swHBar : swLBar;                                       // swing broken by the MSS
+                int    ai   = bull ? SwingBefore(plT[s], swHTime) : SwingBefore(phT[s], swLTime);   // swing before it
+                int    aBar = ai >= 0 ? (bull ? plB[s][ai] : phB[s][ai]) : -1;
+                double p0   = ai >= 0 ? (bull ? plP[s][ai] : phP[s][ai]) : double.NaN;
+                bool   lowerLowOK = ai >= 0 && (bull ? c4Lo < p0 : c4Hi > p0);
+                int    aAgo = CurrentBars[s] - aBar;
+                int    hAgo = CurrentBars[s] - hBar;
+                if (aBar >= 0 && hBar > aBar && lowerLowOK && aAgo <= 250)
                 {
                     hasBB     = true;
-                    bTop      = BreakerBody ? Math.Max(Opens[s][endAgo], Closes[s][endAgo]) : Highs[s][endAgo];
-                    bBot      = BreakerBody ? Math.Min(Opens[s][endAgo], Closes[s][endAgo]) : Lows[s][endAgo];
-                    bStartAgo = endAgo;
-                    int cnt   = 1;
-                    for (int i = endAgo + 1; cnt < BreakerMaxCandles && i <= CurrentBars[s]; i++)
+                    bStartAgo = aAgo;
+                    bTop      = double.MinValue;
+                    bBot      = double.MaxValue;
+                    for (int i = hAgo; i <= aAgo; i++)
                     {
-                        if (!(bull ? IsUp(s, i) : IsDown(s, i))) break;
-                        bTop      = Math.Max(bTop, BreakerBody ? Math.Max(Opens[s][i], Closes[s][i]) : Highs[s][i]);
-                        bBot      = Math.Min(bBot, BreakerBody ? Math.Min(Opens[s][i], Closes[s][i]) : Lows[s][i]);
-                        bStartAgo = i;
-                        cnt++;
+                        double cTop = BreakerBody ? Math.Max(Opens[s][i], Closes[s][i]) : Highs[s][i];
+                        double cBot = BreakerBody ? Math.Min(Opens[s][i], Closes[s][i]) : Lows[s][i];
+                        bTop = Math.Max(bTop, cTop);
+                        bBot = Math.Min(bBot, cBot);
                     }
                 }
 
@@ -711,12 +713,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool EntryAt50 { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Breaker = candle bodies (off = full wicks)", Order = 3, GroupName = "3. Entry")]
+        [Display(Name = "Breaker = L->H leg body to body (off = wick to wick)", Order = 3, GroupName = "3. Entry")]
         public bool BreakerBody { get; set; }
-
-        [NinjaScriptProperty, Range(1, 10)]
-        [Display(Name = "Max candles in breaker block", Order = 3, GroupName = "3. Entry")]
-        public int BreakerMaxCandles { get; set; }
 
         [NinjaScriptProperty, Range(1, 10)]
         [Display(Name = "Swing strength (bars each side)", Order = 4, GroupName = "3. Entry")]

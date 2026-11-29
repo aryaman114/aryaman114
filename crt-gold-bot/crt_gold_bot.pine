@@ -8,10 +8,10 @@
 //  Entry window : 06:00-10:00 NY (the next 4H candle)
 //  Buy  model   : range LOW  swept -> entry-TF candle CLOSES above last swing high (MSS)
 //                 -> limit buy on the retrace into the BULLISH BREAKER
-//                    (the run of consecutive up-close candles that formed the broken swing high)
+//                    structure: low L -> high H -> lower low (sweep) -> close above H; breaker = L->H leg, body to body
 //  Sell model   : range HIGH swept -> entry-TF candle CLOSES below last swing low (MSS)
 //                 -> limit sell on the retrace into the BEARISH BREAKER
-//                    (the run of consecutive down-close candles that formed the broken swing low)
+//                    structure: high H -> low L -> higher high (sweep) -> close below L; breaker = H->L leg, body to body
 //  FVG          : breaker + overlapping FVG -> entry in the OVERLAP zone
 //                 breaker, no overlapping FVG -> breaker
 //                 no breaker -> FVG from the MSS leg
@@ -53,9 +53,7 @@ string entryType = input.string("Breaker block retrace", "Entry type", options =
 string bbLevel   = input.string("Proximal edge", "Entry level in zone", options = ["Proximal edge", "50% of block"], group = G_ENTRY,
      tooltip = "Proximal edge = top of a bullish zone / bottom of a bearish zone (first touch, more fills).\n50% = middle of the zone (better price, fewer fills).")
 bool   bbBody    = input.bool(true, "Breaker = candle bodies (off = full wicks)", group = G_ENTRY,
-     tooltip = "On: the breaker box goes from body to body (open/close of the breaker candles), wicks ignored. Off: high to low including wicks.")
-int    bbMaxRun  = input.int(5, "Max candles in breaker block", minval = 1, maxval = 10, group = G_ENTRY,
-     tooltip = "The breaker is the run of consecutive same-colour candles that formed the broken swing. This caps how many candles are joined into one block.")
+     tooltip = "Breaker = the leg from the low to the high (buy) / high to low (sell) before the sweep.\nOn: box from the lowest body to the highest body of that leg (wicks ignored). Off: lowest low to highest high.")
 int    swingLen  = input.int(2, "Swing strength (bars each side)", minval = 1, maxval = 10, group = G_ENTRY,
      tooltip = "A swing high/low on the entry timeframe needs this many lower highs / higher lows on each side.")
 bool   needInside = input.bool(true, "MSS candle must close back inside the range", group = G_ENTRY)
@@ -413,30 +411,25 @@ if goLong or goShort
 
     if useBreaker
         int n = s.c.size()
-        // Breaker = the last up-close candle(s) at the swing high the price fell from before sweeping the low (buy),
-        //           the last down-close candle(s) at the swing low the price rose from before sweeping the high (sell).
-        // Search starts at the swing candle and walks back to the first candle of the right colour,
-        // then joins the consecutive candles of that colour before it.
-        int pIdx   = s.t.indexof(bull ? swHT : swLT)
-        int endIdx = -1
-        if pIdx >= 0
-            for i = pIdx to math.max(pIdx - 10, 0)
-                if bull ? s.c.get(i) > s.o.get(i) : s.c.get(i) < s.o.get(i)
-                    endIdx := i
-                    break
-        if endIdx >= 0
+        // Breaker structure (buy):  low L -> high H -> lower low (sweep) -> close above H (MSS)
+        //   breaker = the whole L -> H leg, body to body (lowest body .. highest body of those candles)
+        // Breaker structure (sell): high H -> low L -> higher high (sweep) -> close below L (MSS)
+        //   breaker = the whole H -> L leg, body to body
+        int brokenT = bull ? swHT : swLT                         // H (buy) / L (sell) = the swing broken by the MSS
+        [p0, p0T]   = s.pivotBefore(not bull, brokenT)           // L (buy) / H (sell) = the swing before it
+        int  aIdx   = na(p0T) ? -1 : s.t.indexof(p0T)
+        int  hIdx   = s.t.indexof(brokenT)
+        bool lowerLowOK = bull ? c4Lo < p0 : c4Hi > p0           // sweep made a lower low / higher high
+        if aIdx >= 0 and hIdx > aIdx and lowerLowOK
             hasBB   := true
-            bTop    := bbBody ? math.max(s.o.get(endIdx), s.c.get(endIdx)) : s.h.get(endIdx)
-            bBot    := bbBody ? math.min(s.o.get(endIdx), s.c.get(endIdx)) : s.l.get(endIdx)
-            bStartT := s.t.get(endIdx)
-            int cnt = 1
-            int i2  = endIdx - 1
-            while i2 >= 0 and cnt < bbMaxRun and (bull ? s.c.get(i2) > s.o.get(i2) : s.c.get(i2) < s.o.get(i2))
-                bTop    := math.max(bTop, bbBody ? math.max(s.o.get(i2), s.c.get(i2)) : s.h.get(i2))
-                bBot    := math.min(bBot, bbBody ? math.min(s.o.get(i2), s.c.get(i2)) : s.l.get(i2))
-                bStartT := s.t.get(i2)
-                cnt     += 1
-                i2      -= 1
+            bStartT := s.t.get(aIdx)
+            bTop    := -1e10
+            bBot    := 1e10
+            for i = aIdx to hIdx
+                float cTop = bbBody ? math.max(s.o.get(i), s.c.get(i)) : s.h.get(i)
+                float cBot = bbBody ? math.min(s.o.get(i), s.c.get(i)) : s.l.get(i)
+                bTop := math.max(bTop, cTop)
+                bBot := math.min(bBot, cBot)
 
         // Entry zone:
         //   breaker + overlapping FVG -> overlap zone
