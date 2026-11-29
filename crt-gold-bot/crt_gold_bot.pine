@@ -12,6 +12,7 @@
 //                 -> limit sell on the retrace into the BEARISH BREAKER
 //                    structure: high H -> low L -> higher high (sweep) -> close below L; breaker = H->L leg, body to body
 //  MSS filter   : a swing inside a mother candle is internal - the MSS must close beyond the mother candle's high / low
+//  Breaker leg  : must be continuous - an opposite candle in the leg must be completely inside the previous candle
 //  Entry level  : 50% of the breaker (or FVG)
 //  Zone choice  : breaker present -> entry in the BREAKER (15m FVG ignored)
 //                 no breaker      -> 15m FVG from the MSS leg
@@ -53,6 +54,8 @@ bool   bbBody    = input.bool(true, "Breaker = candle bodies (off = full wicks)"
 int    swingLen  = input.int(2, "Swing strength (bars each side)", minval = 1, maxval = 10, group = G_ENTRY,
      tooltip = "A swing high/low on the entry timeframe needs this many lower highs / higher lows on each side.")
 bool   needInside = input.bool(true, "MSS candle must close back inside the range", group = G_ENTRY)
+bool   bbCont     = input.bool(true, "Breaker leg must be continuous", group = G_ENTRY,
+     tooltip = "Buy: the L->H leg may only contain red candles that are completely inside the previous candle (high and low).\nSell: the H->L leg may only contain green candles completely inside the previous candle.\nIf one breaks the previous candle, the breaker is not valid (FVG fallback / no trade).")
 bool   useMother  = input.bool(true, "Inside-bar filter (mother candle)", group = G_ENTRY,
      tooltip = "If the swing to break sits inside a bigger 'mother' candle (that candle's high-low contains every candle up to the swing), the swing is only internal structure.\nThen the MSS must close beyond the MOTHER candle's low (sell) / high (buy).")
 bool   fvgFallback = input.bool(true, "No breaker -> use FVG", group = G_ENTRY,
@@ -490,7 +493,15 @@ if goLong or goShort
         int  aIdx   = na(p0T) ? -1 : s.t.indexof(p0T)
         int  hIdx   = s.t.indexof(brokenT)
         bool lowerLowOK = bull ? c4Lo < p0 : c4Hi > p0           // sweep made a lower low / higher high
-        if aIdx >= 0 and hIdx > aIdx and lowerLowOK
+        // Continuous leg: an opposite-colour candle inside the leg must sit completely inside the previous candle
+        bool contOK = true
+        if bbCont and aIdx >= 0 and hIdx > aIdx
+            for i = aIdx + 1 to hIdx
+                bool against = bull ? s.c.get(i) <= s.o.get(i) : s.c.get(i) >= s.o.get(i)
+                if against and (s.h.get(i) > s.h.get(i - 1) or s.l.get(i) < s.l.get(i - 1))
+                    contOK := false
+                    break
+        if aIdx >= 0 and hIdx > aIdx and lowerLowOK and contOK
             hasBB   := true
             bStartT := s.t.get(aIdx)
             bTop    := -1e10

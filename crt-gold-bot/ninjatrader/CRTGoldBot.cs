@@ -10,6 +10,7 @@
 //  Sell model   : range HIGH swept -> entry-TF candle CLOSES below last swing low (MSS)
 //                 -> limit sell at the BEARISH BREAKER (high H -> low L -> higher high -> close below L; breaker = H->L leg, body to body)
 //  MSS filter   : a swing inside a mother candle is internal - the MSS must close beyond the mother candle's high / low
+//  Breaker leg  : must be continuous - an opposite candle in the leg must be completely inside the previous candle
 //  Entry level  : 50% of the breaker (or FVG)
 //  Zone choice  : breaker present -> breaker (15m FVG ignored) | no breaker -> 15m FVG | neither -> no trade
 //  Stop loss    : 4H sweep candle (06:00-10:00 NY) LOW for buys / HIGH for sells (+ optional buffer)
@@ -132,6 +133,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 SwingStrength     = 2;
                 NeedInside        = true;
                 UseMotherCandle   = true;
+                BreakerContinuous = true;
                 FvgFallback       = true;
 
                 Contracts         = 2;
@@ -556,7 +558,22 @@ namespace NinjaTrader.NinjaScript.Strategies
                 bool   lowerLowOK = ai >= 0 && (bull ? c4Lo < p0 : c4Hi > p0);
                 int    aAgo = CurrentBars[s] - aBar;
                 int    hAgo = CurrentBars[s] - hBar;
-                if (aBar >= 0 && hBar > aBar && lowerLowOK && aAgo <= 250)
+                // Continuous leg: an opposite-colour candle inside the leg must sit completely inside the previous candle
+                bool contOK = true;
+                if (BreakerContinuous && aBar >= 0 && hBar > aBar && aAgo <= 250)
+                {
+                    for (int i = aAgo - 1; i >= hAgo; i--)          // i+1 = previous (older) candle
+                    {
+                        bool against = bull ? Closes[s][i] <= Opens[s][i] : Closes[s][i] >= Opens[s][i];
+                        if (against && (Highs[s][i] > Highs[s][i + 1] || Lows[s][i] < Lows[s][i + 1]))
+                        {
+                            contOK = false;
+                            Print(string.Format("CRTGoldBot {0}: breaker leg not continuous (candle {1}) - breaker ignored", Times[s][0], Times[s][i]));
+                            break;
+                        }
+                    }
+                }
+                if (aBar >= 0 && hBar > aBar && lowerLowOK && aAgo <= 250 && contOK)
                 {
                     hasBB     = true;
                     bStartAgo = aAgo;
@@ -809,6 +826,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Inside-bar filter: swing inside a mother candle -> MSS must break the mother", Order = 7, GroupName = "2. Entry")]
         public bool UseMotherCandle { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Breaker leg must be continuous (opposite candle only if inside the previous one)", Order = 8, GroupName = "2. Entry")]
+        public bool BreakerContinuous { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "No breaker -> use FVG", Order = 6, GroupName = "2. Entry")]
