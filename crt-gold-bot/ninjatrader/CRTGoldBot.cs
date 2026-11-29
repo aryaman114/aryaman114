@@ -11,6 +11,7 @@
 //                 -> limit sell at the BEARISH BREAKER (high H -> low L -> higher high -> close below L; breaker = H->L leg, body to body)
 //  Zone choice  : breaker present -> breaker (15m FVG ignored) | no breaker -> 15m FVG | neither -> no trade
 //  Stop loss    : 4H sweep candle (06:00-10:00 NY) LOW for buys / HIGH for sells (+ optional buffer)
+//                 setup ignored if the stop is more than 30 points from the entry
 //  TP1          : range midpoint (50%), stop stays at the original SL (no breakeven)
 //  TP2          : opposite side of the range (50%)
 //  Time exit    : everything flat at 12:00 PM NY
@@ -128,6 +129,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Tp1Percent        = 50;
                 SlBufferTicks     = 0;
                 PastMidFullToTP2  = false;
+                MaxSlPoints       = 30;
 
                 UseBias           = false;
                 BiasPriceVsOpen   = false;
@@ -521,6 +523,17 @@ namespace NinjaTrader.NinjaScript.Strategies
                 e = c;
 
             bool ok   = !double.IsNaN(e) && (bull ? sl < e : sl > e);
+            // Ignore the setup if the stop loss is too wide
+            if (ok && MaxSlPoints > 0 && Math.Abs(e - sl) > MaxSlPoints)
+            {
+                ok = false;
+                Print(string.Format("CRTGoldBot {0}: setup skipped, SL {1:0.00} pts > {2} max", Times[s][0], Math.Abs(e - sl), MaxSlPoints));
+                if (ShowMarks)
+                    Draw.Text(this, "crtSkip" + dayKey + CurrentBars[s], false,
+                              "Skipped: SL " + Math.Abs(e - sl).ToString("0.00") + " pts > " + MaxSlPoints + " max",
+                              Times[s][0], bull ? Lows[s][0] - 20 * TickSize : Highs[s][0] + 20 * TickSize, 0,
+                              Brushes.White, new SimpleFont("Arial", 10), TextAlignment.Left, Brushes.Transparent, Brushes.DimGray, 80);
+            }
             bool past = bull ? e >= mid : e <= mid;
             int  q1   = (int)Math.Floor(Contracts * Tp1Percent / 100.0);
             if (ok && past)
@@ -727,6 +740,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Entry past midpoint -> full size to TP2 (off = skip)", Order = 4, GroupName = "3. Position & exits")]
         public bool PastMidFullToTP2 { get; set; }
+
+        [NinjaScriptProperty, Range(0, double.MaxValue)]
+        [Display(Name = "Skip setup if stop loss is more than (points, 0 = off)", Order = 5, GroupName = "3. Position & exits")]
+        public double MaxSlPoints { get; set; }
 
         // 4. Filters
         [NinjaScriptProperty]

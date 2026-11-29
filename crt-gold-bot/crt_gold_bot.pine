@@ -15,6 +15,7 @@
 //                 no breaker      -> 15m FVG from the MSS leg
 //                 neither         -> no trade
 //  Stop loss    : 4H sweep candle (06:00-10:00 NY) LOW for buys / HIGH for sells (+ optional buffer)
+//                 setup ignored if the stop is more than 30 points from the entry
 //  TP1          : range midpoint (50%) - stop stays at the original SL (no breakeven)
 //  TP2          : opposite side of the range (50%)
 //  Time exit    : everything flat at 12:00 PM NY
@@ -60,6 +61,8 @@ int    tp1Pct   = input.int(50, "TP1 size (% of position)", minval = 0, maxval =
 int    slBuf    = input.int(0, "Stop buffer beyond 4H sweep candle (ticks)", minval = 0, group = G_RISK,
      tooltip = "SL = low of the 4H sweep candle (buy) / high of the 4H sweep candle (sell). 0 = exactly at the candle low/high.")
 string pastMid  = input.string("Skip trade", "If entry is already past the midpoint", options = ["Skip trade", "Send full size to TP2"], group = G_RISK)
+float  maxSlPts = input.float(30.0, "Skip setup if stop loss is more than (points)", minval = 0, step = 0.5, group = G_RISK,
+     tooltip = "Distance from the entry price to the stop loss. Setups with a bigger stop are ignored (no order). 0 = no limit.")
 
 string G_FILT = "Filters (all OFF by default)"
 bool   useBias   = input.bool(false, "Daily bias filter", group = G_FILT, inline = "bias")
@@ -458,6 +461,13 @@ if goLong or goShort
         e := close
 
     bool ok   = not na(e) and (bull ? sl < e : sl > e)
+    // Ignore the setup if the stop loss is too wide
+    if ok and maxSlPts > 0 and math.abs(e - sl) > maxSlPts
+        ok := false
+        if showLvls
+            label.new(bar_index, bull ? low : high, "Skipped: SL " + str.tostring(math.abs(e - sl), "#.##") + " pts > " + str.tostring(maxSlPts) + " max",
+                 yloc = bull ? yloc.belowbar : yloc.abovebar, style = bull ? label.style_label_up : label.style_label_down,
+                 color = color.new(color.gray, 20), textcolor = color.white, size = size.small)
     bool past = bull ? e >= mid : e <= mid
     int  q1   = q1Base
     if ok and past
