@@ -8,11 +8,13 @@ File: [`crt_gold_bot.pine`](crt_gold_bot.pine)
 
 | Item | Rule |
 |---|---|
-| Instrument | MGC (micro gold) or GC (gold). Run it on a **5-minute** chart, e.g. `MGC1!` |
+| Instrument | MGC (micro gold) or GC (gold). Run it on a **15-minute** chart, e.g. `MGC1!` |
 | Range candle | The 4H candle that opens at **2:00 AM New York** time (02:00–06:00 NY). Daylight saving is handled automatically |
 | Entry window | 06:00–10:00 NY (the next 4H candle) |
-| **Buy model** | Price sweeps the range **low**, then a 5m candle **closes above** the last 5m swing high (MSS) back inside the range → buy at that close |
-| **Sell model** | Price sweeps the range **high**, then a 5m candle **closes below** the last 5m swing low (MSS) back inside the range → sell at that close |
+| **Buy model** | Price sweeps the range **low**, then a 15m candle **closes above** the last 15m swing high (MSS) back inside the range → **limit buy** at the **bullish breaker block** |
+| **Sell model** | Price sweeps the range **high**, then a 15m candle **closes below** the last 15m swing low (MSS) back inside the range → **limit sell** at the **bearish breaker block** |
+| Breaker block | The run of **consecutive** same-colour candles (up to 5) that formed the broken swing: up-close candles at the swing high for a buy, down-close candles at the swing low for a sell. Entry at the proximal edge (or 50%, setting) |
+| Unfilled order | Cancelled at 10:00 AM NY, if price trades through the stop level first, or if price reaches TP1 without retracing |
 | Stop loss | Beyond the sweep wick (lowest low / highest high of the sweep) plus a buffer of 2 ticks |
 | TP1 | Range **midpoint**, 50% of the position. The stop then moves to **breakeven** |
 | TP2 | **Opposite side** of the range, the remaining 50% |
@@ -20,6 +22,7 @@ File: [`crt_gold_bot.pine`](crt_gold_bot.pine)
 | Size | A fixed number of contracts, 2 by default (1 to TP1, 1 to TP2) |
 | Trades per day | **1** |
 | Skip rule | If the entry is already past the midpoint, the trade is skipped. This can be changed to send the full size to TP2 |
+| Old entry | Set *Entry type* to **MSS candle close** to enter at market on the MSS candle instead of waiting for the breaker |
 
 ### Optional filters (all OFF by default)
 - **Daily bias**: buys only after a bullish previous day, or only above the daily open; the reverse for sells.
@@ -32,7 +35,9 @@ File: [`crt_gold_bot.pine`](crt_gold_bot.pine)
 ```
 02:00–06:00  4H range candle forms  ──► High H, Low L, Mid M
 06:00–10:00  price trades below L  (sweep)          ▲ triangle marker
-             5m candle closes above last swing high  ──► BUY (qty 2)
+             15m candle closes above last swing high ──► "MSS ▲" dashed line + label
+             bullish breaker = consecutive up candles that made that swing high (green box)
+             limit BUY (qty 2) at top of breaker; filled when price retraces into it
              Stop = sweep low − 2 ticks
              TP1  = M (1 contract) → stop moves to entry
              TP2  = H (1 contract)
@@ -42,7 +47,7 @@ File: [`crt_gold_bot.pine`](crt_gold_bot.pine)
 ## Setup
 
 ### 1. TradingView
-1. Open a **5-minute** chart of `MGC1!` (or `GC1!`).
+1. Open a **15-minute** chart of `MGC1!` (or `GC1!`).
 2. Open the Pine Editor, paste in `crt_gold_bot.pine`, and click **Add to chart**.
 3. In the strategy **Settings → Properties**, check the commission (the default is $0.62 per contract, for MGC; GC is higher) and the slippage.
 4. Run the backtest in the **Strategy Tester** before you connect a live account.
@@ -79,7 +84,7 @@ File: [`crt_gold_bot.pine`](crt_gold_bot.pine)
   - the broker-side stop is reduced to the remaining contract after TP1. If it stays at 2 contracts it could open a reverse position. If that happens, turn off *Attach stop loss to entry signal* and let TradingView manage the exits.
 - The **breakeven move** happens in TradingView: when price comes back to the entry, TradingView sends an `exit`. A stop attached on the broker side stays at the original level as a safety stop.
 - When the stop is hit, TradingView may send `exit` twice, once for each half. A second `exit` when you're already flat should be ignored; check this in paper mode too.
-- Webhooks require a paid TradingView plan. Alerts fire when a **5m bar closes**, so the fill can differ slightly from the backtest price.
+- Webhooks require a paid TradingView plan. The breaker limit order lives in **TradingView**, not at the broker: when TradingView fills it, the alert sends a **market** order, so the real fill can differ from the breaker price. Check how quickly fills arrive in paper mode.
 - Prop firm rules (daily loss limit, consistency rules, news trading bans) are **not** enforced by the script.
 
 This is not financial advice. Backtest it, forward test it on a demo account, and size it to fit your prop firm's drawdown rules.
