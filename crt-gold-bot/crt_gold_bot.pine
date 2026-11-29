@@ -118,10 +118,10 @@ type LTF
     float        bc
     int          bt         // open time of the candle being built
     bool         closedNow = false
-    float        lastPH
-    int          lastPHT
-    float        lastPL
-    int          lastPLT
+    array<float> phP        // confirmed swing highs (price / candle open time)
+    array<int>   phT
+    array<float> plP        // confirmed swing lows
+    array<int>   plT
 
 method finalize(LTF s) =>
     s.o.push(s.bo)
@@ -152,11 +152,31 @@ method finalize(LTF s) =>
                 if s.l.get(j) <= pL
                     isPL := false
         if isPH
-            s.lastPH  := pH
-            s.lastPHT := s.t.get(p)
+            s.phP.push(pH)
+            s.phT.push(s.t.get(p))
+            if s.phP.size() > 100
+                s.phP.shift()
+                s.phT.shift()
         if isPL
-            s.lastPL  := pL
-            s.lastPLT := s.t.get(p)
+            s.plP.push(pL)
+            s.plT.push(s.t.get(p))
+            if s.plP.size() > 100
+                s.plP.shift()
+                s.plT.shift()
+
+// Latest confirmed swing (high or low) whose candle opened before beforeT
+method pivotBefore(LTF s, bool isHigh, int beforeT) =>
+    float        p  = na
+    int          pt = na
+    array<float> ps = isHigh ? s.phP : s.plP
+    array<int>   ts = isHigh ? s.phT : s.plT
+    if not na(beforeT) and ts.size() > 0
+        for i = ts.size() - 1 to 0
+            if ts.get(i) < beforeT
+                p  := ps.get(i)
+                pt := ts.get(i)
+                break
+    [p, pt]
 
 method feed(LTF s) =>
     s.closedNow := false
@@ -176,8 +196,12 @@ method feed(LTF s) =>
     if time_close % ms == 0                 // this chart bar closes the candle
         s.finalize()
 
-var LTF s5  = LTF.new(5,  array.new<float>(), array.new<float>(), array.new<float>(), array.new<float>(), array.new<int>())
-var LTF s15 = LTF.new(15, array.new<float>(), array.new<float>(), array.new<float>(), array.new<float>(), array.new<int>())
+f_newLTF(int tf) =>
+    LTF.new(tf = tf, o = array.new<float>(), h = array.new<float>(), l = array.new<float>(), c = array.new<float>(), t = array.new<int>(),
+         phP = array.new<float>(), phT = array.new<int>(), plP = array.new<float>(), plT = array.new<int>())
+
+var LTF s5  = f_newLTF(5)
+var LTF s15 = f_newLTF(15)
 s5.feed()
 s15.feed()
 
@@ -318,25 +342,34 @@ bool dowOK       = not useDow or (dow == dayofweek.monday and tradeMon) or (dow 
 bool commonOK    = sizeOK and newsOK and dowOK
 
 // ───────────────────────────── MSS (on the close of an entry-timeframe candle) ─────────────────────────────
+// The swing to break is the swing the move came FROM before it swept the range:
+//   buy : the last swing high before the candle that made the sweep low
+//   sell: the last swing low  before the candle that made the sweep high
+int msTF   = entryTF * 60000
+int legLoT = na(c4LoT) ? na : c4LoT - c4LoT % msTF    // entry-TF candle holding the sweep low
+int legHiT = na(c4HiT) ? na : c4HiT - c4HiT % msTF    // entry-TF candle holding the sweep high
+[swH, swHT] = s.pivotBefore(true, legLoT)
+[swL, swLT] = s.pivotBefore(false, legHiT)
+
 bool insideOK = not needInside or (close > rLo and close < rHi)
-bool mssLong  = hunt and s.closedNow and sweptLo and not na(s.lastPH) and s.lastPHT >= rStartT and
-     (na(usedPHT) or s.lastPHT != usedPHT) and close > s.lastPH and insideOK
-bool mssShort = hunt and s.closedNow and sweptHi and not na(s.lastPL) and s.lastPLT >= rStartT and
-     (na(usedPLT) or s.lastPLT != usedPLT) and close < s.lastPL and insideOK
+bool mssLong  = hunt and s.closedNow and sweptLo and not na(swH) and swHT >= rStartT and
+     (na(usedPHT) or swHT != usedPHT) and close > swH and insideOK
+bool mssShort = hunt and s.closedNow and sweptHi and not na(swL) and swLT >= rStartT and
+     (na(usedPLT) or swLT != usedPLT) and close < swL and insideOK
 
 // Mark MSS: dashed line from the broken swing to the break candle + label
 string tfTxt = str.tostring(entryTF) + "m"
 if mssLong
-    usedPHT := s.lastPHT
+    usedPHT := swHT
     if showMSS
-        line.new(s.lastPHT, s.lastPH, time, s.lastPH, xloc = xloc.bar_time, color = color.lime, style = line.style_dashed, width = 1)
-        label.new(math.round((s.lastPHT + time) / 2), s.lastPH, "MSS ▲ " + tfTxt, xloc = xloc.bar_time, style = label.style_label_down,
+        line.new(swHT, swH, time, swH, xloc = xloc.bar_time, color = color.lime, style = line.style_dashed, width = 1)
+        label.new(math.round((swHT + time) / 2), swH, "MSS ▲ " + tfTxt, xloc = xloc.bar_time, style = label.style_label_down,
              color = color.new(color.lime, 100), textcolor = color.lime, size = size.small)
 if mssShort
-    usedPLT := s.lastPLT
+    usedPLT := swLT
     if showMSS
-        line.new(s.lastPLT, s.lastPL, time, s.lastPL, xloc = xloc.bar_time, color = color.red, style = line.style_dashed, width = 1)
-        label.new(math.round((s.lastPLT + time) / 2), s.lastPL, "MSS ▼ " + tfTxt, xloc = xloc.bar_time, style = label.style_label_up,
+        line.new(swLT, swL, time, swL, xloc = xloc.bar_time, color = color.red, style = line.style_dashed, width = 1)
+        label.new(math.round((swLT + time) / 2), swL, "MSS ▼ " + tfTxt, xloc = xloc.bar_time, style = label.style_label_up,
              color = color.new(color.red, 100), textcolor = color.red, size = size.small)
 
 bool goLong  = mssLong and not mssShort and biasLongOK and commonOK
@@ -378,9 +411,11 @@ if goLong or goShort
 
     if useBreaker
         int n = s.c.size()
-        // Breaker = run of consecutive candles of the same colour that formed the broken swing.
-        // Bullish breaker: up-close candles at the swing high. Bearish breaker: down-close candles at the swing low.
-        int pIdx   = s.t.indexof(bull ? s.lastPHT : s.lastPLT)
+        // Breaker = the last up-close candle(s) at the swing high the price fell from before sweeping the low (buy),
+        //           the last down-close candle(s) at the swing low the price rose from before sweeping the high (sell).
+        // Search starts at the swing candle and walks back to the first candle of the right colour,
+        // then joins the consecutive candles of that colour before it.
+        int pIdx   = s.t.indexof(bull ? swHT : swLT)
         int endIdx = -1
         if pIdx >= 0
             for i = pIdx to math.max(pIdx - 10, 0)

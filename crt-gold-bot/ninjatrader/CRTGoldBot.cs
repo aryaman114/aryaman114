@@ -22,6 +22,7 @@
 
 #region Using declarations
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Windows;
@@ -61,14 +62,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double   c4Hi = double.NaN, c4Lo = double.NaN;   // 4H sweep candle high / low so far
         private DateTime c4HiTime, c4LoTime;                       // local close time of the 5m bar that made it
 
-        // ── swings per series ──
-        private readonly double[]   lastPH     = { double.NaN, double.NaN };
-        private readonly double[]   lastPL     = { double.NaN, double.NaN };
-        private readonly int[]      lastPHBar  = { -1, -1 };
-        private readonly int[]      lastPLBar  = { -1, -1 };
-        private readonly DateTime[] lastPHTime = new DateTime[2];
-        private readonly DateTime[] lastPLTime = new DateTime[2];
+        // ── confirmed swings per series (price / bar index / close time) ──
+        private readonly List<double>[]   phP = { new List<double>(),   new List<double>() };
+        private readonly List<int>[]      phB = { new List<int>(),      new List<int>() };
+        private readonly List<DateTime>[] phT = { new List<DateTime>(), new List<DateTime>() };
+        private readonly List<double>[]   plP = { new List<double>(),   new List<double>() };
+        private readonly List<int>[]      plB = { new List<int>(),      new List<int>() };
+        private readonly List<DateTime>[] plT = { new List<DateTime>(), new List<DateTime>() };
         private DateTime usedPHTime = DateTime.MinValue, usedPLTime = DateTime.MinValue;
+        private int      swHBar = -1, swLBar = -1;     // swing used by the current setup
 
         // ── filters (computed on the 5m series) ──
         private double priorOpen = double.NaN, priorClose = double.NaN, dayOpen = double.NaN;
@@ -226,8 +228,22 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (Highs[s][i] >= pH) isPH = false;
                 if (Lows[s][i]  <= pL) isPL = false;
             }
-            if (isPH) { lastPH[s] = pH; lastPHBar[s] = CurrentBars[s] - L; lastPHTime[s] = Times[s][L]; }
-            if (isPL) { lastPL[s] = pL; lastPLBar[s] = CurrentBars[s] - L; lastPLTime[s] = Times[s][L]; }
+            if (isPH) AddSwing(phP[s], phB[s], phT[s], pH, CurrentBars[s] - L, Times[s][L]);
+            if (isPL) AddSwing(plP[s], plB[s], plT[s], pL, CurrentBars[s] - L, Times[s][L]);
+        }
+
+        private static void AddSwing(List<double> p, List<int> b, List<DateTime> t, double price, int bar, DateTime time)
+        {
+            p.Add(price); b.Add(bar); t.Add(time);
+            if (p.Count > 100) { p.RemoveAt(0); b.RemoveAt(0); t.RemoveAt(0); }
+        }
+
+        // Latest confirmed swing whose candle closed before 'before' (= before the candle holding the sweep extreme)
+        private static int SwingBefore(List<DateTime> t, DateTime before)
+        {
+            for (int i = t.Count - 1; i >= 0; i--)
+                if (t[i] < before) return i;
+            return -1;
         }
 
         private void OnFiveMinuteBar()
@@ -370,32 +386,42 @@ namespace NinjaTrader.NinjaScript.Strategies
             bool   insideOK = !NeedInside || (c > rLo && c < rHi);
             string tfTxt    = tf + "m";
 
-            bool mssLong  = sweptLo && !double.IsNaN(lastPH[s]) && lastPHTime[s] > rStartOpen
-                            && lastPHTime[s] != usedPHTime && c > lastPH[s] && insideOK;
-            bool mssShort = sweptHi && !double.IsNaN(lastPL[s]) && lastPLTime[s] > rStartOpen
-                            && lastPLTime[s] != usedPLTime && c < lastPL[s] && insideOK;
+            // The swing to break is the swing the move came FROM before it swept the range:
+            //   buy : last swing high before the candle that made the sweep low
+            //   sell: last swing low  before the candle that made the sweep high
+            int      ih   = SwingBefore(phT[s], c4LoTime);
+            int      il   = SwingBefore(plT[s], c4HiTime);
+            double   swH  = ih >= 0 ? phP[s][ih] : double.NaN;
+            double   swL  = il >= 0 ? plP[s][il] : double.NaN;
+            DateTime swHT = ih >= 0 ? phT[s][ih] : DateTime.MinValue;
+            DateTime swLT = il >= 0 ? plT[s][il] : DateTime.MinValue;
+            swHBar = ih >= 0 ? phB[s][ih] : -1;
+            swLBar = il >= 0 ? plB[s][il] : -1;
+
+            bool mssLong  = sweptLo && ih >= 0 && swHT > rStartOpen && swHT != usedPHTime && c > swH && insideOK;
+            bool mssShort = sweptHi && il >= 0 && swLT > rStartOpen && swLT != usedPLTime && c < swL && insideOK;
 
             if (mssLong)
             {
-                usedPHTime = lastPHTime[s];
+                usedPHTime = swHT;
                 if (ShowMarks)
                 {
-                    Draw.Line(this, "crtMssL" + dayKey + CurrentBars[s], false, lastPHTime[s], lastPH[s], Times[s][0], lastPH[s],
+                    Draw.Line(this, "crtMssL" + dayKey + CurrentBars[s], false, swHT, swH, Times[s][0], swH,
                               Brushes.Lime, DashStyleHelper.Dash, 1);
-                    DateTime midT = lastPHTime[s].AddTicks((Times[s][0] - lastPHTime[s]).Ticks / 2);
-                    Draw.Text(this, "crtMssLt" + dayKey + CurrentBars[s], false, "MSS ▲ " + tfTxt, midT, lastPH[s] + 6 * TickSize, 0,
+                    DateTime midT = swHT.AddTicks((Times[s][0] - swHT).Ticks / 2);
+                    Draw.Text(this, "crtMssLt" + dayKey + CurrentBars[s], false, "MSS ▲ " + tfTxt, midT, swH + 6 * TickSize, 0,
                               Brushes.Lime, new SimpleFont("Arial", 10), TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
                 }
             }
             if (mssShort)
             {
-                usedPLTime = lastPLTime[s];
+                usedPLTime = swLT;
                 if (ShowMarks)
                 {
-                    Draw.Line(this, "crtMssS" + dayKey + CurrentBars[s], false, lastPLTime[s], lastPL[s], Times[s][0], lastPL[s],
+                    Draw.Line(this, "crtMssS" + dayKey + CurrentBars[s], false, swLT, swL, Times[s][0], swL,
                               Brushes.Red, DashStyleHelper.Dash, 1);
-                    DateTime midT = lastPLTime[s].AddTicks((Times[s][0] - lastPLTime[s]).Ticks / 2);
-                    Draw.Text(this, "crtMssSt" + dayKey + CurrentBars[s], false, "MSS ▼ " + tfTxt, midT, lastPL[s] - 6 * TickSize, 0,
+                    DateTime midT = swLT.AddTicks((Times[s][0] - swLT).Ticks / 2);
+                    Draw.Text(this, "crtMssSt" + dayKey + CurrentBars[s], false, "MSS ▼ " + tfTxt, midT, swL - 6 * TickSize, 0,
                               Brushes.Red, new SimpleFont("Arial", 10), TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
                 }
             }
@@ -434,8 +460,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (!EntryAtMarket)
             {
-                // Breaker = run of consecutive same-colour candles that formed the broken swing
-                int pBar   = bull ? lastPHBar[s] : lastPLBar[s];
+                // Breaker = last up-close candle(s) at the swing high the price fell from before sweeping the low (buy),
+                //           last down-close candle(s) at the swing low the price rose from before sweeping the high (sell)
+                int pBar   = bull ? swHBar : swLBar;
                 int pAgo   = CurrentBars[s] - pBar;
                 int endAgo = -1;
                 for (int i = pAgo; i <= pAgo + 10 && i <= CurrentBars[s]; i++)
