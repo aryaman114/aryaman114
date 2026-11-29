@@ -4,6 +4,8 @@ This is a TradingView Pine Script v6 strategy for COMEX Gold futures, based on I
 
 File: [`crt_gold_bot.pine`](crt_gold_bot.pine)
 
+NinjaTrader 8 version: [`ninjatrader/CRTGoldBot.cs`](ninjatrader/CRTGoldBot.cs) (see [`ninjatrader/README.md`](ninjatrader/README.md)).
+
 ## Strategy rules
 
 | Item | Rule |

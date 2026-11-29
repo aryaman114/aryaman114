@@ -1,0 +1,781 @@
+// ICT Candle Range Theory (CRT) bot for COMEX Gold - MGC (micro) / GC (full size)
+// NinjaTrader 8 strategy (NinjaScript / C#). Port of crt_gold_bot.pine.
+//
+//  Chart        : 5-MINUTE MGC or GC chart (a 15-minute series is added automatically)
+//  Range candle : the 4H candle that opens at 2:00 AM New York time (02:00-06:00 NY)
+//  Entry TF     : range < 25 points -> 5m MSS + 5m breaker / FVG
+//                 range >= 25 points -> 15m MSS + 15m breaker / FVG
+//  Entry window : 06:00-10:00 NY (the next 4H candle)
+//  Buy  model   : range LOW  swept -> entry-TF candle CLOSES above last swing high (MSS)
+//                 -> limit buy at the BULLISH BREAKER (consecutive up-close candles that formed the broken swing high)
+//  Sell model   : range HIGH swept -> entry-TF candle CLOSES below last swing low (MSS)
+//                 -> limit sell at the BEARISH BREAKER (consecutive down-close candles that formed the broken swing low)
+//  Zone choice  : breaker + overlapping FVG -> overlap zone | breaker only -> breaker | no breaker -> FVG | none -> no trade
+//  Stop loss    : 4H sweep candle (06:00-10:00 NY) LOW for buys / HIGH for sells (+ optional buffer)
+//  TP1          : range midpoint (50%), stop stays at the original SL (no breakeven)
+//  TP2          : opposite side of the range (50%)
+//  Time exit    : everything flat at 12:00 PM NY
+//  Max trades   : 1 per day
+//
+//  Orders go straight to the account selected in NinjaTrader (Tradovate / Rithmic / prop firm). No webhook needed.
+//  Stop loss and targets are real bracket orders (SetStopLoss / SetProfitTarget per entry signal).
+
+#region Using declarations
+using System;
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.Windows;
+using System.Windows.Media;
+using NinjaTrader.Cbi;
+using NinjaTrader.Data;
+using NinjaTrader.Gui;
+using NinjaTrader.Gui.Tools;
+using NinjaTrader.NinjaScript;
+using NinjaTrader.NinjaScript.DrawingTools;
+using NinjaTrader.NinjaScript.Indicators;
+#endregion
+
+namespace NinjaTrader.NinjaScript.Strategies
+{
+    public class CRTGoldBot : Strategy
+    {
+        // series index: 0 = 5m (primary chart), 1 = 15m (added)
+        private const int S5  = 0;
+        private const int S15 = 1;
+
+        private TimeZoneInfo nyTz;
+        private bool         settingsOK = true;
+        private bool         chartOK    = true;
+
+        // ── CRT range ──
+        private double   rHi = double.NaN, rLo = double.NaN;
+        private DateTime rStartOpen;            // local open time of the first range bar
+        private bool     sawRangeStart;
+        private bool     rangeLocked;
+        private int      entryTF = 15;
+        private string   dayKey  = "";
+
+        // ── day state ──
+        private bool     tradedToday, sweptHi, sweptLo, huntNow, inWindow;
+        private bool     prevInRange, prevInWindow;
+        private double   c4Hi = double.NaN, c4Lo = double.NaN;   // 4H sweep candle high / low so far
+        private DateTime c4HiTime, c4LoTime;                       // local close time of the 5m bar that made it
+
+        // ── swings per series ──
+        private readonly double[]   lastPH     = { double.NaN, double.NaN };
+        private readonly double[]   lastPL     = { double.NaN, double.NaN };
+        private readonly int[]      lastPHBar  = { -1, -1 };
+        private readonly int[]      lastPLBar  = { -1, -1 };
+        private readonly DateTime[] lastPHTime = new DateTime[2];
+        private readonly DateTime[] lastPLTime = new DateTime[2];
+        private DateTime usedPHTime = DateTime.MinValue, usedPLTime = DateTime.MinValue;
+
+        // ── filters (computed on the 5m series) ──
+        private double priorOpen = double.NaN, priorClose = double.NaN, dayOpen = double.NaN;
+
+        // ── trade state ──
+        private int    tDir;                    // 1 long, -1 short, 0 none
+        private bool   pending;                 // limit entry waiting for fill
+        private bool   tp1Done;
+        private double tEntry = double.NaN, tSL = double.NaN, tTP1 = double.NaN, tTP2 = double.NaN;
+        private int    tQ1, tQ2;
+        private int    placedBar = -1;
+        private Order  l1Order, l2Order;
+
+        // ── drawings ──
+        private string   bbTag = "", fvTag = "";
+        private DateTime bbStart, fvStart;
+        private double   bbTop, bbBot, fvTop, fvBot;
+        private Brush    bbBrush = Brushes.Lime;
+
+        protected override void OnStateChange()
+        {
+            if (State == State.SetDefaults)
+            {
+                Description                  = "ICT CRT gold bot: 2 AM NY 4H range, sweep + MSS, breaker / FVG entry, TP1 mid / TP2 opposite side.";
+                Name                         = "CRTGoldBot";
+                Calculate                    = Calculate.OnBarClose;
+                EntriesPerDirection          = 2;
+                EntryHandling                = EntryHandling.UniqueEntries;
+                IsExitOnSessionCloseStrategy = true;
+                ExitOnSessionCloseSeconds    = 30;
+                IsFillLimitOnTouch           = false;
+                MaximumBarsLookBack          = MaximumBarsLookBack.TwoHundredFiftySix;
+                OrderFillResolution          = OrderFillResolution.Standard;
+                Slippage                     = 1;
+                StartBehavior                = StartBehavior.WaitUntilFlat;
+                TimeInForce                  = TimeInForce.Gtc;
+                TraceOrders                  = false;
+                RealtimeErrorHandling        = RealtimeErrorHandling.StopCancelClose;
+                StopTargetHandling           = StopTargetHandling.PerEntryExecution;
+                BarsRequiredToTrade          = 20;
+                IsInstantiatedOnEachOptimizationIteration = true;
+
+                RangeStartHour    = 2;
+                WindowEndHour     = 10;
+                FlatHour          = 12;
+
+                UseSmallTF        = true;
+                SmallRangePoints  = 25;
+
+                EntryAtMarket     = false;
+                EntryAt50         = false;
+                BreakerMaxCandles = 5;
+                SwingStrength     = 2;
+                NeedInside        = true;
+                UseFvgOverlap     = true;
+                FvgFallback       = true;
+
+                Contracts         = 2;
+                Tp1Percent        = 50;
+                SlBufferTicks     = 0;
+                PastMidFullToTP2  = false;
+
+                UseBias           = false;
+                BiasPriceVsOpen   = false;
+                UseSizeFilter     = false;
+                MinRangePoints    = 3;
+                MaxRangePoints    = 30;
+                UseNewsBlock      = false;
+                NewsDates         = "";
+                UseDowFilter      = false;
+                TradeMon = TradeTue = TradeWed = TradeThu = TradeFri = true;
+
+                ShowMarks         = true;
+            }
+            else if (State == State.Configure)
+            {
+                AddDataSeries(BarsPeriodType.Minute, 15);
+            }
+            else if (State == State.DataLoaded)
+            {
+                nyTz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");   // handles EST/EDT
+
+                settingsOK = RangeStartHour + 4 < WindowEndHour && WindowEndHour <= FlatHour;
+                if (!settingsOK)
+                    Print("CRTGoldBot: time settings must satisfy range start + 4 < window end <= flat hour.");
+
+                chartOK = BarsArray[0].BarsPeriod.BarsPeriodType == BarsPeriodType.Minute && BarsArray[0].BarsPeriod.Value == 5;
+                if (!chartOK)
+                    Print("CRTGoldBot: run this strategy on a 5-MINUTE chart.");
+            }
+        }
+
+        // ───────────────────────────── helpers ─────────────────────────────
+        private DateTime ToNy(DateTime local)
+        {
+            return TimeZoneInfo.ConvertTime(local, Core.Globals.GeneralOptions.TimeZoneInfo, nyTz);
+        }
+
+        private string Px(double p)
+        {
+            return double.IsNaN(p) ? "-" : Instrument.MasterInstrument.FormatPrice(p);
+        }
+
+        private double Rt(double p)
+        {
+            return Instrument.MasterInstrument.RoundToTickSize(p);
+        }
+
+        private bool IsUp(int s, int ago)   { return Closes[s][ago] > Opens[s][ago]; }
+        private bool IsDown(int s, int ago) { return Closes[s][ago] < Opens[s][ago]; }
+
+        private static bool IsLive(Order o)
+        {
+            return o != null && (o.OrderState == OrderState.Working || o.OrderState == OrderState.Accepted
+                                 || o.OrderState == OrderState.Submitted || o.OrderState == OrderState.ChangePending
+                                 || o.OrderState == OrderState.PartFilled);
+        }
+
+        private void CancelEntries()
+        {
+            if (IsLive(l1Order)) CancelOrder(l1Order);
+            if (IsLive(l2Order)) CancelOrder(l2Order);
+        }
+
+        // ───────────────────────────── main loop ─────────────────────────────
+        protected override void OnBarUpdate()
+        {
+            if (!settingsOK || !chartOK)
+                return;
+            if (CurrentBars[S5] < BarsRequiredToTrade || CurrentBars[S15] < BarsRequiredToTrade)
+                return;
+
+            if (BarsInProgress == S5)
+                OnFiveMinuteBar();
+
+            UpdateSwings(BarsInProgress);
+
+            int s = entryTF == 5 ? S5 : S15;
+            if (BarsInProgress == s)
+                CheckMss(s);
+        }
+
+        // Swing high / low confirmed SwingStrength candles after it formed (same as Pine)
+        private void UpdateSwings(int s)
+        {
+            int L = SwingStrength;
+            if (CurrentBars[s] < 2 * L)
+                return;
+
+            double pH = Highs[s][L], pL = Lows[s][L];
+            bool isPH = true, isPL = true;
+            for (int i = 0; i <= 2 * L; i++)
+            {
+                if (i == L) continue;
+                if (Highs[s][i] >= pH) isPH = false;
+                if (Lows[s][i]  <= pL) isPL = false;
+            }
+            if (isPH) { lastPH[s] = pH; lastPHBar[s] = CurrentBars[s] - L; lastPHTime[s] = Times[s][L]; }
+            if (isPL) { lastPL[s] = pL; lastPLBar[s] = CurrentBars[s] - L; lastPLTime[s] = Times[s][L]; }
+        }
+
+        private void OnFiveMinuteBar()
+        {
+            DateTime closeNy = ToNy(Time[0]);
+            DateTime openNy  = closeNy.AddMinutes(-BarsPeriod.Value);
+            int      h       = openNy.Hour;
+
+            bool inRange  = h >= RangeStartHour && h < RangeStartHour + 4;
+            inWindow      = h >= RangeStartHour + 4 && h < WindowEndHour;
+            bool flatTime = closeNy.Hour >= FlatHour && closeNy.Hour < 18;
+
+            // ── CRT range 2-6 AM ──
+            if (inRange && !prevInRange)
+            {
+                rHi = High[0]; rLo = Low[0];
+                rStartOpen    = Time[0].AddMinutes(-BarsPeriod.Value);
+                sawRangeStart = openNy.Minute == 0;
+                dayKey        = openNy.ToString("yyyyMMdd");
+                rangeLocked   = false;
+                tradedToday   = false;
+                sweptHi = sweptLo = false;
+                c4Hi = c4Lo = double.NaN;
+            }
+            else if (inRange && !double.IsNaN(rHi))
+            {
+                rHi = Math.Max(rHi, High[0]);
+                rLo = Math.Min(rLo, Low[0]);
+            }
+
+            // Lock range when the range candle closes, pick entry timeframe
+            if (!inRange && prevInRange && !double.IsNaN(rHi) && sawRangeStart)
+            {
+                rangeLocked = true;
+                entryTF     = UseSmallTF && (rHi - rLo) < SmallRangePoints ? 5 : 15;
+            }
+
+            double mid = (rHi + rLo) / 2;
+
+            // ── 4H sweep candle (06:00-10:00) high / low ──
+            if (inWindow && !prevInWindow)
+            {
+                c4Hi = High[0]; c4Lo = Low[0];
+                c4HiTime = c4LoTime = Time[0];
+            }
+            else if (inWindow && !double.IsNaN(c4Hi))
+            {
+                if (High[0] > c4Hi) { c4Hi = High[0]; c4HiTime = Time[0]; }
+                if (Low[0]  < c4Lo) { c4Lo = Low[0];  c4LoTime = Time[0]; }
+            }
+
+            bool inPos = Position.MarketPosition != MarketPosition.Flat;
+
+            // ── pending limit entry ──
+            if (pending)
+            {
+                if (inPos)
+                {
+                    pending     = false;
+                    tradedToday = true;
+                }
+                else
+                {
+                    double runLvl = tQ1 > 0 ? tTP1 : tTP2;
+                    bool   ran    = tDir == 1 ? High[0] >= runLvl : Low[0] <= runLvl;
+                    bool   broke  = tDir == 1 ? Low[0] <= tSL : High[0] >= tSL;
+                    if (!inWindow || ran || broke)
+                    {
+                        CancelEntries();
+                        pending = false;
+                        tDir    = 0;
+                        DrawZones(Time[0], true);
+                    }
+                    else
+                        DrawZones(Time[0], false);
+                }
+            }
+            // any half-filled entry left at the end of the window is cancelled
+            if (!inWindow && (IsLive(l1Order) || IsLive(l2Order)) && !pending)
+                CancelEntries();
+
+            // ── sweeps ──
+            huntNow = rangeLocked && inWindow && !tradedToday && !inPos && !pending;
+            if (huntNow && High[0] > rHi)
+            {
+                if (!sweptHi && ShowMarks)
+                    Draw.TriangleDown(this, "crtSwH" + dayKey, false, Time[0], High[0] + 4 * TickSize, Brushes.Red);
+                sweptHi = true;
+            }
+            if (huntNow && Low[0] < rLo)
+            {
+                if (!sweptLo && ShowMarks)
+                    Draw.TriangleUp(this, "crtSwL" + dayKey, false, Time[0], Low[0] - 4 * TickSize, Brushes.Lime);
+                sweptLo = true;
+            }
+
+            // ── filter inputs ──
+            priorOpen  = PriorDayOHLC().PriorOpen[0];
+            priorClose = PriorDayOHLC().PriorClose[0];
+            dayOpen    = CurrentDayOHL().CurrentOpen[0];
+
+            // ── time exit 12 PM ──
+            if (inPos && flatTime)
+            {
+                if (Position.MarketPosition == MarketPosition.Long)  ExitLong("Time exit");
+                if (Position.MarketPosition == MarketPosition.Short) ExitShort("Time exit");
+            }
+
+            // ── trade finished ──
+            if (tDir != 0 && !inPos && !pending && CurrentBars[S5] > placedBar + 1)
+                tDir = 0;
+
+            // ── visuals ──
+            bool showRange = inRange || (rangeLocked && h >= RangeStartHour && h < FlatHour);
+            if (ShowMarks && showRange && !double.IsNaN(rHi))
+            {
+                Draw.Line(this, "crtRH" + dayKey, false, rStartOpen, rHi, Time[0], rHi, Brushes.Teal, DashStyleHelper.Solid, 2);
+                Draw.Line(this, "crtRL" + dayKey, false, rStartOpen, rLo, Time[0], rLo, Brushes.Teal, DashStyleHelper.Solid, 2);
+                if (rangeLocked)
+                    Draw.Line(this, "crtRM" + dayKey, false, rStartOpen, mid, Time[0], mid, Brushes.Gray, DashStyleHelper.Dot, 1);
+            }
+            DrawPanel(inRange, inPos);
+
+            prevInRange  = inRange;
+            prevInWindow = inWindow;
+        }
+
+        // ───────────────────────────── MSS + entry ─────────────────────────────
+        private void CheckMss(int s)
+        {
+            if (!huntNow || !rangeLocked)
+                return;
+
+            int      tf     = s == S5 ? 5 : 15;
+            DateTime openNy = ToNy(Times[s][0]).AddMinutes(-tf);
+            if (openNy.Hour < RangeStartHour + 4 || openNy.Hour >= WindowEndHour)
+                return;
+
+            double c        = Closes[s][0];
+            bool   insideOK = !NeedInside || (c > rLo && c < rHi);
+            string tfTxt    = tf + "m";
+
+            bool mssLong  = sweptLo && !double.IsNaN(lastPH[s]) && lastPHTime[s] > rStartOpen
+                            && lastPHTime[s] != usedPHTime && c > lastPH[s] && insideOK;
+            bool mssShort = sweptHi && !double.IsNaN(lastPL[s]) && lastPLTime[s] > rStartOpen
+                            && lastPLTime[s] != usedPLTime && c < lastPL[s] && insideOK;
+
+            if (mssLong)
+            {
+                usedPHTime = lastPHTime[s];
+                if (ShowMarks)
+                {
+                    Draw.Line(this, "crtMssL" + dayKey + CurrentBars[s], false, lastPHTime[s], lastPH[s], Times[s][0], lastPH[s],
+                              Brushes.Lime, DashStyleHelper.Dash, 1);
+                    DateTime midT = lastPHTime[s].AddTicks((Times[s][0] - lastPHTime[s]).Ticks / 2);
+                    Draw.Text(this, "crtMssLt" + dayKey + CurrentBars[s], false, "MSS ▲ " + tfTxt, midT, lastPH[s] + 6 * TickSize, 0,
+                              Brushes.Lime, new SimpleFont("Arial", 10), TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
+                }
+            }
+            if (mssShort)
+            {
+                usedPLTime = lastPLTime[s];
+                if (ShowMarks)
+                {
+                    Draw.Line(this, "crtMssS" + dayKey + CurrentBars[s], false, lastPLTime[s], lastPL[s], Times[s][0], lastPL[s],
+                              Brushes.Red, DashStyleHelper.Dash, 1);
+                    DateTime midT = lastPLTime[s].AddTicks((Times[s][0] - lastPLTime[s]).Ticks / 2);
+                    Draw.Text(this, "crtMssSt" + dayKey + CurrentBars[s], false, "MSS ▼ " + tfTxt, midT, lastPL[s] - 6 * TickSize, 0,
+                              Brushes.Red, new SimpleFont("Arial", 10), TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
+                }
+            }
+
+            // filters
+            double rangeSize   = rHi - rLo;
+            bool   biasLongOK  = !UseBias || (BiasPriceVsOpen ? c > dayOpen : priorClose > priorOpen);
+            bool   biasShortOK = !UseBias || (BiasPriceVsOpen ? c < dayOpen : priorClose < priorOpen);
+            bool   sizeOK      = !UseSizeFilter || (rangeSize >= MinRangePoints && rangeSize <= MaxRangePoints);
+            DateTime nowNy     = ToNy(Times[s][0]);
+            bool   newsOK      = !UseNewsBlock || NewsDates == null || !NewsDates.Contains(nowNy.ToString("yyyy-MM-dd"));
+            DayOfWeek d        = nowNy.DayOfWeek;
+            bool   dowOK       = !UseDowFilter || (d == DayOfWeek.Monday && TradeMon) || (d == DayOfWeek.Tuesday && TradeTue)
+                                 || (d == DayOfWeek.Wednesday && TradeWed) || (d == DayOfWeek.Thursday && TradeThu)
+                                 || (d == DayOfWeek.Friday && TradeFri);
+            bool   commonOK    = sizeOK && newsOK && dowOK;
+
+            bool goLong  = mssLong && !mssShort && biasLongOK && commonOK;
+            bool goShort = mssShort && !mssLong && biasShortOK && commonOK;
+
+            if (goLong || goShort)
+                PlaceSetup(s, goLong ? 1 : -1, tfTxt);
+        }
+
+        private void PlaceSetup(int s, int dir, string tfTxt)
+        {
+            bool   bull = dir == 1;
+            double c    = Closes[s][0];
+            double mid  = (rHi + rLo) / 2;
+            double sl   = Rt(bull ? c4Lo - SlBufferTicks * TickSize : c4Hi + SlBufferTicks * TickSize);   // 4H sweep candle low / high
+            double e    = double.NaN;
+
+            bool   hasBB = false, hasFvg = false;
+            double bTop = double.NaN, bBot = double.NaN, fTop = double.NaN, fBot = double.NaN;
+            int    bStartAgo = -1, fAgo = -1;
+
+            if (!EntryAtMarket)
+            {
+                // Breaker = run of consecutive same-colour candles that formed the broken swing
+                int pBar   = bull ? lastPHBar[s] : lastPLBar[s];
+                int pAgo   = CurrentBars[s] - pBar;
+                int endAgo = -1;
+                for (int i = pAgo; i <= pAgo + 10 && i <= CurrentBars[s]; i++)
+                {
+                    if (bull ? IsUp(s, i) : IsDown(s, i)) { endAgo = i; break; }
+                }
+                if (endAgo >= 0)
+                {
+                    hasBB     = true;
+                    bTop      = Highs[s][endAgo];
+                    bBot      = Lows[s][endAgo];
+                    bStartAgo = endAgo;
+                    int cnt   = 1;
+                    for (int i = endAgo + 1; cnt < BreakerMaxCandles && i <= CurrentBars[s]; i++)
+                    {
+                        if (!(bull ? IsUp(s, i) : IsDown(s, i))) break;
+                        bTop      = Math.Max(bTop, Highs[s][i]);
+                        bBot      = Math.Min(bBot, Lows[s][i]);
+                        bStartAgo = i;
+                        cnt++;
+                    }
+                }
+
+                // Entry zone: breaker + overlapping FVG -> overlap | breaker -> breaker | no breaker -> FVG
+                double   zTop    = bTop, zBot = bBot;
+                bool     wantFvg = hasBB ? UseFvgOverlap : FvgFallback;
+                DateTime extT    = bull ? c4LoTime : c4HiTime;   // leg = candle of the sweep extreme -> MSS candle
+                if (wantFvg)
+                {
+                    for (int j = 0; j + 2 <= CurrentBars[s]; j++)
+                    {
+                        if (Times[s][j + 2] < extT) break;
+                        // 3-candle FVG: j+2 (oldest), j+1, j (newest)
+                        double gTop = bull ? Lows[s][j] : Lows[s][j + 2];
+                        double gBot = bull ? Highs[s][j + 2] : Highs[s][j];
+                        if (gTop <= gBot) continue;
+
+                        bool stillOpen = true;
+                        for (int m = j - 1; m >= 0; m--)
+                        {
+                            if (bull ? Lows[s][m] <= gBot : Highs[s][m] >= gTop) { stillOpen = false; break; }
+                        }
+                        double oTop = hasBB ? Math.Min(bTop, gTop) : gTop;
+                        double oBot = hasBB ? Math.Max(bBot, gBot) : gBot;
+                        if (stillOpen && oTop > oBot)
+                        {
+                            hasFvg = true;
+                            fTop = gTop; fBot = gBot; fAgo = j + 2;
+                            zTop = oTop; zBot = oBot;
+                            break;
+                        }
+                    }
+                }
+                if (hasBB || hasFvg)
+                {
+                    e = EntryAt50 ? (zTop + zBot) / 2 : (bull ? zTop : zBot);
+                    e = Rt(bull ? Math.Min(e, c) : Math.Max(e, c));    // never a limit through the market
+                }
+            }
+            else
+                e = c;
+
+            bool ok   = !double.IsNaN(e) && (bull ? sl < e : sl > e);
+            bool past = bull ? e >= mid : e <= mid;
+            int  q1   = (int)Math.Floor(Contracts * Tp1Percent / 100.0);
+            if (ok && past)
+            {
+                if (PastMidFullToTP2) q1 = 0;
+                else                  ok = false;
+            }
+            if (!ok)
+                return;
+
+            tDir      = dir;
+            tEntry    = e;
+            tSL       = sl;
+            tTP1      = Rt(mid);
+            tTP2      = bull ? rHi : rLo;
+            tQ1       = q1;
+            tQ2       = Contracts - q1;
+            tp1Done   = false;
+            placedBar = CurrentBars[S5];
+
+            // brackets per entry signal (must be set before the entry)
+            if (tQ1 > 0)
+            {
+                SetStopLoss("L1", CalculationMode.Price, tSL, false);
+                SetProfitTarget("L1", CalculationMode.Price, tTP1);
+            }
+            if (tQ2 > 0)
+            {
+                SetStopLoss("L2", CalculationMode.Price, tSL, false);
+                SetProfitTarget("L2", CalculationMode.Price, tTP2);
+            }
+
+            string zn = hasBB && hasFvg ? "breaker + FVG" : hasBB ? "breaker" : "FVG";
+            if (!EntryAtMarket)
+            {
+                if (bull)
+                {
+                    if (tQ1 > 0) EnterLongLimit(S5, true, tQ1, tEntry, "L1");
+                    if (tQ2 > 0) EnterLongLimit(S5, true, tQ2, tEntry, "L2");
+                }
+                else
+                {
+                    if (tQ1 > 0) EnterShortLimit(S5, true, tQ1, tEntry, "L1");
+                    if (tQ2 > 0) EnterShortLimit(S5, true, tQ2, tEntry, "L2");
+                }
+                pending = true;
+
+                if (ShowMarks)
+                {
+                    bbTag = fvTag = "";
+                    if (hasBB)
+                    {
+                        bbTag = "crtBB" + dayKey; bbStart = Times[s][bStartAgo]; bbTop = bTop; bbBot = bBot;
+                        bbBrush = bull ? Brushes.Lime : Brushes.Red;
+                    }
+                    if (hasFvg)
+                    {
+                        fvTag = "crtFVG" + dayKey; fvStart = Times[s][fAgo]; fvTop = fTop; fvBot = fBot;
+                    }
+                    DrawZones(Times[s][0], false);
+                }
+            }
+            else
+            {
+                if (bull)
+                {
+                    if (tQ1 > 0) EnterLong(S5, tQ1, "L1");
+                    if (tQ2 > 0) EnterLong(S5, tQ2, "L2");
+                }
+                else
+                {
+                    if (tQ1 > 0) EnterShort(S5, tQ1, "L1");
+                    if (tQ2 > 0) EnterShort(S5, tQ2, "L2");
+                }
+                tradedToday = true;
+            }
+
+            // Entry / SL / TP label
+            if (ShowMarks)
+            {
+                string side = bull ? (EntryAtMarket ? "BUY" : "BUY LIMIT (" + zn + ")")
+                                   : (EntryAtMarket ? "SELL" : "SELL LIMIT (" + zn + ")");
+                string txt  = side + "  " + tfTxt
+                              + "\nEntry: " + Px(tEntry)
+                              + "\nSL: "    + Px(tSL)
+                              + (tQ1 > 0 ? "\nTP1: " + Px(tTP1) + "  (" + tQ1 + " ct)" : "")
+                              + "\nTP2: "   + Px(tTP2) + "  (" + tQ2 + " ct)"
+                              + "\nRisk: "  + Px(Math.Abs(tEntry - tSL)) + " pts";
+                double y = bull ? Lows[s][0] - 20 * TickSize : Highs[s][0] + 20 * TickSize;
+                Draw.Text(this, "crtSetup" + dayKey, false, txt, Times[s][0], y, 0,
+                          Brushes.White, new SimpleFont("Arial", 11), TextAlignment.Left,
+                          Brushes.Transparent, bull ? Brushes.DarkGreen : Brushes.Maroon, 80);
+            }
+        }
+
+        // Breaker / FVG boxes. Extended to the current bar while the order waits, grey when cancelled.
+        private void DrawZones(DateTime right, bool cancelled)
+        {
+            if (!ShowMarks) return;
+            if (bbTag != "")
+                Draw.Rectangle(this, bbTag, false, bbStart, bbTop, right, bbBot,
+                               cancelled ? Brushes.Gray : bbBrush, cancelled ? Brushes.Gray : bbBrush, 20);
+            if (fvTag != "")
+                Draw.Rectangle(this, fvTag, false, fvStart, fvTop, right, fvBot,
+                               cancelled ? Brushes.Gray : Brushes.DodgerBlue, cancelled ? Brushes.Gray : Brushes.DodgerBlue, 20);
+        }
+
+        private void DrawPanel(bool inRange, bool inPos)
+        {
+            string state = inPos ? (Position.MarketPosition == MarketPosition.Long ? "LONG" : "SHORT") + (tp1Done ? " (TP1 hit)" : "")
+                         : pending ? "Waiting for retrace @ " + Px(tEntry)
+                         : tradedToday ? "Done for today"
+                         : rangeLocked && inWindow ? "Hunting" + (sweptLo ? " | low swept" : "") + (sweptHi ? " | high swept" : "")
+                         : inRange ? "Building range" : "Waiting";
+            bool hasT = !double.IsNaN(tSL);
+            string txt = "CRT Gold"
+                       + "\nRange High: " + Px(rHi)
+                       + "\nRange Low:  " + Px(rLo)
+                       + "\nMidpoint:   " + Px((rHi + rLo) / 2)
+                       + "\nRange size: " + Px(rHi - rLo) + " pts"
+                       + "\nEntry TF:   " + (rangeLocked ? entryTF + "m" : "-")
+                       + "\nState:      " + state
+                       + "\nEntry:      " + (hasT ? Px(tEntry) : "-")
+                       + "\nStop loss:  " + (hasT ? Px(tSL) : "-")
+                       + "\nTP1:        " + (hasT && tQ1 > 0 ? Px(tTP1) : "-")
+                       + "\nTP2:        " + (hasT ? Px(tTP2) : "-");
+            Draw.TextFixed(this, "crtPanel", txt, TextPosition.TopRight);
+        }
+
+        // ───────────────────────────── order / fill tracking ─────────────────────────────
+        protected override void OnOrderUpdate(Order order, double limitPrice, double stopPrice, int quantity, int filled,
+                                              double averageFillPrice, OrderState orderState, DateTime time,
+                                              ErrorCode error, string nativeError)
+        {
+            if (order.Name == "L1") l1Order = order;
+            else if (order.Name == "L2") l2Order = order;
+
+            if (orderState == OrderState.Filled || orderState == OrderState.Cancelled || orderState == OrderState.Rejected)
+            {
+                if (order == l1Order && orderState != OrderState.Filled) l1Order = null;
+                if (order == l2Order && orderState != OrderState.Filled) l2Order = null;
+            }
+        }
+
+        protected override void OnExecutionUpdate(Execution execution, string executionId, double price, int quantity,
+                                                  MarketPosition marketPosition, string orderId, DateTime time)
+        {
+            if (execution.Order != null && execution.Order.Name == "Profit target" && execution.Order.FromEntrySignal == "L1")
+                tp1Done = true;
+        }
+
+        #region Properties
+        // 1. Session (New York time)
+        [NinjaScriptProperty, Range(0, 19)]
+        [Display(Name = "Range candle opens at (hour)", Order = 1, GroupName = "1. Session (New York)")]
+        public int RangeStartHour { get; set; }
+
+        [NinjaScriptProperty, Range(1, 23)]
+        [Display(Name = "Entry window ends at (hour)", Order = 2, GroupName = "1. Session (New York)")]
+        public int WindowEndHour { get; set; }
+
+        [NinjaScriptProperty, Range(1, 17)]
+        [Display(Name = "Close all trades at (hour)", Order = 3, GroupName = "1. Session (New York)")]
+        public int FlatHour { get; set; }
+
+        // 2. Entry timeframe
+        [NinjaScriptProperty]
+        [Display(Name = "Small range -> 5m entries", Order = 1, GroupName = "2. Entry timeframe")]
+        public bool UseSmallTF { get; set; }
+
+        [NinjaScriptProperty, Range(0, double.MaxValue)]
+        [Display(Name = "Small range = below (points)", Order = 2, GroupName = "2. Entry timeframe")]
+        public double SmallRangePoints { get; set; }
+
+        // 3. Entry
+        [NinjaScriptProperty]
+        [Display(Name = "Enter at market on MSS close (no breaker/FVG)", Order = 1, GroupName = "3. Entry")]
+        public bool EntryAtMarket { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Entry at 50% of zone (off = proximal edge)", Order = 2, GroupName = "3. Entry")]
+        public bool EntryAt50 { get; set; }
+
+        [NinjaScriptProperty, Range(1, 10)]
+        [Display(Name = "Max candles in breaker block", Order = 3, GroupName = "3. Entry")]
+        public int BreakerMaxCandles { get; set; }
+
+        [NinjaScriptProperty, Range(1, 10)]
+        [Display(Name = "Swing strength (bars each side)", Order = 4, GroupName = "3. Entry")]
+        public int SwingStrength { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "MSS candle must close back inside the range", Order = 5, GroupName = "3. Entry")]
+        public bool NeedInside { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Use FVG + breaker overlap", Order = 6, GroupName = "3. Entry")]
+        public bool UseFvgOverlap { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "No breaker -> use FVG", Order = 7, GroupName = "3. Entry")]
+        public bool FvgFallback { get; set; }
+
+        // 4. Position & exits
+        [NinjaScriptProperty, Range(1, int.MaxValue)]
+        [Display(Name = "Contracts per trade", Order = 1, GroupName = "4. Position & exits")]
+        public int Contracts { get; set; }
+
+        [NinjaScriptProperty, Range(0, 100)]
+        [Display(Name = "TP1 size (% of position)", Order = 2, GroupName = "4. Position & exits")]
+        public int Tp1Percent { get; set; }
+
+        [NinjaScriptProperty, Range(0, int.MaxValue)]
+        [Display(Name = "Stop buffer beyond 4H sweep candle (ticks)", Order = 3, GroupName = "4. Position & exits")]
+        public int SlBufferTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Entry past midpoint -> full size to TP2 (off = skip)", Order = 4, GroupName = "4. Position & exits")]
+        public bool PastMidFullToTP2 { get; set; }
+
+        // 5. Filters
+        [NinjaScriptProperty]
+        [Display(Name = "Daily bias filter", Order = 1, GroupName = "5. Filters")]
+        public bool UseBias { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Bias: price vs daily open (off = previous daily candle)", Order = 2, GroupName = "5. Filters")]
+        public bool BiasPriceVsOpen { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Range size filter", Order = 3, GroupName = "5. Filters")]
+        public bool UseSizeFilter { get; set; }
+
+        [NinjaScriptProperty, Range(0, double.MaxValue)]
+        [Display(Name = "Min range size (points)", Order = 4, GroupName = "5. Filters")]
+        public double MinRangePoints { get; set; }
+
+        [NinjaScriptProperty, Range(0, double.MaxValue)]
+        [Display(Name = "Max range size (points)", Order = 5, GroupName = "5. Filters")]
+        public double MaxRangePoints { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Block news days", Order = 6, GroupName = "5. Filters")]
+        public bool UseNewsBlock { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Blocked dates (YYYY-MM-DD, comma separated)", Order = 7, GroupName = "5. Filters")]
+        public string NewsDates { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Day-of-week filter", Order = 8, GroupName = "5. Filters")]
+        public bool UseDowFilter { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Trade Monday", Order = 9, GroupName = "5. Filters")]
+        public bool TradeMon { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Trade Tuesday", Order = 10, GroupName = "5. Filters")]
+        public bool TradeTue { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Trade Wednesday", Order = 11, GroupName = "5. Filters")]
+        public bool TradeWed { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Trade Thursday", Order = 12, GroupName = "5. Filters")]
+        public bool TradeThu { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Trade Friday", Order = 13, GroupName = "5. Filters")]
+        public bool TradeFri { get; set; }
+
+        // 6. Chart
+        [NinjaScriptProperty]
+        [Display(Name = "Show range / MSS / zones / labels / panel", Order = 1, GroupName = "6. Chart")]
+        public bool ShowMarks { get; set; }
+        #endregion
+    }
+}
