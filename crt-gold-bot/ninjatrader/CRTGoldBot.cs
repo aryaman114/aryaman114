@@ -122,7 +122,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 SmallRangePoints  = 25;
 
                 EntryAtMarket     = false;
-                EntryAt50         = false;
+                EntryAt50         = true;
                 BreakerBody       = true;
                 SwingStrength     = 2;
                 NeedInside        = true;
