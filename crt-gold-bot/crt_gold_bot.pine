@@ -52,6 +52,8 @@ string entryType = input.string("Breaker block retrace", "Entry type", options =
      tooltip = "Breaker block retrace: after the MSS, place a limit order at the breaker / FVG and wait for price to come back.\nMSS candle close: enter at market on the MSS candle close.")
 string bbLevel   = input.string("Proximal edge", "Entry level in zone", options = ["Proximal edge", "50% of block"], group = G_ENTRY,
      tooltip = "Proximal edge = top of a bullish zone / bottom of a bearish zone (first touch, more fills).\n50% = middle of the zone (better price, fewer fills).")
+bool   bbBody    = input.bool(true, "Breaker = candle bodies (off = full wicks)", group = G_ENTRY,
+     tooltip = "On: the breaker box goes from body to body (open/close of the breaker candles), wicks ignored. Off: high to low including wicks.")
 int    bbMaxRun  = input.int(5, "Max candles in breaker block", minval = 1, maxval = 10, group = G_ENTRY,
      tooltip = "The breaker is the run of consecutive same-colour candles that formed the broken swing. This caps how many candles are joined into one block.")
 int    swingLen  = input.int(2, "Swing strength (bars each side)", minval = 1, maxval = 10, group = G_ENTRY,
@@ -424,14 +426,14 @@ if goLong or goShort
                     break
         if endIdx >= 0
             hasBB   := true
-            bTop    := s.h.get(endIdx)
-            bBot    := s.l.get(endIdx)
+            bTop    := bbBody ? math.max(s.o.get(endIdx), s.c.get(endIdx)) : s.h.get(endIdx)
+            bBot    := bbBody ? math.min(s.o.get(endIdx), s.c.get(endIdx)) : s.l.get(endIdx)
             bStartT := s.t.get(endIdx)
             int cnt = 1
             int i2  = endIdx - 1
             while i2 >= 0 and cnt < bbMaxRun and (bull ? s.c.get(i2) > s.o.get(i2) : s.c.get(i2) < s.o.get(i2))
-                bTop    := math.max(bTop, s.h.get(i2))
-                bBot    := math.min(bBot, s.l.get(i2))
+                bTop    := math.max(bTop, bbBody ? math.max(s.o.get(i2), s.c.get(i2)) : s.h.get(i2))
+                bBot    := math.min(bBot, bbBody ? math.min(s.o.get(i2), s.c.get(i2)) : s.l.get(i2))
                 bStartT := s.t.get(i2)
                 cnt     += 1
                 i2      -= 1

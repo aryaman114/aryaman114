@@ -122,6 +122,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 EntryAtMarket     = false;
                 EntryAt50         = false;
+                BreakerBody       = true;
                 BreakerMaxCandles = 5;
                 SwingStrength     = 2;
                 NeedInside        = true;
@@ -472,15 +473,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (endAgo >= 0)
                 {
                     hasBB     = true;
-                    bTop      = Highs[s][endAgo];
-                    bBot      = Lows[s][endAgo];
+                    bTop      = BreakerBody ? Math.Max(Opens[s][endAgo], Closes[s][endAgo]) : Highs[s][endAgo];
+                    bBot      = BreakerBody ? Math.Min(Opens[s][endAgo], Closes[s][endAgo]) : Lows[s][endAgo];
                     bStartAgo = endAgo;
                     int cnt   = 1;
                     for (int i = endAgo + 1; cnt < BreakerMaxCandles && i <= CurrentBars[s]; i++)
                     {
                         if (!(bull ? IsUp(s, i) : IsDown(s, i))) break;
-                        bTop      = Math.Max(bTop, Highs[s][i]);
-                        bBot      = Math.Min(bBot, Lows[s][i]);
+                        bTop      = Math.Max(bTop, BreakerBody ? Math.Max(Opens[s][i], Closes[s][i]) : Highs[s][i]);
+                        bBot      = Math.Min(bBot, BreakerBody ? Math.Min(Opens[s][i], Closes[s][i]) : Lows[s][i]);
                         bStartAgo = i;
                         cnt++;
                     }
@@ -708,6 +709,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Entry at 50% of zone (off = proximal edge)", Order = 2, GroupName = "3. Entry")]
         public bool EntryAt50 { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Breaker = candle bodies (off = full wicks)", Order = 3, GroupName = "3. Entry")]
+        public bool BreakerBody { get; set; }
 
         [NinjaScriptProperty, Range(1, 10)]
         [Display(Name = "Max candles in breaker block", Order = 3, GroupName = "3. Entry")]
