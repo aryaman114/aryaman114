@@ -10,7 +10,7 @@
 //                 -> limit buy at the BULLISH BREAKER (low L -> high H -> lower low -> close above H; breaker = L->H leg, body to body)
 //  Sell model   : range HIGH swept -> entry-TF candle CLOSES below last swing low (MSS)
 //                 -> limit sell at the BEARISH BREAKER (high H -> low L -> higher high -> close below L; breaker = H->L leg, body to body)
-//  Zone choice  : breaker + overlapping FVG -> overlap zone | breaker only -> breaker | no breaker -> FVG | none -> no trade
+//  Zone choice  : 15m + breaker nearer than FVG -> breaker | breaker + overlapping FVG -> overlap zone | breaker only -> breaker | no breaker -> FVG | none -> no trade
 //  Stop loss    : 4H sweep candle (06:00-10:00 NY) LOW for buys / HIGH for sells (+ optional buffer)
 //  TP1          : range midpoint (50%), stop stays at the original SL (no breakeven)
 //  TP2          : opposite side of the range (50%)
@@ -127,6 +127,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 SwingStrength     = 2;
                 NeedInside        = true;
                 UseFvgOverlap     = true;
+                BreakerFirst15    = true;
                 FvgFallback       = true;
 
                 Contracts         = 2;
@@ -460,6 +461,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             bool   hasBB = false, hasFvg = false;
             double bTop = double.NaN, bBot = double.NaN, fTop = double.NaN, fBot = double.NaN;
             int    bStartAgo = -1, fAgo = -1;
+            string zSrc = "breaker";
 
             if (!EntryAtMarket)
             {
@@ -489,10 +491,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                     }
                 }
 
-                // Entry zone: breaker + overlapping FVG -> overlap | breaker -> breaker | no breaker -> FVG
+                // Entry zone:
+                //   15m, breaker nearer to price than the FVG -> breaker (FVG ignored)
+                //   breaker + overlapping FVG -> overlap | breaker -> breaker | no breaker -> FVG
                 double   zTop    = bTop, zBot = bBot;
-                bool     wantFvg = hasBB ? UseFvgOverlap : FvgFallback;
+                bool     wantFvg = hasBB ? (UseFvgOverlap || (BreakerFirst15 && s == S15)) : FvgFallback;
                 DateTime extT    = bull ? c4LoTime : c4HiTime;   // leg = candle of the sweep extreme -> MSS candle
+                double   nTop = double.NaN, nBot = double.NaN;  int nAgo = -1;          // nearest open FVG
+                double   oTop = double.NaN, oBot = double.NaN, ofTop = double.NaN, ofBot = double.NaN; int ofAgo = -1;  // first overlapping
                 if (wantFvg)
                 {
                     for (int j = 0; j + 2 <= CurrentBars[s]; j++)
@@ -508,15 +514,33 @@ namespace NinjaTrader.NinjaScript.Strategies
                         {
                             if (bull ? Lows[s][m] <= gBot : Highs[s][m] >= gTop) { stillOpen = false; break; }
                         }
-                        double oTop = hasBB ? Math.Min(bTop, gTop) : gTop;
-                        double oBot = hasBB ? Math.Max(bBot, gBot) : gBot;
-                        if (stillOpen && oTop > oBot)
+                        if (!stillOpen) continue;
+
+                        if (nAgo < 0) { nTop = gTop; nBot = gBot; nAgo = j + 2; }
+                        if (hasBB && ofAgo < 0 && Math.Min(bTop, gTop) > Math.Max(bBot, gBot))
                         {
-                            hasFvg = true;
-                            fTop = gTop; fBot = gBot; fAgo = j + 2;
-                            zTop = oTop; zBot = oBot;
-                            break;
+                            oTop = Math.Min(bTop, gTop); oBot = Math.Max(bBot, gBot);
+                            ofTop = gTop; ofBot = gBot; ofAgo = j + 2;
                         }
+                        if (nAgo >= 0 && (!hasBB || ofAgo >= 0)) break;
+                    }
+                }
+
+                if (!hasBB && nAgo >= 0)
+                {
+                    hasFvg = true; fTop = nTop; fBot = nBot; fAgo = nAgo;
+                    zTop = nTop; zBot = nBot; zSrc = "FVG";
+                }
+                else if (hasBB)
+                {
+                    // breaker reached first on the retrace: buy -> its top at/above the FVG top, sell -> its bottom at/below the FVG bottom
+                    bool bbFirst = BreakerFirst15 && s == S15 && nAgo >= 0 && (bull ? bTop >= nTop : bBot <= nBot);
+                    if (bbFirst)
+                        zSrc = "breaker (first)";
+                    else if (UseFvgOverlap && ofAgo >= 0)
+                    {
+                        hasFvg = true; fTop = ofTop; fBot = ofBot; fAgo = ofAgo;
+                        zTop = oTop; zBot = oBot; zSrc = "breaker + FVG";
                     }
                 }
                 if (hasBB || hasFvg)
@@ -561,7 +585,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 SetProfitTarget("L2", CalculationMode.Price, tTP2);
             }
 
-            string zn = hasBB && hasFvg ? "breaker + FVG" : hasBB ? "breaker" : "FVG";
+            string zn = zSrc;
             if (!EntryAtMarket)
             {
                 if (bull)
@@ -729,7 +753,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool UseFvgOverlap { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "No breaker -> use FVG", Order = 7, GroupName = "3. Entry")]
+        [Display(Name = "15m: breaker nearer than FVG -> breaker entry", Order = 7, GroupName = "3. Entry")]
+        public bool BreakerFirst15 { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "No breaker -> use FVG", Order = 8, GroupName = "3. Entry")]
         public bool FvgFallback { get; set; }
 
         // 4. Position & exits

@@ -12,7 +12,8 @@
 //  Sell model   : range HIGH swept -> entry-TF candle CLOSES below last swing low (MSS)
 //                 -> limit sell on the retrace into the BEARISH BREAKER
 //                    structure: high H -> low L -> higher high (sweep) -> close below L; breaker = H->L leg, body to body
-//  FVG          : breaker + overlapping FVG -> entry in the OVERLAP zone
+//  FVG          : 15m and breaker nearer to price than the FVG -> breaker
+//                 breaker + overlapping FVG -> entry in the OVERLAP zone
 //                 breaker, no overlapping FVG -> breaker
 //                 no breaker -> FVG from the MSS leg
 //                 neither    -> no trade
@@ -59,6 +60,8 @@ int    swingLen  = input.int(2, "Swing strength (bars each side)", minval = 1, m
 bool   needInside = input.bool(true, "MSS candle must close back inside the range", group = G_ENTRY)
 bool   useFVG     = input.bool(true, "Use FVG + breaker overlap", group = G_ENTRY,
      tooltip = "Looks for an open FVG in the move from the sweep to the MSS. If it overlaps the breaker, the entry is placed in the overlap zone. If there is no FVG or no overlap, the breaker alone is used.")
+bool   bbFirst15  = input.bool(true, "15m: breaker nearer than FVG -> breaker entry", group = G_ENTRY,
+     tooltip = "On 15m days, if a breaker and an FVG are both present and the breaker is closer to price (reached first on the retrace), the entry is placed in the breaker and the FVG is ignored.")
 bool   fvgFallback = input.bool(true, "No breaker -> use FVG", group = G_ENTRY,
      tooltip = "If no breaker block is found after the MSS, place the limit order at the nearest open FVG (entry timeframe) from the move between the sweep and the MSS. Off = skip the setup.")
 
@@ -408,6 +411,7 @@ if goLong or goShort
     float fTop    = na
     float fBot    = na
     int   fT      = na
+    string zSrc   = "breaker"
 
     if useBreaker
         int n = s.c.size()
@@ -432,12 +436,23 @@ if goLong or goShort
                 bBot := math.min(bBot, cBot)
 
         // Entry zone:
-        //   breaker + overlapping FVG -> overlap zone
-        //   breaker only              -> breaker
-        //   no breaker                -> nearest open FVG (if fvgFallback)
+        //   15m, breaker nearer to price than the FVG -> breaker (FVG ignored)
+        //   breaker + overlapping FVG                 -> overlap zone
+        //   breaker only                              -> breaker
+        //   no breaker                                -> nearest open FVG (if fvgFallback)
         float zTop    = bTop
         float zBot    = bBot
-        bool  wantFvg = hasBB ? useFVG : fvgFallback
+        bool  wantFvg = hasBB ? (useFVG or (bbFirst15 and entryTF == 15)) : fvgFallback
+        // nearest open FVG
+        float nTop  = na
+        float nBot  = na
+        int   nT    = na
+        // first open FVG overlapping the breaker
+        float oTop  = na
+        float oBot  = na
+        float ofTop = na
+        float ofBot = na
+        int   ofT   = na
         if wantFvg and n >= 3
             int ms   = entryTF * 60000
             int extT = bull ? c4LoT : c4HiT
@@ -455,16 +470,41 @@ if goLong or goShort
                             if bull ? s.l.get(m) <= gBot : s.h.get(m) >= gTop
                                 stillOpen := false
                                 break
-                    float oTop = hasBB ? math.min(bTop, gTop) : gTop
-                    float oBot = hasBB ? math.max(bBot, gBot) : gBot
-                    if stillOpen and oTop > oBot
-                        hasFvg := true
-                        fTop   := gTop
-                        fBot   := gBot
-                        fT     := s.t.get(j - 2)
-                        zTop   := oTop
-                        zBot   := oBot
-                        break
+                    if stillOpen
+                        if na(nT)
+                            nTop := gTop
+                            nBot := gBot
+                            nT   := s.t.get(j - 2)
+                        if hasBB and na(ofT) and math.min(bTop, gTop) > math.max(bBot, gBot)
+                            oTop  := math.min(bTop, gTop)
+                            oBot  := math.max(bBot, gBot)
+                            ofTop := gTop
+                            ofBot := gBot
+                            ofT   := s.t.get(j - 2)
+                        if not na(nT) and (not hasBB or not na(ofT))
+                            break
+
+        if not hasBB and not na(nT)
+            hasFvg := true
+            fTop   := nTop
+            fBot   := nBot
+            fT     := nT
+            zTop   := nTop
+            zBot   := nBot
+            zSrc   := "FVG"
+        else if hasBB
+            // breaker reached first on the retrace: buy -> its top is at/above the FVG top, sell -> its bottom at/below the FVG bottom
+            bool bbFirst = bbFirst15 and entryTF == 15 and not na(nT) and (bull ? bTop >= nTop : bBot <= nBot)
+            if bbFirst
+                zSrc := "breaker (first)"
+            else if useFVG and not na(ofT)
+                hasFvg := true
+                fTop   := ofTop
+                fBot   := ofBot
+                fT     := ofT
+                zTop   := oTop
+                zBot   := oBot
+                zSrc   := "breaker + FVG"
         if hasBB or hasFvg
             e := bbLevel == "Proximal edge" ? (bull ? zTop : zBot) : (zTop + zBot) / 2
             e := bull ? math.min(e, close) : math.max(e, close)   // never a limit through the market
@@ -492,7 +532,7 @@ if goLong or goShort
         placedNow := true
         string id  = bull ? "CRT Long" : "CRT Short"
         string msg = f_entryMsg(bull ? "buy" : "sell", qtyTotal, sl)
-        string zn  = hasBB and hasFvg ? "BB+FVG" : hasBB ? "BB" : "FVG"
+        string zn  = zSrc == "breaker + FVG" ? "BB+FVG" : zSrc == "FVG" ? "FVG" : "BB"
         if useBreaker
             strategy.entry(id, bull ? strategy.long : strategy.short, qty = qtyTotal, limit = e,
                  comment = (bull ? "CRT Buy " : "CRT Sell ") + tfTxt + " (" + zn + ")", alert_message = msg)
@@ -515,7 +555,7 @@ if goLong or goShort
 
         // Entry / SL / TP price label on the chart
         if showLvls
-            string zone = hasBB and hasFvg ? "breaker + FVG" : hasBB ? "breaker" : "FVG"
+            string zone = zSrc
             string side = bull ? (useBreaker ? "BUY LIMIT (" + zone + ")" : "BUY") : (useBreaker ? "SELL LIMIT (" + zone + ")" : "SELL")
             string txt  = side + "  " + tfTxt + "\nEntry: " + f_px(e) + "\nSL: " + f_px(sl) +
                  (q1 > 0 ? "\nTP1: " + f_px(mid) + "  (" + str.tostring(q1) + " ct)" : "") +
