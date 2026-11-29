@@ -16,11 +16,11 @@ NinjaTrader 8 version: [`ninjatrader/CRTGoldBot.cs`](ninjatrader/CRTGoldBot.cs) 
 | **Buy model** | Price sweeps the range **low**, then an entry-timeframe candle **closes above** the last swing high (MSS) back inside the range → **limit buy** at the **bullish breaker block** |
 | **Sell model** | Price sweeps the range **high**, then an entry-timeframe candle **closes below** the last swing low (MSS) back inside the range → **limit sell** at the **bearish breaker block** |
 | Breaker block | **Buy:** low L → high H → lower low (sweep) → close above H (MSS). Breaker = the whole **L → H leg**, **body to body** (lowest body to highest body). **Sell:** high H → low L → higher high (sweep) → close below L; breaker = **H → L leg**, body to body. Entry at **50% of the breaker** (setting: proximal edge) |
+| Small breaker | Breaker **10 points or less** tall → limit order at the breaker **edge** (fills on the first touch). Bigger breaker → **50%** of the breaker. Setting, 0 = off |
 | Breaker vs FVG | **Breaker present → entry in the breaker** (50%), any 15m FVG is ignored |
 | No breaker | If no breaker block is found after the MSS, the limit order goes at the **nearest open FVG (on the entry timeframe)** from the move between the sweep and the MSS. No breaker and no FVG → no trade |
 | Unfilled order | Stays live after 10:00 AM. Cancelled if price reaches **TP1 without filling** the order, if price trades through the **stop level** first, or at **12:00 PM NY** (close-all time) |
 | Stop loss | **4H sweep candle** (the 06:00–10:00 NY candle) **low** for a buy, **high** for a sell, measured up to the entry. Buffer is 0 ticks by default (setting) |
-| Max stop | Setup **ignored** if the stop loss is **more than 30 points** from the entry (setting, 0 = off). A grey "Skipped" label marks it on the chart |
 | TP1 | Range **midpoint**, 50% of the position. The stop **stays at the original SL** (no breakeven) |
 | TP2 | **Opposite side** of the range, the remaining 50% |
 | Time exit | Any open trade is closed at **12:00 PM NY** |

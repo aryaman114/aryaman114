@@ -11,11 +11,11 @@
 //  Sell model   : range HIGH swept -> entry-TF candle CLOSES below last swing low (MSS)
 //                 -> limit sell on the retrace into the BEARISH BREAKER
 //                    structure: high H -> low L -> higher high (sweep) -> close below L; breaker = H->L leg, body to body
+//  Entry level  : breaker <= 10 points tall -> limit at the breaker edge (first touch); bigger -> 50% of the breaker
 //  Zone choice  : breaker present -> entry in the BREAKER (15m FVG ignored)
 //                 no breaker      -> 15m FVG from the MSS leg
 //                 neither         -> no trade
 //  Stop loss    : 4H sweep candle (06:00-10:00 NY) LOW for buys / HIGH for sells (+ optional buffer)
-//                 setup ignored if the stop is more than 30 points from the entry
 //  TP1          : range midpoint (50%) - stop stays at the original SL (no breakeven)
 //  TP2          : opposite side of the range (50%)
 //  News filter  : flat from 2 min before to 2 min after each news time you enter (on/off setting)
@@ -47,6 +47,8 @@ string entryType = input.string("Breaker block retrace", "Entry type", options =
      tooltip = "Breaker block retrace: after the MSS, place a limit order at the breaker / FVG and wait for price to come back.\nMSS candle close: enter at market on the MSS candle close.")
 string bbLevel   = input.string("50% of block", "Entry level in zone", options = ["50% of block", "Proximal edge"], group = G_ENTRY,
      tooltip = "Proximal edge = top of a bullish zone / bottom of a bearish zone (first touch, more fills).\n50% = middle of the zone (better price, fewer fills).")
+float  bbTouchPts = input.float(10.0, "Breaker up to (points) -> enter on first touch", minval = 0, step = 0.5, group = G_ENTRY,
+     tooltip = "If the breaker box is this many points tall or less, the limit order goes at its proximal edge (top for a buy, bottom for a sell) and fills as soon as price touches the breaker.\nBigger breakers use the 'Entry level in zone' setting (50%). 0 = off.")
 bool   bbBody    = input.bool(true, "Breaker = candle bodies (off = full wicks)", group = G_ENTRY,
      tooltip = "Breaker = the leg from the low to the high (buy) / high to low (sell) before the sweep.\nOn: box from the lowest body to the highest body of that leg (wicks ignored). Off: lowest low to highest high.")
 int    swingLen  = input.int(2, "Swing strength (bars each side)", minval = 1, maxval = 10, group = G_ENTRY,
@@ -62,8 +64,6 @@ int    tp1Pct   = input.int(50, "TP1 size (% of position)", minval = 0, maxval =
 int    slBuf    = input.int(0, "Stop buffer beyond 4H sweep candle (ticks)", minval = 0, group = G_RISK,
      tooltip = "SL = low of the 4H sweep candle (buy) / high of the 4H sweep candle (sell). 0 = exactly at the candle low/high.")
 string pastMid  = input.string("Skip trade", "If entry is already past the midpoint", options = ["Skip trade", "Send full size to TP2"], group = G_RISK)
-float  maxSlPts = input.float(30.0, "Skip setup if stop loss is more than (points)", minval = 0, step = 0.5, group = G_RISK,
-     tooltip = "Distance from the entry price to the stop loss. Setups with a bigger stop are ignored (no order). 0 = no limit.")
 
 string G_FILT = "Filters (all OFF by default)"
 bool   useBias   = input.bool(false, "Daily bias filter", group = G_FILT, inline = "bias")
@@ -494,20 +494,17 @@ if goLong or goShort
                         zBot   := gBot
                         zSrc   := "FVG"
                         break
+        // Small breaker (<= bbTouchPts) -> enter on the first touch of the breaker (proximal edge)
+        bool touchEntry = hasBB and bbTouchPts > 0 and (bTop - bBot) <= bbTouchPts
+        if touchEntry
+            zSrc := "breaker touch"
         if hasBB or hasFvg
-            e := bbLevel == "Proximal edge" ? (bull ? zTop : zBot) : (zTop + zBot) / 2
+            e := touchEntry or bbLevel == "Proximal edge" ? (bull ? zTop : zBot) : (zTop + zBot) / 2
             e := bull ? math.min(e, close) : math.max(e, close)   // never a limit through the market
     else
         e := close
 
     bool ok   = not na(e) and (bull ? sl < e : sl > e)
-    // Ignore the setup if the stop loss is too wide
-    if ok and maxSlPts > 0 and math.abs(e - sl) > maxSlPts
-        ok := false
-        if showLvls
-            label.new(bar_index, bull ? low : high, "Skipped: SL " + str.tostring(math.abs(e - sl), "#.##") + " pts > " + str.tostring(maxSlPts) + " max",
-                 yloc = bull ? yloc.belowbar : yloc.abovebar, style = bull ? label.style_label_up : label.style_label_down,
-                 color = color.new(color.gray, 20), textcolor = color.white, size = size.small)
     bool past = bull ? e >= mid : e <= mid
     int  q1   = q1Base
     if ok and past
