@@ -153,6 +153,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 ShowMarks         = true;
                 BoxOpacity        = 15;
+                LabelOpacity      = 40;
             }
             else if (State == State.Configure)
             {
@@ -666,7 +667,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 double y = bull ? Lows[s][0] - 20 * TickSize : Highs[s][0] + 20 * TickSize;
                 Draw.Text(this, "crtSetup" + dayKey, false, txt, Times[s][0], y, 0,
                           Brushes.White, new SimpleFont("Arial", 11), TextAlignment.Left,
-                          Brushes.Transparent, bull ? Brushes.DarkGreen : Brushes.Maroon, 80);
+                          Brushes.Transparent, bull ? Brushes.DarkGreen : Brushes.Maroon, LabelOpacity);
             }
         }
 
@@ -871,6 +872,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty, Range(0, 100)]
         [Display(Name = "Box fill + outline opacity (%)", Order = 2, GroupName = "6. Chart")]
         public int BoxOpacity { get; set; }
+
+        [NinjaScriptProperty, Range(0, 100)]
+        [Display(Name = "Entry / SL / TP text box opacity (%)", Order = 3, GroupName = "6. Chart")]
+        public int LabelOpacity { get; set; }
         #endregion
     }
 }

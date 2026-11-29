@@ -95,6 +95,8 @@ int    boxOpac  = input.int(15, "Box fill + outline opacity (%)", minval = 0, ma
      tooltip = "Opacity of the breaker / FVG boxes and their outlines. 15 = very light, 100 = solid.")
 int    boxTr    = 100 - boxOpac      // Pine colours use transparency (100 - opacity)
 bool   showLvls = input.bool(true, "Show entry / SL / TP prices", group = G_VIS)
+int    lblOpac  = input.int(40, "Entry / SL / TP text box opacity (%)", minval = 0, maxval = 100, step = 5, group = G_VIS,
+     tooltip = "Background opacity of the green / red Entry-SL-TP label. The text stays solid white.")
 
 string G_HOOK = "TradersPost webhook"
 string tickerIn   = input.string("", "TradersPost ticker (blank = chart ticker)", group = G_HOOK,
@@ -550,7 +552,7 @@ if goLong or goShort
                  "\nRisk: " + f_px(math.abs(e - sl)) + " pts"
             label.new(bar_index, bull ? low : high, txt, yloc = bull ? yloc.belowbar : yloc.abovebar,
                  style = bull ? label.style_label_up : label.style_label_down,
-                 color = bull ? color.new(color.green, 15) : color.new(color.maroon, 15), textcolor = color.white,
+                 color = bull ? color.new(color.green, 100 - lblOpac) : color.new(color.maroon, 100 - lblOpac), textcolor = color.white,
                  size = size.small, textalign = text.align_left)
 
 // ───────────────────────────── Exit management ─────────────────────────────
