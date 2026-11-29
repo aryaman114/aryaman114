@@ -132,6 +132,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EntryAt50         = true;
                 BreakerBody       = true;
                 SwingStrength     = 2;
+                SwingLeft         = 1;
                 NeedInside        = true;
                 UseMotherCandle   = true;
                 BreakerContinuous = true;
@@ -245,16 +246,16 @@ namespace NinjaTrader.NinjaScript.Strategies
                 CheckMss(S15);
         }
 
-        // Swing high / low confirmed SwingStrength candles after it formed (same as Pine)
+        // Swing high / low: SwingLeft candles before it and SwingStrength candles after it (confirmed SwingStrength candles later)
         private void UpdateSwings(int s)
         {
-            int L = SwingStrength;
-            if (CurrentBars[s] < 2 * L)
+            int L = SwingStrength, Lb = SwingLeft;
+            if (CurrentBars[s] < L + Lb)
                 return;
 
             double pH = Highs[s][L], pL = Lows[s][L];
             bool isPH = true, isPL = true;
-            for (int i = 0; i <= 2 * L; i++)
+            for (int i = 0; i <= L + Lb; i++)
             {
                 if (i == L) continue;
                 if (Highs[s][i] >= pH) isPH = false;
@@ -828,8 +829,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool BreakerBody { get; set; }
 
         [NinjaScriptProperty, Range(1, 10)]
-        [Display(Name = "Swing strength (bars each side)", Order = 4, GroupName = "2. Entry")]
+        [Display(Name = "Swing: candles after (right)", Order = 4, GroupName = "2. Entry")]
         public int SwingStrength { get; set; }
+
+        [NinjaScriptProperty, Range(1, 10)]
+        [Display(Name = "Swing: candles before (left, 1 = lower highs count as swings)", Order = 4, GroupName = "2. Entry")]
+        public int SwingLeft { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "MSS candle must close back inside the range", Order = 5, GroupName = "2. Entry")]
