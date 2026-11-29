@@ -9,6 +9,7 @@
 //                 -> limit buy at the BULLISH BREAKER (low L -> high H -> lower low -> close above H; breaker = L->H leg, body to body)
 //  Sell model   : range HIGH swept -> entry-TF candle CLOSES below last swing low (MSS)
 //                 -> limit sell at the BEARISH BREAKER (high H -> low L -> higher high -> close below L; breaker = H->L leg, body to body)
+//  MSS filter   : a swing inside a mother candle is internal - the MSS must close beyond the mother candle's high / low
 //  Entry level  : 50% of the breaker (or FVG)
 //  Zone choice  : breaker present -> breaker (15m FVG ignored) | no breaker -> 15m FVG | neither -> no trade
 //  Stop loss    : 4H sweep candle (06:00-10:00 NY) LOW for buys / HIGH for sells (+ optional buffer)
@@ -130,6 +131,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BreakerBody       = true;
                 SwingStrength     = 2;
                 NeedInside        = true;
+                UseMotherCandle   = true;
                 FvgFallback       = true;
 
                 Contracts         = 2;
@@ -263,6 +265,23 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             p.Add(price); b.Add(bar); t.Add(time);
             if (p.Count > 100) { p.RemoveAt(0); b.RemoveAt(0); t.RemoveAt(0); }
+        }
+
+        // Mother candle: the earliest of the previous 20 candles whose high-low contains every candle from it up to kAgo.
+        // Returns kAgo itself if there is none.
+        private int MotherAgo(int s, int kAgo)
+        {
+            int best = kAgo;
+            for (int mAgo = kAgo + 1; mAgo <= kAgo + 20 && mAgo <= CurrentBars[s]; mAgo++)
+            {
+                bool contains = true;
+                for (int j = kAgo; j < mAgo; j++)
+                {
+                    if (Highs[s][j] > Highs[s][mAgo] || Lows[s][j] < Lows[s][mAgo]) { contains = false; break; }
+                }
+                if (contains) best = mAgo;
+            }
+            return best;
         }
 
         // Latest confirmed swing whose candle closed before 'before' (= before the candle holding the sweep extreme)
@@ -446,6 +465,20 @@ namespace NinjaTrader.NinjaScript.Strategies
             DateTime swLT = il >= 0 ? plT[s][il] : DateTime.MinValue;
             swHBar  = ih >= 0 ? phB[s][ih] : -1;
             swLBar  = il >= 0 ? plB[s][il] : -1;
+            // Inside-bar filter: a swing inside a mother candle is internal -> the level to break is the mother candle's high / low
+            if (UseMotherCandle)
+            {
+                if (ih >= 0 && CurrentBars[s] - swHBar <= 230)
+                {
+                    int k = CurrentBars[s] - swHBar, m = MotherAgo(s, k);
+                    if (m != k) { swH = Highs[s][m]; swHT = Times[s][m]; swHBar = CurrentBars[s] - m; }
+                }
+                if (il >= 0 && CurrentBars[s] - swLBar <= 230)
+                {
+                    int k = CurrentBars[s] - swLBar, m = MotherAgo(s, k);
+                    if (m != k) { swL = Lows[s][m]; swLT = Times[s][m]; swLBar = CurrentBars[s] - m; }
+                }
+            }
             swHTime = swHT;
             swLTime = swLT;
 
@@ -772,6 +805,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "MSS candle must close back inside the range", Order = 5, GroupName = "2. Entry")]
         public bool NeedInside { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Inside-bar filter: swing inside a mother candle -> MSS must break the mother", Order = 7, GroupName = "2. Entry")]
+        public bool UseMotherCandle { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "No breaker -> use FVG", Order = 6, GroupName = "2. Entry")]

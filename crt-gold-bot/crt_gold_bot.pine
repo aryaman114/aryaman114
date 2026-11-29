@@ -11,6 +11,7 @@
 //  Sell model   : range HIGH swept -> entry-TF candle CLOSES below last swing low (MSS)
 //                 -> limit sell on the retrace into the BEARISH BREAKER
 //                    structure: high H -> low L -> higher high (sweep) -> close below L; breaker = H->L leg, body to body
+//  MSS filter   : a swing inside a mother candle is internal - the MSS must close beyond the mother candle's high / low
 //  Entry level  : 50% of the breaker (or FVG)
 //  Zone choice  : breaker present -> entry in the BREAKER (15m FVG ignored)
 //                 no breaker      -> 15m FVG from the MSS leg
@@ -52,6 +53,8 @@ bool   bbBody    = input.bool(true, "Breaker = candle bodies (off = full wicks)"
 int    swingLen  = input.int(2, "Swing strength (bars each side)", minval = 1, maxval = 10, group = G_ENTRY,
      tooltip = "A swing high/low on the entry timeframe needs this many lower highs / higher lows on each side.")
 bool   needInside = input.bool(true, "MSS candle must close back inside the range", group = G_ENTRY)
+bool   useMother  = input.bool(true, "Inside-bar filter (mother candle)", group = G_ENTRY,
+     tooltip = "If the swing to break sits inside a bigger 'mother' candle (that candle's high-low contains every candle up to the swing), the swing is only internal structure.\nThen the MSS must close beyond the MOTHER candle's low (sell) / high (buy).")
 bool   fvgFallback = input.bool(true, "No breaker -> use FVG", group = G_ENTRY,
      tooltip = "A breaker always comes first: if a breaker is found, the entry is in the breaker and any FVG is ignored.\nIf no breaker is found after the MSS, the limit order goes at the nearest open 15m FVG from the move between the sweep and the MSS. Off = skip the setup.")
 
@@ -183,6 +186,21 @@ method pivotBefore(LTF s, bool isHigh, int beforeT) =>
                 pt := ts.get(i)
                 break
     [p, pt]
+
+// Mother candle: the earliest of the previous 20 candles whose high-low contains every candle up to index k.
+// Returns k itself if there is none.
+method motherIdx(LTF s, int k) =>
+    int best = k
+    if k > 0
+        for m = k - 1 to math.max(0, k - 20)
+            bool contains = true
+            for j = m + 1 to k
+                if s.h.get(j) > s.h.get(m) or s.l.get(j) < s.l.get(m)
+                    contains := false
+                    break
+            if contains
+                best := m
+    best
 
 method feed(LTF s) =>
     s.closedNow := false
@@ -379,8 +397,28 @@ bool commonOK    = sizeOK and newsOK and dowOK
 int msTF   = entryTF * 60000
 int legLoT = na(c4LoT) ? na : c4LoT - c4LoT % msTF    // entry-TF candle holding the sweep low
 int legHiT = na(c4HiT) ? na : c4HiT - c4HiT % msTF    // entry-TF candle holding the sweep high
-[swH, swHT] = s.pivotBefore(true, legLoT)
-[swL, swLT] = s.pivotBefore(false, legHiT)
+[rawH, rawHT] = s.pivotBefore(true, legLoT)
+[rawL, rawLT] = s.pivotBefore(false, legHiT)
+float swH  = rawH
+int   swHT = rawHT
+float swL  = rawL
+int   swLT = rawLT
+// Inside-bar filter: a swing inside a mother candle is internal -> the level to break is the mother candle's high / low
+if useMother
+    if not na(rawHT)
+        int k = s.t.indexof(rawHT)
+        if k >= 0
+            int m = s.motherIdx(k)
+            if m != k
+                swH  := s.h.get(m)
+                swHT := s.t.get(m)
+    if not na(rawLT)
+        int k = s.t.indexof(rawLT)
+        if k >= 0
+            int m = s.motherIdx(k)
+            if m != k
+                swL  := s.l.get(m)
+                swLT := s.t.get(m)
 
 bool insideOK = not needInside or (close > rLo and close < rHi)
 bool mssLong  = hunt and s.closedNow and sweptLo and not na(swH) and swHT >= rStartT and
