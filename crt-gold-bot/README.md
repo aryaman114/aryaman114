@@ -15,7 +15,7 @@ File: [`crt_gold_bot.pine`](crt_gold_bot.pine)
 | **Sell model** | Price sweeps the range **high**, then a 15m candle **closes below** the last 15m swing low (MSS) back inside the range → **limit sell** at the **bearish breaker block** |
 | Breaker block | The run of **consecutive** same-colour candles (up to 5) that formed the broken swing: up-close candles at the swing high for a buy, down-close candles at the swing low for a sell. Entry at the proximal edge (or 50%, setting) |
 | Unfilled order | Cancelled at 10:00 AM NY, if price trades through the stop level first, or if price reaches TP1 without retracing |
-| Stop loss | Beyond the sweep wick (lowest low / highest high of the sweep) plus a buffer of 2 ticks |
+| Stop loss | **4H sweep candle** (the 06:00–10:00 NY candle) **low** for a buy, **high** for a sell, measured up to the entry. Buffer is 0 ticks by default (setting) |
 | TP1 | Range **midpoint**, 50% of the position. The stop **stays at the original SL** (no breakeven) |
 | TP2 | **Opposite side** of the range, the remaining 50% |
 | Time exit | Any open trade is closed at **12:00 PM NY** |
@@ -39,8 +39,8 @@ File: [`crt_gold_bot.pine`](crt_gold_bot.pine)
              15m candle closes above last swing high ──► "MSS ▲" dashed line + label
              bullish breaker = consecutive up candles that made that swing high (green box)
              limit BUY (qty 2) at top of breaker; filled when price retraces into it
-             Stop = sweep low − 2 ticks
-             TP1  = M (1 contract), stop stays at sweep low
+             Stop = low of the 4H sweep candle (06:00–10:00)
+             TP1  = M (1 contract), stop stays at 4H candle low
              TP2  = H (1 contract)
 12:00        anything still open is closed
 ```
