@@ -617,10 +617,10 @@ if goLong or goShort
                  (q1 > 0 ? "\nTP1: " + f_px(mid) + "  (" + str.tostring(q1) + " ct)" : "") +
                  "\nTP2: " + f_px(bull ? rHi : rLo) + "  (" + str.tostring(qtyTotal - q1) + " ct)" +
                  "\nRisk: " + f_px(math.abs(e - sl)) + " pts"
-            // text box sits just above the sweep candle (sell: candle of the sweep high, buy: candle of the sweep low)
+            // text box at the sweep candle: sell -> just ABOVE the sweep-high candle, buy -> just BELOW the sweep-low candle
             int   lblT = bull ? c4LoT : c4HiT
-            float lblY = (bull ? c4LoBarHi : c4Hi) + 2 * syminfo.mintick
-            label.new(lblT, lblY, txt, xloc = xloc.bar_time, yloc = yloc.price, style = label.style_label_down,
+            float lblY = bull ? c4Lo - 2 * syminfo.mintick : c4Hi + 2 * syminfo.mintick
+            label.new(lblT, lblY, txt, xloc = xloc.bar_time, yloc = yloc.price, style = bull ? label.style_label_up : label.style_label_down,
                  color = bull ? color.new(color.green, 100 - lblOpac) : color.new(color.maroon, 100 - lblOpac), textcolor = color.white,
                  size = size.small, textalign = text.align_left)
 

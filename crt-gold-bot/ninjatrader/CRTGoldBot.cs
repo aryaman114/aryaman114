@@ -729,11 +729,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                               + (tQ1 > 0 ? "\nTP1: " + Px(tTP1) + "  (" + tQ1 + " ct)" : "")
                               + "\nTP2: "   + Px(tTP2) + "  (" + tQ2 + " ct)"
                               + "\nRisk: "  + Px(Math.Abs(tEntry - tSL)) + " pts";
-                // text box sits just above the sweep candle (sell: candle of the sweep high, buy: candle of the sweep low),
-                // anchored above its high and shifted up by half the box height
+                // text box at the sweep candle: sell -> just ABOVE the sweep-high candle, buy -> just BELOW the sweep-low candle
+                // (anchored 4 ticks beyond the wick and shifted by half the box height so it does not cover the candle)
                 DateTime lblT = bull ? c4LoTime : c4HiTime;
-                double   y    = (bull ? c4LoBarHigh : c4Hi) + 4 * TickSize;
-                Draw.Text(this, "crtSetup" + dayKey, false, txt, lblT, y, 50,
+                double   y    = bull ? c4Lo - 4 * TickSize : c4Hi + 4 * TickSize;
+                Draw.Text(this, "crtSetup" + dayKey, false, txt, lblT, y, bull ? -50 : 50,
                           Brushes.White, new SimpleFont("Arial", 11), TextAlignment.Left,
                           Brushes.Transparent, bull ? Brushes.DarkGreen : Brushes.Maroon, LabelOpacity);
             }
