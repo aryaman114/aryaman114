@@ -2,9 +2,8 @@
 // ICT Candle Range Theory (CRT) bot for COMEX Gold - MGC (micro) / GC (full size)
 //
 //  Range candle : the 4H candle that opens at 2:00 AM New York time (02:00-06:00 NY)
-//  Entry TF     : range < 25 points -> 5m MSS + 5m breaker / FVG
-//                 range >= 25 points -> 15m MSS + 15m breaker / FVG
-//                 (run the script on a 5-MINUTE chart; 15m candles are built internally)
+//  Entry TF     : 15m MSS + 15m breaker / FVG
+//                 (run the script on a 5-MINUTE chart; 15m candles are built internally, fills checked on 5m)
 //  Entry window : 06:00-10:00 NY (the next 4H candle)
 //  Buy  model   : range LOW  swept -> entry-TF candle CLOSES above last swing high (MSS)
 //                 -> limit buy on the retrace into the BULLISH BREAKER
@@ -12,7 +11,7 @@
 //  Sell model   : range HIGH swept -> entry-TF candle CLOSES below last swing low (MSS)
 //                 -> limit sell on the retrace into the BEARISH BREAKER
 //                    structure: high H -> low L -> higher high (sweep) -> close below L; breaker = H->L leg, body to body
-//  FVG          : 15m and breaker nearer to price than the FVG -> breaker
+//  FVG          : breaker nearer to price than the FVG -> breaker
 //                 breaker + overlapping FVG -> entry in the OVERLAP zone
 //                 breaker, no overlapping FVG -> breaker
 //                 no breaker -> FVG from the MSS leg
@@ -43,11 +42,6 @@ int windowEndH  = input.int(10, "Entry window ends at (hour)", minval = 1, maxva
 int flatH       = input.int(12, "Close all trades at (hour)", minval = 1, maxval = 17, group = G_TIME,
      tooltip = "Any open position is closed at this time. 12 = 12:00 PM NY.")
 
-string G_TF = "Entry timeframe"
-bool  useSmallTF = input.bool(true, "Small range -> 5m entries", group = G_TF,
-     tooltip = "If the 2 AM range is smaller than the size below, MSS, breaker and FVG are found on 5m candles. Otherwise on 15m candles.")
-float smallPts   = input.float(25.0, "Small range = below (points)", minval = 0, step = 0.5, group = G_TF)
-
 string G_ENTRY = "Entry - MSS + breaker / FVG"
 string entryType = input.string("Breaker block retrace", "Entry type", options = ["Breaker block retrace", "MSS candle close"], group = G_ENTRY,
      tooltip = "Breaker block retrace: after the MSS, place a limit order at the breaker / FVG and wait for price to come back.\nMSS candle close: enter at market on the MSS candle close.")
@@ -60,8 +54,8 @@ int    swingLen  = input.int(2, "Swing strength (bars each side)", minval = 1, m
 bool   needInside = input.bool(true, "MSS candle must close back inside the range", group = G_ENTRY)
 bool   useFVG     = input.bool(true, "Use FVG + breaker overlap", group = G_ENTRY,
      tooltip = "Looks for an open FVG in the move from the sweep to the MSS. If it overlaps the breaker, the entry is placed in the overlap zone. If there is no FVG or no overlap, the breaker alone is used.")
-bool   bbFirst15  = input.bool(true, "15m: breaker nearer than FVG -> breaker entry", group = G_ENTRY,
-     tooltip = "On 15m days, if a breaker and an FVG are both present and the breaker is closer to price (reached first on the retrace), the entry is placed in the breaker and the FVG is ignored.")
+bool   bbFirst15  = input.bool(true, "Breaker nearer than FVG -> breaker entry", group = G_ENTRY,
+     tooltip = "If a breaker and an FVG are both present and the breaker is closer to price (reached first on the retrace), the entry is placed in the breaker and the FVG is ignored.")
 bool   fvgFallback = input.bool(true, "No breaker -> use FVG", group = G_ENTRY,
      tooltip = "If no breaker block is found after the MSS, place the limit order at the nearest open FVG (entry timeframe) from the move between the sweep and the MSS. Off = skip the setup.")
 
@@ -106,8 +100,8 @@ if rangeStartH + 4 >= windowEndH or windowEndH > flatH
 
 bool useBreaker = entryType == "Breaker block retrace"
 
-// ───────────────────────────── Entry-timeframe candles (5m and 15m) ─────────────────────────────
-// Both series are built from the 5m chart bars. Each keeps its closed candles and its latest swing high / low.
+// ───────────────────────────── 15m candles ─────────────────────────────
+// Built from the chart bars (5m recommended). Keeps the closed 15m candles and their confirmed swing highs / lows.
 type LTF
     int          tf
     array<float> o
@@ -203,9 +197,7 @@ f_newLTF(int tf) =>
     LTF.new(tf = tf, o = array.new<float>(), h = array.new<float>(), l = array.new<float>(), c = array.new<float>(), t = array.new<int>(),
          phP = array.new<float>(), phT = array.new<int>(), plP = array.new<float>(), plT = array.new<int>())
 
-var LTF s5  = f_newLTF(5)
 var LTF s15 = f_newLTF(15)
-s5.feed()
 s15.feed()
 
 // ───────────────────────────── Time ─────────────────────────────
@@ -224,7 +216,6 @@ var float rLo         = na
 var int   rStartT     = na
 var int   rStartMin   = na
 var bool  rangeLocked = false
-var int   entryTF     = 15
 var bool  tradedToday = false
 var bool  sweptHi     = false
 var bool  sweptLo     = false
@@ -267,10 +258,10 @@ else if inRange and not na(rHi)
 // Lock the range when the range candle closes (only if we saw it from its first minute) and pick the entry timeframe
 if inRange[1] and not inRange and not na(rHi) and rStartMin == 0
     rangeLocked := true
-    entryTF     := useSmallTF and (rHi - rLo) < smallPts ? 5 : 15
 
 float mid = (rHi + rLo) / 2
-LTF   s   = entryTF == 5 ? s5 : s15
+int   entryTF = 15
+LTF   s       = s15
 
 // 4H sweep candle = the 4H candle right after the range (06:00-10:00 NY). Track its high/low.
 bool newWindow = inWindow and not inWindow[1]
@@ -442,7 +433,7 @@ if goLong or goShort
         //   no breaker                                -> nearest open FVG (if fvgFallback)
         float zTop    = bTop
         float zBot    = bBot
-        bool  wantFvg = hasBB ? (useFVG or (bbFirst15 and entryTF == 15)) : fvgFallback
+        bool  wantFvg = hasBB ? (useFVG or bbFirst15) : fvgFallback
         // nearest open FVG
         float nTop  = na
         float nBot  = na
@@ -494,7 +485,7 @@ if goLong or goShort
             zSrc   := "FVG"
         else if hasBB
             // breaker reached first on the retrace: buy -> its top is at/above the FVG top, sell -> its bottom at/below the FVG bottom
-            bool bbFirst = bbFirst15 and entryTF == 15 and not na(nT) and (bull ? bTop >= nTop : bBot <= nBot)
+            bool bbFirst = bbFirst15 and not na(nT) and (bull ? bTop >= nTop : bBot <= nBot)
             if bbFirst
                 zSrc := "breaker (first)"
             else if useFVG and not na(ofT)
@@ -630,13 +621,13 @@ if showLvls and showTrade and barstate.islast
 // Status panel
 var table panel = table.new(position.top_right, 2, 11, bgcolor = color.new(color.black, 25), border_width = 1)
 if barstate.islast
-    bool   tfOK   = timeframe.period == "5"
+    bool   tfOK   = timeframe.isminutes and 15 % timeframe.multiplier == 0
     string state  = inPos ? (strategy.position_size > 0 ? "LONG" : "SHORT") + (tp1Done ? " (TP1 hit)" : "") :
          pending ? "Waiting for retrace @ " + f_px(tEntry) :
          tradedToday ? "Done for today" : rangeLocked and inWindow ? "Hunting " + (sweptLo ? "| low swept " : "") + (sweptHi ? "| high swept" : "") :
          inRange ? "Building range" : "Waiting"
     table.cell(panel, 0, 0, "CRT Gold",    text_color = color.white)
-    table.cell(panel, 1, 0, tfOK ? "5m chart OK" : "Use 5m chart!", text_color = tfOK ? color.lime : color.orange)
+    table.cell(panel, 1, 0, tfOK ? timeframe.period + "m chart OK" : "Use 5m chart!", text_color = tfOK ? color.lime : color.orange)
     table.cell(panel, 0, 1, "Range High",  text_color = color.white)
     table.cell(panel, 1, 1, f_px(rHi),     text_color = color.teal)
     table.cell(panel, 0, 2, "Range Low",   text_color = color.white)

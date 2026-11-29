@@ -1,16 +1,15 @@
 // ICT Candle Range Theory (CRT) bot for COMEX Gold - MGC (micro) / GC (full size)
 // NinjaTrader 8 strategy (NinjaScript / C#). Port of crt_gold_bot.pine.
 //
-//  Chart        : 5-MINUTE MGC or GC chart (a 15-minute series is added automatically)
+//  Chart        : 5-MINUTE MGC or GC chart (a 15-minute series is added automatically; 1/3/15-minute charts also work)
 //  Range candle : the 4H candle that opens at 2:00 AM New York time (02:00-06:00 NY)
-//  Entry TF     : range < 25 points -> 5m MSS + 5m breaker / FVG
-//                 range >= 25 points -> 15m MSS + 15m breaker / FVG
+//  Entry TF     : 15m MSS + 15m breaker / FVG
 //  Entry window : 06:00-10:00 NY (the next 4H candle)
 //  Buy  model   : range LOW  swept -> entry-TF candle CLOSES above last swing high (MSS)
 //                 -> limit buy at the BULLISH BREAKER (low L -> high H -> lower low -> close above H; breaker = L->H leg, body to body)
 //  Sell model   : range HIGH swept -> entry-TF candle CLOSES below last swing low (MSS)
 //                 -> limit sell at the BEARISH BREAKER (high H -> low L -> higher high -> close below L; breaker = H->L leg, body to body)
-//  Zone choice  : 15m + breaker nearer than FVG -> breaker | breaker + overlapping FVG -> overlap zone | breaker only -> breaker | no breaker -> FVG | none -> no trade
+//  Zone choice  : breaker nearer than FVG -> breaker | breaker + overlapping FVG -> overlap zone | breaker only -> breaker | no breaker -> FVG | none -> no trade
 //  Stop loss    : 4H sweep candle (06:00-10:00 NY) LOW for buys / HIGH for sells (+ optional buffer)
 //  TP1          : range midpoint (50%), stop stays at the original SL (no breakeven)
 //  TP2          : opposite side of the range (50%)
@@ -53,7 +52,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private DateTime rStartOpen;            // local open time of the first range bar
         private bool     sawRangeStart;
         private bool     rangeLocked;
-        private int      entryTF = 15;
+        private const int entryTF = 15;            // MSS, breaker and FVG always on 15m
         private string   dayKey  = "";
 
         // ── day state ──
@@ -118,8 +117,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 WindowEndHour     = 10;
                 FlatHour          = 12;
 
-                UseSmallTF        = true;
-                SmallRangePoints  = 25;
 
                 EntryAtMarket     = false;
                 EntryAt50         = true;
@@ -159,9 +156,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (!settingsOK)
                     Print("CRTGoldBot: time settings must satisfy range start + 4 < window end <= flat hour.");
 
-                chartOK = BarsArray[0].BarsPeriod.BarsPeriodType == BarsPeriodType.Minute && BarsArray[0].BarsPeriod.Value == 5;
+                chartOK = BarsArray[0].BarsPeriod.BarsPeriodType == BarsPeriodType.Minute && 15 % BarsArray[0].BarsPeriod.Value == 0;
                 if (!chartOK)
-                    Print("CRTGoldBot: run this strategy on a 5-MINUTE chart.");
+                    Print("CRTGoldBot: run this strategy on a 5-minute chart (1, 3 or 15 minutes also work).");
             }
         }
 
@@ -210,9 +207,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             UpdateSwings(BarsInProgress);
 
-            int s = entryTF == 5 ? S5 : S15;
-            if (BarsInProgress == s)
-                CheckMss(s);
+            if (BarsInProgress == S15)
+                CheckMss(S15);
         }
 
         // Swing high / low confirmed SwingStrength candles after it formed (same as Pine)
@@ -280,7 +276,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (!inRange && prevInRange && !double.IsNaN(rHi) && sawRangeStart)
             {
                 rangeLocked = true;
-                entryTF     = UseSmallTF && (rHi - rLo) < SmallRangePoints ? 5 : 15;
             }
 
             double mid = (rHi + rLo) / 2;
@@ -379,7 +374,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (!huntNow || !rangeLocked)
                 return;
 
-            int      tf     = s == S5 ? 5 : 15;
+            int      tf     = entryTF;
             DateTime openNy = ToNy(Times[s][0]).AddMinutes(-tf);
             if (openNy.Hour < RangeStartHour + 4 || openNy.Hour >= WindowEndHour)
                 return;
@@ -495,7 +490,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 //   15m, breaker nearer to price than the FVG -> breaker (FVG ignored)
                 //   breaker + overlapping FVG -> overlap | breaker -> breaker | no breaker -> FVG
                 double   zTop    = bTop, zBot = bBot;
-                bool     wantFvg = hasBB ? (UseFvgOverlap || (BreakerFirst15 && s == S15)) : FvgFallback;
+                bool     wantFvg = hasBB ? (UseFvgOverlap || BreakerFirst15) : FvgFallback;
                 DateTime extT    = bull ? c4LoTime : c4HiTime;   // leg = candle of the sweep extreme -> MSS candle
                 double   nTop = double.NaN, nBot = double.NaN;  int nAgo = -1;          // nearest open FVG
                 double   oTop = double.NaN, oBot = double.NaN, ofTop = double.NaN, ofBot = double.NaN; int ofAgo = -1;  // first overlapping
@@ -534,7 +529,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 else if (hasBB)
                 {
                     // breaker reached first on the retrace: buy -> its top at/above the FVG top, sell -> its bottom at/below the FVG bottom
-                    bool bbFirst = BreakerFirst15 && s == S15 && nAgo >= 0 && (bull ? bTop >= nTop : bBot <= nBot);
+                    bool bbFirst = BreakerFirst15 && nAgo >= 0 && (bull ? bTop >= nTop : bBot <= nBot);
                     if (bbFirst)
                         zSrc = "breaker (first)";
                     else if (UseFvgOverlap && ofAgo >= 0)
@@ -718,15 +713,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Close all trades at (hour)", Order = 3, GroupName = "1. Session (New York)")]
         public int FlatHour { get; set; }
 
-        // 2. Entry timeframe
-        [NinjaScriptProperty]
-        [Display(Name = "Small range -> 5m entries", Order = 1, GroupName = "2. Entry timeframe")]
-        public bool UseSmallTF { get; set; }
-
-        [NinjaScriptProperty, Range(0, double.MaxValue)]
-        [Display(Name = "Small range = below (points)", Order = 2, GroupName = "2. Entry timeframe")]
-        public double SmallRangePoints { get; set; }
-
         // 3. Entry
         [NinjaScriptProperty]
         [Display(Name = "Enter at market on MSS close (no breaker/FVG)", Order = 1, GroupName = "3. Entry")]
@@ -753,7 +739,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool UseFvgOverlap { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "15m: breaker nearer than FVG -> breaker entry", Order = 7, GroupName = "3. Entry")]
+        [Display(Name = "Breaker nearer than FVG -> breaker entry", Order = 7, GroupName = "3. Entry")]
         public bool BreakerFirst15 { get; set; }
 
         [NinjaScriptProperty]

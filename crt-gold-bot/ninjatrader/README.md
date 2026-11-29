@@ -1,6 +1,6 @@
 # CRT Gold Bot for NinjaTrader 8
 
-`CRTGoldBot.cs` is the NinjaTrader 8 version of the TradingView strategy in `../crt_gold_bot.pine`. The trading rules are the same: 2 AM NY 4H range, sweep, then MSS (5m if the range is under 25 points, 15m otherwise), then a limit order at the breaker / FVG. SL is at the 4H sweep candle; TP1 is the midpoint and TP2 the opposite side; everything is closed at 12 PM; 1 trade per day.
+`CRTGoldBot.cs` is the NinjaTrader 8 version of the TradingView strategy in `../crt_gold_bot.pine`. The trading rules are the same: 2 AM NY 4H range, sweep, then 15m MSS, then a limit order at the breaker / FVG. SL is at the 4H sweep candle; TP1 is the midpoint and TP2 the opposite side; everything is closed at 12 PM; 1 trade per day.
 
 ## What is different from the TradingView version
 - **No webhook / TradersPost.** NinjaTrader sends orders directly to the account you pick (Tradovate, Rithmic, or a prop firm account such as Apex or Topstep connected through NinjaTrader).
