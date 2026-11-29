@@ -9,8 +9,10 @@
 //  Sell model   : range HIGH swept -> 15m candle CLOSES below last 15m swing low (MSS)
 //                 -> limit sell on the retrace into the BEARISH BREAKER
 //                    (the run of consecutive down-close candles that formed the broken swing low)
-//  FVG          : if a FVG from the MSS leg overlaps the breaker, entry is in the OVERLAP zone
-//                 (no FVG / no overlap -> breaker only)
+//  FVG          : breaker + overlapping FVG -> entry in the OVERLAP zone
+//                 breaker, no overlapping FVG -> breaker
+//                 no breaker -> 15m FVG from the MSS leg
+//                 neither    -> no trade
 //  Stop loss    : 4H sweep candle (06:00-10:00 NY) LOW for buys / HIGH for sells (+ optional buffer)
 //  TP1          : range midpoint (50%) - stop stays at the original SL (no breakeven)
 //  TP2          : opposite side of the range (50%)
@@ -41,7 +43,7 @@ int flatH       = input.int(12, "Close all trades at (hour)", minval = 1, maxval
 string G_ENTRY = "Entry - 15m MSS + breaker block"
 string entryType = input.string("Breaker block retrace", "Entry type", options = ["Breaker block retrace", "MSS candle close"], group = G_ENTRY,
      tooltip = "Breaker block retrace: after the MSS, place a limit order at the breaker and wait for price to come back.\nMSS candle close: enter at market on the MSS candle close.")
-string bbLevel   = input.string("Proximal edge", "Breaker entry level", options = ["Proximal edge", "50% of block"], group = G_ENTRY,
+string bbLevel   = input.string("Proximal edge", "Entry level in zone", options = ["Proximal edge", "50% of block"], group = G_ENTRY,
      tooltip = "Proximal edge = top of a bullish breaker / bottom of a bearish breaker (first touch, more fills).\n50% = middle of the block (better price, fewer fills).")
 int    bbMaxRun  = input.int(5, "Max candles in breaker block", minval = 1, maxval = 10, group = G_ENTRY,
      tooltip = "The breaker is the run of consecutive same-colour candles that formed the broken swing. This caps how many candles are joined into one block.")
@@ -50,6 +52,8 @@ int    swingLen  = input.int(2, "Swing strength (bars each side)", minval = 1, m
 bool   needInside = input.bool(true, "MSS candle must close back inside the range", group = G_ENTRY)
 bool   useFVG     = input.bool(true, "Use FVG + breaker overlap", group = G_ENTRY,
      tooltip = "Looks for an open FVG in the move from the sweep to the MSS. If it overlaps the breaker, the entry is placed in the overlap zone. If there is no FVG or no overlap, the breaker alone is used.")
+bool   fvgFallback = input.bool(true, "No breaker -> use 15m FVG", group = G_ENTRY,
+     tooltip = "If no breaker block is found after the MSS, place the limit order at the nearest open 15m FVG from the move between the sweep and the MSS. Off = skip the setup.")
 
 string G_RISK = "Position & exits"
 int    qtyTotal = input.int(2, "Contracts per trade", minval = 1, group = G_RISK,
@@ -290,6 +294,7 @@ if goLong or goShort
     float bTop = na
     float bBot = na
     int   bStart = na
+    bool  hasBB  = false
     bool  hasFvg = false
     float fTop   = na
     float fBot   = na
@@ -305,6 +310,7 @@ if goLong or goShort
                 endOff := i
                 break
         if endOff >= 0
+            hasBB  := true
             bTop   := high[endOff]
             bBot   := low[endOff]
             bStart := bar_index - endOff
@@ -318,33 +324,39 @@ if goLong or goShort
                 bBot   := math.min(bBot, low[i])
                 bStart := bar_index - i
                 cnt    += 1
-            // Entry zone = breaker, or breaker ∩ FVG when an open FVG from the MSS leg overlaps it
-            float zTop = bTop
-            float zBot = bBot
-            if useFVG
-                int sOff = math.min(bar_index - (bull ? c4LoBar : c4HiBar), 60)   // leg = sweep extreme -> MSS candle
-                if sOff >= 2
-                    for k = 0 to sOff - 2
-                        // 3-candle FVG: candles k+2 (oldest), k+1, k (newest)
-                        float gTop = bull ? low[k] : low[k + 2]
-                        float gBot = bull ? high[k + 2] : high[k]
-                        if gTop > gBot
-                            bool stillOpen = true
-                            if k > 0
-                                for m = 0 to k - 1
-                                    if bull ? low[m] <= gBot : high[m] >= gTop
-                                        stillOpen := false
-                                        break
-                            float oTop = math.min(bTop, gTop)
-                            float oBot = math.max(bBot, gBot)
-                            if stillOpen and oTop > oBot
-                                hasFvg := true
-                                fTop   := gTop
-                                fBot   := gBot
-                                fBar   := bar_index - (k + 2)
-                                zTop   := oTop
-                                zBot   := oBot
-                                break
+
+        // Entry zone:
+        //   breaker + overlapping FVG -> overlap zone
+        //   breaker only              -> breaker
+        //   no breaker                -> nearest open 15m FVG (if fvgFallback)
+        float zTop    = bTop
+        float zBot    = bBot
+        bool  wantFvg = hasBB ? useFVG : fvgFallback
+        if wantFvg
+            int sOff = math.min(bar_index - (bull ? c4LoBar : c4HiBar), 60)   // leg = sweep extreme -> MSS candle
+            if sOff >= 2
+                for k = 0 to sOff - 2
+                    // 3-candle FVG: candles k+2 (oldest), k+1, k (newest)
+                    float gTop = bull ? low[k] : low[k + 2]
+                    float gBot = bull ? high[k + 2] : high[k]
+                    if gTop > gBot
+                        bool stillOpen = true
+                        if k > 0
+                            for m = 0 to k - 1
+                                if bull ? low[m] <= gBot : high[m] >= gTop
+                                    stillOpen := false
+                                    break
+                        float oTop = hasBB ? math.min(bTop, gTop) : gTop
+                        float oBot = hasBB ? math.max(bBot, gBot) : gBot
+                        if stillOpen and oTop > oBot
+                            hasFvg := true
+                            fTop   := gTop
+                            fBot   := gBot
+                            fBar   := bar_index - (k + 2)
+                            zTop   := oTop
+                            zBot   := oBot
+                            break
+        if hasBB or hasFvg
             e := bbLevel == "Proximal edge" ? (bull ? zTop : zBot) : (zTop + zBot) / 2
             e := bull ? math.min(e, close) : math.max(e, close)   // never a limit through the market
     else
@@ -373,9 +385,10 @@ if goLong or goShort
         string msg = f_entryMsg(bull ? "buy" : "sell", qtyTotal, sl)
         if useBreaker
             strategy.entry(id, bull ? strategy.long : strategy.short, qty = qtyTotal, limit = e,
-                 comment = (bull ? "CRT Buy" : "CRT Sell") + (hasFvg ? " (BB+FVG)" : " (BB)"), alert_message = msg)
+                 comment = (bull ? "CRT Buy" : "CRT Sell") + (hasBB and hasFvg ? " (BB+FVG)" : hasBB ? " (BB)" : " (FVG)"), alert_message = msg)
             pending := true
-            if showBB
+            bbBox := na
+            if showBB and hasBB
                 color c = bull ? color.lime : color.red
                 bbBox := box.new(bStart, bTop, bar_index, bBot, border_color = color.new(c, 30), bgcolor = color.new(c, 85),
                      text = bull ? "Bullish breaker" : "Bearish breaker", text_size = size.tiny, text_color = color.new(c, 0),
@@ -392,7 +405,7 @@ if goLong or goShort
 
         // Entry / SL / TP price label on the chart
         if showLvls
-            string zone = hasFvg ? "breaker + FVG" : "breaker"
+            string zone = hasBB and hasFvg ? "breaker + FVG" : hasBB ? "breaker" : "FVG"
             string side = bull ? (useBreaker ? "BUY LIMIT (" + zone + ")" : "BUY") : (useBreaker ? "SELL LIMIT (" + zone + ")" : "SELL")
             string txt  = side + "\nEntry: " + f_px(e) + "\nSL: " + f_px(sl) +
                  (q1 > 0 ? "\nTP1: " + f_px(mid) + "  (" + str.tostring(q1) + " ct)" : "") +
@@ -469,7 +482,7 @@ var table panel = table.new(position.top_right, 2, 9, bgcolor = color.new(color.
 if barstate.islast
     bool   tfOK   = timeframe.period == "15"
     string state  = inPos ? (strategy.position_size > 0 ? "LONG" : "SHORT") + (tp1Done ? " (TP1 hit)" : "") :
-         pending ? "Waiting for breaker retrace @ " + f_px(tEntry) :
+         pending ? "Waiting for retrace @ " + f_px(tEntry) :
          tradedToday ? "Done for today" : rangeLocked and inWindow ? "Hunting " + (sweptLo ? "| low swept " : "") + (sweptHi ? "| high swept" : "") :
          inRange ? "Building range" : "Waiting"
     table.cell(panel, 0, 0, "CRT Gold",   text_color = color.white)
