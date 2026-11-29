@@ -25,7 +25,8 @@
 // ONE limit order is placed at the first zone found in this order: 15m breaker block, 5m breaker block,
 // 15m FVG, 5m FVG (first FVG of the sweep -> MSS move). Breaker <= 6 points: middle of its wick, else its 0.5;
 // FVG <= 4 points: at the touch, else just before its midpoint. The entry must be beyond 50% of the range.
-//   Stop   = the sweep high (sell) / low (buy). Target = the opposite end of the range.
+//   Stop   = the range HIGH (sell) / range LOW (buy) (+ optional buffer). Target = the opposite end of the range.
+//            An entry zone beyond the stop (e.g. above the range high for a sell) cannot be used.
 //   Size   = risk of 1 contract (stop distance x $ per point): <= $160 -> 2 contracts, <= $200 -> 1 contract,
 //            more -> 1 contract with the target at 1:1 (same distance as the stop).
 //   The order waits for the retracement; cancelled if the target is reached first or after 6 hours.
@@ -192,7 +193,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 		{
 			if (State == State.SetDefaults)
 			{
-				Description = @"CRT (Candle Range Theory) for MGC / GC: marks the 2 AM 4H range candle (or every ICT 4H candle / your own start - end time) and decides VALID / INVALID CRT, and on the 15m MSS places a limit order at the 15m / 5m breaker block or FVG (stop at the sweep, target the opposite end, 1-2 contracts, breakeven at 50%).";
+				Description = @"CRT (Candle Range Theory) for MGC / GC: marks the 2 AM 4H range candle (or every ICT 4H candle / your own start - end time) and decides VALID / INVALID CRT, and on the 15m MSS places a limit order at the 15m / 5m breaker block or FVG (stop at the range high / low, target the opposite end, 1-2 contracts, breakeven at 50%).";
 				Name = "CrtStrategy";
 				Calculate = Calculate.OnBarClose;
 				EntriesPerDirection = 1;
@@ -227,6 +228,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
 				PlaceTrades = true;
 				OrderExpiryHours = 6;
+				StopBufferPoints = 0;
 				TwoContractsMaxRisk = 160;
 				OneContractMaxRisk = 200;
 				BreakevenAt50 = true;
@@ -549,7 +551,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 				return;
 			}
 
-			double stop = Instrument.MasterInstrument.RoundToTickSize(dir < 0 ? s.HighSoFar : s.LowSoFar);
+			// stop: range high for sells, range low for buys (plus the optional buffer)
+			double stop = Instrument.MasterInstrument.RoundToTickSize(dir < 0 ? s.Range.High + StopBufferPoints : s.Range.Low - StopBufferPoints);
 			MssInfo m2 = mss2 != null ? FindMssIn(mss2, s.NextStart, s.NextEnd, dir, dir < 0 ? s.Range.High : s.Range.Low, out why) : null;
 			List<string> skipped = new List<string>();
 			Zone z = BreakerZone(m1, s, dir, stop, skipped);
@@ -1364,17 +1367,22 @@ namespace NinjaTrader.NinjaScript.Strategies
 		public double OrderExpiryHours { get; set; }
 
 		[NinjaScriptProperty]
+		[Range(0, double.MaxValue)]
+		[Display(Name = "Stop buffer (points)", Description = "Stop = range high (sell) / range low (buy). This many points further away (default 0).", Order = 3, GroupName = "3. Entry & Size")]
+		public double StopBufferPoints { get; set; }
+
+		[NinjaScriptProperty]
 		[Range(1, double.MaxValue)]
-		[Display(Name = "2 contracts if stop <= ($ per contract)", Description = "Risk of 1 contract = stop distance x $ per point. At or below this: 2 contracts.", Order = 3, GroupName = "3. Entry & Size")]
+		[Display(Name = "2 contracts if stop <= ($ per contract)", Description = "Risk of 1 contract = stop distance x $ per point. At or below this: 2 contracts.", Order = 4, GroupName = "3. Entry & Size")]
 		public double TwoContractsMaxRisk { get; set; }
 
 		[NinjaScriptProperty]
 		[Range(1, double.MaxValue)]
-		[Display(Name = "1 contract if stop <= ($ per contract)", Description = "At or below this: 1 contract with the normal target. Above it: 1 contract with the target at 1:1 (same distance as the stop).", Order = 4, GroupName = "3. Entry & Size")]
+		[Display(Name = "1 contract if stop <= ($ per contract)", Description = "At or below this: 1 contract with the normal target. Above it: 1 contract with the target at 1:1 (same distance as the stop).", Order = 5, GroupName = "3. Entry & Size")]
 		public double OneContractMaxRisk { get; set; }
 
 		[NinjaScriptProperty]
-		[Display(Name = "Breakeven at 50% of the range", Description = "When price reaches 50% of the range, the stop moves to the entry price.", Order = 5, GroupName = "3. Entry & Size")]
+		[Display(Name = "Breakeven at 50% of the range", Description = "When price reaches 50% of the range, the stop moves to the entry price.", Order = 6, GroupName = "3. Entry & Size")]
 		public bool BreakevenAt50 { get; set; }
 
 		[NinjaScriptProperty]

@@ -44,11 +44,11 @@ An invalid range keeps only its box (turn *Show invalid ranges* off to remove th
 | | Rule |
 |---|---|
 | When | **As soon as the 15m MSS happens** inside the next candle, the CRT counts as valid and **one limit order** is placed. The bot does not wait for that candle to close. |
-| Where | The first zone found, in this order: **1. 15m breaker block → 2. 5m breaker block → 3. 15m FVG → 4. 5m FVG**. A breaker block is used before an FVG. |
+| Where | The first zone found, in this order: **1. 15m breaker block → 2. 5m breaker block → 3. 15m FVG → 4. 5m FVG**. A breaker block is used before an FVG. If there is no 15m FVG after the MSS, the **5m FVG is the backup**. |
 | Breaker block | The run of consecutive opposite-colour candles at the swing the MSS broke. Block **≤ 6 points** → middle of the wick price touches first. Bigger → its **0.5** level. |
 | FVG | The **first FVG** of the move from the sweep to the MSS (premium half for sells, discount half for buys). FVG **≤ 4 points** → at the touch. Bigger → **just before its midpoint**. |
 | Checks | The entry must be beyond 50% of the range, inside the stop, and not traded yet. |
-| Stop / target | Stop = the **sweep high** (sell) / **low** (buy). Target = the **opposite end of the range**. |
+| Stop / target | Stop = the **range high** (sell) / **range low** (buy), plus *Stop buffer* (default 0 points). Target = the **opposite end of the range**. A zone beyond the stop cannot be used: for a sell, a breaker / FVG **above the range high** is skipped and the next zone in the order is taken. If none is left, there is no trade (`no breaker block / FVG to enter (… entry is beyond the stop)`). |
 | Size | Risk of 1 contract = stop distance × $ per point. **≤ $160 → 2 contracts**. **≤ $200 → 1 contract**. **More than $200 → 1 contract, target 1:1** (target at the same distance as the stop). On MGC ($10 a point): 16 points → 2 contracts, 20 points → 1 contract. |
 | Waiting | The order waits for the retracement. It is **cancelled if the target is reached first**, if it is **not filled within 6 hours** of the MSS, at the force-close time, or if the next candle closes outside the range. |
 | Breakeven | When price reaches **50% of the range**, the stop moves to the entry price. |
@@ -88,6 +88,7 @@ Every day at the **force-close time** (default **4:45 PM New York**, before the 
 | | Swing strength | 1 (= 3-candle swing) |
 | 3. Entry & Size | **Place trades** | **on** |
 | | Order expiry (hours after the MSS) | 6 |
+| | **Stop buffer (points)** | **0** (stop exactly at the range high / low) |
 | | 2 contracts if stop ≤ / 1 contract if stop ≤ ($ per contract) | 160 / 200 (above: 1 contract, target 1:1) |
 | | Breakeven at 50% of the range | on |
 | 4. Force Close / Session | **Force close** / time | **on / 4:45 PM** |
