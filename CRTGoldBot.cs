@@ -645,10 +645,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                               + "\nTP2: "   + Px(tTP2) + "  (" + tQ2 + " ct)"
                               + "\nRisk: "  + Px(Math.Abs(tEntry - tSL)) + " pts";
                 // NinjaTrader centres the text box on its anchor, so shift it by half its height (+ a gap):
-                // buy -> box sits fully BELOW the MSS candle, sell -> box sits fully ABOVE it
+                // buy -> box sits fully BELOW the sweep low, sell -> box sits fully ABOVE the sweep high
                 int    lines = txt.Split('\n').Length;
                 int    shift = lines * 9 + 15;                          // ~half the box height (Arial 11) + gap, in pixels
-                double y     = bull ? Lows[s][0] - 4 * TickSize : Highs[s][0] + 4 * TickSize;
+                double y     = bull ? c4Lo - 4 * TickSize : c4Hi + 4 * TickSize;
                 Draw.Text(this, "crtSetup" + dayKey + tradesToday, false, txt, Times[s][0], y, bull ? -shift : shift,
                           Brushes.White, new SimpleFont("Arial", 11), TextAlignment.Left,
                           Brushes.Transparent, bull ? Brushes.DarkGreen : Brushes.Maroon, 25);

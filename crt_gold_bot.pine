@@ -573,7 +573,7 @@ for cd in done
                             strategy.entry("L2", bull ? strategy.long : strategy.short, qty = tQ2)
                         tradedToday := true
 
-                    // Entry / SL / TP label: below the MSS candle for buys, above it for sells
+                    // Entry / SL / TP label: under the sweep LOW for buys, over the sweep HIGH for sells
                     if showMarks
                         string side = bull ? (entryAtMarket ? "BUY" : "BUY LIMIT (" + zSrc + ")") : (entryAtMarket ? "SELL" : "SELL LIMIT (" + zSrc + ")")
                         string txt  = side + "  15m" + (tradesToday >= 1 ? "  [2nd trade, " + str.tostring(qty) + " ct]" : "")
@@ -583,7 +583,7 @@ for cd in done
                             txt += "\nTP1: " + f_px(tTP1) + "  (" + str.tostring(tQ1) + " ct)"
                         txt += "\nTP2: " + f_px(tTP2) + "  (" + str.tostring(tQ2) + " ct)"
                         txt += "\nRisk: " + f_px(math.abs(tEntry - tSL)) + " pts"
-                        label.new(time, bull ? cd.l : cd.h, txt, xloc = xloc.bar_time, style = bull ? label.style_label_up : label.style_label_down, color = color.new(bull ? #006400 : #800000, 100 - LABEL_OPACITY), textcolor = color.white, textalign = text.align_left, size = size.normal)
+                        label.new(time, bull ? c4Lo : c4Hi, txt, xloc = xloc.bar_time, style = bull ? label.style_label_up : label.style_label_down, color = color.new(bull ? #006400 : #800000, 100 - LABEL_OPACITY), textcolor = color.white, textalign = text.align_left, size = size.normal)
 
 // ───────────────────────────── brackets (SL / TP per entry) ─────────────────────────────
 if tDir != 0
