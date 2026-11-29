@@ -14,6 +14,7 @@ File: [`crt_gold_bot.pine`](crt_gold_bot.pine)
 | **Buy model** | Price sweeps the range **low**, then a 15m candle **closes above** the last 15m swing high (MSS) back inside the range → **limit buy** at the **bullish breaker block** |
 | **Sell model** | Price sweeps the range **high**, then a 15m candle **closes below** the last 15m swing low (MSS) back inside the range → **limit sell** at the **bearish breaker block** |
 | Breaker block | The run of **consecutive** same-colour candles (up to 5) that formed the broken swing: up-close candles at the swing high for a buy, down-close candles at the swing low for a sell. Entry at the proximal edge (or 50%, setting) |
+| FVG confluence | Looks for an **open FVG** in the move from the sweep to the MSS. If it **overlaps the breaker**, the limit order goes in the **overlap zone** (proximal edge or 50%). No FVG, or no overlap → breaker only. The FVG is drawn as a blue box |
 | Unfilled order | Cancelled at 10:00 AM NY, if price trades through the stop level first, or if price reaches TP1 without retracing |
 | Stop loss | **4H sweep candle** (the 06:00–10:00 NY candle) **low** for a buy, **high** for a sell, measured up to the entry. Buffer is 0 ticks by default (setting) |
 | TP1 | Range **midpoint**, 50% of the position. The stop **stays at the original SL** (no breakeven) |

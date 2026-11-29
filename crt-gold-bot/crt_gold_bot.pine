@@ -9,6 +9,8 @@
 //  Sell model   : range HIGH swept -> 15m candle CLOSES below last 15m swing low (MSS)
 //                 -> limit sell on the retrace into the BEARISH BREAKER
 //                    (the run of consecutive down-close candles that formed the broken swing low)
+//  FVG          : if a FVG from the MSS leg overlaps the breaker, entry is in the OVERLAP zone
+//                 (no FVG / no overlap -> breaker only)
 //  Stop loss    : 4H sweep candle (06:00-10:00 NY) LOW for buys / HIGH for sells (+ optional buffer)
 //  TP1          : range midpoint (50%) - stop stays at the original SL (no breakeven)
 //  TP2          : opposite side of the range (50%)
@@ -46,6 +48,8 @@ int    bbMaxRun  = input.int(5, "Max candles in breaker block", minval = 1, maxv
 int    swingLen  = input.int(2, "Swing strength (bars each side)", minval = 1, maxval = 10, group = G_ENTRY,
      tooltip = "A 15m swing high/low needs this many lower highs / higher lows on each side.")
 bool   needInside = input.bool(true, "MSS candle must close back inside the range", group = G_ENTRY)
+bool   useFVG     = input.bool(true, "Use FVG + breaker overlap", group = G_ENTRY,
+     tooltip = "Looks for an open FVG in the move from the sweep to the MSS. If it overlaps the breaker, the entry is placed in the overlap zone. If there is no FVG or no overlap, the breaker alone is used.")
 
 string G_RISK = "Position & exits"
 int    qtyTotal = input.int(2, "Contracts per trade", minval = 1, group = G_RISK,
@@ -109,6 +113,8 @@ var bool  sweptHi     = false
 var bool  sweptLo     = false
 var float c4Hi        = na   // high of the 4H sweep candle (06:00-10:00 NY) so far
 var float c4Lo        = na   // low  of the 4H sweep candle (06:00-10:00 NY) so far
+var int   c4HiBar     = na
+var int   c4LoBar     = na
 
 var float lastPH    = na
 var int   lastPHBar = na
@@ -127,6 +133,7 @@ var int   tQ1     = 0
 var int   tQ2     = 0
 var bool  tp1Done = false
 var box   bbBox   = na
+var box   fvBox   = na
 
 // ───────────────────────────── CRT range (2-6 AM NY) ─────────────────────────────
 bool newRange = inRange and not inRange[1]
@@ -154,11 +161,17 @@ float mid = (rHi + rLo) / 2
 // 4H sweep candle = the 4H candle right after the range (06:00-10:00 NY). Track its high/low.
 bool newWindow = inWindow and not inWindow[1]
 if newWindow
-    c4Hi := high
-    c4Lo := low
+    c4Hi    := high
+    c4Lo    := low
+    c4HiBar := bar_index
+    c4LoBar := bar_index
 else if inWindow and not na(c4Hi)
-    c4Hi := math.max(c4Hi, high)
-    c4Lo := math.min(c4Lo, low)
+    if high > c4Hi
+        c4Hi    := high
+        c4HiBar := bar_index
+    if low < c4Lo
+        c4Lo    := low
+        c4LoBar := bar_index
 
 // ───────────────────────────── 15m swings ─────────────────────────────
 float ph = ta.pivothigh(high, swingLen, swingLen)
@@ -193,8 +206,15 @@ if pending
                 box.set_bgcolor(bbBox, color.new(color.gray, 85))
                 box.set_border_color(bbBox, color.new(color.gray, 50))
                 box.set_right(bbBox, bar_index)
-        else if not na(bbBox)
-            box.set_right(bbBox, bar_index)
+            if not na(fvBox)
+                box.set_bgcolor(fvBox, color.new(color.gray, 85))
+                box.set_border_color(fvBox, color.new(color.gray, 50))
+                box.set_right(fvBox, bar_index)
+        else
+            if not na(bbBox)
+                box.set_right(bbBox, bar_index)
+            if not na(fvBox)
+                box.set_right(fvBox, bar_index)
 
 // ───────────────────────────── Sweeps ─────────────────────────────
 bool hunt = rangeLocked and inWindow and not tradedToday and not inPos and not pending
@@ -270,6 +290,10 @@ if goLong or goShort
     float bTop = na
     float bBot = na
     int   bStart = na
+    bool  hasFvg = false
+    float fTop   = na
+    float fBot   = na
+    int   fBar   = na
 
     if useBreaker
         // Breaker = run of consecutive candles of the same colour that formed the broken swing.
@@ -294,7 +318,34 @@ if goLong or goShort
                 bBot   := math.min(bBot, low[i])
                 bStart := bar_index - i
                 cnt    += 1
-            e := bbLevel == "Proximal edge" ? (bull ? bTop : bBot) : (bTop + bBot) / 2
+            // Entry zone = breaker, or breaker ∩ FVG when an open FVG from the MSS leg overlaps it
+            float zTop = bTop
+            float zBot = bBot
+            if useFVG
+                int sOff = math.min(bar_index - (bull ? c4LoBar : c4HiBar), 60)   // leg = sweep extreme -> MSS candle
+                if sOff >= 2
+                    for k = 0 to sOff - 2
+                        // 3-candle FVG: candles k+2 (oldest), k+1, k (newest)
+                        float gTop = bull ? low[k] : low[k + 2]
+                        float gBot = bull ? high[k + 2] : high[k]
+                        if gTop > gBot
+                            bool stillOpen = true
+                            if k > 0
+                                for m = 0 to k - 1
+                                    if bull ? low[m] <= gBot : high[m] >= gTop
+                                        stillOpen := false
+                                        break
+                            float oTop = math.min(bTop, gTop)
+                            float oBot = math.max(bBot, gBot)
+                            if stillOpen and oTop > oBot
+                                hasFvg := true
+                                fTop   := gTop
+                                fBot   := gBot
+                                fBar   := bar_index - (k + 2)
+                                zTop   := oTop
+                                zBot   := oBot
+                                break
+            e := bbLevel == "Proximal edge" ? (bull ? zTop : zBot) : (zTop + zBot) / 2
             e := bull ? math.min(e, close) : math.max(e, close)   // never a limit through the market
     else
         e := close
@@ -322,13 +373,18 @@ if goLong or goShort
         string msg = f_entryMsg(bull ? "buy" : "sell", qtyTotal, sl)
         if useBreaker
             strategy.entry(id, bull ? strategy.long : strategy.short, qty = qtyTotal, limit = e,
-                 comment = bull ? "CRT Buy (breaker)" : "CRT Sell (breaker)", alert_message = msg)
+                 comment = (bull ? "CRT Buy" : "CRT Sell") + (hasFvg ? " (BB+FVG)" : " (BB)"), alert_message = msg)
             pending := true
             if showBB
                 color c = bull ? color.lime : color.red
                 bbBox := box.new(bStart, bTop, bar_index, bBot, border_color = color.new(c, 30), bgcolor = color.new(c, 85),
                      text = bull ? "Bullish breaker" : "Bearish breaker", text_size = size.tiny, text_color = color.new(c, 0),
                      text_halign = text.align_left, text_valign = bull ? text.align_bottom : text.align_top)
+            fvBox := na
+            if showBB and hasFvg
+                fvBox := box.new(fBar, fTop, bar_index, fBot, border_color = color.new(color.blue, 30), bgcolor = color.new(color.blue, 85),
+                     text = "FVG", text_size = size.tiny, text_color = color.new(color.blue, 0),
+                     text_halign = text.align_right, text_valign = bull ? text.align_top : text.align_bottom)
         else
             strategy.entry(id, bull ? strategy.long : strategy.short, qty = qtyTotal,
                  comment = bull ? "CRT Buy" : "CRT Sell", alert_message = msg)
@@ -336,7 +392,8 @@ if goLong or goShort
 
         // Entry / SL / TP price label on the chart
         if showLvls
-            string side = bull ? (useBreaker ? "BUY LIMIT (breaker)" : "BUY") : (useBreaker ? "SELL LIMIT (breaker)" : "SELL")
+            string zone = hasFvg ? "breaker + FVG" : "breaker"
+            string side = bull ? (useBreaker ? "BUY LIMIT (" + zone + ")" : "BUY") : (useBreaker ? "SELL LIMIT (" + zone + ")" : "SELL")
             string txt  = side + "\nEntry: " + f_px(e) + "\nSL: " + f_px(sl) +
                  (q1 > 0 ? "\nTP1: " + f_px(mid) + "  (" + str.tostring(q1) + " ct)" : "") +
                  "\nTP2: " + f_px(bull ? rHi : rLo) + "  (" + str.tostring(qtyTotal - q1) + " ct)" +
