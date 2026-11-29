@@ -305,7 +305,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     double runLvl = tQ1 > 0 ? tTP1 : tTP2;
                     bool   ran    = tDir == 1 ? High[0] >= runLvl : Low[0] <= runLvl;
                     bool   broke  = tDir == 1 ? Low[0] <= tSL : High[0] >= tSL;
-                    if (!inWindow || ran || broke)
+                    if (flatTime || ran || broke)      // no cancel at the end of the entry window
                     {
                         CancelEntries();
                         pending = false;
@@ -316,8 +316,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                         DrawZones(Time[0], false);
                 }
             }
-            // any half-filled entry left at the end of the window is cancelled
-            if (!inWindow && (IsLive(l1Order) || IsLive(l2Order)) && !pending)
+            // any half-filled entry still working at the close-all time is cancelled
+            if (flatTime && (IsLive(l1Order) || IsLive(l2Order)) && !pending)
                 CancelEntries();
 
             // ── sweeps ──

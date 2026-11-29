@@ -36,7 +36,7 @@ string G_TIME = "Session times (New York)"
 int rangeStartH = input.int(2,  "Range candle opens at (hour)", minval = 0, maxval = 19, group = G_TIME,
      tooltip = "The 4H CRT range candle. 2 = the 02:00-06:00 NY candle.")
 int windowEndH  = input.int(10, "Entry window ends at (hour)", minval = 1, maxval = 23, group = G_TIME,
-     tooltip = "Setups are allowed from the range close until this hour. 10 = 06:00-10:00 NY. Unfilled limit orders are cancelled at this time.")
+     tooltip = "Setups are allowed from the range close until this hour. 10 = 06:00-10:00 NY. A limit order placed in this window stays live after it (until target, SL level or the close-all time).")
 int flatH       = input.int(12, "Close all trades at (hour)", minval = 1, maxval = 17, group = G_TIME,
      tooltip = "Any open position is closed at this time. 12 = 12:00 PM NY.")
 
@@ -275,8 +275,8 @@ else if inWindow and not na(c4Hi)
 bool inPos = strategy.position_size != 0
 
 // ───────────────────────────── Pending limit order ─────────────────────────────
-// Filled -> trade is live. Not filled -> cancel at window end, if the stop level trades first,
-// or if price runs to the target without retracing.
+// Filled -> trade is live. Not filled -> cancel if price runs to the target without retracing,
+// if the stop level trades first, or at the close-all time (12 PM NY). No cancel at the end of the entry window.
 if pending
     if inPos
         pending     := false
@@ -285,7 +285,7 @@ if pending
         float runLvl = tQ1 > 0 ? tTP1 : tTP2
         bool  ran    = tDir == 1 ? high >= runLvl : low <= runLvl
         bool  broke  = tDir == 1 ? low <= tSL : high >= tSL
-        if not inWindow or ran or broke
+        if flatTime or ran or broke
             strategy.cancel(tDir == 1 ? "CRT Long" : "CRT Short")
             strategy.cancel("TP1")
             strategy.cancel("TP2")
