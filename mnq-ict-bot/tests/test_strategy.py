@@ -3,7 +3,7 @@ import pytest
 from ictbot.backtest import run_backtest
 from ictbot.config import StrategyConfig
 from ictbot.models import Side
-from scenarios import (DAY, a_short_breaker, a_short_runup_reversal, a_short_ifvg_only, a_short_pullback, a_short_target, a_short_time_exit, a_short_wide_stop,
+from scenarios import (DAY, b_short_wide_9am, a_short_breaker, a_short_runup_reversal, a_short_ifvg_only, a_short_pullback, a_short_target, a_short_time_exit, a_short_wide_stop,
                        at, b_mss_before_930, b_short_target, mirror)
 
 
@@ -113,8 +113,27 @@ def test_setup_b_short_waits_for_entry_window_and_hits_target():
     t = only(run_backtest(b_short_target(), cfg(a=False)).trades)
     assert (t.setup, t.side, t.zone_kind) == ("B", Side.SHORT, "FVG")
     assert t.entry_time == at(9, 47)          # zone was ready at 9:37, window opens 9:45
-    assert t.entry_price == 20032.5 and t.stop_price == 20070 and t.target_price == 19932.5
-    assert t.exit_reason == "target" and t.pnl_points == 100
+    # Setup B: stop = 9am candle high (20070), target = 8am candle low (20000)
+    assert t.entry_price == 20032.5 and t.stop_price == 20070 and t.target_price == 20000
+    assert t.exit_reason == "target" and t.pnl_points == 32.5
+
+
+def test_setup_b_stop_is_the_9am_extreme_with_no_100_point_cap():
+    t = only(run_backtest(b_short_wide_9am(), cfg(a=False)).trades)
+    assert t.stop_price == 20200                     # 167.5 pts away, not capped for B
+    assert t.target_price == 20000
+
+
+def test_setup_b_can_use_the_setup_a_points_rules():
+    c = cfg(a=False)
+    c.setup_b.stop_target_from_candles = False
+    t = only(run_backtest(b_short_target(), c).trades)
+    assert (t.stop_price, t.target_price) == (20070, 19932.5)
+
+
+def test_setup_a_still_uses_points():
+    t = only(run_backtest(a_short_target(), cfg(b=False)).trades)
+    assert (t.target_price - t.entry_price) == -100
 
 
 def test_only_first_and_last_fvg_of_the_leg_are_marked():
@@ -149,7 +168,8 @@ def test_setup_b_entry_window_ends_1020():
 def test_setup_b_long_mirror():
     t = only(run_backtest(mirror(b_short_target(), 20025), cfg(a=False)).trades)
     assert (t.setup, t.side) == ("B", Side.LONG)
-    assert t.entry_price == 20017.5 and t.target_price == 20117.5
+    # buy: stop = 9am candle low (19980), target = 8am candle high (20050)
+    assert (t.entry_price, t.stop_price, t.target_price) == (20017.5, 19980, 20050)
 
 
 def test_setup_b_ignores_mss_before_930():
@@ -183,8 +203,11 @@ def test_strategy_is_deterministic_on_random_data():
     assert [t.to_row() for t in r1.trades] == [t.to_row() for t in r2.trades]
     for t in r1.trades:
         limit = t.extra["limit"]  # TP/SL are anchored to the limit; gap fills can be better
-        assert 0 < (limit - t.stop_price) * t.side.sign <= 100
-        assert (t.target_price - limit) * t.side.sign == 100
+        assert (limit - t.stop_price) * t.side.sign > 0
+        assert (t.target_price - limit) * t.side.sign > 0
+        if t.setup == "A":
+            assert (limit - t.stop_price) * t.side.sign <= 100
+            assert (t.target_price - limit) * t.side.sign == 100
         assert (t.entry_price - limit) * t.side.sign <= 0
         assert t.exit_time.time() <= at(11, 30).time()
         w = {"A": ("10:00", "10:30"), "B": ("09:45", "10:20")}[t.setup]

@@ -210,3 +210,10 @@ def b_mss_before_930() -> list[Bar]:
     rows = [(9, 25, 20045, 20046, 20015, 20018)]  # structure breaks at 9:25 - too early
     return merge(bars, flat(at(9, 21), at(9, 25), 20045), explicit(rows),
                  flat(at(9, 26), at(9, 49), 20020))
+
+
+def b_short_wide_9am() -> list[Bar]:
+    """Setup B sell where the 9am candle spikes to 20200: the stop sits at 20200."""
+    bars = b_short_target()
+    override(bars, at(9, 18), high=20200)
+    return bars

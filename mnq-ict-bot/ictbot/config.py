@@ -58,6 +58,12 @@ class SetupBConfig:
     # closed outside the 8am range.
     require_mss_close_inside_range: bool = True
     require_hourly_close_inside: bool = True
+    # Stop / target from the hourly candles (Setup B only):
+    #   buy : stop = 9am candle low,  target = 8am candle high
+    #   sell: stop = 9am candle high, target = 8am candle low
+    # (no 100-point target / 100-point stop cap). Before 10:00 the 9am candle is still
+    # forming, so its low/high so far is used. False = same points rules as Setup A.
+    stop_target_from_candles: bool = True
 
 
 @dataclass
@@ -70,7 +76,7 @@ class StrategyConfig:
     point_value: float = 2.0
     quantity: int = 1
 
-    # Risk / targets
+    # Risk / targets (Setup A; Setup B uses the hourly candles, see SetupBConfig)
     target_points: float = 100.0
     max_stop_points: float = 100.0
     stop_buffer_ticks: int = 0          # extra ticks beyond the swing high/low

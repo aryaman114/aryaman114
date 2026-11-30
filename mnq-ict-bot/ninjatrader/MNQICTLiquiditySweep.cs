@@ -10,8 +10,9 @@
 //             candles at the broken swing) lies beyond that FVG, enter at the midpoint of
 //             the breaker's wick instead. No FVG -> IFVG, entry at its starting point.
 //   Entry   : limit order only inside the entry window (A 10:00-10:30, B 9:45-10:20)
-//   Exit    : TP 100 pts, SL = sweep extreme capped at 100 pts, everything flat at
-//             11:30, max 2 trades per day. Stop and target stay fixed for the whole trade.
+//   Exit    : Setup A: TP 100 pts, SL = sweep extreme capped at 100 pts.
+//             Setup B: buy SL = 9am candle low, TP = 8am candle high (sell: the reverse).
+//             Everything flat at 11:30, max 2 trades per day. SL / TP never move.
 //
 // Install: copy this file to  Documents\NinjaTrader 8\bin\Custom\Strategies\
 //          then NinjaScript Editor -> Compile (F5).
@@ -198,7 +199,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private IctSwingTracker swings;
         private List<IctTracker> trackers = new List<IctTracker>();
         private int tradesToday, tradesA, tradesB, readyCounter, orderSeq;
-        private double aHi, aLo, bHi, bLo, bLast;
+        private double aHi, aLo, bHi, bLo, bLast, b9Hi, b9Lo;
         private bool bChecked;
         private IctCandle5 cur5;
         private DateTime aBoxStart, bBoxStart;
@@ -252,6 +253,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BEntryStart = 945; BEntryEnd = 1020;
                 BMssCloseInsideRange = true;
                 BCancelIfHourClosesOutside = true;
+                BStopTargetFromCandles = true;
                 // Trade rules
                 Contracts = 1;
                 TargetPoints = 100;
@@ -328,6 +330,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             aHi = double.NegativeInfinity; aLo = double.PositiveInfinity;
             bHi = double.NegativeInfinity; bLo = double.PositiveInfinity;
             bLast = double.NaN;
+            b9Hi = double.NegativeInfinity; b9Lo = double.PositiveInfinity;
             bChecked = false;
             cur5 = null;
             trackers = new List<IctTracker>();
@@ -521,6 +524,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (bar.M >= Hm(BSweepStart) && bar.M < Hm(BSweepEnd))
             {
                 bLast = bar.C;
+                b9Hi = Math.Max(b9Hi, bar.H);   // 9am candle high / low so far
+                b9Lo = Math.Min(b9Lo, bar.L);
                 IctTracker sell = FindTracker("B", -1), buy = FindTracker("B", 1);
                 if (bar.H > bHi && sell != null) StartSweep(sell, bar.H, i, i);
                 if (bar.L < bLo && buy != null) StartSweep(buy, bar.L, i, i);
@@ -687,9 +692,21 @@ namespace NinjaTrader.NinjaScript.Strategies
             else mode = BreakerEntry == MnqIctBreakerEntry.WickMidpoint ? "wick_mid" : "edge";
             double entry = RoundPx(z.EntryPrice(mode));
             int sgn = t.Side;
-            double risk = (entry - swingStop) * sgn;
-            if (risk <= 0) return;
-            double stop = risk > MaxStopPoints ? entry - sgn * MaxStopPoints : swingStop;
+            double stop, target;
+            if (t.Setup == "B" && BStopTargetFromCandles)
+            {
+                // Setup B: stop beyond the 9am candle, target at the far side of the 8am candle
+                stop = t.Side == -1 ? b9Hi + buf : b9Lo - buf;
+                target = t.Side == -1 ? bLo : bHi;
+                if ((entry - stop) * sgn <= 0 || (target - entry) * sgn <= 0) return;   // no room
+            }
+            else
+            {
+                double risk = (entry - swingStop) * sgn;
+                if (risk <= 0) return;
+                stop = risk > MaxStopPoints ? entry - sgn * MaxStopPoints : swingStop;
+                target = entry + sgn * TargetPoints;
+            }
             double ticks = stop / TickSize;
             stop = (t.Side == 1 ? Math.Floor(ticks + 1e-9) : Math.Ceiling(ticks - 1e-9)) * TickSize;
             stop = RoundPx(stop);
@@ -699,7 +716,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             t.Breaker = ch.Breaker;
             t.Entry = entry;
             t.Stop = stop;
-            t.Target = RoundPx(entry + sgn * TargetPoints);
+            t.Target = RoundPx(target);
             t.HasOrder = true;
             t.State = RD;
             readyCounter++;
@@ -1144,18 +1161,22 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool BCancelIfHourClosesOutside { get; set; }
 
         [NinjaScriptProperty]
+        [Display(Name = "SL / TP from the hourly candles", Description = "Buy: SL = 9am candle low, TP = 8am candle high. Sell: SL = 9am candle high, TP = 8am candle low. Off = same points rules as Setup A.", GroupName = "2. Setup B (8am range, 9am sweep)", Order = 11)]
+        public bool BStopTargetFromCandles { get; set; }
+
+        [NinjaScriptProperty]
         [Range(1, int.MaxValue)]
         [Display(Name = "Contracts", GroupName = "3. Trade rules", Order = 1)]
         public int Contracts { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, double.MaxValue)]
-        [Display(Name = "Target (points)", GroupName = "3. Trade rules", Order = 2)]
+        [Display(Name = "Target (points) - Setup A", GroupName = "3. Trade rules", Order = 2)]
         public double TargetPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, double.MaxValue)]
-        [Display(Name = "Max stop (points)", GroupName = "3. Trade rules", Order = 3)]
+        [Display(Name = "Max stop (points) - Setup A", GroupName = "3. Trade rules", Order = 3)]
         public double MaxStopPoints { get; set; }
 
         [NinjaScriptProperty]

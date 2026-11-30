@@ -14,8 +14,10 @@ Flow for each setup and each direction (long and short are tracked separately):
            sweep extreme (a wick through it does not count).
 * Zone   : an FVG in the direction of the trade (or an IFVG if there is none).
 * Entry  : limit order at the zone, only inside the setup's entry window.
-* Stop   : the sweep extreme (swing high/low), capped at ``max_stop_points``.
-* Target : ``target_points`` (100). The stop and target are fixed for the whole trade.
+* Stop   : A: the sweep extreme (swing high/low), capped at ``max_stop_points``.
+           B: the 9am candle low (buy) / high (sell).
+* Target : A: ``target_points`` (100). B: the 8am candle high (buy) / low (sell).
+           The stop and target are fixed for the whole trade.
 * 11:30  : everything is flattened.
 """
 from __future__ import annotations
@@ -236,16 +238,26 @@ class SetupTracker:
                 "BREAKER": "wick_mid" if cfg.breaker_entry == "wick_mid" else "edge"}[zone.kind]
         entry = cfg.round_price(zone.entry_price(mode))
         sgn = self.side.sign
-        risk = (entry - swing_stop) * sgn  # positive number of points
-        if risk <= 0:
-            return
-        if risk > cfg.max_stop_points:
-            stop = entry - sgn * cfg.max_stop_points
+        if self.setup == "B" and cfg.setup_b.stop_target_from_candles:
+            # Setup B: stop beyond the 9am candle, target at the far side of the 8am candle
+            s = self.s
+            stop = s.b9_high + buf if self.side is Side.SHORT else s.b9_low - buf
+            target = s.b_low if self.side is Side.SHORT else s.b_high
+            if (entry - stop) * sgn <= 0 or (target - entry) * sgn <= 0:
+                return   # no room: entry beyond the 9am extreme or already past the 8am level
         else:
-            stop = swing_stop
+            risk = (entry - swing_stop) * sgn  # positive number of points
+            if risk <= 0:
+                return
+            if risk > cfg.max_stop_points:
+                stop = entry - sgn * cfg.max_stop_points
+            else:
+                stop = swing_stop
+            target = entry + sgn * cfg.target_points
         # round the stop away from entry so the tick rounding never shrinks risk
-        stop = (math.floor if self.side is Side.LONG else math.ceil)(stop / cfg.tick_size) * cfg.tick_size
-        target = cfg.round_price(entry + sgn * cfg.target_points)
+        stop = (math.floor if self.side is Side.LONG else math.ceil)(stop / cfg.tick_size + sgn * 1e-9) * cfg.tick_size
+        stop = cfg.round_price(stop)
+        target = cfg.round_price(target)
         self.zone = zone
         self.first_fvg, self.last_fvg, self.breaker = choice.first_fvg, choice.last_fvg, choice.breaker
         self.order = (entry, stop, target)
@@ -303,6 +315,8 @@ class ICTLiquidityStrategy:
         self.b_high = -math.inf
         self.b_low = math.inf
         self.b_last_close = math.nan
+        self.b9_high = -math.inf   # 9am candle high / low so far
+        self.b9_low = math.inf
         self.b_hour_checked = False
         self.b_sweep_closed = False
 
@@ -467,6 +481,8 @@ class ICTLiquidityStrategy:
             return
         if b.sweep_start <= tb < b.sweep_end:
             self.b_last_close = bar.close
+            self.b9_high = max(self.b9_high, bar.high)
+            self.b9_low = min(self.b9_low, bar.low)
             if bar.high > self.b_high:
                 t = self._tracker("B", Side.SHORT)
                 if t is not None:

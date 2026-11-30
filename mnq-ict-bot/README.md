@@ -90,8 +90,10 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
 - **Entry:** buy limit at the **FVG midpoint**, or at the **breaker's wick midpoint** if
   the breaker is below the FVG, or at the **IFVG starting point** if there's no FVG. The order
   works only **9:45–10:20**.
-- **Stop loss:** the sweep swing low, capped at **100 points**.
-- **Target:** **+100 points**.
+- **Stop loss:** the **9am candle low** (no 100-point cap). If the order goes in before
+  10:00, the 9am candle's low so far is used.
+- **Target:** the **8am candle high**. If the entry is already at or above it, the trade
+  is skipped.
 - **Exit:** only at the target, the stop, or **11:30**. The stop and target never move.
 
 **🔴 Sell setup (B)**
@@ -105,8 +107,10 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
 - **Entry:** sell limit at the **FVG midpoint**, or at the **breaker's wick midpoint** if
   the breaker is above the FVG, or at the **IFVG starting point** if there's no FVG. The order
   works only **9:45–10:20**.
-- **Stop loss:** the sweep swing high, capped at **100 points**.
-- **Target:** **−100 points**.
+- **Stop loss:** the **9am candle high** (no 100-point cap). If the order goes in before
+  10:00, the 9am candle's high so far is used.
+- **Target:** the **8am candle low**. If the entry is already at or below it, the trade
+  is skipped.
 - **Exit:** only at the target, the stop, or **11:30**. The stop and target never move.
 
 ### Rules for both setups
@@ -114,6 +118,9 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
 - An order that hasn't filled is cancelled when its entry window ends, when price reaches
   the target first, or at 11:30.
 - After a setup has traded once, it is finished for the day.
+- **The 100-point target and 100-point stop cap apply to Setup A only.** Setup B uses the
+  hourly candles (`setup_b.stop_target_from_candles = true`; set it to false to use the
+  Setup A points rules for B as well).
 - **The stop and target are fixed** for the whole trade. There's no trailing stop, no
   breakeven and no early exit. A trade ends at the 100-point target, the stop, or 11:30.
 
@@ -224,7 +231,8 @@ What it draws:
 - **Entry/SL/TP:** show or hide, colours for each line, width, style, risk/reward shading
   and its transparency, price labels and size, keep or remove unfilled orders, hide setups
   that never traded, stats table position.
-- **Trade rules:** target points, max stop, stop buffer, which FVG to enter (last/first),
+- **Setup B:** "SL / TP from the hourly candles" on/off.
+- **Trade rules:** target points and max stop (Setup A), stop buffer, which FVG to enter (last/first),
   FVG entry (midpoint/edge), IFVG entry (starting point/midpoint), breaker on/off and
   how far back to search for it,
   swing strength, flatten time, max

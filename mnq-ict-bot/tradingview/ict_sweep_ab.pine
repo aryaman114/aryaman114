@@ -30,10 +30,12 @@ bMssS       = input.session("0930-1020", "MSS window", group = G_B)
 bEntryS     = input.session("0945-1020", "Entry window", group = G_B)
 bMssInside  = input.bool(true, "MSS candle must close inside the 8am range", group = G_B)
 bHourInside = input.bool(true, "Cancel unfilled B if 9am candle closes outside", group = G_B)
+bCandles    = input.bool(true, "SL / TP from the hourly candles", group = G_B,
+     tooltip = "Buy: SL = 9am candle low, TP = 8am candle high. Sell: SL = 9am candle high, TP = 8am candle low. Off = same points rules as Setup A.")
 
 G_T = "Trade rules"
-tpPts       = input.float(100, "Target (points)", minval = 1, group = G_T)
-maxSlPts    = input.float(100, "Max stop (points)", minval = 1, group = G_T)
+tpPts       = input.float(100, "Target (points) - Setup A", minval = 1, group = G_T)
+maxSlPts    = input.float(100, "Max stop (points) - Setup A", minval = 1, group = G_T)
 slBufTicks  = input.int(0, "Stop buffer beyond swing (ticks)", minval = 0, group = G_T)
 fvgPick     = input.string("Last (nearest MSS)", "Enter from FVG", options = ["Last (nearest MSS)", "First (nearest swing)"], group = G_T,
      tooltip = "FVGs between the swing high/low and the MSS candle. Only the first and the last are marked. If no FVG is present the IFVG is used.")
@@ -243,6 +245,8 @@ var float aLo = na
 var float bHi = na
 var float bLo = na
 var float bLast = na
+var float b9Hi = na     // 9am candle high / low so far
+var float b9Lo = na
 var bool  bChecked = false
 var box   raBox = na
 var line  raMidLn = na
@@ -597,16 +601,24 @@ method seekZone(Tracker t, int k) =>
             bool useMid = zk == "FVG" ? fvgEntry == "Midpoint (50%)" : zk == "IFVG" ? ifvgEntry == "Midpoint (50%)" : false
             bool wickMid = zk == "BREAKER" and brkEntry == "Wick midpoint" and not na(zw)
             float ent = math.round_to_mintick(useMid ? (zt + zb) / 2 : wickMid ? (edge + zw) / 2 : edge)
-            float risk = (ent - swingStop) * t.side
-            if risk > 0
-                float stp = risk > maxSlPts ? ent - t.side * maxSlPts : swingStop
-                stp := t.side == -1 ? math.ceil(stp / TICK) * TICK : math.floor(stp / TICK) * TICK
+            float stp = na
+            float tgt = na
+            if t.setup == "B" and bCandles
+                // Setup B: SL beyond the 9am candle, TP at the far side of the 8am candle
+                stp := t.side == -1 ? b9Hi + buf : b9Lo - buf
+                tgt := t.side == -1 ? bLo : bHi
+            else
+                float rk = (ent - swingStop) * t.side
+                stp := rk > maxSlPts ? ent - t.side * maxSlPts : swingStop
+                tgt := ent + t.side * tpPts
+            if (ent - stp) * t.side > 0 and (tgt - ent) * t.side > 0
+                stp := t.side == -1 ? math.ceil(stp / TICK - 1e-9) * TICK : math.floor(stp / TICK + 1e-9) * TICK
                 t.zKind := zk
                 t.zTop := zt
                 t.zBot := zb
                 t.entry := ent
                 t.stop := stp
-                t.target := math.round_to_mintick(ent + t.side * tpPts)
+                t.target := math.round_to_mintick(tgt)
                 t.state := RD
                 seqCtr.set(0, seqCtr.get(0) + 1)
                 t.seq := seqCtr.get(0)
@@ -788,6 +800,8 @@ if inRun
         bHi := na
         bLo := na
         bLast := na
+        b9Hi := na
+        b9Lo := na
         bChecked := false
         raBox := na
         raMidLn := na
@@ -935,6 +949,8 @@ if inRun
         else if not na(bHi)
             if bm >= B_SS and bm < B_SE
                 bLast := close
+                b9Hi := na(b9Hi) ? high : math.max(b9Hi, high)
+                b9Lo := na(b9Lo) ? low : math.min(b9Lo, low)
                 for t in trackers
                     if t.setup == "B"
                         if t.side == -1 and high > bHi
@@ -1019,7 +1035,7 @@ if inRun
                          xloc = xloc.bar_time, style = label.style_label_left, color = entryCol, textcolor = color.black, size = LBL)
                     ord.sLb := label.new(x = x2, y = t.stop, text = "SL " + f_px(t.stop) + "  (-" + str.tostring(riskPts, "#.##") + ")",
                          xloc = xloc.bar_time, style = label.style_label_left, color = slCol, textcolor = color.white, size = LBL)
-                    ord.tLb := label.new(x = x2, y = t.target, text = "TP " + f_px(t.target) + "  (+" + str.tostring(tpPts, "#.##") + ")",
+                    ord.tLb := label.new(x = x2, y = t.target, text = "TP " + f_px(t.target) + "  (+" + str.tostring(math.abs(t.target - t.entry), "#.##") + ")",
                          xloc = xloc.bar_time, style = label.style_label_left, color = tpCol, textcolor = color.white, size = LBL)
             alert("MNQ " + t.setup + (t.side == 1 ? " BUY LIMIT " : " SELL LIMIT ") + f_px(t.entry) + "  SL " + f_px(t.stop) + "  TP " + f_px(t.target) + "  (" + t.zKind + ")", alert.freq_once_per_bar_close)
 

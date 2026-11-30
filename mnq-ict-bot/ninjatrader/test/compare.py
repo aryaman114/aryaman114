@@ -77,6 +77,16 @@ def main(exe: str) -> int:
                   ["EnableSetupA=False", "FvgPick=First"]))
     cases.append(("synthetic 250 days", list(synthetic_days(250, seed=1)), cfg_for(), []))
     cases.append(("synthetic 250 days seed 9", list(synthetic_days(250, seed=9)), cfg_for(), []))
+    cases.append(("b_short_wide_9am (no stop cap for B)", sc.b_short_wide_9am(), cfg_for(a=False), ["EnableSetupA=False"]))
+    cases.append(("b_short_wide_9am mirror", sc.mirror(sc.b_short_wide_9am(), 20025), cfg_for(a=False), ["EnableSetupA=False"]))
+    c_off = cfg_for(a=False)
+    c_off.setup_b.stop_target_from_candles = False
+    cases.append(("b_short_target, B on points rules", sc.b_short_target(), c_off,
+                  ["EnableSetupA=False", "BStopTargetFromCandles=False"]))
+    c_off2 = cfg_for()
+    c_off2.setup_b.stop_target_from_candles = False
+    cases.append(("synthetic, B on points rules", list(synthetic_days(150, seed=5)), c_off2,
+                  ["BStopTargetFromCandles=False"]))
     cases.append(("synthetic, no breaker", list(synthetic_days(150, seed=4)),
                   cfg_for(use_breaker=False), ["UseBreaker=False"]))
 
