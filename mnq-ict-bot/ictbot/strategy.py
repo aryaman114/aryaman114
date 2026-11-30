@@ -15,7 +15,8 @@ Flow for each setup and each direction (long and short are tracked separately):
 * Zone   : an FVG in the direction of the trade (or an IFVG if there is none).
 * Entry  : limit order at the zone, only inside the setup's entry window.
 * Stop   : the sweep extreme (swing high/low), capped at ``max_stop_points``.
-* Target : ``target_points`` (100). No other exit before the target or the stop.
+* Target : ``target_points`` (100). Optional breakeven: after ``breakeven_trigger_points``
+           (50) in profit the stop moves to the entry price.
 * 11:30  : everything is flattened.
 """
 from __future__ import annotations
@@ -27,7 +28,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Callable, Optional
 
 from .config import StrategyConfig
-from .models import ONE_MIN, Action, Bar, CancelOrder, ClosePosition, PlaceBracket, Side
+from .models import ONE_MIN, Action, Bar, CancelOrder, ClosePosition, ModifyStop, PlaceBracket, Side
 from .structure import SwingTracker, Zone, find_entry_zone
 
 log = logging.getLogger("ictbot.strategy")
@@ -271,6 +272,8 @@ class Position:
     entry_time: datetime
     entry_idx: int
     closing: bool = False
+    best_price: float = math.nan       # best price reached after the fill bar
+    breakeven_done: bool = False
 
 
 class ICTLiquidityStrategy:
@@ -349,6 +352,8 @@ class ICTLiquidityStrategy:
             if reason:
                 self.position.closing = True
                 actions.append(ClosePosition(reason))
+            else:
+                actions.extend(self._breakeven(bar, i))
 
         # 2) update ranges / sweeps / trackers
         self._update_setup_a(bar, i)
@@ -412,6 +417,29 @@ class ICTLiquidityStrategy:
         if now >= self.cfg.flatten_time:
             return "time exit"
         return None
+
+    def _breakeven(self, bar: Bar, i: int) -> list[Action]:
+        """Move the stop to entry once the trade has run ``breakeven_trigger_points``."""
+        cfg, pos = self.cfg, self.position
+        assert pos is not None
+        if not cfg.breakeven_enabled or pos.breakeven_done or i <= pos.entry_idx:
+            return []   # the fill candle is skipped: its extreme may have printed before the fill
+        side = pos.order.side
+        if math.isnan(pos.best_price):
+            pos.best_price = pos.entry_price
+        pos.best_price = max(pos.best_price, bar.high) if side is Side.LONG else min(pos.best_price, bar.low)
+        if (pos.best_price - pos.entry_price) * side.sign < cfg.breakeven_trigger_points:
+            return []
+        be = cfg.round_price(pos.entry_price + side.sign * cfg.breakeven_offset_ticks * cfg.tick_size)
+        pos.breakeven_done = True
+        if (side is Side.LONG and bar.close <= be) or (side is Side.SHORT and bar.close >= be):
+            log.info("%s %s: +%.2f pts reached but closed back at entry -> exit at market", self.day,
+                     pos.order.order_id, cfg.breakeven_trigger_points)
+            pos.closing = True
+            return [ClosePosition("breakeven exit")]
+        log.info("%s %s: +%.2f pts reached -> stop to breakeven %.2f", self.day, pos.order.order_id,
+                 cfg.breakeven_trigger_points, be)
+        return [ModifyStop(be, "breakeven")]
 
     # ------------------------------------------------------------------
     def _update_setup_a(self, bar: Bar, i: int) -> None:

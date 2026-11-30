@@ -3,7 +3,7 @@ import pytest
 from ictbot.backtest import run_backtest
 from ictbot.config import StrategyConfig
 from ictbot.models import Side
-from scenarios import (DAY, a_short_breaker, a_short_ifvg_only, a_short_pullback, a_short_target, a_short_time_exit, a_short_wide_stop,
+from scenarios import (DAY, a_short_breakeven, a_short_breakeven_same_bar, a_short_breaker, a_short_ifvg_only, a_short_pullback, a_short_target, a_short_time_exit, a_short_wide_stop,
                        at, b_mss_before_930, b_short_target, mirror)
 
 
@@ -86,6 +86,41 @@ def test_no_early_exit_on_opposite_mss():
     assert t.exit_reason == "time exit"
     assert t.exit_time == at(11, 30)
     assert t.exit_price == 20008.25  # 11:29 close + 1 tick slippage
+
+
+def test_breakeven_moves_stop_to_entry_after_50_points():
+    t = only(run_backtest(a_short_breakeven(), cfg(b=False)).trades)
+    assert t.stop_price == 20070                    # original stop is kept in the record
+    assert t.extra["stop_now"] == 20029             # moved to the entry price
+    assert t.exit_reason == "breakeven stop"
+    assert t.exit_time == at(10, 13)
+    assert t.pnl_points == pytest.approx(-0.25)     # 1 tick of slippage on the stop
+
+
+def test_breakeven_mirror_for_buys():
+    t = only(run_backtest(mirror(a_short_breakeven(), 20025), cfg(b=False)).trades)
+    assert (t.side, t.entry_price, t.extra["stop_now"], t.exit_reason) == (Side.LONG, 20021, 20021, "breakeven stop")
+
+
+def test_breakeven_candle_closing_back_at_entry_exits_at_market():
+    t = only(run_backtest(a_short_breakeven_same_bar(), cfg(b=False)).trades)
+    assert t.exit_reason == "breakeven exit"
+    assert (t.exit_time, t.exit_price) == (at(10, 12), 20031.25)
+
+
+def test_breakeven_off_keeps_the_original_stop():
+    t = only(run_backtest(a_short_breakeven(), cfg(b=False, breakeven_enabled=False)).trades)
+    assert "stop_now" not in t.extra
+    assert t.exit_reason == "time exit"
+
+
+def test_breakeven_trigger_and_offset_are_settings():
+    # 60 pts never reached (best was +54) -> no breakeven
+    t = only(run_backtest(a_short_breakeven(), cfg(b=False, breakeven_trigger_points=60)).trades)
+    assert t.exit_reason == "time exit"
+    # 2-tick offset: stop at entry - 0.5 for a sell -> exit at 20028.5 + slippage
+    t = only(run_backtest(a_short_breakeven(), cfg(b=False, breakeven_offset_ticks=2)).trades)
+    assert (t.extra["stop_now"], t.exit_price) == (20028.5, 20028.75)
 
 
 def test_all_positions_closed_at_1130():

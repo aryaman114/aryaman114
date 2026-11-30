@@ -61,7 +61,8 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
   **10:00–10:30**.
 - **Stop loss:** the sweep swing low, or **entry − 100 points** if the swing is further.
 - **Target:** **entry + 100 points**.
-- **Exit:** only at the target, the stop, or **11:30**. There is no early exit.
+- **Exit:** only at the target, the stop, or **11:30**. With **breakeven** on, the stop
+  moves to the entry price once price has moved **50 points** in profit.
 
 **🔴 Sell setup (A)**
 - Mark the **7:00–10:00 range** (high and low).
@@ -75,7 +76,8 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
   goes at the **IFVG starting point**. The order works only **10:00–10:30**.
 - **Stop loss:** the sweep swing high, or **entry + 100 points** if the swing is further.
 - **Target:** **entry − 100 points**.
-- **Exit:** only at the target, the stop, or **11:30**. There is no early exit.
+- **Exit:** only at the target, the stop, or **11:30**. With **breakeven** on, the stop
+  moves to the entry price once price has moved **50 points** in profit.
 
 ### Setup B: 8am hourly candle range, 9am hourly candle sweep
 
@@ -92,7 +94,7 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
   works only **9:45–10:20**.
 - **Stop loss:** the sweep swing low, capped at **100 points**.
 - **Target:** **+100 points**.
-- **Exit:** only at the target, the stop, or **11:30**.
+- **Exit:** only at the target, the stop, or **11:30** (breakeven after +50 points if on).
 
 **🔴 Sell setup (B)**
 - Mark the **8:00 1h candle** high and low as the range.
@@ -107,13 +109,22 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
   works only **9:45–10:20**.
 - **Stop loss:** the sweep swing high, capped at **100 points**.
 - **Target:** **−100 points**.
-- **Exit:** only at the target, the stop, or **11:30**.
+- **Exit:** only at the target, the stop, or **11:30** (breakeven after +50 points if on).
 
 ### Rules for both setups
 - Only one order or position is open at a time.
 - An order that hasn't filled is cancelled when its entry window ends, when price reaches
   the target first, or at 11:30.
 - After a setup has traded once, it is finished for the day.
+- **Breakeven (on/off, on by default):** when a closed 1m candle has traded
+  **50 points** in profit (high ≥ entry + 50 for a buy, low ≤ entry − 50 for a sell),
+  the stop moves to the **entry price**.
+  - The candle the entry filled on doesn't count, because its high or low may have
+    printed before the fill.
+  - If the candle that hits +50 has already closed back at or through the entry, there's
+    no room for a stop, so the position is closed at market ("breakeven exit").
+  - Settings: `breakeven_enabled`, `breakeven_trigger_points` (50) and
+    `breakeven_offset_ticks` (0 = exactly the entry; 2 = locks in 2 ticks).
 
 ### Places where I had to interpret your rules (all configurable)
 - **The 9am candle closes at 10:00, but Setup B entries start at 9:45.** The bot therefore
@@ -168,7 +179,10 @@ the same trades, and it draws the setups on the chart.
 - All rule times are New York time. The strategy converts from your NinjaTrader time
   zone, so it works wherever your PC is set.
 - Every setting (times, target, stop cap, FVG/IFVG/breaker entry modes, swing size,
-  max trades, colours) is in the strategy's property grid.
+  breakeven on/off / trigger / offset, max trades, colours) is in the strategy's property
+  grid.
+- Breakeven moves the working stop order with `SetStopLoss` once a closed 1m candle has
+  traded 50 points in profit.
 - The **Strategy Analyzer** can backtest it on historical MNQ data. *Fill limit orders on
   touch* is on, to match the Python backtester.
 - Events (sweep, MSS, zone, order, fill, exit) print to *New → Output*.
@@ -176,7 +190,8 @@ the same trades, and it draws the setups on the chart.
 **Tested against the Python bot:** `ninjatrader/test/` compiles the strategy with C# 5
 rules against stand-ins for NinjaTrader's classes and runs it bar-by-bar on the same data
 as the Python backtester. `compare.py` checks every test scenario, their mirror images
-and 650 synthetic days. All 21 cases produce identical trades: entry, stop, target, exit
+and the synthetic runs, with breakeven on, off and with other settings. All 27 cases
+produce identical trades: entry, stop, target, exit
 time, exit price and reason.
 
 ```bash
@@ -218,7 +233,8 @@ What it draws:
 - **Trade rules:** target points, max stop, stop buffer, which FVG to enter (last/first),
   FVG entry (midpoint/edge), IFVG entry (starting point/midpoint), breaker on/off and
   how far back to search for it,
-  swing strength, flatten time, max trades, and every session window.
+  swing strength, breakeven on/off with its trigger points and offset, flatten time, max
+  trades, and every session window.
 
 **Alerts:** *Create alert* → condition *ICT Sweep A/B* → *Any alert() function call*. You
 get a message when a limit order is placed, filled and closed.

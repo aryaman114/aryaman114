@@ -59,6 +59,9 @@ class FakeIB:
                        FakeOrder(rev, qty, "STP", sl))
 
     def placeOrder(self, contract, order):
+        for t in self.trades:
+            if t.order is order:   # same order again = modification
+                return t
         t = FakeTrade(order)
         self.trades.append(t)
         return t
@@ -121,6 +124,7 @@ def test_bracket_sent_and_target_fill_flows_back(runner):
     assert runner.bracket.closed and runner.strategy.position is None
     assert runner.strategy.trades_today == 1
     assert len(ib.trades) == 3  # no extra orders
+    assert sl.order.auxPrice == 20029  # stop was moved to breakeven after +50 pts
 
 
 def test_1130_exit_cancels_legs_then_sends_market_order(runner):

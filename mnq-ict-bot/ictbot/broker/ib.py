@@ -22,7 +22,7 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from ..config import StrategyConfig
-from ..models import Bar, CancelOrder, ClosePosition, PlaceBracket, Side
+from ..models import Bar, CancelOrder, ClosePosition, ModifyStop, PlaceBracket, Side
 from ..strategy import ICTLiquidityStrategy
 
 log = logging.getLogger("ictbot.ib")
@@ -149,6 +149,19 @@ class IBRunner:
             self._cancel(action)
         elif isinstance(action, ClosePosition):
             self._close(action.reason)
+        elif isinstance(action, ModifyStop):
+            self._modify_stop(action.stop_price, action.reason)
+
+    def _modify_stop(self, price: float, why: str) -> None:
+        b = self.bracket
+        if b is None or not b.filled or b.closed or self.close_reason is not None:
+            return
+        log.info("STOP -> %.2f (%s)", price, why)
+        if self.dry_run or b.sl is None or b.sl.isDone():
+            return
+        order = b.sl.order
+        order.auxPrice = price
+        self.ib.placeOrder(self.contract, order)   # same orderId = modify the working stop
 
     def _place(self, o: PlaceBracket) -> None:
         log.info("ENTRY %s %s %d @ %.2f SL %.2f TP %.2f [%s]", o.order_id, o.side.name, o.qty,

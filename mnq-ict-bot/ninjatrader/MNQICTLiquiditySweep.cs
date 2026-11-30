@@ -11,7 +11,8 @@
 //             the breaker's wick instead. No FVG -> IFVG, entry at its starting point.
 //   Entry   : limit order only inside the entry window (A 10:00-10:30, B 9:45-10:20)
 //   Exit    : TP 100 pts, SL = sweep extreme capped at 100 pts, everything flat at
-//             11:30, max 2 trades per day. No other early exit.
+//             11:30, max 2 trades per day. Optional breakeven (on by default): after
+//             +50 pts the stop moves to the entry price.
 //
 // Install: copy this file to  Documents\NinjaTrader 8\bin\Custom\Strategies\
 //          then NinjaScript Editor -> Compile (F5).
@@ -186,6 +187,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             public double Entry;
             public int EntryIdx;
             public bool Closing;
+            public double Best;     // best price reached after the fill bar
+            public bool BeDone;     // stop already moved to breakeven
             public DateTime EntryTime;
         }
         #endregion
@@ -267,6 +270,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ZoneSearchBars = 5;
                 IfvgLookback = 30;
                 CancelIfTargetFirst = true;
+                UseBreakeven = true;
+                BreakevenTriggerPoints = 50;
+                BreakevenOffsetTicks = 0;
                 FlattenTime = 1130;
                 MaxTradesPerDay = 2;
                 MaxTradesPerSetup = 1;
@@ -395,6 +401,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                     pos.Closing = true;
                     ExitAtMarket(why);
                 }
+                else
+                {
+                    Breakeven(bar, i);
+                }
             }
 
             // 2) ranges, sweeps, setups
@@ -436,6 +446,29 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
 
             if (drawOk) RefreshDrawings(bar);
+        }
+
+        // Once a closed 1m candle has traded BreakevenTriggerPoints in profit, move the stop to
+        // the entry price (+ offset). The fill candle is skipped (its extreme may have printed
+        // before the fill). If that candle already closed back at/through entry, exit at market.
+        private void Breakeven(Bar1 bar, int i)
+        {
+            if (!UseBreakeven || pos.BeDone || i <= pos.EntryIdx) return;
+            int side = pos.Ord.Side;
+            pos.Best = side == 1 ? Math.Max(pos.Best, bar.H) : Math.Min(pos.Best, bar.L);
+            if ((pos.Best - pos.Entry) * side < BreakevenTriggerPoints) return;
+            double be = RoundPx(pos.Entry + side * BreakevenOffsetTicks * TickSize);
+            pos.BeDone = true;
+            if ((side == 1 && bar.C <= be) || (side == -1 && bar.C >= be))
+            {
+                Log(string.Format("{0}: +{1} pts reached but closed back at entry -> exit at market", pos.Ord.Signal, BreakevenTriggerPoints));
+                pos.Closing = true;
+                ExitAtMarket("Breakeven exit");
+                return;
+            }
+            Log(string.Format("{0}: +{1} pts reached -> stop to breakeven {2}", pos.Ord.Signal, BreakevenTriggerPoints, be));
+            SetStopLoss(pos.Ord.Signal, CalculationMode.Price, be, false);
+            pos.Ord.Stop = be;   // the chart's SL line follows
         }
 
         private string ExitReason(Bar1 bar, int i, int now)
@@ -923,6 +956,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 pos.Ord = o;
                 pos.Entry = averagePrice;
                 pos.EntryIdx = bars.Count;   // the bar the fill happened in
+                pos.Best = averagePrice;
                 pos.EntryTime = Time[0];
                 tradesToday++;
                 if (o.Setup == "A") tradesA++; else tradesB++;
@@ -930,7 +964,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             else if (marketPosition == MarketPosition.Flat && pos != null)
             {
-                string why = lastExitName == "Profit target" ? "Target" : lastExitName == "Stop loss" ? "Stop loss"
+                string why = lastExitName == "Profit target" ? "Target"
+                    : lastExitName == "Stop loss" ? (pos.BeDone ? "Breakeven stop" : "Stop loss")
                     : string.IsNullOrEmpty(lastExitName) ? "Exit" : lastExitName;
                 double px = lastExitPrice;
                 double pts = (px - pos.Entry) * pos.Ord.Side;
@@ -1205,6 +1240,20 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Cancel order if target hit before fill", GroupName = "3. Trade rules", Order = 16)]
         public bool CancelIfTargetFirst { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Move stop to breakeven", Description = "On/off. After the trigger is reached the stop moves to the entry price.", GroupName = "3. Trade rules", Order = 20)]
+        public bool UseBreakeven { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, double.MaxValue)]
+        [Display(Name = "Breakeven trigger (points in profit)", GroupName = "3. Trade rules", Order = 21)]
+        public double BreakevenTriggerPoints { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, int.MaxValue)]
+        [Display(Name = "Breakeven offset (ticks beyond entry)", GroupName = "3. Trade rules", Order = 22)]
+        public int BreakevenOffsetTicks { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]

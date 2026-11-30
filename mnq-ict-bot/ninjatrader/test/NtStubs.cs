@@ -248,7 +248,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void CheckExit(int k, bool fillBar)
         {
-            double s = open.Stop, g = open.Target, op = ho[k], hi = hh[k], lo = hl[k];
+            double s = stops[open.Signal], g = open.Target, op = ho[k], hi = hh[k], lo = hl[k];
             DateTime t = ht[k].AddMinutes(-1);
             if (posSide == 1)
             {
@@ -268,7 +268,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void CloseAt(double px, DateTime t, string name)
         {
-            open.Exit = px; open.ExitTime = t; open.Reason = name;
+            open.Exit = px; open.ExitTime = t;
+            open.Reason = name == "Stop loss" && stops[open.Signal] != open.Stop ? "Breakeven stop" : name;
             Trades.Add(open);
             int side = posSide;
             posSide = 0; open = null;

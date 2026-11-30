@@ -94,6 +94,12 @@ class StrategyConfig:
 
     # Trade management
     cancel_if_target_hit_before_entry: bool = True
+    # Breakeven: once a 1m candle has traded this many points in profit, move the stop
+    # to the entry price (+ offset ticks). Checked on bar close; if that candle already
+    # closed back at/through entry, the position is closed at market instead.
+    breakeven_enabled: bool = True
+    breakeven_trigger_points: float = 50.0
+    breakeven_offset_ticks: int = 0
     flatten_time: time = time(11, 30)   # all positions closed
     max_trades_per_day: int = 2
     max_trades_per_setup: int = 1
