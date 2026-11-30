@@ -1,8 +1,9 @@
 //@version=6
 // MNQ ICT Liquidity Sweep - Setup A / Setup B
 // Draws the same logic the Python bot trades: range box -> sweep -> 1m MSS ->
-// FVG between swing and MSS (first & last marked, entry at the midpoint) or, if no
-// FVG, the IFVG (entry at its starting point) -> limit entry -> SL / TP / exit.
+// FVG between swing and MSS (first & last marked, entry at the midpoint), or the
+// breaker block when it lies beyond that FVG (entry on its body), or - if no FVG -
+// the IFVG (entry at its starting point) -> limit entry -> SL / TP / exit.
 // Use on a 1-MINUTE chart of MNQ (or NQ). All times are New York time by default.
 indicator("MNQ ICT Liquidity Sweep A/B", shorttitle = "ICT Sweep A/B", overlay = true,
      max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
@@ -39,6 +40,9 @@ fvgPick     = input.string("Last (nearest MSS)", "Enter from FVG", options = ["L
 fvgEntry    = input.string("Midpoint (50%)", "FVG entry price", options = ["Midpoint (50%)", "Gap edge"], group = G_T)
 ifvgEntry   = input.string("Starting point", "IFVG entry price", options = ["Starting point", "Midpoint (50%)"], group = G_T,
      tooltip = "Starting point = the edge of the IFVG that price reaches first on the retracement.")
+brkOn       = input.bool(true, "Use breaker block when it is beyond the FVG", group = G_T,
+     tooltip = "Buy: if the breaker block is below the FVG, enter when price touches the breaker body. Sell: mirror image (breaker above the FVG).")
+brkLook     = input.int(5, "Breaker search (candles back from broken swing)", minval = 0, maxval = 20, group = G_T)
 swingN      = input.int(2, "Swing (candles before & after)", minval = 1, maxval = 10, group = G_T)
 zoneBars    = input.int(5, "Bars to find FVG/IFVG after MSS", minval = 1, group = G_T)
 ifvgLook    = input.int(30, "IFVG lookback before sweep (bars)", minval = 1, group = G_T)
@@ -89,6 +93,7 @@ fvgCol   = input.color(color.new(color.teal, 80), "Entry FVG", inline = "z1", gr
 ifvgCol  = input.color(color.new(color.yellow, 80), "IFVG", inline = "z1", group = G_Z)
 showFvg2 = input.bool(true, "Also mark the other FVG (first/last)", inline = "z2", group = G_Z)
 fvg2Col  = input.color(color.new(color.gray, 85), "", inline = "z2", group = G_Z)
+brkCol   = input.color(color.new(color.orange, 75), "Breaker block", group = G_Z)
 zoneText = input.bool(true, "Zone label", group = G_Z)
 
 G_O = "Style: entry / SL / TP"
@@ -162,6 +167,7 @@ type Tracker
     int    lastIdx = -1
     int    consumed = -1
     int    mssIdx  = -1
+    int    refIdx  = -1
     string zKind   = ""
     float  zTop    = na
     float  zBot    = na
@@ -176,6 +182,7 @@ type Tracker
     label  mssLbl  = na
     box    zoneBx  = na
     box    zoneBx2 = na
+    box    zoneBx3 = na
 
 type Ord
     int    tr
@@ -397,6 +404,30 @@ f_ifvg(int side, int extIdx, int upto, float stopPx) =>
                             zn := near
     [zc1, zt, zb]
 
+// Breaker block left by the MSS.
+// Buy : the last UP-close candle at the swing high the MSS closed above (searching back
+//       up to brkLook candles). Sell: mirror - the last DOWN-close candle at the swing low.
+// Zone = the candle BODY. A body close through its far side after the MSS kills it.
+f_breaker(int side, int refIdx, int mssIdx, int upto) =>
+    int bi = -1
+    if refIdx >= 0
+        int j0 = math.max(0, refIdx - brkLook)
+        for j = refIdx to j0
+            if (side == 1 and xC.get(j) > xO.get(j)) or (side == -1 and xC.get(j) < xO.get(j))
+                bi := j
+                break
+    float bt = na
+    float bb = na
+    if bi >= 0
+        bt := math.max(xO.get(bi), xC.get(bi))
+        bb := math.min(xO.get(bi), xC.get(bi))
+        if mssIdx + 1 <= upto
+            for q = mssIdx + 1 to upto
+                if (side == 1 and xC.get(q) < bb) or (side == -1 and xC.get(q) > bt)
+                    bi := -1
+                    break
+    [bi, bt, bb]
+
 // =============================================================================
 // TRACKER METHODS (one tracker per setup per direction)
 // =============================================================================
@@ -405,10 +436,12 @@ method clearDraw(Tracker t) =>
     label.delete(t.mssLbl)
     box.delete(t.zoneBx)
     box.delete(t.zoneBx2)
+    box.delete(t.zoneBx3)
     t.mssLn := na
     t.mssLbl := na
     t.zoneBx := na
     t.zoneBx2 := na
+    t.zoneBx3 := na
     0
 
 method zoneRight(Tracker t, int x) =>
@@ -416,6 +449,17 @@ method zoneRight(Tracker t, int x) =>
         box.set_right(t.zoneBx, x)
     if not na(t.zoneBx2)
         box.set_right(t.zoneBx2, x)
+    if not na(t.zoneBx3)
+        box.set_right(t.zoneBx3, x)
+    0
+
+method clearZones(Tracker t) =>
+    box.delete(t.zoneBx)
+    box.delete(t.zoneBx2)
+    box.delete(t.zoneBx3)
+    t.zoneBx := na
+    t.zoneBx2 := na
+    t.zoneBx3 := na
     0
 
 method finish(Tracker t) =>
@@ -483,6 +527,7 @@ method stepMss(Tracker t, int k) =>
             t.consumed := ri          // broken before the MSS window: does not count
         else if bmk < t.mssE and (not t.filterB or (c > bLo and c < bHi))
             t.mssIdx := k
+            t.refIdx := ri
             t.state := SZ
             if showMss
                 t.mssLn := line.new(x1 = xT.get(ri), y1 = rp, x2 = xT.get(k), y2 = rp, xloc = xloc.bar_time,
@@ -491,6 +536,11 @@ method stepMss(Tracker t, int k) =>
                      style = t.side == -1 ? label.style_label_up : label.style_label_down,
                      color = color.new(color.black, 100), textcolor = mssCol, size = size.small)
     0
+
+f_zoneBox(int left, float top, float bot, int right, color c, string txt, bool dotted) =>
+    box.new(left = left, top = top, right = right, bottom = bot, xloc = xloc.bar_time, bgcolor = c,
+         border_color = color.new(c, 40), border_width = 1, border_style = dotted ? line.style_dotted : line.style_solid,
+         text = zoneText ? txt : "", text_size = size.tiny, text_color = color.new(color.gray, 0), text_halign = text.align_left)
 
 method seekZone(Tracker t, int k) =>
     if k >= t.mssIdx + 1     // let the MSS candle complete its 3-candle pattern
@@ -502,11 +552,24 @@ method seekZone(Tracker t, int k) =>
         float zb = na
         int zc1 = -1
         bool pickLast = fvgPick == "Last (nearest MSS)"
+        float gT = pickLast ? lT : fT     // the FVG used (or beaten by the breaker)
+        float gB = pickLast ? lB : fB
+        int gC = pickLast ? lC : fC
         if n > 0
             zk := "FVG"
-            zt := pickLast ? lT : fT
-            zb := pickLast ? lB : fB
-            zc1 := pickLast ? lC : fC
+            zt := gT
+            zb := gB
+            zc1 := gC
+            if brkOn
+                [bi, bt, bb] = f_breaker(t.side, t.refIdx, t.mssIdx, k)
+                bool okStop = t.side == -1 ? bt <= swingStop : bb >= swingStop
+                // buy: breaker below the FVG / sell: breaker above the FVG
+                bool beyond = t.side == 1 ? bt <= gB : bb >= gT
+                if bi >= 0 and okStop and beyond
+                    zk := "BREAKER"
+                    zt := bt
+                    zb := bb
+                    zc1 := bi
         else
             [ic, it, ib] = f_ifvg(t.side, t.extIdx, k, swingStop)
             if ic >= 0
@@ -518,9 +581,9 @@ method seekZone(Tracker t, int k) =>
             if k - t.mssIdx >= zoneBars
                 t.finish()
         else
-            // FVG -> midpoint (default); IFVG -> starting point = edge reached first
+            // FVG -> midpoint (default); IFVG -> starting point; breaker -> touch of its body
             float edge = t.side == -1 ? zb : zt
-            bool useMid = zk == "FVG" ? fvgEntry == "Midpoint (50%)" : ifvgEntry == "Midpoint (50%)"
+            bool useMid = zk == "FVG" ? fvgEntry == "Midpoint (50%)" : zk == "IFVG" ? ifvgEntry == "Midpoint (50%)" : false
             float ent = math.round_to_mintick(useMid ? (zt + zb) / 2 : edge)
             float risk = (ent - swingStop) * t.side
             if risk > 0
@@ -536,23 +599,27 @@ method seekZone(Tracker t, int k) =>
                 seqCtr.set(0, seqCtr.get(0) + 1)
                 t.seq := seqCtr.get(0)
                 if showZone
-                    box.delete(t.zoneBx)
-                    box.delete(t.zoneBx2)
-                    t.zoneBx2 := na
-                    color zc = zk == "FVG" ? fvgCol : ifvgCol
-                    string tag = zk == "IFVG" ? "IFVG" : n == 1 ? "FVG" : pickLast ? "last FVG" : "first FVG"
-                    t.zoneBx := box.new(left = xT.get(zc1), top = zt, right = f_ts(t.entE), bottom = zb,
-                         xloc = xloc.bar_time, bgcolor = zc, border_color = color.new(zc, 40), border_width = 1,
-                         text = zoneText ? t.setup + " " + tag + (useMid ? "  entry 50%" : "  entry edge") : "", text_size = size.tiny,
-                         text_color = color.new(color.gray, 0), text_halign = text.align_left)
-                    if zk == "FVG" and n > 1 and showFvg2
-                        float ot = pickLast ? fT : lT
-                        float ob = pickLast ? fB : lB
-                        int oc = pickLast ? fC : lC
-                        t.zoneBx2 := box.new(left = xT.get(oc), top = ot, right = f_ts(t.entE), bottom = ob,
-                             xloc = xloc.bar_time, bgcolor = fvg2Col, border_color = color.new(fvg2Col, 40), border_width = 1,
-                             border_style = line.style_dotted, text = zoneText ? t.setup + (pickLast ? " first FVG" : " last FVG") : "",
-                             text_size = size.tiny, text_color = color.new(color.gray, 0), text_halign = text.align_left)
+                    t.clearZones()
+                    int rgt = f_ts(t.entE)
+                    string how = useMid ? "  entry 50%" : zk == "BREAKER" ? "  entry body touch" : "  entry edge"
+                    if zk == "IFVG"
+                        t.zoneBx := f_zoneBox(xT.get(zc1), zt, zb, rgt, ifvgCol, t.setup + " IFVG" + how, false)
+                    else
+                        bool brk = zk == "BREAKER"
+                        if brk
+                            t.zoneBx := f_zoneBox(xT.get(zc1), zt, zb, rgt, brkCol, t.setup + " breaker" + how, false)
+                        // first & last FVG of the swing-to-MSS leg
+                        string usedTag = n == 1 ? " FVG" : pickLast ? " last FVG" : " first FVG"
+                        box used = f_zoneBox(xT.get(gC), gT, gB, rgt, brk ? fvg2Col : fvgCol, t.setup + usedTag + (brk ? "" : how), brk)
+                        if brk
+                            t.zoneBx2 := used
+                        else
+                            t.zoneBx := used
+                        if n > 1 and showFvg2
+                            float ot = pickLast ? fT : lT
+                            float ob = pickLast ? fB : lB
+                            int oc = pickLast ? fC : lC
+                            t.zoneBx3 := f_zoneBox(xT.get(oc), ot, ob, rgt, fvg2Col, t.setup + (pickLast ? " first FVG" : " last FVG"), true)
     0
 
 method step(Tracker t, int k) =>
@@ -570,10 +637,7 @@ method step(Tracker t, int k) =>
         else if t.targetHit(k)
             t.finish()
         else if (t.side == -1 and xC.get(k) > t.zTop) or (t.side == 1 and xC.get(k) < t.zBot)
-            box.delete(t.zoneBx)  // zone closed through: look again
-            box.delete(t.zoneBx2)
-            t.zoneBx := na
-            t.zoneBx2 := na
+            t.clearZones()        // zone closed through: look again
             t.zKind := ""
             t.state := SZ
             t.seekZone(k)

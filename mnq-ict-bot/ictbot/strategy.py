@@ -99,9 +99,11 @@ class SetupTracker:
         self.last_idx: int = -1
         self.consumed_ref: Optional[int] = None
         self.mss_idx: int = -1
+        self.mss_ref_idx: int = -1
         self.zone: Optional[Zone] = None
         self.first_fvg: Optional[Zone] = None
         self.last_fvg: Optional[Zone] = None
+        self.breaker: Optional[Zone] = None
         self.order: Optional[tuple[float, float, float]] = None  # entry, stop, target
         self.ready_seq: int = 0
         self.cancel_reason: Optional[str] = None
@@ -205,6 +207,7 @@ class SetupTracker:
         if self.mss_filter is not None and not self.mss_filter(bar):
             return
         self.mss_idx = k
+        self.mss_ref_idx = ref.idx
         self.state = SEEK_ZONE
         log.info("%s %s: MSS at %s close %.2f through swing %.2f", self.s.day, self.name,
                  bar.ts.strftime("%H:%M"), bar.close, ref.price)
@@ -220,13 +223,16 @@ class SetupTracker:
         swing_stop = self.extreme + buf if self.side is Side.SHORT else self.extreme - buf
         choice = find_entry_zone(self.s.bars, self.side, self.extreme_idx, self.mss_idx, k,
                                  lookback=cfg.ifvg_lookback_bars, stop_price=swing_stop,
-                                 fvg_pick=cfg.fvg_pick)
+                                 fvg_pick=cfg.fvg_pick, ref_idx=self.mss_ref_idx,
+                                 use_breaker=cfg.use_breaker,
+                                 breaker_lookback=cfg.breaker_lookback_bars)
         if choice is None:
             if k - self.mss_idx >= cfg.zone_search_bars_after_mss:
                 self._finish("no FVG/IFVG after MSS")
             return
         zone = choice.entry_zone
-        mode = cfg.fvg_entry if zone.kind == "FVG" else cfg.ifvg_entry
+        # FVG -> midpoint, IFVG -> starting point, breaker -> first touch of its body
+        mode = {"FVG": cfg.fvg_entry, "IFVG": cfg.ifvg_entry}.get(zone.kind, "edge")
         entry = cfg.round_price(zone.entry_price(mode))
         sgn = self.side.sign
         risk = (entry - swing_stop) * sgn  # positive number of points
@@ -240,7 +246,7 @@ class SetupTracker:
         stop = (math.floor if self.side is Side.LONG else math.ceil)(stop / cfg.tick_size) * cfg.tick_size
         target = cfg.round_price(entry + sgn * cfg.target_points)
         self.zone = zone
-        self.first_fvg, self.last_fvg = choice.first_fvg, choice.last_fvg
+        self.first_fvg, self.last_fvg, self.breaker = choice.first_fvg, choice.last_fvg, choice.breaker
         self.order = (entry, stop, target)
         self.state = READY
         self.s._ready_counter += 1
@@ -250,7 +256,8 @@ class SetupTracker:
             log.info("%s %s: first FVG [%.2f-%.2f], last FVG [%.2f-%.2f]", self.s.day, self.name,
                      f.bottom, f.top, l.bottom, l.top)
         log.info("%s %s: %s [%.2f-%.2f] -> entry %.2f (%s) stop %.2f target %.2f", self.s.day, self.name,
-                 zone.kind, zone.bottom, zone.top, entry, "midpoint" if mode == "ce" else "edge",
+                 zone.kind, zone.bottom, zone.top, entry,
+                 "midpoint" if mode == "ce" else ("body touch" if zone.kind == "BREAKER" else "edge"),
                  stop, target)
 
 

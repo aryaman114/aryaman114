@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from ictbot.models import Bar, Side
-from ictbot.structure import SwingTracker, find_entry_zone, find_fvgs, find_ifvgs
+from ictbot.structure import SwingTracker, find_breaker, find_entry_zone, find_fvgs, find_ifvgs
 from scenarios import at
 
 
@@ -60,3 +60,18 @@ def test_fvgs_after_the_mss_candle_are_not_part_of_the_leg():
     assert [(z.bottom, z.top) for z in find_fvgs(bars, Side.SHORT, 0, 5, last_mid=2)] == [(16, 19)]
     ch = find_entry_zone(bars, Side.SHORT, 0, 4, 5, lookback=30, stop_price=21)
     assert (ch.first_fvg.bottom, ch.last_fvg.bottom, ch.entry_zone.bottom) == (16, 11, 11)  # middle one ignored
+
+
+def test_breaker_is_last_up_close_candle_at_the_broken_swing_high():
+    rows = [(10, 12, 9.5, 11.5),   # 0 up-close
+            (11.5, 13, 11, 12.5),  # 1 up-close  <- breaker body [11.5, 12.5]
+            (12.5, 14, 12, 12.2),  # 2 swing high (down-close)
+            (12.2, 12.3, 8, 8.5),  # 3 sweep low
+            (8.5, 15, 8.4, 14.5),  # 4 MSS: closes above 14
+            (14.5, 14.8, 12.8, 13)]
+    bars = bars_from(rows)
+    z = find_breaker(bars, Side.LONG, ref_idx=2, mss_idx=4, upto=5)
+    assert (z.kind, z.bottom, z.top, z.formed_idx) == ("BREAKER", 11.5, 12.5, 1)
+    assert z.entry_price("edge") == 12.5           # buy when price touches the body
+    bars.append(Bar(bars[-1].end, 13, 13, 11, 11.2))  # body close below the breaker
+    assert find_breaker(bars, Side.LONG, 2, 4, 6) is None

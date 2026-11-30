@@ -157,21 +157,50 @@ def find_ifvgs(bars: Sequence[Bar], side: Side, extreme_idx: int, upto: int, loo
     return out
 
 
+def find_breaker(bars: Sequence[Bar], side: Side, ref_idx: int, mss_idx: int, upto: int,
+                 lookback: int = 5) -> Optional[Zone]:
+    """Breaker block left behind by the MSS.
+
+    BUY : the last UP-close candle at the swing high that the MSS candle closed
+          above (searching back from that swing high up to ``lookback`` candles).
+          Price ran down through it into the sweep, then back up through it, so it
+          now acts as support. Zone = its body [open, close].
+    SELL: mirror image - the last DOWN-close candle at the swing low the MSS
+          closed below. Zone = its body [close, open].
+    A body close through the far side of the body after the MSS kills it.
+    """
+    if ref_idx < 0:
+        return None
+    for j in range(ref_idx, max(-1, ref_idx - lookback - 1), -1):
+        b = bars[j]
+        if (side is Side.LONG and b.close > b.open) or (side is Side.SHORT and b.close < b.open):
+            z = Zone("BREAKER", side, top=max(b.open, b.close), bottom=min(b.open, b.close),
+                     formed_idx=j, active_idx=mss_idx)
+            return None if _closed_through(bars, z, mss_idx + 1, upto) else z
+    return None
+
+
 @dataclass(frozen=True)
 class ZoneChoice:
     entry_zone: Zone
     first_fvg: Optional[Zone] = None   # marked on the chart
     last_fvg: Optional[Zone] = None    # marked on the chart
+    breaker: Optional[Zone] = None     # set when the breaker block is the entry
 
 
 def find_entry_zone(bars: Sequence[Bar], side: Side, extreme_idx: int, mss_idx: int, upto: int,
-                    *, lookback: int, stop_price: float, fvg_pick: str = "last") -> Optional[ZoneChoice]:
+                    *, lookback: int, stop_price: float, fvg_pick: str = "last",
+                    ref_idx: int = -1, use_breaker: bool = False,
+                    breaker_lookback: int = 5) -> Optional[ZoneChoice]:
     """Pick the zone to enter from after an MSS.
 
     * FVGs: only gaps between the swing (sweep extreme) and the MSS candle count.
       The first and the last of them are reported; the entry uses ``fvg_pick``.
-    * Only if NO such FVG is present: the newest valid IFVG (on a tie, the one
-      price reaches first on the retracement).
+    * Breaker block: if it lies BELOW that FVG (buy) / ABOVE it (sell), price
+      reaches the FVG first and the breaker after it - the entry moves to the
+      breaker's body.
+    * Only if NO FVG is present: the newest valid IFVG (on a tie, the one price
+      reaches first on the retracement).
     Zones beyond the stop (the sweep extreme) are ignored.
     """
     def ok(z: Zone) -> bool:
@@ -182,7 +211,14 @@ def find_entry_zone(bars: Sequence[Bar], side: Side, extreme_idx: int, mss_idx: 
     fvgs = [z for z in find_fvgs(bars, side, extreme_idx, upto, last_mid=mss_idx) if ok(z)]
     if fvgs:
         first, last = fvgs[0], fvgs[-1]
-        return ZoneChoice(last if fvg_pick == "last" else first, first, last)
+        fvg = last if fvg_pick == "last" else first
+        if use_breaker:
+            brk = find_breaker(bars, side, ref_idx, mss_idx, upto, breaker_lookback)
+            if brk is not None and ok(brk):
+                beyond = brk.top <= fvg.bottom if side is Side.LONG else brk.bottom >= fvg.top
+                if beyond:
+                    return ZoneChoice(brk, first, last, brk)
+        return ZoneChoice(fvg, first, last)
 
     def key(z: Zone):
         near = -z.bottom if side is Side.SHORT else z.top

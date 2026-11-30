@@ -3,7 +3,7 @@ import pytest
 from ictbot.backtest import run_backtest
 from ictbot.config import StrategyConfig
 from ictbot.models import Side
-from scenarios import (DAY, a_short_ifvg_only, a_short_mss_exit, a_short_target, a_short_time_exit, a_short_wide_stop,
+from scenarios import (DAY, a_short_breaker, a_short_ifvg_only, a_short_mss_exit, a_short_target, a_short_time_exit, a_short_wide_stop,
                        at, b_mss_before_930, b_short_target, mirror)
 
 
@@ -37,6 +37,31 @@ def test_ifvg_used_when_no_fvg_is_present():
     assert t.entry_price == 20019 and t.stop_price == 20070 and t.target_price == 19919
     t = only(run_backtest(mirror(a_short_ifvg_only(), 20025), cfg(b=False)).trades)
     assert (t.side, t.zone_kind, t.entry_price) == (Side.LONG, "IFVG", 20031)
+
+
+def test_breaker_block_above_fvg_is_the_sell_entry():
+    from ictbot.backtest import Backtester
+    bt = Backtester(cfg(b=False))
+    t = only(bt.run(a_short_breaker()).trades)
+    assert t.zone_kind == "BREAKER"
+    assert t.entry_price == 20024 and t.stop_price == 20070 and t.target_price == 19924
+    assert t.exit_reason == "target"
+    tr = next(x for x in bt.strategy.trackers if x.name == "A-SHORT")
+    assert (tr.breaker.bottom, tr.breaker.top) == (20024, 20027)
+    assert (tr.last_fvg.bottom, tr.last_fvg.top) == (20015, 20022)
+
+
+def test_breaker_block_below_fvg_is_the_buy_entry_mirror():
+    t = only(run_backtest(mirror(a_short_breaker(), 20025), cfg(b=False)).trades)
+    assert (t.side, t.zone_kind) == (Side.LONG, "BREAKER")
+    assert t.entry_price == 20026 and t.stop_price == 19980 and t.target_price == 20126
+
+
+def test_breaker_not_used_when_it_is_inside_or_beyond_the_fvg_or_disabled():
+    # default scenario: the breaker (20024-20027) is inside the FVG (20020-20038) -> FVG midpoint
+    assert only(run_backtest(a_short_target(), cfg(b=False)).trades).zone_kind == "FVG"
+    t = only(run_backtest(a_short_breaker(), cfg(b=False, use_breaker=False)).trades)
+    assert (t.zone_kind, t.entry_price) == ("FVG", 20018.5)  # midpoint of 20015-20022
 
 
 def test_setup_a_long_is_mirror_of_short():

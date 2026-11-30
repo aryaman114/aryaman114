@@ -83,6 +83,10 @@ class StrategyConfig:
     fvg_pick: str = "last"              # "last" = nearest the MSS, "first" = nearest the swing
     fvg_entry: str = "ce"               # "ce" = midpoint (50%) of the FVG, "edge" = first touch
     ifvg_entry: str = "edge"            # "edge" = starting point (first touch) of the IFVG, "ce" = midpoint
+    # Breaker block: if it sits below the FVG (buy) / above it (sell), enter at
+    # the breaker instead, when price touches its BODY.
+    use_breaker: bool = True
+    breaker_lookback_bars: int = 5      # candles searched back from the broken swing
     zone_search_bars_after_mss: int = 5 # how long to wait for an FVG/IFVG to print after MSS
     ifvg_lookback_bars: int = 30        # how far before the sweep to look for an FVG to invert
 
