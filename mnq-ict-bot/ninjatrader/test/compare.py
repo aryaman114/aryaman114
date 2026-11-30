@@ -75,6 +75,15 @@ def main(exe: str) -> int:
     c_nf = cfg_for(b=False)
     c_nf.setup_a.follow_new_fvg = False
     cases.append(("a_short_new_fvg, follow off", sc.a_short_new_fvg(), c_nf, ["EnableSetupB=False", "AFollowNewFvg=False"]))
+    for mn, mx in ((30, 0), (40, 0), (0, 50), (0, 30)):
+        c_d = cfg_for(b=False)
+        c_d.setup_a.new_fvg_min_distance, c_d.setup_a.new_fvg_max_distance = mn, mx
+        cases.append((f"a_short_new_fvg, distance {mn}-{mx}", sc.a_short_new_fvg(), c_d,
+                      ["EnableSetupB=False", f"ANewFvgMinDistance={mn}", f"ANewFvgMaxDistance={mx}"]))
+    c_d2 = cfg_for()
+    c_d2.setup_a.new_fvg_min_distance, c_d2.setup_a.new_fvg_max_distance = 10, 40
+    cases.append(("synthetic, new FVG distance 10-40", list(synthetic_days(150, seed=13)), c_d2,
+                  ["ANewFvgMinDistance=10", "ANewFvgMaxDistance=40"]))
     for name in ("b_short_target", "b_mss_before_930", "b_short_9am_closes_outside"):
         bars = getattr(sc, name)()
         cases.append((name, bars, cfg_for(a=False), ["EnableSetupA=False"]))

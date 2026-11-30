@@ -199,8 +199,12 @@ class SetupTracker:
             if z.formed_idx <= self.zone_set_idx:
                 continue
             entry = cfg.round_price(z.entry_price(cfg.fvg_entry))
-            if (entry - cur_entry) * sgn <= 0:
+            dist = (entry - cur_entry) * sgn
+            if dist <= 0:
                 continue          # not beyond the current entry (in the trade's direction)
+            a = cfg.setup_a
+            if dist < a.new_fvg_min_distance or (a.new_fvg_max_distance > 0 and dist > a.new_fvg_max_distance):
+                continue          # outside the allowed distance from the current entry
             if best is None or z.formed_idx > best[0].formed_idx:
                 best = (z, entry)
         if best is None:

@@ -41,6 +41,10 @@ class SetupAConfig:
     # If the FVG entry is not reached and price keeps moving and prints a NEW FVG beyond
     # the current entry, move the limit to the new FVG's midpoint (repeats while unfilled).
     follow_new_fvg: bool = True
+    # Distance between the current entry (first FVG midpoint) and the new FVG midpoint,
+    # in points. The order only moves when min <= distance <= max (max 0 = no limit).
+    new_fvg_min_distance: float = 0.0
+    new_fvg_max_distance: float = 0.0
 
 
 @dataclass

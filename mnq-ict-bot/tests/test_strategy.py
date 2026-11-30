@@ -144,6 +144,19 @@ def test_setup_a_moves_entry_to_a_new_fvg_when_price_runs_away():
     assert run_backtest(a_short_new_fvg(), c).trades == []
 
 
+def test_setup_a_new_fvg_distance_limits():
+    # first entry 20029, new FVG midpoint 19990 -> 39 points apart
+    def run(mn, mx):
+        c = cfg(b=False)
+        c.setup_a.new_fvg_min_distance, c.setup_a.new_fvg_max_distance = mn, mx
+        return run_backtest(a_short_new_fvg(), c).trades
+    assert only(run(30, 0)).entry_price == 19990     # 39 >= 30 -> moved
+    assert run(40, 0) == []                          # 39 < 40 -> stays at 20029, never filled
+    assert only(run(0, 50)).entry_price == 19990     # 39 <= 50 -> moved
+    assert run(0, 30) == []                          # 39 > 30 -> stays
+    assert only(run(39, 39)).entry_price == 19990    # limits are inclusive
+
+
 def test_setup_a_new_fvg_mirror_for_buys():
     t = only(run_backtest(mirror(a_short_new_fvg(), 20025), cfg(b=False)).trades)
     assert (t.side, t.entry_price, t.target_price) == (Side.LONG, 20060, 20160)

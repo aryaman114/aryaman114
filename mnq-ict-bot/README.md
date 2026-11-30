@@ -149,6 +149,11 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
   zone was chosen and its midpoint is further along than the current entry (lower for a
   sell, higher for a buy). Price has moved on, so it's the midpoint price reaches first
   on a retracement. Setting: `setup_a.follow_new_fvg`.
+- **Distance between the first and second FVG (Setup A):**
+  `setup_a.new_fvg_min_distance` / `new_fvg_max_distance` (points, both 0 = off) limit
+  how far the new FVG midpoint may be from the current entry. The order only moves when
+  min ≤ distance ≤ max (max 0 = no limit). A third FVG is measured from the second
+  entry. In NinjaTrader: "New FVG min / max distance (points)" under *1. Setup A*.
 - **A structure break before 9:30 (Setup B)** does not count. The bot waits for a new
   break at or after 9:30. A new sweep extreme resets the reference swing.
 - **Which FVG to enter from**: of the first and last FVG in the swing-to-MSS leg, the bot

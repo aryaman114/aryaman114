@@ -10,8 +10,8 @@
 //             candles at the broken swing) lies beyond that FVG, enter at the midpoint of
 //             the breaker's wick instead. No FVG -> IFVG, entry at its starting point.
 //   Entry   : limit order only inside the entry window (A 10:00-10:30, B 9:45-10:20).
-//             A: if the entry is not reached and price prints a NEW FVG further along,
-//             the order moves to that FVG's midpoint. B: no trade unless the 9am candle
+//             A: if the entry is not reached and price prints a NEW FVG further along
+//             (optionally within a min / max distance), the order moves to its midpoint. B: no trade unless the 9am candle
 //             closed inside the 8am range, so B orders go in from 10:00.
 //   Exit    : Setup A: TP 100 pts, SL = sweep extreme capped at 100 pts.
 //             Setup B: buy SL = 9am candle low, TP = 8am candle high (sell: the reverse);
@@ -253,6 +253,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AEntryStart = 1000; AEntryEnd = 1030;
                 AInvalidateOnCloseOutside = true;
                 AFollowNewFvg = true;
+                ANewFvgMinDistance = 0;
+                ANewFvgMaxDistance = 0;
                 // Setup B
                 EnableSetupB = true;
                 BRangeStart = 800; BRangeEnd = 900;
@@ -770,7 +772,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 if (z.FormedIdx <= t.ZoneSetIdx) continue;
                 double e = RoundPx(z.EntryPrice(FvgEntry == MnqIctFvgEntry.Midpoint ? "ce" : "edge"));
-                if ((e - t.Entry) * sgn <= 0) continue;   // not beyond the current entry
+                double dist = (e - t.Entry) * sgn;
+                if (dist <= 0) continue;   // not beyond the current entry
+                if (dist < ANewFvgMinDistance || (ANewFvgMaxDistance > 0 && dist > ANewFvgMaxDistance)) continue;
                 if (best == null || z.FormedIdx > best.FormedIdx) { best = z; bestEntry = e; }
             }
             if (best == null) return false;
@@ -1202,6 +1206,16 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Move entry to a new FVG", Description = "If the FVG entry is not reached and price prints a new FVG further along, move the order to the new FVG's midpoint.", GroupName = "1. Setup A (7-10 range, 5m sweep)", Order = 9)]
         public bool AFollowNewFvg { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, double.MaxValue)]
+        [Display(Name = "New FVG min distance (points)", Description = "Move only if the new FVG midpoint is at least this far beyond the current entry (first FVG). 0 = any distance.", GroupName = "1. Setup A (7-10 range, 5m sweep)", Order = 10)]
+        public double ANewFvgMinDistance { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, double.MaxValue)]
+        [Display(Name = "New FVG max distance (points)", Description = "Move only if the new FVG midpoint is at most this far beyond the current entry. 0 = no limit.", GroupName = "1. Setup A (7-10 range, 5m sweep)", Order = 11)]
+        public double ANewFvgMaxDistance { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "Enable Setup B", GroupName = "2. Setup B (8am range, 9am sweep)", Order = 1)]

@@ -23,6 +23,8 @@ aEntryS     = input.session("1000-1030", "Entry window", group = G_A)
 aInvalidate = input.bool(true, "Drop setup if a 5m candle closes back outside", group = G_A)
 aFollow     = input.bool(true, "Move entry to a new FVG", group = G_A,
      tooltip = "If the FVG entry is not reached and price prints a new FVG further along, move the order to the new FVG's midpoint.")
+aFvgMin     = input.float(0, "New FVG min distance (points)", minval = 0, group = G_A, inline = "nfd")
+aFvgMax     = input.float(0, "max (0 = no limit)", minval = 0, group = G_A, inline = "nfd")
 
 G_B = "Setup B  (8am range, 9am sweep)"
 bOn         = input.bool(true, "Enable Setup B", group = G_B)
@@ -688,7 +690,8 @@ method followNewFvg(Tracker t, int k) =>
                                 alive := false
                                 break
                     float e = math.round_to_mintick(fvgEntry == "Midpoint (50%)" ? (t_ + b_) / 2 : (t.side == -1 ? b_ : t_))
-                    if alive and (e - t.entry) * t.side > 0
+                    float d = (e - t.entry) * t.side
+                    if alive and d > 0 and d >= aFvgMin and (aFvgMax <= 0 or d <= aFvgMax)
                         bi := j - 1
                         bt := t_
                         bb := b_
