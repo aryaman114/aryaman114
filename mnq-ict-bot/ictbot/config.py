@@ -64,6 +64,9 @@ class SetupBConfig:
     # (no 100-point target / 100-point stop cap). Before 10:00 the 9am candle is still
     # forming, so its low/high so far is used. False = same points rules as Setup A.
     stop_target_from_candles: bool = True
+    # The 9am-candle stop may be at most this far from the entry. Wider -> the setup is
+    # ignored (no trade), it is not capped.
+    max_stop_points: float = 130.0
 
 
 @dataclass

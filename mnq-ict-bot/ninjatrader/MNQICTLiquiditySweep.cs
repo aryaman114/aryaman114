@@ -11,7 +11,8 @@
 //             the breaker's wick instead. No FVG -> IFVG, entry at its starting point.
 //   Entry   : limit order only inside the entry window (A 10:00-10:30, B 9:45-10:20)
 //   Exit    : Setup A: TP 100 pts, SL = sweep extreme capped at 100 pts.
-//             Setup B: buy SL = 9am candle low, TP = 8am candle high (sell: the reverse).
+//             Setup B: buy SL = 9am candle low, TP = 8am candle high (sell: the reverse);
+//             if that SL is more than 130 pts from the entry the setup is ignored.
 //             Everything flat at 11:30, max 2 trades per day. SL / TP never move.
 //
 // Install: copy this file to  Documents\NinjaTrader 8\bin\Custom\Strategies\
@@ -254,6 +255,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BMssCloseInsideRange = true;
                 BCancelIfHourClosesOutside = true;
                 BStopTargetFromCandles = true;
+                BMaxStopPoints = 130;
                 // Trade rules
                 Contracts = 1;
                 TargetPoints = 100;
@@ -699,6 +701,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 stop = t.Side == -1 ? b9Hi + buf : b9Lo - buf;
                 target = t.Side == -1 ? bLo : bHi;
                 if ((entry - stop) * sgn <= 0 || (target - entry) * sgn <= 0) return;   // no room
+                if ((entry - stop) * sgn > BMaxStopPoints)
+                {
+                    Finish(t, string.Format("9am-candle stop {0} pts > {1} - setup ignored", Math.Abs(entry - stop), BMaxStopPoints));
+                    return;
+                }
             }
             else
             {
@@ -1163,6 +1170,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "SL / TP from the hourly candles", Description = "Buy: SL = 9am candle low, TP = 8am candle high. Sell: SL = 9am candle high, TP = 8am candle low. Off = same points rules as Setup A.", GroupName = "2. Setup B (8am range, 9am sweep)", Order = 11)]
         public bool BStopTargetFromCandles { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, double.MaxValue)]
+        [Display(Name = "Max stop (points) - ignore setup if wider", Description = "If the 9am-candle stop is further than this from the entry, the Setup B trade is not taken.", GroupName = "2. Setup B (8am range, 9am sweep)", Order = 12)]
+        public double BMaxStopPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, int.MaxValue)]

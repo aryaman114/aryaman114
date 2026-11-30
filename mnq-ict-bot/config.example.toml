@@ -52,3 +52,5 @@ entry_start = "09:45"
 entry_end = "10:20"
 require_mss_close_inside_range = true
 require_hourly_close_inside = true
+stop_target_from_candles = true   # buy: SL 9am low, TP 8am high / sell: SL 9am high, TP 8am low
+max_stop_points = 130.0           # 9am-candle stop wider than this -> setup ignored

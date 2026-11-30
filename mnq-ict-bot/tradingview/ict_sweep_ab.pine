@@ -32,6 +32,7 @@ bMssInside  = input.bool(true, "MSS candle must close inside the 8am range", gro
 bHourInside = input.bool(true, "Cancel unfilled B if 9am candle closes outside", group = G_B)
 bCandles    = input.bool(true, "SL / TP from the hourly candles", group = G_B,
      tooltip = "Buy: SL = 9am candle low, TP = 8am candle high. Sell: SL = 9am candle high, TP = 8am candle low. Off = same points rules as Setup A.")
+bMaxSl      = input.float(130, "Max stop (points) - ignore setup if wider", minval = 1, group = G_B)
 
 G_T = "Trade rules"
 tpPts       = input.float(100, "Target (points) - Setup A", minval = 1, group = G_T)
@@ -611,7 +612,10 @@ method seekZone(Tracker t, int k) =>
                 float rk = (ent - swingStop) * t.side
                 stp := rk > maxSlPts ? ent - t.side * maxSlPts : swingStop
                 tgt := ent + t.side * tpPts
-            if (ent - stp) * t.side > 0 and (tgt - ent) * t.side > 0
+            bool tooWide = t.setup == "B" and bCandles and (ent - stp) * t.side > bMaxSl
+            if tooWide
+                t.finish()    // Setup B: 9am-candle stop more than bMaxSl away -> setup ignored
+            else if (ent - stp) * t.side > 0 and (tgt - ent) * t.side > 0
                 stp := t.side == -1 ? math.ceil(stp / TICK - 1e-9) * TICK : math.floor(stp / TICK + 1e-9) * TICK
                 t.zKind := zk
                 t.zTop := zt

@@ -213,7 +213,14 @@ def b_mss_before_930() -> list[Bar]:
 
 
 def b_short_wide_9am() -> list[Bar]:
-    """Setup B sell where the 9am candle spikes to 20200: the stop sits at 20200."""
+    """Setup B sell where the 9am candle spikes to 20200: stop 167.5 pts away -> ignored."""
     bars = b_short_target()
     override(bars, at(9, 18), high=20200)
+    return bars
+
+
+def b_short_9am_127() -> list[Bar]:
+    """Setup B sell where the 9am candle high is 20160: stop 127.5 pts from the entry."""
+    bars = b_short_target()
+    override(bars, at(9, 18), high=20160)
     return bars

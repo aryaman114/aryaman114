@@ -3,7 +3,7 @@ import pytest
 from ictbot.backtest import run_backtest
 from ictbot.config import StrategyConfig
 from ictbot.models import Side
-from scenarios import (DAY, b_short_wide_9am, a_short_breaker, a_short_runup_reversal, a_short_ifvg_only, a_short_pullback, a_short_target, a_short_time_exit, a_short_wide_stop,
+from scenarios import (DAY, b_short_9am_127, b_short_wide_9am, a_short_breaker, a_short_runup_reversal, a_short_ifvg_only, a_short_pullback, a_short_target, a_short_time_exit, a_short_wide_stop,
                        at, b_mss_before_930, b_short_target, mirror)
 
 
@@ -118,10 +118,20 @@ def test_setup_b_short_waits_for_entry_window_and_hits_target():
     assert t.exit_reason == "target" and t.pnl_points == 32.5
 
 
-def test_setup_b_stop_is_the_9am_extreme_with_no_100_point_cap():
-    t = only(run_backtest(b_short_wide_9am(), cfg(a=False)).trades)
-    assert t.stop_price == 20200                     # 167.5 pts away, not capped for B
+def test_setup_b_stop_up_to_130_points_is_traded():
+    t = only(run_backtest(b_short_9am_127(), cfg(a=False)).trades)
+    assert t.stop_price == 20160                     # 127.5 pts from 20032.5: allowed
     assert t.target_price == 20000
+
+
+def test_setup_b_ignored_when_9am_stop_is_more_than_130_points():
+    assert run_backtest(b_short_wide_9am(), cfg(a=False)).trades == []      # 167.5 pts
+    assert run_backtest(b_short_9am_127(), cfg(a=False)).trades != []
+    c = cfg(a=False)
+    c.setup_b.max_stop_points = 120                                          # setting
+    assert run_backtest(b_short_9am_127(), c).trades == []
+    c.setup_b.max_stop_points = 200
+    assert only(run_backtest(b_short_wide_9am(), c).trades).stop_price == 20200
 
 
 def test_setup_b_can_use_the_setup_a_points_rules():

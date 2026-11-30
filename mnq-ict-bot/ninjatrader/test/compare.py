@@ -77,8 +77,13 @@ def main(exe: str) -> int:
                   ["EnableSetupA=False", "FvgPick=First"]))
     cases.append(("synthetic 250 days", list(synthetic_days(250, seed=1)), cfg_for(), []))
     cases.append(("synthetic 250 days seed 9", list(synthetic_days(250, seed=9)), cfg_for(), []))
-    cases.append(("b_short_wide_9am (no stop cap for B)", sc.b_short_wide_9am(), cfg_for(a=False), ["EnableSetupA=False"]))
+    cases.append(("b_short_wide_9am (167.5 pts: ignored)", sc.b_short_wide_9am(), cfg_for(a=False), ["EnableSetupA=False"]))
     cases.append(("b_short_wide_9am mirror", sc.mirror(sc.b_short_wide_9am(), 20025), cfg_for(a=False), ["EnableSetupA=False"]))
+    cases.append(("b_short_9am_127 (127.5 pts: traded)", sc.b_short_9am_127(), cfg_for(a=False), ["EnableSetupA=False"]))
+    cases.append(("b_short_9am_127 mirror", sc.mirror(sc.b_short_9am_127(), 20025), cfg_for(a=False), ["EnableSetupA=False"]))
+    c_w = cfg_for(a=False)
+    c_w.setup_b.max_stop_points = 200
+    cases.append(("b_short_wide_9am, B max stop 200", sc.b_short_wide_9am(), c_w, ["EnableSetupA=False", "BMaxStopPoints=200"]))
     c_off = cfg_for(a=False)
     c_off.setup_b.stop_target_from_candles = False
     cases.append(("b_short_target, B on points rules", sc.b_short_target(), c_off,

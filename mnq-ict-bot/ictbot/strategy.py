@@ -15,7 +15,7 @@ Flow for each setup and each direction (long and short are tracked separately):
 * Zone   : an FVG in the direction of the trade (or an IFVG if there is none).
 * Entry  : limit order at the zone, only inside the setup's entry window.
 * Stop   : A: the sweep extreme (swing high/low), capped at ``max_stop_points``.
-           B: the 9am candle low (buy) / high (sell).
+           B: the 9am candle low (buy) / high (sell); more than 130 pts away -> no trade.
 * Target : A: ``target_points`` (100). B: the 8am candle high (buy) / low (sell).
            The stop and target are fixed for the whole trade.
 * 11:30  : everything is flattened.
@@ -245,6 +245,10 @@ class SetupTracker:
             target = s.b_low if self.side is Side.SHORT else s.b_high
             if (entry - stop) * sgn <= 0 or (target - entry) * sgn <= 0:
                 return   # no room: entry beyond the 9am extreme or already past the 8am level
+            if (entry - stop) * sgn > cfg.setup_b.max_stop_points:
+                self._finish(f"9am-candle stop {abs(entry - stop):.2f} pts > "
+                             f"{cfg.setup_b.max_stop_points:g} - setup ignored")
+                return
         else:
             risk = (entry - swing_stop) * sgn  # positive number of points
             if risk <= 0:
