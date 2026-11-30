@@ -282,8 +282,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 UseBreaker = true;
                 BreakerEntry = MnqIctBreakerEntry.WickMidpoint;
                 BreakerLookback = 5;
-                ZoneSearchBars = 5;
-                IfvgLookback = 30;
+                ZoneSearchBars = 20;
+                IfvgLookback = 20;
                 CancelIfTargetFirst = true;
                 FlattenTime = 1130;
                 MaxTradesPerDay = 2;

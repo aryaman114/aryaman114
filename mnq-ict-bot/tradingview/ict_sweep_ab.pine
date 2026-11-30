@@ -58,8 +58,8 @@ brkEntry    = input.string("Wick midpoint", "Breaker entry price", options = ["W
 brkLook     = input.int(5, "Breaker search (candles back from broken swing)", minval = 0, maxval = 20, group = G_T,
      tooltip = "Consecutive candles of the same type (up-close for buys, down-close for sells) are joined into one breaker block.")
 swingN      = input.int(2, "Swing (candles before & after)", minval = 1, maxval = 10, group = G_T)
-zoneBars    = input.int(5, "Bars to find FVG/IFVG after MSS", minval = 1, group = G_T)
-ifvgLook    = input.int(30, "IFVG lookback before sweep (bars)", minval = 1, group = G_T)
+zoneBars    = input.int(20, "Bars to find FVG/IFVG after MSS", minval = 1, group = G_T)
+ifvgLook    = input.int(20, "IFVG lookback before sweep (bars)", minval = 1, group = G_T)
 flatH       = input.int(11, "Flatten at  hour", minval = 0, maxval = 23, inline = "fl", group = G_T)
 flatM       = input.int(30, "minute", minval = 0, maxval = 59, inline = "fl", group = G_T)
 maxTrades   = input.int(2, "Max trades per day", minval = 0, group = G_T)

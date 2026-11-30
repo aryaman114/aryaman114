@@ -22,8 +22,8 @@ ifvg_entry = "edge"          # IFVG entry: "edge" = starting point (first touch)
 use_breaker = true           # breaker block below the FVG (buy) / above it (sell) -> enter at the breaker
 breaker_entry = "wick_mid"   # "wick_mid" = midpoint of the breaker's wick (upper for buys, lower for sells), "body" = body touch
 breaker_lookback_bars = 5    # candles searched back from the broken swing for the breaker candle
-zone_search_bars_after_mss = 5
-ifvg_lookback_bars = 30
+zone_search_bars_after_mss = 20
+ifvg_lookback_bars = 20
 
 cancel_if_target_hit_before_entry = true
 flatten_time = "11:30"       # everything closed
