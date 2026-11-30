@@ -47,7 +47,9 @@ def test_breaker_block_above_fvg_is_the_sell_entry():
     assert t.entry_price == 20024 and t.stop_price == 20070 and t.target_price == 19924
     assert t.exit_reason == "target"
     tr = next(x for x in bt.strategy.trackers if x.name == "A-SHORT")
-    assert (tr.breaker.bottom, tr.breaker.top) == (20024, 20027)
+    # 9:55, 9:56 and 9:57 are consecutive down-close candles -> one breaker 20024-20035
+    assert (tr.breaker.bottom, tr.breaker.top) == (20024, 20035)
+    assert tr.breaker.formed_idx == next(i for i, b in enumerate(bt.strategy.bars) if b.ts == at(9, 55))
     assert (tr.last_fvg.bottom, tr.last_fvg.top) == (20015, 20022)
 
 

@@ -162,21 +162,31 @@ def find_breaker(bars: Sequence[Bar], side: Side, ref_idx: int, mss_idx: int, up
     """Breaker block left behind by the MSS.
 
     BUY : the last UP-close candle at the swing high that the MSS candle closed
-          above (searching back from that swing high up to ``lookback`` candles).
-          Price ran down through it into the sweep, then back up through it, so it
-          now acts as support. Zone = its body [open, close].
-    SELL: mirror image - the last DOWN-close candle at the swing low the MSS
-          closed below. Zone = its body [close, open].
-    A body close through the far side of the body after the MSS kills it.
+          above (searching back from that swing high up to ``lookback`` candles),
+          together with the up-close candles directly before it (a continuous run
+          of the same type). Price ran down through it into the sweep, then back up
+          through it, so it now acts as support. Zone = the combined bodies.
+    SELL: mirror image - the last DOWN-close candle(s) at the swing low the MSS
+          closed below. Zone = the combined bodies.
+    A doji or an opposite candle ends the run. A body close through the far side
+    of the zone after the MSS kills it.
     """
     if ref_idx < 0:
         return None
+
+    def same(b: Bar) -> bool:
+        return b.close > b.open if side is Side.LONG else b.close < b.open
+
     for j in range(ref_idx, max(-1, ref_idx - lookback - 1), -1):
-        b = bars[j]
-        if (side is Side.LONG and b.close > b.open) or (side is Side.SHORT and b.close < b.open):
-            z = Zone("BREAKER", side, top=max(b.open, b.close), bottom=min(b.open, b.close),
-                     formed_idx=j, active_idx=mss_idx)
-            return None if _closed_through(bars, z, mss_idx + 1, upto) else z
+        if not same(bars[j]):
+            continue
+        first = j
+        while first - 1 >= 0 and same(bars[first - 1]):
+            first -= 1
+        run = bars[first:j + 1]
+        z = Zone("BREAKER", side, top=max(max(b.open, b.close) for b in run),
+                 bottom=min(min(b.open, b.close) for b in run), formed_idx=first, active_idx=mss_idx)
+        return None if _closed_through(bars, z, mss_idx + 1, upto) else z
     return None
 
 

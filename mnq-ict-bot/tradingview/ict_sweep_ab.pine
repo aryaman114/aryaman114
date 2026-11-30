@@ -42,7 +42,8 @@ ifvgEntry   = input.string("Starting point", "IFVG entry price", options = ["Sta
      tooltip = "Starting point = the edge of the IFVG that price reaches first on the retracement.")
 brkOn       = input.bool(true, "Use breaker block when it is beyond the FVG", group = G_T,
      tooltip = "Buy: if the breaker block is below the FVG, enter when price touches the breaker body. Sell: mirror image (breaker above the FVG).")
-brkLook     = input.int(5, "Breaker search (candles back from broken swing)", minval = 0, maxval = 20, group = G_T)
+brkLook     = input.int(5, "Breaker search (candles back from broken swing)", minval = 0, maxval = 20, group = G_T,
+     tooltip = "Consecutive candles of the same type (up-close for buys, down-close for sells) are joined into one breaker block.")
 swingN      = input.int(2, "Swing (candles before & after)", minval = 1, maxval = 10, group = G_T)
 zoneBars    = input.int(5, "Bars to find FVG/IFVG after MSS", minval = 1, group = G_T)
 ifvgLook    = input.int(30, "IFVG lookback before sweep (bars)", minval = 1, group = G_T)
@@ -406,21 +407,33 @@ f_ifvg(int side, int extIdx, int upto, float stopPx) =>
 
 // Breaker block left by the MSS.
 // Buy : the last UP-close candle at the swing high the MSS closed above (searching back
-//       up to brkLook candles). Sell: mirror - the last DOWN-close candle at the swing low.
-// Zone = the candle BODY. A body close through its far side after the MSS kills it.
+//       up to brkLook candles) plus the up-close candles directly before it.
+// Sell: mirror - the last DOWN-close candle(s) at the swing low.
+// Zone = the combined BODIES of that run. A doji or an opposite candle ends the run.
+// A body close through the far side of the zone after the MSS kills it.
+f_isType(int side, int j) =>
+    side == 1 ? xC.get(j) > xO.get(j) : xC.get(j) < xO.get(j)
+
 f_breaker(int side, int refIdx, int mssIdx, int upto) =>
     int bi = -1
+    int last = -1
     if refIdx >= 0
         int j0 = math.max(0, refIdx - brkLook)
         for j = refIdx to j0
-            if (side == 1 and xC.get(j) > xO.get(j)) or (side == -1 and xC.get(j) < xO.get(j))
-                bi := j
+            if f_isType(side, j)
+                last := j
                 break
     float bt = na
     float bb = na
-    if bi >= 0
-        bt := math.max(xO.get(bi), xC.get(bi))
-        bb := math.min(xO.get(bi), xC.get(bi))
+    if last >= 0
+        bi := last
+        while bi - 1 >= 0 and f_isType(side, bi - 1)
+            bi -= 1
+        bt := math.max(xO.get(last), xC.get(last))
+        bb := math.min(xO.get(last), xC.get(last))
+        for q = bi to last
+            bt := math.max(bt, math.max(xO.get(q), xC.get(q)))
+            bb := math.min(bb, math.min(xO.get(q), xC.get(q)))
         if mssIdx + 1 <= upto
             for q = mssIdx + 1 to upto
                 if (side == 1 and xC.get(q) < bb) or (side == -1 and xC.get(q) > bt)

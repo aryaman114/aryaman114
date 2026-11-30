@@ -29,7 +29,10 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
 - **FVG entry = midpoint (50%)** of the gap.
 - **Breaker block:** for a buy, the bullish breaker is the last **up-close candle at the
   swing high that the MSS broke**. For a sell (mirror image), it's the last
-  **down-close candle at the swing low that the MSS broke**.
+  **down-close candle at the swing low that the MSS broke**. If the candles directly
+  before it are the **same type** (a continuous run of up-close or down-close candles),
+  they all join the breaker, and its zone is their **combined bodies**. A doji or an
+  opposite candle ends the run.
   - **Buy:** if the breaker is **below the FVG** (price reaches the FVG first, then the
     breaker), **enter at the breaker**, when price touches its **body** (the body top).
   - **Sell:** if the breaker is **above the FVG**, enter when price touches its body
@@ -127,7 +130,7 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
   the gap, that gap is part of the leg. Its third candle is the one right after the MSS.
 - **Breaker candle**: the bot searches back from the swing the MSS broke, up to
   `breaker_lookback_bars = 5` candles, for the last up-close candle (buy) or down-close
-  candle (sell). "Below the FVG" means the breaker body's top is at or below the FVG's
+  candle (sell). It then adds every consecutive candle of the same type before it. "Below the FVG" means the breaker body's top is at or below the FVG's
   bottom (mirror image for sells). Set `use_breaker = false` to turn breakers off.
 - **IFVG "starting point"**: the edge price reaches first when it retraces (the bottom
   for sells, the top for buys). Set `ifvg_entry = "ce"` for its midpoint, and

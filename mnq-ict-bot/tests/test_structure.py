@@ -64,14 +64,32 @@ def test_fvgs_after_the_mss_candle_are_not_part_of_the_leg():
 
 def test_breaker_is_last_up_close_candle_at_the_broken_swing_high():
     rows = [(10, 12, 9.5, 11.5),   # 0 up-close
-            (11.5, 13, 11, 12.5),  # 1 up-close  <- breaker body [11.5, 12.5]
+            (11.5, 13, 11, 12.5),  # 1 up-close (last one before the swing high)
             (12.5, 14, 12, 12.2),  # 2 swing high (down-close)
             (12.2, 12.3, 8, 8.5),  # 3 sweep low
             (8.5, 15, 8.4, 14.5),  # 4 MSS: closes above 14
             (14.5, 14.8, 12.8, 13)]
     bars = bars_from(rows)
     z = find_breaker(bars, Side.LONG, ref_idx=2, mss_idx=4, upto=5)
-    assert (z.kind, z.bottom, z.top, z.formed_idx) == ("BREAKER", 11.5, 12.5, 1)
+    # candles 0 and 1 are both up-close -> one breaker, bodies 10 .. 12.5
+    assert (z.kind, z.bottom, z.top, z.formed_idx) == ("BREAKER", 10, 12.5, 0)
     assert z.entry_price("edge") == 12.5           # buy when price touches the body
-    bars.append(Bar(bars[-1].end, 13, 13, 11, 11.2))  # body close below the breaker
+    bars.append(Bar(bars[-1].end, 13, 13, 9.5, 9.8))  # body close below the breaker
     assert find_breaker(bars, Side.LONG, 2, 4, 6) is None
+
+
+def test_breaker_joins_consecutive_candles_of_the_same_type():
+    rows = [(9, 9.5, 8, 8.2),      # 0 down-close: ends the run
+            (8.2, 10.6, 8, 10.5),  # 1 up-close  \
+            (10.5, 12, 10, 11.5),  # 2 up-close   > one breaker: bodies 8.2 .. 12.5
+            (11.5, 13, 11, 12.5),  # 3 up-close  /
+            (12.5, 14, 12, 12.2),  # 4 swing high (down-close)
+            (12.2, 12.3, 7, 7.5),  # 5 sweep low
+            (7.5, 15, 7.4, 14.5)]  # 6 MSS
+    z = find_breaker(bars_from(rows), Side.LONG, ref_idx=4, mss_idx=6, upto=6)
+    assert (z.bottom, z.top, z.formed_idx) == (8.2, 12.5, 1)
+    assert z.entry_price("edge") == 12.5
+    # sell side is the mirror image
+    from scenarios import mirror
+    zs = find_breaker(mirror(bars_from(rows), 10), Side.SHORT, ref_idx=4, mss_idx=6, upto=6)
+    assert (zs.bottom, zs.top, zs.formed_idx, zs.entry_price("edge")) == (7.5, 11.8, 1, 7.5)
