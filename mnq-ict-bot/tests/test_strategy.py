@@ -3,7 +3,7 @@ import pytest
 from ictbot.backtest import run_backtest
 from ictbot.config import StrategyConfig
 from ictbot.models import Side
-from scenarios import (DAY, b_short_9am_127, b_short_wide_9am, a_short_breaker, a_short_runup_reversal, a_short_ifvg_only, a_short_pullback, a_short_target, a_short_time_exit, a_short_wide_stop,
+from scenarios import (DAY, a_short_new_fvg, b_short_9am_127, b_short_9am_closes_outside, b_short_wide_9am, a_short_breaker, a_short_runup_reversal, a_short_ifvg_only, a_short_pullback, a_short_target, a_short_time_exit, a_short_wide_stop,
                        at, b_mss_before_930, b_short_target, mirror)
 
 
@@ -112,10 +112,41 @@ def test_stop_capped_at_100_points():
 def test_setup_b_short_waits_for_entry_window_and_hits_target():
     t = only(run_backtest(b_short_target(), cfg(a=False)).trades)
     assert (t.setup, t.side, t.zone_kind) == ("B", Side.SHORT, "FVG")
-    assert t.entry_time == at(9, 47)          # zone was ready at 9:37, window opens 9:45
+    assert t.entry_time == at(10, 2)          # zone ready 9:37; B orders wait for the 9am close
     # Setup B: stop = 9am candle high (20070), target = 8am candle low (20000)
     assert t.entry_price == 20032.5 and t.stop_price == 20070 and t.target_price == 20000
     assert t.exit_reason == "target" and t.pnl_points == 32.5
+
+
+def test_setup_b_no_trade_if_9am_candle_closes_outside_8am_range():
+    assert run_backtest(b_short_9am_closes_outside(), cfg(a=False)).trades == []
+
+
+def test_setup_b_order_only_sent_after_the_9am_candle_closed():
+    from ictbot.backtest import Backtester
+    bt = Backtester(cfg(a=False))
+    placed = []
+    orig = bt._apply
+    bt._apply = lambda action, bar: (placed.append((action, bar.end)), orig(action, bar))[1]
+    bt.run(b_short_target())
+    from ictbot.models import PlaceBracket
+    times = [t for a, t in placed if isinstance(a, PlaceBracket)]
+    assert times and min(times) == at(10, 0)
+
+
+def test_setup_a_moves_entry_to_a_new_fvg_when_price_runs_away():
+    t = only(run_backtest(a_short_new_fvg(), cfg(b=False)).trades)
+    assert t.zone_kind == "FVG"
+    assert (t.entry_price, t.stop_price, t.target_price) == (19990, 20070, 19890)
+    assert t.entry_time == at(10, 10) and t.exit_reason == "target"
+    c = cfg(b=False)
+    c.setup_a.follow_new_fvg = False                 # off: the old 20029 order is never filled
+    assert run_backtest(a_short_new_fvg(), c).trades == []
+
+
+def test_setup_a_new_fvg_mirror_for_buys():
+    t = only(run_backtest(mirror(a_short_new_fvg(), 20025), cfg(b=False)).trades)
+    assert (t.side, t.entry_price, t.target_price) == (Side.LONG, 20060, 20160)
 
 
 def test_setup_b_stop_up_to_130_points_is_traded():

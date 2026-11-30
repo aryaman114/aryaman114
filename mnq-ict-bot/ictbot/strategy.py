@@ -30,7 +30,7 @@ from typing import Callable, Optional
 
 from .config import StrategyConfig
 from .models import ONE_MIN, Action, Bar, CancelOrder, ClosePosition, PlaceBracket, Side
-from .structure import SwingTracker, Zone, find_entry_zone
+from .structure import SwingTracker, Zone, find_entry_zone, find_fvgs
 
 log = logging.getLogger("ictbot.strategy")
 
@@ -109,6 +109,8 @@ class SetupTracker:
         self.order: Optional[tuple[float, float, float]] = None  # entry, stop, target
         self.ready_seq: int = 0
         self.cancel_reason: Optional[str] = None
+        self.zone_set_idx: int = -1     # bar index at which the current zone was chosen
+        self.replaced: bool = False     # order moved to a newer FVG (PENDING)
         self.done_reason: str = ""
 
     # -- helpers -------------------------------------------------------
@@ -173,9 +175,50 @@ class SetupTracker:
                 log.info("%s %s: %s closed through, searching again", self.s.day, self.name, self.zone.kind)
                 self.zone, self.order, self.state = None, None, SEEK_ZONE
                 self._seek_zone(k)
+                return
+            self._follow_new_fvg(k)
         elif self.state == PENDING:
+            if self._follow_new_fvg(k):
+                self.replaced = True
             if self._target_hit(bar):
                 self.cancel_reason = "target reached before entry"
+
+    def _follow_new_fvg(self, k: int) -> bool:
+        """Setup A: entry not reached and price moved on, printing a NEW FVG beyond the
+        current entry -> move the order to that FVG's midpoint. Stop = sweep extreme
+        (capped at max_stop_points), target = new entry +/- target_points."""
+        cfg = self.s.cfg
+        if self.setup != "A" or not cfg.setup_a.follow_new_fvg or self.order is None:
+            return False
+        sgn = self.side.sign
+        cur_entry = self.order[0]
+        buf = cfg.stop_buffer_ticks * cfg.tick_size
+        swing_stop = self.extreme + buf if self.side is Side.SHORT else self.extreme - buf
+        best = None
+        for z in find_fvgs(self.s.bars, self.side, self.zone_set_idx - 1, k):
+            if z.formed_idx <= self.zone_set_idx:
+                continue
+            entry = cfg.round_price(z.entry_price(cfg.fvg_entry))
+            if (entry - cur_entry) * sgn <= 0:
+                continue          # not beyond the current entry (in the trade's direction)
+            if best is None or z.formed_idx > best[0].formed_idx:
+                best = (z, entry)
+        if best is None:
+            return False
+        z, entry = best
+        risk = (entry - swing_stop) * sgn
+        stop = entry - sgn * cfg.max_stop_points if risk > cfg.max_stop_points else swing_stop
+        stop = (math.floor if self.side is Side.LONG else math.ceil)(stop / cfg.tick_size + sgn * 1e-9) * cfg.tick_size
+        stop = cfg.round_price(stop)
+        target = cfg.round_price(entry + sgn * cfg.target_points)
+        self.zone = z
+        self.zone_set_idx = k
+        self.first_fvg = self.last_fvg = None
+        self.breaker = None
+        self.order = (entry, stop, target)
+        log.info("%s %s: entry not reached, new FVG [%.2f-%.2f] -> entry moved to %.2f stop %.2f target %.2f",
+                 self.s.day, self.name, z.bottom, z.top, entry, stop, target)
+        return True
 
     def _reset_to_mss(self, new_extreme: float, k: int) -> None:
         self.state = WAIT_MSS
@@ -263,6 +306,7 @@ class SetupTracker:
         stop = cfg.round_price(stop)
         target = cfg.round_price(target)
         self.zone = zone
+        self.zone_set_idx = k
         self.first_fvg, self.last_fvg, self.breaker = choice.first_fvg, choice.last_fvg, choice.breaker
         self.order = (entry, stop, target)
         self.state = READY
@@ -386,6 +430,9 @@ class ICTLiquidityStrategy:
                 reason = "entry window closed"
             elif t.cancel_reason:
                 reason = t.cancel_reason
+            if reason is None and t is not None and t.replaced:
+                t.replaced = False
+                actions.append(self._amend(t, bar))
             if reason:
                 actions.append(CancelOrder(self.pending.order_id, reason))
                 log.info("%s cancel %s: %s", self.day, self.pending.order_id, reason)
@@ -400,7 +447,9 @@ class ICTLiquidityStrategy:
                 and now < self.cfg.flatten_time):
             ready = [t for t in self.trackers if t.state == READY
                      and t.entry_start <= now < t.entry_end
-                     and self.trades_by_setup[t.setup] < self.cfg.max_trades_per_setup]
+                     and self.trades_by_setup[t.setup] < self.cfg.max_trades_per_setup
+                     and not (t.setup == "B" and self.cfg.setup_b.wait_for_hourly_close
+                              and not self.b_hour_checked)]
             if ready:
                 t = min(ready, key=lambda x: x.ready_seq)
                 actions.append(self._place(t, bar))
@@ -410,6 +459,17 @@ class ICTLiquidityStrategy:
         return actions
 
     # ------------------------------------------------------------------
+    def _amend(self, t: SetupTracker, bar: Bar) -> PlaceBracket:
+        """Re-send the working order (same order id) with the tracker's new levels."""
+        assert self.pending is not None and t.order is not None and t.zone is not None
+        entry, stop, target = t.order
+        old = self.pending
+        order = PlaceBracket(old.order_id, old.setup, old.side, old.qty, entry, stop, target,
+                             t.zone.kind, bar.end, note=f"moved to FVG {t.zone.bottom:.2f}-{t.zone.top:.2f}")
+        self.pending = order
+        log.info("%s amend %s -> @ %.2f SL %.2f TP %.2f", self.day, old.order_id, entry, stop, target)
+        return order
+
     def _place(self, t: SetupTracker, bar: Bar) -> PlaceBracket:
         assert t.order is not None and t.zone is not None
         entry, stop, target = t.order

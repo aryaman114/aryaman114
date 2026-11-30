@@ -183,6 +183,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         public Order EnterShortLimit(int bip, bool live, int qty, double px, string sig) { return Submit(-1, qty, px, sig); }
         private Order Submit(int side, int qty, double px, string sig)
         {
+            if (working != null && working.Name == sig)
+            {
+                working.LimitPrice = px;   // NinjaTrader: same signal name again = change the order
+                return working;
+            }
             if (working != null) throw new Exception("two working entry orders");
             working = new Order { Name = sig, Side = side, LimitPrice = px, Quantity = qty };
             return working;

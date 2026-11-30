@@ -21,6 +21,8 @@ aRangeS     = input.session("0700-1000", "Range", group = G_A)
 aSweepS     = input.session("1000-1020", "Sweep window (5m candles)", group = G_A)
 aEntryS     = input.session("1000-1030", "Entry window", group = G_A)
 aInvalidate = input.bool(true, "Drop setup if a 5m candle closes back outside", group = G_A)
+aFollow     = input.bool(true, "Move entry to a new FVG", group = G_A,
+     tooltip = "If the FVG entry is not reached and price prints a new FVG further along, move the order to the new FVG's midpoint.")
 
 G_B = "Setup B  (8am range, 9am sweep)"
 bOn         = input.bool(true, "Enable Setup B", group = G_B)
@@ -33,6 +35,8 @@ bHourInside = input.bool(true, "Cancel unfilled B if 9am candle closes outside",
 bCandles    = input.bool(true, "SL / TP from the hourly candles", group = G_B,
      tooltip = "Buy: SL = 9am candle low, TP = 8am candle high. Sell: SL = 9am candle high, TP = 8am candle low. Off = same points rules as Setup A.")
 bMaxSl      = input.float(130, "Max stop (points) - ignore setup if wider", minval = 1, group = G_B)
+bWait       = input.bool(true, "Trade only after 9am candle closed inside 8am range", group = G_B,
+     tooltip = "The 9am candle closes at 10:00, so B orders are sent from 10:00 and only if it closed inside the 8am range.")
 
 G_T = "Trade rules"
 tpPts       = input.float(100, "Target (points) - Setup A", minval = 1, group = G_T)
@@ -181,6 +185,8 @@ type Tracker
     int    seq     = 0
     bool   cancelFlag = false
     bool   traded  = false
+    int    zSetIdx = -1      // bar index at which the current zone was chosen
+    bool   replaced = false  // order moved to a newer FVG
     label  sweepLbl = na
     line   mssLn   = na
     label  mssLbl  = na
@@ -618,6 +624,7 @@ method seekZone(Tracker t, int k) =>
             else if (ent - stp) * t.side > 0 and (tgt - ent) * t.side > 0
                 stp := t.side == -1 ? math.ceil(stp / TICK - 1e-9) * TICK : math.floor(stp / TICK + 1e-9) * TICK
                 t.zKind := zk
+                t.zSetIdx := k
                 t.zTop := zt
                 t.zBot := zb
                 t.entry := ent
@@ -652,6 +659,59 @@ method seekZone(Tracker t, int k) =>
                             t.zoneBx3 := f_zoneBox(xT.get(oc), ot, ob, rgt, fvg2Col, t.setup + (pickLast ? " first FVG" : " last FVG"), true)
     0
 
+// Setup A: entry not reached, price moved on and printed a NEW FVG beyond the current
+// entry -> move the order to that FVG's midpoint (SL = sweep extreme capped at max stop,
+// TP = new entry +/- target points).
+method followNewFvg(Tracker t, int k) =>
+    bool moved = false
+    if t.setup == "A" and aFollow and not na(t.entry) and t.zSetIdx >= 0
+        int bi = -1
+        float bt = na
+        float bb = na
+        float be = na
+        int j0 = math.max(t.zSetIdx, 1)
+        if j0 <= k - 1
+            for j = j0 to k - 1
+                float t_ = na
+                float b_ = na
+                if t.side == -1 and xL.get(j - 1) > xH.get(j + 1)
+                    t_ := xL.get(j - 1)
+                    b_ := xH.get(j + 1)
+                else if t.side == 1 and xH.get(j - 1) < xL.get(j + 1)
+                    t_ := xL.get(j + 1)
+                    b_ := xH.get(j - 1)
+                if not na(t_)
+                    bool alive = true
+                    if j + 2 <= k
+                        for q = j + 2 to k
+                            if (t.side == -1 and xC.get(q) > t_) or (t.side == 1 and xC.get(q) < b_)
+                                alive := false
+                                break
+                    float e = math.round_to_mintick(fvgEntry == "Midpoint (50%)" ? (t_ + b_) / 2 : (t.side == -1 ? b_ : t_))
+                    if alive and (e - t.entry) * t.side > 0
+                        bi := j - 1
+                        bt := t_
+                        bb := b_
+                        be := e
+        if bi >= 0
+            float buf = slBufTicks * TICK
+            float swingStop = t.side == -1 ? t.ext + buf : t.ext - buf
+            float rk = (be - swingStop) * t.side
+            float stp = rk > maxSlPts ? be - t.side * maxSlPts : swingStop
+            stp := t.side == -1 ? math.ceil(stp / TICK - 1e-9) * TICK : math.floor(stp / TICK + 1e-9) * TICK
+            t.zKind := "FVG"
+            t.zTop := bt
+            t.zBot := bb
+            t.entry := be
+            t.stop := stp
+            t.target := math.round_to_mintick(be + t.side * tpPts)
+            t.zSetIdx := k
+            if showZone
+                t.clearZones()
+                t.zoneBx := f_zoneBox(xT.get(bi), bt, bb, f_ts(t.entE), fvgCol, t.setup + " new FVG  entry " + f_px(be), false)
+            moved := true
+    moved
+
 method step(Tracker t, int k) =>
     if xM.get(k) >= t.entE and t.state <= RD
         t.finish()
@@ -671,7 +731,11 @@ method step(Tracker t, int k) =>
             t.zKind := ""
             t.state := SZ
             t.seekZone(k)
+        else
+            t.followNewFvg(k)
     else if t.state == PD
+        if t.followNewFvg(k)
+            t.replaced := true
         if t.targetHit(k)
             t.cancelFlag := true
     0
@@ -988,6 +1052,28 @@ if inRun
             why := "entry window closed"
         else if t.cancelFlag
             why := "target hit first"
+        if why == "" and t.replaced
+            // Setup A: move the working order to the new FVG
+            t.replaced := false
+            ord.entry := t.entry
+            ord.stop := t.stop
+            ord.target := t.target
+            ord.kind := t.zKind
+            if not na(ord.eLn)
+                line.set_y1(ord.eLn, t.entry)
+                line.set_y2(ord.eLn, t.entry)
+                line.set_y1(ord.sLn, t.stop)
+                line.set_y2(ord.sLn, t.stop)
+                line.set_y1(ord.tLn, t.target)
+                line.set_y2(ord.tLn, t.target)
+            if not na(ord.eLb)
+                label.set_y(ord.eLb, t.entry)
+                label.set_text(ord.eLb, t.setup + (t.side == 1 ? "  BUY LIMIT " : "  SELL LIMIT ") + f_px(t.entry) + "  (new FVG)")
+                label.set_y(ord.sLb, t.stop)
+                label.set_text(ord.sLb, "SL " + f_px(t.stop) + "  (-" + str.tostring(math.abs(t.entry - t.stop), "#.##") + ")")
+                label.set_y(ord.tLb, t.target)
+                label.set_text(ord.tLb, "TP " + f_px(t.target) + "  (+" + str.tostring(math.abs(t.target - t.entry), "#.##") + ")")
+            alert("MNQ " + t.setup + (t.side == 1 ? " BUY LIMIT moved to " : " SELL LIMIT moved to ") + f_px(t.entry) + "  SL " + f_px(t.stop) + "  TP " + f_px(t.target) + "  (new FVG)", alert.freq_once_per_bar_close)
         if why != ""
             ord.done := true
             if t.state == PD
@@ -1018,7 +1104,8 @@ if inRun
         int bestSeq = 0
         for [i, t] in trackers
             int used = t.setup == "A" ? bk.tA : bk.tB
-            if t.state == RD and nowM >= t.entS and nowM < t.entE and used < maxPerSetup
+            bool bHold = t.setup == "B" and bWait and not bChecked   // 9am close not known yet
+            if t.state == RD and nowM >= t.entS and nowM < t.entE and used < maxPerSetup and not bHold
                 if bestI < 0 or t.seq < bestSeq
                     bestI := i
                     bestSeq := t.seq

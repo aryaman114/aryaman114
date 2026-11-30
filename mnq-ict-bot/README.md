@@ -44,7 +44,8 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
 - **If no FVG is present, use the IFVG.** **IFVG entry = its starting point**, the edge
   price reaches first on the retracement.
 - The order is sent and can fill **only inside the entry window**: **10:00–10:30** for A,
-  **9:45–10:20** for B.
+  **9:45–10:20** for B. B orders are only sent once the 9am candle has **closed inside**
+  the 8am range, which is known at 10:00, so B trades in practice happen 10:00–10:20.
 
 ### Setup A: 7:00–10:00 range, 5-minute sweep
 
@@ -60,6 +61,10 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
   the limit goes at the **midpoint of the breaker's upper wick** instead. With no FVG, the limit
   goes at the **IFVG starting point**. The order waits for the retracement and works only
   **10:00–10:30**.
+- **New FVG:** if the entry isn't reached and price keeps rising and prints a **new FVG**
+  above the current entry, the order moves to the **new FVG's midpoint**. The target moves
+  to the new entry + 100, and the stop stays at the swing low (max 100 points). This
+  repeats for each new FVG while the order is unfilled.
 - **Stop loss:** the sweep swing low, or **entry − 100 points** if the swing is further.
 - **Target:** **entry + 100 points**.
 - **Exit:** only at the target, the stop, or **11:30**. The stop and target never move.
@@ -74,6 +79,9 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
 - **Entry:** sell limit at the **FVG midpoint**. If the **breaker block is above the FVG**,
   the limit goes at the **midpoint of the breaker's lower wick** instead. With no FVG, the limit
   goes at the **IFVG starting point**. The order works only **10:00–10:30**.
+- **New FVG:** if the entry isn't reached and price keeps falling and prints a **new FVG**
+  below the current entry, the order moves to the **new FVG's midpoint**. The target moves
+  to the new entry − 100, and the stop stays at the swing high (max 100 points).
 - **Stop loss:** the sweep swing high, or **entry + 100 points** if the swing is further.
 - **Target:** **entry − 100 points**.
 - **Exit:** only at the target, the stop, or **11:30**. The stop and target never move.
@@ -90,7 +98,8 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
   else an IFVG.
 - **Entry:** buy limit at the **FVG midpoint**, or at the **breaker's wick midpoint** if
   the breaker is below the FVG, or at the **IFVG starting point** if there's no FVG. The order
-  works only **9:45–10:20**.
+  works only **9:45–10:20**, and only once the **9am candle has closed inside the 8am
+  range** (so from 10:00). If the 9am candle closes outside, there's **no trade**.
 - **Stop loss:** the **9am candle low**, at most **130 points** from the entry. If it's
   further, the setup is **ignored** (no trade). If the order goes in before
   10:00, the 9am candle's low so far is used.
@@ -108,7 +117,8 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
   else an IFVG.
 - **Entry:** sell limit at the **FVG midpoint**, or at the **breaker's wick midpoint** if
   the breaker is above the FVG, or at the **IFVG starting point** if there's no FVG. The order
-  works only **9:45–10:20**.
+  works only **9:45–10:20**, and only once the **9am candle has closed inside the 8am
+  range** (so from 10:00). If the 9am candle closes outside, there's **no trade**.
 - **Stop loss:** the **9am candle high**, at most **130 points** from the entry. If it's
   further, the setup is **ignored** (no trade). If the order goes in before
   10:00, the 9am candle's high so far is used.
@@ -130,10 +140,15 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
   breakeven and no early exit. A trade ends at the 100-point target, the stop, or 11:30.
 
 ### Places where I had to interpret your rules (all configurable)
-- **The 9am candle closes at 10:00, but Setup B entries start at 9:45.** The bot therefore
-  requires the MSS candle to close back inside the 8am range. At 10:00, if the 9am candle
-  closed *outside* the 8am range, it cancels any B setup that has not filled yet.
-  Settings: `require_mss_close_inside_range`, `require_hourly_close_inside`.
+- **The 9am candle closes at 10:00, but the Setup B window starts at 9:45.** No B trade is
+  taken unless the 9am candle closed inside the 8am range, so B orders are only sent from
+  10:00, once that close is known (`setup_b.wait_for_hourly_close`). The MSS candle must
+  also close back inside the 8am range. Settings: `require_mss_close_inside_range`,
+  `require_hourly_close_inside`, `wait_for_hourly_close`.
+- **Setup A "new FVG":** an FVG only replaces the entry if it formed after the current
+  zone was chosen and its midpoint is further along than the current entry (lower for a
+  sell, higher for a buy). Price has moved on, so it's the midpoint price reaches first
+  on a retracement. Setting: `setup_a.follow_new_fvg`.
 - **A structure break before 9:30 (Setup B)** does not count. The bot waits for a new
   break at or after 9:30. A new sweep extreme resets the reference swing.
 - **Which FVG to enter from**: of the first and last FVG in the swing-to-MSS leg, the bot

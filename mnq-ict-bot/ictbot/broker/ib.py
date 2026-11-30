@@ -151,6 +151,9 @@ class IBRunner:
             self._close(action.reason)
 
     def _place(self, o: PlaceBracket) -> None:
+        b = self.bracket
+        if b is not None and b.order.order_id == o.order_id and not b.filled and not b.cancelled:
+            return self._amend(b, o)
         log.info("ENTRY %s %s %d @ %.2f SL %.2f TP %.2f [%s]", o.order_id, o.side.name, o.qty,
                  o.entry_price, o.stop_price, o.target_price, o.zone_kind)
         if self.dry_run:
@@ -173,6 +176,18 @@ class IBRunner:
         parent.filledEvent += lambda t: self._on_entry_fill(b, t)
         tp.filledEvent += lambda t: self._on_exit_fill(b, t, "target")
         sl.filledEvent += lambda t: self._on_exit_fill(b, t, "stop loss")
+
+    def _amend(self, b: _Bracket, o: PlaceBracket) -> None:
+        """Same order id again = move the working bracket (new FVG for Setup A)."""
+        log.info("MOVE %s -> @ %.2f SL %.2f TP %.2f", o.order_id, o.entry_price, o.stop_price, o.target_price)
+        b.order = o
+        if self.dry_run or b.parent is None:
+            return
+        b.parent.order.lmtPrice = o.entry_price
+        b.tp.order.lmtPrice = o.target_price
+        b.sl.order.auxPrice = o.stop_price
+        for leg in (b.parent, b.tp, b.sl):   # re-placing an existing order modifies it
+            self.ib.placeOrder(self.contract, leg.order)
 
     def _cancel(self, c: CancelOrder) -> None:
         b = self.bracket

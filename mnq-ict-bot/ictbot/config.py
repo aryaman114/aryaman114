@@ -38,6 +38,9 @@ class SetupAConfig:
     # After the sweep, a later 5m candle CLOSING back outside the range
     # (beyond the swept side) means the sweep failed -> drop the setup.
     invalidate_on_5m_close_outside: bool = True
+    # If the FVG entry is not reached and price keeps moving and prints a NEW FVG beyond
+    # the current entry, move the limit to the new FVG's midpoint (repeats while unfilled).
+    follow_new_fvg: bool = True
 
 
 @dataclass
@@ -58,6 +61,9 @@ class SetupBConfig:
     # closed outside the 8am range.
     require_mss_close_inside_range: bool = True
     require_hourly_close_inside: bool = True
+    # No Setup B trade unless the 9am candle CLOSED inside the 8am range. The 9am candle
+    # closes at 10:00, so B orders are only sent from 10:00 (after that close is known).
+    wait_for_hourly_close: bool = True
     # Stop / target from the hourly candles (Setup B only):
     #   buy : stop = 9am candle low,  target = 8am candle high
     #   sell: stop = 9am candle high, target = 8am candle low

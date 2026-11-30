@@ -68,7 +68,14 @@ def main(exe: str) -> int:
         bars = getattr(sc, name)()
         cases.append((name, bars, cfg_for(b=False), ["EnableSetupB=False"]))
         cases.append((name + " (mirror)", sc.mirror(bars, 20025), cfg_for(b=False), ["EnableSetupB=False"]))
-    for name in ("b_short_target", "b_mss_before_930"):
+    for name in ("a_short_new_fvg",):
+        bars = getattr(sc, name)()
+        cases.append((name, bars, cfg_for(b=False), ["EnableSetupB=False"]))
+        cases.append((name + " (mirror)", sc.mirror(bars, 20025), cfg_for(b=False), ["EnableSetupB=False"]))
+    c_nf = cfg_for(b=False)
+    c_nf.setup_a.follow_new_fvg = False
+    cases.append(("a_short_new_fvg, follow off", sc.a_short_new_fvg(), c_nf, ["EnableSetupB=False", "AFollowNewFvg=False"]))
+    for name in ("b_short_target", "b_mss_before_930", "b_short_9am_closes_outside"):
         bars = getattr(sc, name)()
         cases.append((name, bars, cfg_for(a=False), ["EnableSetupA=False"]))
         cases.append((name + " (mirror)", sc.mirror(bars, 20025), cfg_for(a=False), ["EnableSetupA=False"]))
@@ -97,6 +104,11 @@ def main(exe: str) -> int:
     c_q.setup_b.quantity = 2
     cases.append(("synthetic, 3 contracts A / 2 contracts B", list(synthetic_days(120, seed=11)), c_q,
                   ["Contracts=3", "BContracts=2"]))
+    c_nw = cfg_for()
+    c_nw.setup_b.wait_for_hourly_close = False
+    c_nw.setup_a.follow_new_fvg = False
+    cases.append(("synthetic, old A/B entry rules", list(synthetic_days(150, seed=12)), c_nw,
+                  ["BWaitForHourlyClose=False", "AFollowNewFvg=False"]))
     cases.append(("synthetic, no breaker", list(synthetic_days(150, seed=4)),
                   cfg_for(use_breaker=False), ["UseBreaker=False"]))
 

@@ -164,7 +164,8 @@ def a_short_wide_stop() -> list[Bar]:
 # Setup B: 8am candle [20000, 20050]; 9am candle sweeps to 20070 at 9:18;
 # 9:35 closes 20018 through the 20030 swing low. The leg 9:18 -> 9:35 has
 # FVGs [20053, 20058] (first), [20046, 20050] and [20025, 20040] (last);
-# entry window opens 9:45; retrace fills a sell at 20032.5 (last FVG midpoint).
+# the B order only goes in at 10:00, after the 9am candle closed inside the 8am range;
+# the retrace fills a sell at 20032.5 (last FVG midpoint) at 10:02.
 # --------------------------------------------------------------------------
 def b_base(day: date = DAY) -> list[Bar]:
     pre = zigzag(at(7, 0, day), at(9, 0, day), 20005, 20045)
@@ -184,25 +185,38 @@ def b_base(day: date = DAY) -> list[Bar]:
         (9, 34, 20045, 20046, 20040, 20041),
         (9, 35, 20041, 20042, 20015, 20018),  # MSS after 9:30
         (9, 36, 20018, 20025, 20008, 20010),  # FVG [20025, 20040]
-        (9, 45, 20006, 20012, 20005, 20011),
-        (9, 46, 20011, 20020, 20010, 20019),
-        (9, 47, 20019, 20034, 20017, 20022),  # fills sell at the last FVG's midpoint 20032.5
-        (9, 48, 20022, 20023, 20015, 20016),
     ]
+    # 9:37-9:59 drifts at 20006: the 9am candle closes INSIDE the 8am range (20006)
     return merge(pre, flat(at(9, 0, day), at(9, 11, day), 20035),
                  flat(at(9, 21, day), at(9, 34, day), 20045),
-                 flat(at(9, 37, day), at(9, 45, day), 20006),
-                 flat(at(9, 49, day), at(10, 0, day), 20010),
+                 flat(at(9, 37, day), at(10, 0, day), 20006),
                  explicit(rows, day))
 
 
 def b_short_target(day: date = DAY) -> list[Bar]:
-    rows, o = [], 20010
-    for m in range(0, 7):
+    """B sell order goes in at 10:00 (after the 9am close), fills 20032.5 at 10:02,
+    target = 8am low 20000 reached at 10:05."""
+    rows = [
+        (10, 0, 20006, 20012, 20005, 20011),
+        (10, 1, 20011, 20020, 20010, 20019),
+        (10, 2, 20019, 20034, 20017, 20022),  # fills sell at the last FVG's midpoint 20032.5
+        (10, 3, 20022, 20023, 20015, 20016),
+    ]
+    o = 20016
+    for m in range(4, 7):
         c = o - 12
         rows.append((10, m, o, o + 2, c - 2, c))
         o = c
-    return merge(b_base(day), explicit(rows, day), flat(at(10, 7, day), at(11, 45, day), 19926))
+    return merge(b_base(day), explicit(rows, day), flat(at(10, 7, day), at(11, 45, day), o))
+
+
+def b_short_9am_closes_outside() -> list[Bar]:
+    """Same setup, but the 9am candle closes at 20055 - above the 8am high -> no B trade."""
+    bars = b_short_target()
+    for k, b in enumerate(bars):
+        if b.ts == at(9, 59):
+            bars[k] = Bar(b.ts, 20006, 20056, 20005, 20055)
+    return bars
 
 
 def b_mss_before_930() -> list[Bar]:
@@ -224,3 +238,21 @@ def b_short_9am_127() -> list[Bar]:
     bars = b_short_target()
     override(bars, at(9, 18), high=20160)
     return bars
+
+
+def a_short_new_fvg() -> list[Bar]:
+    """A sell: FVG [20020, 20038] (entry 20029) is never reached. Price keeps falling and
+    prints a new FVG [19985, 19995] at 10:09 -> the order moves to 19990 and fills at 10:10."""
+    rows = [
+        (10, 7, 20005, 20011, 19995, 19996),
+        (10, 8, 19996, 20001, 19975, 19977),
+        (10, 9, 19977, 19985, 19970, 19980),  # 10:07 low 19995 > 10:09 high 19985 -> new FVG
+        (10, 10, 19980, 19992, 19978, 19988),  # retrace to 19990 -> filled
+    ]
+    o = 19988
+    for m in range(11, 19):
+        c = o - 12
+        rows.append((10, m, o, o + 2, c - 2, c))
+        o = c
+    base = [b for b in a_base() if b.ts < at(10, 7)]
+    return merge(base, explicit(rows), flat(at(10, 19), at(11, 45), o))

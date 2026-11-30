@@ -40,6 +40,7 @@ mss_start = "10:00"
 entry_start = "10:00"
 entry_end = "10:30"
 invalidate_on_5m_close_outside = true
+follow_new_fvg = true            # entry not reached + new FVG further along -> move the order there
 
 [strategy.setup_b]           # 8am 1h candle range, 9am 1h candle sweep
 enabled = true
@@ -52,6 +53,7 @@ entry_start = "09:45"
 entry_end = "10:20"
 require_mss_close_inside_range = true
 require_hourly_close_inside = true
+wait_for_hourly_close = true      # B orders only after the 9am candle closed inside the 8am range
 stop_target_from_candles = true   # buy: SL 9am low, TP 8am high / sell: SL 9am high, TP 8am low
 max_stop_points = 130.0           # 9am-candle stop wider than this -> setup ignored
 quantity = 1                      # contracts per Setup B trade

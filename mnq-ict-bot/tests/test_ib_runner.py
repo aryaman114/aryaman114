@@ -7,7 +7,7 @@ from datetime import timezone
 import pytest
 
 from ictbot.config import StrategyConfig
-from scenarios import a_short_target, a_short_time_exit
+from scenarios import a_short_new_fvg, a_short_target, a_short_time_exit
 
 
 class Event:
@@ -145,3 +145,19 @@ def test_1130_exit_cancels_legs_then_sends_market_order(runner):
     assert (mkt.order.action, mkt.order.kind) == ("BUY", "MKT")
     assert mkt.status == "Filled" and runner.bracket.closed
     assert runner.strategy.position is None
+
+
+def test_new_fvg_moves_the_working_bracket(runner):
+    ib = runner.ib
+
+    def broker(bar):
+        b = runner.bracket
+        if b is not None and not b.filled and bar.high >= b.order.entry_price:
+            ib.pos = -1
+            b.parent.fill(b.order.entry_price)
+
+    feed(runner, a_short_new_fvg(), broker)
+    parent, tp, sl = ib.trades[:3]
+    assert [t.order.kind for t in ib.trades if t.order.kind != "MKT"] == ["LMT", "LMT", "STP"]  # moved, not re-sent
+    assert (parent.order.lmtPrice, tp.order.lmtPrice, sl.order.auxPrice) == (19990, 19890, 20070)
+    assert runner.bracket.filled

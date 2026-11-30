@@ -9,7 +9,10 @@
 //             entry at the MIDPOINT of the last one. If a BREAKER block (run of same-type
 //             candles at the broken swing) lies beyond that FVG, enter at the midpoint of
 //             the breaker's wick instead. No FVG -> IFVG, entry at its starting point.
-//   Entry   : limit order only inside the entry window (A 10:00-10:30, B 9:45-10:20)
+//   Entry   : limit order only inside the entry window (A 10:00-10:30, B 9:45-10:20).
+//             A: if the entry is not reached and price prints a NEW FVG further along,
+//             the order moves to that FVG's midpoint. B: no trade unless the 9am candle
+//             closed inside the 8am range, so B orders go in from 10:00.
 //   Exit    : Setup A: TP 100 pts, SL = sweep extreme capped at 100 pts.
 //             Setup B: buy SL = 9am candle low, TP = 8am candle high (sell: the reverse);
 //             if that SL is more than 130 pts from the entry the setup is ignored.
@@ -170,6 +173,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             public int ReadySeq;
             public string CancelReason;
             public bool Traded;
+            public int ZoneSetIdx = -1;     // bar index at which the current zone was chosen
+            public bool Replaced;           // order moved to a newer FVG
             public string Name { get { return Setup + (Side == 1 ? "-BUY" : "-SELL"); } }
         }
 
@@ -247,6 +252,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ASweepStart = 1000; ASweepEnd = 1020;
                 AEntryStart = 1000; AEntryEnd = 1030;
                 AInvalidateOnCloseOutside = true;
+                AFollowNewFvg = true;
                 // Setup B
                 EnableSetupB = true;
                 BRangeStart = 800; BRangeEnd = 900;
@@ -255,6 +261,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BEntryStart = 945; BEntryEnd = 1020;
                 BMssCloseInsideRange = true;
                 BCancelIfHourClosesOutside = true;
+                BWaitForHourlyClose = true;
                 BStopTargetFromCandles = true;
                 BMaxStopPoints = 130;
                 BContracts = 1;
@@ -419,6 +426,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 else if (t == null || t.State != PD) why = "setup invalidated";
                 else if (now >= t.EntryEnd) why = "entry window closed";
                 else if (t.CancelReason != null) why = t.CancelReason;
+                if (why == null && t.Replaced)
+                {
+                    t.Replaced = false;
+                    AmendEntry(t);
+                }
                 if (why != null)
                 {
                     Note("cancel " + pending.Signal + ": " + why);
@@ -436,7 +448,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 foreach (IctTracker t in trackers)
                 {
                     int used = t.Setup == "A" ? tradesA : tradesB;
-                    if (t.State == RD && now >= t.EntryStart && now < t.EntryEnd && used < MaxTradesPerSetup)
+                    bool bWait = t.Setup == "B" && BWaitForHourlyClose && !bChecked;   // 9am close not known yet
+                    if (t.State == RD && now >= t.EntryStart && now < t.EntryEnd && used < MaxTradesPerSetup && !bWait)
                         if (best == null || t.ReadySeq < best.ReadySeq) best = t;
                 }
                 if (best != null) PlaceEntry(best);
@@ -628,9 +641,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                     t.State = SZ;
                     SeekZone(t, k);
                 }
+                else
+                {
+                    FollowNewFvg(t, k);
+                }
             }
             else if (t.State == PD)
             {
+                if (FollowNewFvg(t, k)) t.Replaced = true;
                 if (TargetHit(t, b)) t.CancelReason = "target reached before entry";
             }
         }
@@ -720,6 +738,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             stop = (t.Side == 1 ? Math.Floor(ticks + 1e-9) : Math.Ceiling(ticks - 1e-9)) * TickSize;
             stop = RoundPx(stop);
             t.IctZone = z;
+            t.ZoneSetIdx = k;
             t.First = ch.First;
             t.Last = ch.Last;
             t.Breaker = ch.Breaker;
@@ -735,6 +754,42 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (drawOk) DrawZones(t);
         }
         #endregion
+
+        // Setup A: the entry was not reached and price moved on, printing a NEW FVG beyond the
+        // current entry -> move the order to that FVG's midpoint. Stop = sweep extreme (capped
+        // at MaxStopPoints), target = new entry +/- TargetPoints.
+        private bool FollowNewFvg(IctTracker t, int k)
+        {
+            if (t.Setup != "A" || !AFollowNewFvg || !t.HasOrder) return false;
+            int sgn = t.Side;
+            double buf = StopBufferTicks * TickSize;
+            double swingStop = t.Side == -1 ? t.Ext + buf : t.Ext - buf;
+            IctZone best = null;
+            double bestEntry = 0;
+            foreach (IctZone z in FindFvgs(t.Side, t.ZoneSetIdx - 1, k, -1))
+            {
+                if (z.FormedIdx <= t.ZoneSetIdx) continue;
+                double e = RoundPx(z.EntryPrice(FvgEntry == MnqIctFvgEntry.Midpoint ? "ce" : "edge"));
+                if ((e - t.Entry) * sgn <= 0) continue;   // not beyond the current entry
+                if (best == null || z.FormedIdx > best.FormedIdx) { best = z; bestEntry = e; }
+            }
+            if (best == null) return false;
+            double risk = (bestEntry - swingStop) * sgn;
+            double stop = risk > MaxStopPoints ? bestEntry - sgn * MaxStopPoints : swingStop;
+            double ticks = stop / TickSize;
+            stop = RoundPx((t.Side == 1 ? Math.Floor(ticks + 1e-9) : Math.Ceiling(ticks - 1e-9)) * TickSize);
+            RemoveZoneDrawings(t);
+            t.IctZone = best;
+            t.ZoneSetIdx = k;
+            t.First = t.Last = t.Breaker = null;
+            t.Entry = bestEntry;
+            t.Stop = stop;
+            t.Target = RoundPx(bestEntry + sgn * TargetPoints);
+            Note(string.Format("{0}: entry not reached, new FVG [{1}-{2}] -> entry moved to {3} stop {4} target {5}",
+                t.Name, best.Bot, best.Top, t.Entry, t.Stop, t.Target));
+            if (drawOk) DrawZones(t);
+            return true;
+        }
 
         #region FVG / IFVG / breaker
         private bool ClosedThrough(IctZone z, int start, int end)
@@ -895,6 +950,22 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (drawOk) DrawOrder(o, Time[0]);
         }
 
+        // Move the working entry: same signal name with a new price modifies the live order
+        private void AmendEntry(IctTracker t)
+        {
+            IctOrder o = pending;
+            o.Entry = t.Entry;
+            o.Stop = t.Stop;
+            o.Target = t.Target;
+            o.Kind = t.IctZone.Kind;
+            Note(string.Format("move {0} -> @ {1} SL {2} TP {3}", o.Signal, o.Entry, o.Stop, o.Target));
+            SetStopLoss(o.Signal, CalculationMode.Price, o.Stop, false);
+            SetProfitTarget(o.Signal, CalculationMode.Price, o.Target);
+            entryOrder = t.Side == 1
+                ? EnterLongLimit(0, true, o.Qty, o.Entry, o.Signal)
+                : EnterShortLimit(0, true, o.Qty, o.Entry, o.Signal);
+        }
+
         private void ExitAtMarket(string why)
         {
             Note(string.Format("exit {0} at market ({1})", pos.Ord.Signal, why));
@@ -1027,6 +1098,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (brk)
                 DrawZoneRect(P + t.Name + "z1", t.IctZone, end, BreakerBrush, t.Setup + " breaker (entry " + t.Entry + ")", true);
             bool two = t.First != null && t.Last != null && t.First != t.Last;
+            if (t.Last == null && !brk)
+            {
+                DrawZoneRect(P + t.Name + "z2", t.IctZone, end, FvgBrush, t.Setup + " new FVG (entry " + t.Entry + ")", false);
+                return;
+            }
             if (t.Last != null)
                 DrawZoneRect(P + t.Name + "z2", t.Last, end, FvgBrush, t.Setup + (two ? " last FVG" : " FVG")
                     + (!brk && FvgPick == MnqIctFvgPick.Last ? " (entry " + t.Entry + ")" : ""), false);
@@ -1124,6 +1200,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool AInvalidateOnCloseOutside { get; set; }
 
         [NinjaScriptProperty]
+        [Display(Name = "Move entry to a new FVG", Description = "If the FVG entry is not reached and price prints a new FVG further along, move the order to the new FVG's midpoint.", GroupName = "1. Setup A (7-10 range, 5m sweep)", Order = 9)]
+        public bool AFollowNewFvg { get; set; }
+
+        [NinjaScriptProperty]
         [Display(Name = "Enable Setup B", GroupName = "2. Setup B (8am range, 9am sweep)", Order = 1)]
         public bool EnableSetupB { get; set; }
 
@@ -1169,6 +1249,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Cancel unfilled B if 9am candle closes outside", GroupName = "2. Setup B (8am range, 9am sweep)", Order = 10)]
         public bool BCancelIfHourClosesOutside { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Trade only after 9am candle closed inside 8am range", Description = "B orders are sent from 10:00, once the 9am candle has closed inside the 8am range.", GroupName = "2. Setup B (8am range, 9am sweep)", Order = 14)]
+        public bool BWaitForHourlyClose { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "SL / TP from the hourly candles", Description = "Buy: SL = 9am candle low, TP = 8am candle high. Sell: SL = 9am candle high, TP = 8am candle low. Off = same points rules as Setup A.", GroupName = "2. Setup B (8am range, 9am sweep)", Order = 11)]
