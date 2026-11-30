@@ -229,7 +229,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (State == State.SetDefaults)
             {
                 Description = "MNQ ICT liquidity sweep: Setup A (7-10 range, 5m sweep) and Setup B (8am range, 9am sweep), "
-                    + "1m MSS, FVG / breaker / IFVG limit entries, 100 pt target, 11:30 flatten.";
+                    + "1m MSS, FVG / breaker / IFVG limit entries, A: 130 pt target, B: 8am-candle target, 11:30 flatten.";
                 Name = "MNQICTLiquiditySweep";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
