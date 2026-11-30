@@ -141,22 +141,22 @@ def a_short_breaker() -> list[Bar]:
     return bars
 
 
-def a_short_breakeven() -> list[Bar]:
-    """Sell fills at 20029 (10:08). 10:11 trades down to 19975 (+54 pts) and closes at
-    19980 -> stop moves to 20029. 10:13 rallies to 20035 -> stopped at breakeven."""
+def a_short_trail() -> list[Bar]:
+    """Sell fills at 20029 (10:08). 10:11 trades down to 19975 (+54 pts) -> the stop
+    trails to 19975 + 50 = 20025. 10:13 rallies to 20035 -> trailing stop hit."""
     rows = [
         (10, 9, 20018, 20020, 20000, 20002),
         (10, 10, 20002, 20004, 19985, 19988),
-        (10, 11, 19988, 19990, 19975, 19980),  # +54 pts in profit -> SL to 20029
+        (10, 11, 19988, 19990, 19975, 19980),  # +54 pts -> trailing stop 20025
         (10, 12, 19980, 20000, 19978, 19998),
-        (10, 13, 19998, 20035, 19996, 20030),  # back through entry -> breakeven stop
+        (10, 13, 19998, 20035, 19996, 20030),  # rally through 20025 -> stopped
     ]
     return merge(a_base(), explicit(rows), flat(at(10, 14), at(11, 45), 20030))
 
 
-def a_short_breakeven_same_bar() -> list[Bar]:
-    """10:11 reaches +54 pts but closes back above the entry (20031) -> exit at market."""
-    bars = a_short_breakeven()
+def a_short_trail_same_bar() -> list[Bar]:
+    """10:11 reaches +54 pts but closes at 20031, above the new 20025 stop -> exit at market."""
+    bars = a_short_trail()
     for k, b in enumerate(bars):
         if b.ts == at(10, 11):
             bars[k] = Bar(b.ts, 19988, 20032, 19975, 20031)

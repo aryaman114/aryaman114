@@ -75,7 +75,7 @@ class ClosePosition:
 
 @dataclass(frozen=True)
 class ModifyStop:
-    """Move the working stop-loss of the open position (e.g. to breakeven)."""
+    """Move the working stop-loss of the open position (trailing stop)."""
 
     stop_price: float
     reason: str
@@ -116,7 +116,7 @@ class Trade:
             "exit_time": self.exit_time.strftime("%H:%M") if self.exit_time else "",
             "exit": self.exit_price,
             "exit_reason": self.exit_reason,
-            "breakeven": "yes" if "stop_moved" in self.extra else "",
+            "trailed_stop": self.extra.get("stop_now", ""),
             "pnl_points": round(self.pnl_points, 2),
             "pnl_usd": round(self.pnl_usd, 2),
         }

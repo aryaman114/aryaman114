@@ -144,7 +144,7 @@ class Backtester:
         tr = self.open_trade
         assert tr is not None
         stop, target = tr.extra.get("stop_now", tr.stop_price), tr.target_price
-        sl = "breakeven stop" if "stop_moved" in tr.extra else "stop loss"
+        sl = tr.extra["stop_moved"] + " stop" if "stop_moved" in tr.extra else "stop loss"
         if tr.side is Side.LONG:
             if not fill_bar and bar.open <= stop:
                 return self._close(bar.open, bar.ts, sl + " (gap)", slip=True)

@@ -274,7 +274,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void CloseAt(double px, DateTime t, string name)
         {
             open.Exit = px; open.ExitTime = t;
-            open.Reason = name == "Stop loss" && stops[open.Signal] != open.Stop ? "Breakeven stop" : name;
+            open.Reason = name == "Stop loss" && stops[open.Signal] != open.Stop ? "Trailing stop" : name;
             Trades.Add(open);
             int side = posSide;
             posSide = 0; open = null;

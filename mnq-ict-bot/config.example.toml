@@ -25,9 +25,9 @@ zone_search_bars_after_mss = 5
 ifvg_lookback_bars = 30
 
 cancel_if_target_hit_before_entry = true
-breakeven_enabled = true       # on/off: move the stop to entry once price has moved in profit
-breakeven_trigger_points = 50.0
-breakeven_offset_ticks = 0     # 0 = exactly the entry price
+trailing_enabled = true        # on/off: trailing stop
+trailing_start_points = 50.0   # start trailing once the trade is this far in profit
+trailing_distance_points = 50.0  # stop follows the best price at this distance
 flatten_time = "11:30"       # everything closed
 max_trades_per_day = 2
 max_trades_per_setup = 1
