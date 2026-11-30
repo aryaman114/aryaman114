@@ -15,7 +15,7 @@ Flow for each setup and each direction (long and short are tracked separately):
 * Zone   : an FVG in the direction of the trade (or an IFVG if there is none).
 * Entry  : limit order at the zone, only inside the setup's entry window.
 * Stop   : the sweep extreme (swing high/low), capped at ``max_stop_points``.
-* Target : ``target_points`` (100). Exit early on an opposite 1m MSS.
+* Target : ``target_points`` (100). No other exit before the target or the stop.
 * 11:30  : everything is flattened.
 """
 from __future__ import annotations
@@ -271,7 +271,6 @@ class Position:
     entry_time: datetime
     entry_idx: int
     closing: bool = False
-    best_price: float = math.nan
 
 
 class ICTLiquidityStrategy:
@@ -292,8 +291,6 @@ class ICTLiquidityStrategy:
         self.day = day
         self.bars: list[Bar] = []
         self.swings = SwingTracker(cfg.swing_strength)
-        self.exit_swings = (self.swings if cfg.exit_swing_strength == cfg.swing_strength
-                            else SwingTracker(cfg.exit_swing_strength))
         self.trades_today = 0
         self.trades_by_setup = {"A": 0, "B": 0}
         self._ready_counter = 0
@@ -342,8 +339,6 @@ class ICTLiquidityStrategy:
         self.bars.append(bar)
         i = len(self.bars) - 1
         self.swings.update(self.bars)
-        if self.exit_swings is not self.swings:
-            self.exit_swings.update(self.bars)
 
         now = bar.end.time()
         actions: list[Action] = []
@@ -413,27 +408,9 @@ class ICTLiquidityStrategy:
         return order
 
     def _exit_reason(self, bar: Bar, i: int, now: time) -> Optional[str]:
-        pos = self.position
-        assert pos is not None
-        side = pos.order.side
-        if math.isnan(pos.best_price):
-            pos.best_price = pos.entry_price
-        pos.best_price = max(pos.best_price, bar.high) if side is Side.LONG else min(pos.best_price, bar.low)
+        """The only exit besides the bracket's target and stop: flat at 11:30."""
         if now >= self.cfg.flatten_time:
             return "time exit"
-        if not self.cfg.mss_exit_enabled:
-            return None
-        favorable = (pos.best_price - pos.entry_price) * side.sign
-        if favorable < self.cfg.mss_exit_min_favorable_points:
-            return None
-        if side is Side.LONG:
-            sw = self.exit_swings.latest_low(min_idx=pos.entry_idx, confirmed_by=i)
-            if sw is not None and bar.close < sw.price:
-                return f"opposite MSS (close {bar.close:.2f} < swing low {sw.price:.2f})"
-        else:
-            sw = self.exit_swings.latest_high(min_idx=pos.entry_idx, confirmed_by=i)
-            if sw is not None and bar.close > sw.price:
-                return f"opposite MSS (close {bar.close:.2f} > swing high {sw.price:.2f})"
         return None
 
     # ------------------------------------------------------------------

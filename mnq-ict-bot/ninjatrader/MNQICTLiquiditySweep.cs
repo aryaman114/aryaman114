@@ -10,8 +10,8 @@
 //             candles at the broken swing) lies beyond that FVG, enter at the midpoint of
 //             the breaker's wick instead. No FVG -> IFVG, entry at its starting point.
 //   Entry   : limit order only inside the entry window (A 10:00-10:30, B 9:45-10:20)
-//   Exit    : TP 100 pts, SL = sweep extreme capped at 100 pts, market exit on an
-//             opposite 1m MSS, everything flat at 11:30, max 2 trades per day.
+//   Exit    : TP 100 pts, SL = sweep extreme capped at 100 pts, everything flat at
+//             11:30, max 2 trades per day. No other early exit.
 //
 // Install: copy this file to  Documents\NinjaTrader 8\bin\Custom\Strategies\
 //          then NinjaScript Editor -> Compile (F5).
@@ -185,7 +185,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             public OrderInfo Ord;
             public double Entry;
             public int EntryIdx;
-            public double Best;
             public bool Closing;
             public DateTime EntryTime;
         }
@@ -196,7 +195,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private bool barsOk;
         private DateTime day = DateTime.MinValue;
         private List<Bar1> bars = new List<Bar1>();
-        private SwingTracker swings, exitSwings;
+        private SwingTracker swings;
         private List<Tracker> trackers = new List<Tracker>();
         private int tradesToday, tradesA, tradesB, readyCounter, orderSeq;
         private double aHi, aLo, bHi, bLo, bLast;
@@ -259,7 +258,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MaxStopPoints = 100;
                 StopBufferTicks = 0;
                 SwingStrength = 2;
-                ExitSwingStrength = 2;
                 FvgPick = MnqIctFvgPick.Last;
                 FvgEntry = MnqIctFvgEntry.Midpoint;
                 IfvgEntry = MnqIctIfvgEntry.StartingPoint;
@@ -268,7 +266,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BreakerLookback = 5;
                 ZoneSearchBars = 5;
                 IfvgLookback = 30;
-                MssExit = true;
                 CancelIfTargetFirst = true;
                 FlattenTime = 1130;
                 MaxTradesPerDay = 2;
@@ -327,7 +324,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             P = "ICT" + d.ToString("yyyyMMdd");
             bars = new List<Bar1>();
             swings = new SwingTracker(SwingStrength);
-            exitSwings = ExitSwingStrength == SwingStrength ? swings : new SwingTracker(ExitSwingStrength);
             tradesToday = tradesA = tradesB = readyCounter = orderSeq = 0;
             aHi = double.NegativeInfinity; aLo = double.PositiveInfinity;
             bHi = double.NegativeInfinity; bLo = double.PositiveInfinity;
@@ -387,11 +383,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             bars.Add(bar);
             int i = bars.Count - 1;
             swings.Update(bars);
-            if (exitSwings != swings) exitSwings.Update(bars);
             int now = bar.M + 1;   // minute at which this bar closed
             drawOk = ShowDrawings && (Count - 1 - CurrentBar) <= DrawDaysBack * 1440;
 
-            // 1) manage the open position: 11:30 flatten / opposite 1m MSS
+            // 1) manage the open position: flat at 11:30 (TP / SL are working orders)
             if (pos != null && !pos.Closing)
             {
                 string why = ExitReason(bar, i, now);
@@ -445,20 +440,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private string ExitReason(Bar1 bar, int i, int now)
         {
-            int side = pos.Ord.Side;
-            pos.Best = side == 1 ? Math.Max(pos.Best, bar.H) : Math.Min(pos.Best, bar.L);
             if (now >= Hm(FlattenTime)) return "Time exit";
-            if (!MssExit) return null;
-            if (side == 1)
-            {
-                Swing sw = SwingTracker.Latest(exitSwings.Lows, -1, pos.EntryIdx, i);
-                if (sw != null && bar.C < sw.Px) return "MSS exit";
-            }
-            else
-            {
-                Swing sw = SwingTracker.Latest(exitSwings.Highs, -1, pos.EntryIdx, i);
-                if (sw != null && bar.C > sw.Px) return "MSS exit";
-            }
             return null;
         }
         #endregion
@@ -940,7 +922,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 pos = new Pos();
                 pos.Ord = o;
                 pos.Entry = averagePrice;
-                pos.Best = averagePrice;
                 pos.EntryIdx = bars.Count;   // the bar the fill happened in
                 pos.EntryTime = Time[0];
                 tradesToday++;
@@ -1187,11 +1168,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int SwingStrength { get; set; }
 
         [NinjaScriptProperty]
-        [Range(1, 10)]
-        [Display(Name = "Exit swing (candles before & after)", GroupName = "3. Trade rules", Order = 6)]
-        public int ExitSwingStrength { get; set; }
-
-        [NinjaScriptProperty]
         [Display(Name = "Enter from FVG", Description = "FVGs between the swing and the MSS candle: Last = nearest the MSS, First = nearest the swing.", GroupName = "3. Trade rules", Order = 7)]
         public MnqIctFvgPick FvgPick { get; set; }
 
@@ -1225,10 +1201,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(1, 200)]
         [Display(Name = "IFVG lookback before sweep (bars)", GroupName = "3. Trade rules", Order = 14)]
         public int IfvgLookback { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "Exit on opposite 1m MSS", GroupName = "3. Trade rules", Order = 15)]
-        public bool MssExit { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "Cancel order if target hit before fill", GroupName = "3. Trade rules", Order = 16)]

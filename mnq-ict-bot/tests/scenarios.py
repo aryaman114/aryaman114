@@ -102,7 +102,9 @@ def a_short_target() -> list[Bar]:
     return merge(bars, flat(at(10, 17), at(11, 45), 19922))
 
 
-def a_short_mss_exit() -> list[Bar]:
+def a_short_pullback() -> list[Bar]:
+    """After entry price dips, then closes back above a lower swing high (20003).
+    There is no MSS exit: the trade is held until 11:30."""
     rows = [
         (10, 9, 20018, 20019, 19996, 19998),
         (10, 10, 19998, 19999, 19990, 19992),
@@ -111,7 +113,7 @@ def a_short_mss_exit() -> list[Bar]:
         (10, 13, 20000, 20001, 19990, 19991),
         (10, 14, 19991, 19994, 19985, 19987),
         (10, 15, 19987, 19990, 19984, 19989),
-        (10, 16, 19989, 20012, 19988, 20008),  # closes above 20003 -> opposite MSS
+        (10, 16, 19989, 20012, 19988, 20008),  # closes above 20003: no early exit
     ]
     return merge(a_base(), explicit(rows), flat(at(10, 17), at(11, 45), 20008))
 

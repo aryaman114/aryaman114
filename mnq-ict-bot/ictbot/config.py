@@ -93,9 +93,6 @@ class StrategyConfig:
     ifvg_lookback_bars: int = 30        # how far before the sweep to look for an FVG to invert
 
     # Trade management
-    mss_exit_enabled: bool = True       # exit at market on an opposite 1m MSS
-    exit_swing_strength: int = 2
-    mss_exit_min_favorable_points: float = 0.0
     cancel_if_target_hit_before_entry: bool = True
     flatten_time: time = time(11, 30)   # all positions closed
     max_trades_per_day: int = 2
@@ -135,8 +132,8 @@ class StrategyConfig:
             raise ValueError("breaker_entry must be 'wick_mid' or 'body'")
         if self.fvg_pick not in ("first", "last"):
             raise ValueError("fvg_pick must be 'first' or 'last'")
-        if self.swing_strength < 1 or self.exit_swing_strength < 1:
-            raise ValueError("swing strengths must be >= 1")
+        if self.swing_strength < 1:
+            raise ValueError("swing_strength must be >= 1")
         if self.quantity < 1:
             raise ValueError("quantity must be >= 1")
 

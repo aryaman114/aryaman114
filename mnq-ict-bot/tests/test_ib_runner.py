@@ -7,7 +7,7 @@ from datetime import timezone
 import pytest
 
 from ictbot.config import StrategyConfig
-from scenarios import a_short_mss_exit, a_short_target
+from scenarios import a_short_target, a_short_time_exit
 
 
 class Event:
@@ -123,7 +123,7 @@ def test_bracket_sent_and_target_fill_flows_back(runner):
     assert len(ib.trades) == 3  # no extra orders
 
 
-def test_mss_exit_cancels_legs_then_sends_market_order(runner):
+def test_1130_exit_cancels_legs_then_sends_market_order(runner):
     ib = runner.ib
 
     def broker(bar):
@@ -136,7 +136,7 @@ def test_mss_exit_cancels_legs_then_sends_market_order(runner):
             ib.pos = 0
             mkt.fill(bar.close)
 
-    feed(runner, a_short_mss_exit(), broker)
+    feed(runner, a_short_time_exit(), broker)
     tp, sl, mkt = ib.trades[1], ib.trades[2], ib.trades[3]
     assert tp.status == sl.status == "Cancelled"
     assert (mkt.order.action, mkt.order.kind) == ("BUY", "MKT")

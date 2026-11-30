@@ -26,14 +26,14 @@ from ictbot.config import StrategyConfig  # noqa: E402
 from ictbot.data import save_csv, synthetic_days  # noqa: E402
 
 REASON = {"target": "T", "stop loss": "S", "stop loss (gap)": "S", "time exit": "X",
-          "Profit target": "T", "Stop loss": "S", "Time exit": "X", "MSS exit": "M"}
+          "Profit target": "T", "Stop loss": "S", "Time exit": "X"}
 
 
 def py_trades(bars, cfg):
     res = Backtester(cfg, slippage_ticks=1).run(bars)
     out = []
     for t in res.trades:
-        reason = "M" if t.exit_reason.startswith("opposite MSS") else REASON[t.exit_reason]
+        reason = REASON[t.exit_reason]
         out.append((t.setup, t.side.name, t.entry_time.strftime("%Y-%m-%d %H:%M"), round(t.entry_price, 2),
                     round(t.stop_price, 2), round(t.target_price, 2), t.exit_time.strftime("%Y-%m-%d %H:%M"),
                     round(t.exit_price, 2), reason))
@@ -62,7 +62,7 @@ def cfg_for(a=True, b=True, **kw):
 
 def main(exe: str) -> int:
     cases = []
-    for name in ("a_short_target", "a_short_mss_exit", "a_short_time_exit", "a_short_wide_stop",
+    for name in ("a_short_target", "a_short_pullback", "a_short_time_exit", "a_short_wide_stop",
                  "a_short_ifvg_only", "a_short_breaker"):
         bars = getattr(sc, name)()
         cases.append((name, bars, cfg_for(b=False), ["EnableSetupB=False"]))
@@ -77,8 +77,8 @@ def main(exe: str) -> int:
                   ["EnableSetupA=False", "FvgPick=First"]))
     cases.append(("synthetic 250 days", list(synthetic_days(250, seed=1)), cfg_for(), []))
     cases.append(("synthetic 250 days seed 9", list(synthetic_days(250, seed=9)), cfg_for(), []))
-    cases.append(("synthetic, no MSS exit, no breaker", list(synthetic_days(150, seed=4)),
-                  cfg_for(mss_exit_enabled=False, use_breaker=False), ["MssExit=False", "UseBreaker=False"]))
+    cases.append(("synthetic, no breaker", list(synthetic_days(150, seed=4)),
+                  cfg_for(use_breaker=False), ["UseBreaker=False"]))
 
     failed = 0
     for name, bars, cfg, args in cases:

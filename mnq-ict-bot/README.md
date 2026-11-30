@@ -61,8 +61,7 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
   **10:00–10:30**.
 - **Stop loss:** the sweep swing low, or **entry − 100 points** if the swing is further.
 - **Target:** **entry + 100 points**.
-- **Early exit:** if, before the target is reached, a 1m candle closes below a swing
-  low that formed after entry (opposite MSS), **exit at market**.
+- **Exit:** only at the target, the stop, or **11:30**. There is no early exit.
 
 **🔴 Sell setup (A)**
 - Mark the **7:00–10:00 range** (high and low).
@@ -76,8 +75,7 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
   goes at the **IFVG starting point**. The order works only **10:00–10:30**.
 - **Stop loss:** the sweep swing high, or **entry + 100 points** if the swing is further.
 - **Target:** **entry − 100 points**.
-- **Early exit:** if a 1m candle closes above a swing high that formed after entry
-  (opposite MSS), **exit at market**.
+- **Exit:** only at the target, the stop, or **11:30**. There is no early exit.
 
 ### Setup B: 8am hourly candle range, 9am hourly candle sweep
 
@@ -94,7 +92,7 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
   works only **9:45–10:20**.
 - **Stop loss:** the sweep swing low, capped at **100 points**.
 - **Target:** **+100 points**.
-- **Early exit:** on an opposite 1m MSS.
+- **Exit:** only at the target, the stop, or **11:30**.
 
 **🔴 Sell setup (B)**
 - Mark the **8:00 1h candle** high and low as the range.
@@ -109,7 +107,7 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
   works only **9:45–10:20**.
 - **Stop loss:** the sweep swing high, capped at **100 points**.
 - **Target:** **−100 points**.
-- **Early exit:** on an opposite 1m MSS.
+- **Exit:** only at the target, the stop, or **11:30**.
 
 ### Rules for both setups
 - Only one order or position is open at a time.
@@ -165,8 +163,8 @@ the same trades, and it draws the setups on the chart.
 - It sends a limit entry with a stop loss and a profit target attached
   (`SetStopLoss` / `SetProfitTarget`), so the stop and target are working orders at the
   broker.
-- An opposite-MSS exit or the 11:30 flatten closes the position at market, and
-  NinjaTrader cancels the stop and target.
+- At 11:30 any open position is closed at market, and NinjaTrader cancels the stop and
+  target.
 - All rule times are New York time. The strategy converts from your NinjaTrader time
   zone, so it works wherever your PC is set.
 - Every setting (times, target, stop cap, FVG/IFVG/breaker entry modes, swing size,
@@ -204,7 +202,7 @@ What it draws:
 | **MSS** | a dashed line at the swing level that was broken, from the swing to the MSS candle |
 | **FVG / IFVG / breaker** | the entry FVG (teal), the other end of the leg (first or last FVG, dotted grey), the IFVG (yellow), or the breaker block (orange; the FVG it beat turns dotted grey). Each box is labelled, e.g. `A last FVG  entry 50%` or `A breaker  entry wick 50% 20022` |
 | **Entry / SL / TP** | three lines with price labels (`SELL LIMIT 20020`, `SL 20070 (−50)`, `TP 19920 (+100)`), plus red and green risk/reward shading after the fill |
-| **Exit** | a result label: `TP +100`, `SL −50`, `MSS exit +11.75` or `11:30 exit` |
+| **Exit** | a result label: `TP +100`, `SL −50` or `11:30 exit +4.75` |
 | **Stats table** | trades, win rate, net points and $, today's trade count |
 
 **Changing the drawings and rules:** open the indicator's *Settings* (gear icon).
@@ -220,7 +218,7 @@ What it draws:
 - **Trade rules:** target points, max stop, stop buffer, which FVG to enter (last/first),
   FVG entry (midpoint/edge), IFVG entry (starting point/midpoint), breaker on/off and
   how far back to search for it,
-  swing strength, the early MSS exit, flatten time, max trades, and every session window.
+  swing strength, flatten time, max trades, and every session window.
 
 **Alerts:** *Create alert* → condition *ICT Sweep A/B* → *Any alert() function call*. You
 get a message when a limit order is placed, filled and closed.
@@ -288,7 +286,7 @@ What the live runner does:
 - Replays today's 1m history to rebuild the 7–10 and 8am ranges, then trades on each new bar.
 - Sends each entry as an **IB bracket order** (limit entry + TP limit + SL stop). The
   exchange holds your stop and target even if the bot or your PC crashes.
-- For an opposite-MSS or 11:30 exit, it first cancels the TP and SL, waits for the cancel
+- For the 11:30 exit, it first cancels the TP and SL, waits for the cancel
   confirmation, then sends a market order. This order prevents a double fill that would
   leave you in a reversed position.
 - A wall-clock watchdog flattens at 11:30 even if bar data stops arriving.

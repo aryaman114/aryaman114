@@ -24,9 +24,6 @@ breaker_lookback_bars = 5    # candles searched back from the broken swing for t
 zone_search_bars_after_mss = 5
 ifvg_lookback_bars = 30
 
-mss_exit_enabled = true      # close at market on an opposite 1m MSS before the target
-exit_swing_strength = 2
-mss_exit_min_favorable_points = 0.0
 cancel_if_target_hit_before_entry = true
 flatten_time = "11:30"       # everything closed
 max_trades_per_day = 2

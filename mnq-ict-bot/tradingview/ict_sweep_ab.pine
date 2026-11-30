@@ -49,8 +49,6 @@ brkLook     = input.int(5, "Breaker search (candles back from broken swing)", mi
 swingN      = input.int(2, "Swing (candles before & after)", minval = 1, maxval = 10, group = G_T)
 zoneBars    = input.int(5, "Bars to find FVG/IFVG after MSS", minval = 1, group = G_T)
 ifvgLook    = input.int(30, "IFVG lookback before sweep (bars)", minval = 1, group = G_T)
-mssExitOn   = input.bool(true, "Exit on opposite 1m MSS", group = G_T)
-exitN       = input.int(2, "Exit swing strength", minval = 1, maxval = 10, group = G_T)
 flatH       = input.int(11, "Flatten at  hour", minval = 0, maxval = 23, inline = "fl", group = G_T)
 flatM       = input.int(30, "minute", minval = 0, maxval = 59, inline = "fl", group = G_T)
 maxTrades   = input.int(2, "Max trades per day", minval = 0, group = G_T)
@@ -198,7 +196,6 @@ type Ord
     bool   filled  = false
     float  fillPx  = na
     int    fillIdx = -1
-    float  best    = na
     bool   done    = false
     line   eLn = na
     line   sLn = na
@@ -235,13 +232,6 @@ var array<int>   shC = array.new<int>()
 var array<int>   slI = array.new<int>()
 var array<float> slP = array.new<float>()
 var array<int>   slC = array.new<int>()
-// exit-structure swings
-var array<int>   ehI = array.new<int>()
-var array<float> ehP = array.new<float>()
-var array<int>   ehC = array.new<int>()
-var array<int>   elI = array.new<int>()
-var array<float> elP = array.new<float>()
-var array<int>   elC = array.new<int>()
 
 var array<Tracker> trackers = array.new<Tracker>()
 var array<int> seqCtr = array.from(0)
@@ -782,12 +772,6 @@ if inRun
         slI.clear()
         slP.clear()
         slC.clear()
-        ehI.clear()
-        ehP.clear()
-        ehC.clear()
-        elI.clear()
-        elP.clear()
-        elC.clear()
         trackers.clear()
         if aOn
             trackers.push(Tracker.new(setup = "A", side = 1, mssS = A_SS, mssE = A_EE, entS = A_ES, entE = A_EE))
@@ -826,7 +810,6 @@ if inRun
                 ord.filled := true
                 ord.fillPx := fp
                 ord.fillIdx := k
-                ord.best := fp
                 Tracker t = trackers.get(ord.tr)
                 t.state := IT
                 t.traded := true
@@ -879,22 +862,11 @@ if inRun
     xT.push(time)
     xM.push(bm)
     f_updSwings(shI, shP, shC, slI, slP, slC, swingN)
-    f_updSwings(ehI, ehP, ehC, elI, elP, elC, exitN)
 
-    // ---- 3) manage the open position: 11:30 flatten / opposite MSS ------------
+    // ---- 3) manage the open position: flat at 11:30 (TP / SL handled in step 1) --
     if not na(ord) and ord.filled and not ord.done
-        ord.best := ord.side == 1 ? math.max(ord.best, high) : math.min(ord.best, low)
         if nowM >= FLAT
             f_closeOrd(ord, close, "11:30 exit")
-        else if mssExitOn
-            if ord.side == 1
-                [ei, ep] = f_latestSwing(elI, elP, elC, -1, ord.fillIdx, k)
-                if ei >= 0 and close < ep
-                    f_closeOrd(ord, close, "MSS exit")
-            else
-                [ei, ep] = f_latestSwing(ehI, ehP, ehC, -1, ord.fillIdx, k)
-                if ei >= 0 and close > ep
-                    f_closeOrd(ord, close, "MSS exit")
 
     // ---- 4a) Setup A: range box + 5m sweep ------------------------------------
     if aOn

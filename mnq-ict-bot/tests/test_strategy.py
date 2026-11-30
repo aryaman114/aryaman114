@@ -3,7 +3,7 @@ import pytest
 from ictbot.backtest import run_backtest
 from ictbot.config import StrategyConfig
 from ictbot.models import Side
-from scenarios import (DAY, a_short_breaker, a_short_ifvg_only, a_short_mss_exit, a_short_target, a_short_time_exit, a_short_wide_stop,
+from scenarios import (DAY, a_short_breaker, a_short_ifvg_only, a_short_pullback, a_short_target, a_short_time_exit, a_short_wide_stop,
                        at, b_mss_before_930, b_short_target, mirror)
 
 
@@ -80,17 +80,12 @@ def test_setup_a_long_is_mirror_of_short():
     assert t.exit_reason == "target" and t.pnl_points == 100
 
 
-def test_setup_a_exits_on_opposite_1m_mss_before_target():
-    t = only(run_backtest(a_short_mss_exit(), cfg(b=False)).trades)
-    assert t.exit_reason.startswith("opposite MSS")
-    assert t.exit_time == at(10, 17)
-    assert t.exit_price == 20008.25  # close + 1 tick slippage
-    assert t.pnl_points == pytest.approx(20.75)  # 20029 - 20008.25
-
-
-def test_mss_exit_can_be_disabled():
-    t = only(run_backtest(a_short_mss_exit(), cfg(b=False, mss_exit_enabled=False)).trades)
+def test_no_early_exit_on_opposite_mss():
+    # price closes back above a swing high that formed after the entry: the trade is kept
+    t = only(run_backtest(a_short_pullback(), cfg(b=False)).trades)
     assert t.exit_reason == "time exit"
+    assert t.exit_time == at(11, 30)
+    assert t.exit_price == 20008.25  # 11:29 close + 1 tick slippage
 
 
 def test_all_positions_closed_at_1130():

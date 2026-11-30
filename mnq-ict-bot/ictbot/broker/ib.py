@@ -6,7 +6,7 @@ Uses ``ib_async`` (the maintained successor of ib_insync):  pip install ib_async
   the 7:00-10:00 / 8am ranges, then feeds every completed bar to the strategy.
 * Entries are sent as native IB bracket orders: limit entry + take-profit limit
   + stop-loss stop, so the exchange-side TP/SL protect you even if the bot dies.
-* Opposite-MSS exits and the 11:30 flatten cancel the TP/SL and send a market
+* The 11:30 flatten cancels the TP/SL and sends a market
   order. A wall-clock watchdog also flattens at 11:30 if bars stop arriving.
 
 ALWAYS run against a paper account first (TWS paper port 7497, Gateway 4002).
