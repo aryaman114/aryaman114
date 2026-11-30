@@ -54,11 +54,12 @@ def cs_trades(exe, bars, args):
     return rows
 
 
-def cfg_for(a=True, b=True, **kw):
-    c = StrategyConfig(**kw)
-    c.setup_a.enabled = a
-    c.setup_b.enabled = b
-    return c
+def cfg_for(a=True, b=True, c=False, **kw):
+    s = StrategyConfig(**kw)
+    s.setup_a.enabled = a
+    s.setup_b.enabled = b
+    s.setup_c.enabled = c
+    return s
 
 
 def main(exe: str) -> int:
@@ -83,7 +84,7 @@ def main(exe: str) -> int:
     cases.append(("a_short_new_ifvg, min distance 25", sc.a_short_new_ifvg(), c_ni2, ["EnableSetupB=False", "ANewFvgMinDistance=25"]))
     cases.append(("a_short_target, target 100", sc.a_short_target(), cfg_for(b=False, target_points=100),
                   ["EnableSetupB=False", "TargetPoints=100"]))
-    cases.append(("synthetic, target 100", list(synthetic_days(150, seed=14)), cfg_for(target_points=100),
+    cases.append(("synthetic, target 100", list(synthetic_days(150, seed=14)), cfg_for(c=True, target_points=100),
                   ["TargetPoints=100"]))
     cases.append(("a_short_wide_stop, FVG max stop 100", sc.a_short_wide_stop(), cfg_for(b=False, max_stop_points=100),
                   ["EnableSetupB=False", "MaxStopPoints=100"]))
@@ -98,7 +99,7 @@ def main(exe: str) -> int:
         c_d.setup_a.new_fvg_min_distance, c_d.setup_a.new_fvg_max_distance = mn, mx
         cases.append((f"a_short_new_fvg, distance {mn}-{mx}", sc.a_short_new_fvg(), c_d,
                       ["EnableSetupB=False", f"ANewFvgMinDistance={mn}", f"ANewFvgMaxDistance={mx}"]))
-    c_d2 = cfg_for()
+    c_d2 = cfg_for(c=True)
     c_d2.setup_a.new_fvg_min_distance, c_d2.setup_a.new_fvg_max_distance = 10, 40
     cases.append(("synthetic, new FVG distance 10-40", list(synthetic_days(150, seed=13)), c_d2,
                   ["ANewFvgMinDistance=10", "ANewFvgMaxDistance=40"]))
@@ -106,12 +107,24 @@ def main(exe: str) -> int:
         bars = getattr(sc, name)()
         cases.append((name, bars, cfg_for(a=False), ["EnableSetupA=False"]))
         cases.append((name + " (mirror)", sc.mirror(bars, 20025), cfg_for(a=False), ["EnableSetupA=False"]))
-    cases.append(("a_short_breaker body entry", sc.a_short_breaker(), cfg_for(b=False, breaker_entry="body"),
-                  ["EnableSetupB=False", "BreakerEntry=BodyTouch"]))
+    cases.append(("a_short_breaker edge entry", sc.a_short_breaker(), cfg_for(b=False, breaker_entry="edge"),
+                  ["EnableSetupB=False", "BreakerEntry=Edge"]))
     cases.append(("b_short_target fvg first", sc.b_short_target(), cfg_for(a=False, fvg_pick="first"),
                   ["EnableSetupA=False", "FvgPick=First"]))
-    cases.append(("synthetic 250 days", list(synthetic_days(250, seed=1)), cfg_for(), []))
-    cases.append(("synthetic 250 days seed 9", list(synthetic_days(250, seed=9)), cfg_for(), []))
+    cases.append(("synthetic 250 days", list(synthetic_days(250, seed=1)), cfg_for(c=True), []))
+    cases.append(("synthetic 250 days seed 9", list(synthetic_days(250, seed=9)), cfg_for(c=True), []))
+    cases.append(("synthetic 250 days A + B only", list(synthetic_days(250, seed=1)), cfg_for(), []))
+    cases.append(("synthetic 250 days C only", list(synthetic_days(250, seed=3)), cfg_for(a=False, b=False, c=True),
+                  ["EnableSetupA=False", "EnableSetupB=False"]))
+    c_c = cfg_for(a=False, b=False, c=True)
+    c_c.setup_c.target_points, c_c.setup_c.max_stop_points = 60, 40
+    cases.append(("synthetic C only, TP 60 / max stop 40", list(synthetic_days(200, seed=8)), c_c,
+                  ["EnableSetupA=False", "EnableSetupB=False", "CTargetPoints=60", "CMaxStopPoints=40"]))
+    for name in ("c_short_target", "c_short_drift"):
+        bars = getattr(sc, name)()
+        cases.append((name, bars, cfg_for(a=False, b=False, c=True), ["EnableSetupA=False", "EnableSetupB=False"]))
+        cases.append((name + " (mirror)", sc.mirror(bars, 20000), cfg_for(a=False, b=False, c=True),
+                      ["EnableSetupA=False", "EnableSetupB=False"]))
     cases.append(("b_short_wide_9am (167.5 pts: ignored)", sc.b_short_wide_9am(), cfg_for(a=False), ["EnableSetupA=False"]))
     cases.append(("b_short_wide_9am mirror", sc.mirror(sc.b_short_wide_9am(), 20025), cfg_for(a=False), ["EnableSetupA=False"]))
     cases.append(("b_short_9am_127 (127.5 pts: traded)", sc.b_short_9am_127(), cfg_for(a=False), ["EnableSetupA=False"]))
@@ -123,24 +136,29 @@ def main(exe: str) -> int:
     c_off.setup_b.stop_target_from_candles = False
     cases.append(("b_short_target, B on points rules", sc.b_short_target(), c_off,
                   ["EnableSetupA=False", "BStopTargetFromCandles=False"]))
-    c_off2 = cfg_for()
+    c_off2 = cfg_for(c=True)
     c_off2.setup_b.stop_target_from_candles = False
     cases.append(("synthetic, B on points rules", list(synthetic_days(150, seed=5)), c_off2,
                   ["BStopTargetFromCandles=False"]))
-    c_q = cfg_for(quantity=3)
+    c_q = cfg_for(c=True, quantity=3)
     c_q.setup_b.quantity = 2
-    cases.append(("synthetic, 3 contracts A / 2 contracts B", list(synthetic_days(120, seed=11)), c_q,
-                  ["Contracts=3", "BContracts=2"]))
-    c_nw = cfg_for()
+    c_q.setup_c.quantity = 4
+    cases.append(("synthetic, 3 contracts A / 2 B / 4 C", list(synthetic_days(120, seed=11)), c_q,
+                  ["Contracts=3", "BContracts=2", "CContracts=4"]))
+    c_nw = cfg_for(c=True)
     c_nw.setup_b.wait_for_hourly_close = False
     c_nw.setup_a.follow_new_fvg = False
     cases.append(("synthetic, old A/B entry rules", list(synthetic_days(150, seed=12)), c_nw,
                   ["BWaitForHourlyClose=False", "AFollowNewFvg=False"]))
     cases.append(("synthetic, no breaker", list(synthetic_days(150, seed=4)),
-                  cfg_for(use_breaker=False), ["UseBreaker=False"]))
+                  cfg_for(c=True, use_breaker=False), ["UseBreaker=False"]))
+    cases.append(("synthetic, breaker edge entry", list(synthetic_days(150, seed=6)),
+                  cfg_for(breaker_entry="edge"), ["BreakerEntry=Edge"]))
 
     failed = 0
     for name, bars, cfg, args in cases:
+        if not cfg.setup_c.enabled:
+            args = [*args, "EnableSetupC=False"]
         p, c = py_trades(bars, cfg), cs_trades(exe, bars, args)
         ok = p == c
         failed += not ok

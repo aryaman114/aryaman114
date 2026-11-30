@@ -284,7 +284,8 @@ class SetupTracker:
                                  lookback=cfg.ifvg_lookback_bars, stop_price=swing_stop,
                                  fvg_pick=cfg.fvg_pick, ref_idx=self.mss_ref_idx,
                                  use_breaker=cfg.use_breaker,
-                                 breaker_lookback=cfg.breaker_lookback_bars)
+                                 breaker_lookback=cfg.breaker_lookback_bars,
+                                 breaker_mode="ce" if cfg.breaker_entry in ("mid", "wick_mid") else "edge")
         if choice is None:
             if k - self.mss_idx >= cfg.zone_search_bars_after_mss:
                 self._finish("no FVG/IFVG after MSS")
@@ -292,7 +293,7 @@ class SetupTracker:
         zone = choice.entry_zone
         # FVG -> midpoint, IFVG -> starting point, breaker -> midpoint of its wick
         mode = {"FVG": cfg.fvg_entry, "IFVG": cfg.ifvg_entry,
-                "BREAKER": "wick_mid" if cfg.breaker_entry == "wick_mid" else "edge"}[zone.kind]
+                "BREAKER": "ce" if cfg.breaker_entry in ("mid", "wick_mid") else "edge"}[zone.kind]
         entry = cfg.round_price(zone.entry_price(mode))
         sgn = self.side.sign
         if self.setup == "B" and cfg.setup_b.stop_target_from_candles:
@@ -333,9 +334,136 @@ class SetupTracker:
                      f.bottom, f.top, l.bottom, l.top)
         log.info("%s %s: %s [%.2f-%.2f] -> entry %.2f (%s) stop %.2f target %.2f", self.s.day, self.name,
                  zone.kind, zone.bottom, zone.top, entry,
-                 {"ce": "midpoint", "wick_mid": "wick midpoint"}.get(
-                     mode, "body touch" if zone.kind == "BREAKER" else "edge"),
+                 "midpoint" if mode == "ce" else "edge",
                  stop, target)
+
+
+class RangeCTracker:
+    """Setup C, one side: reversal from the 10:00-12:00 range high (SELL) or low (BUY).
+
+    Same interface as ``SetupTracker`` for the strategy's order handling (state, order,
+    zone, ready_seq, entry window, cancel_reason, replaced, catch_up, _finish).
+    States used: SEEK_ZONE -> READY -> PENDING -> IN_TRADE -> DONE.
+    """
+
+    def __init__(self, strat: "ICTLiquidityStrategy", side: Side):
+        c = strat.cfg.setup_c
+        self.s = strat
+        self.setup = "C"
+        self.side = side
+        self.entry_start = c.entry_start
+        self.entry_end = c.entry_end
+        self.state = SEEK_ZONE
+        self.start_idx: int = -1        # first bar of the range (10:00)
+        self.extreme: float = math.nan  # range high (SELL) / range low (BUY) so far
+        self.extreme_idx: int = -1
+        self.last_idx: int = -1
+        self.zone: Optional[Zone] = None
+        self.order: Optional[tuple[float, float, float]] = None
+        self.ready_seq: int = 0
+        self.cancel_reason: Optional[str] = None
+        self.replaced: bool = False
+        self.done_reason: str = ""
+
+    @property
+    def name(self) -> str:
+        return f"C-{self.side.name}"
+
+    def _finish(self, reason: str) -> None:
+        if self.state != DONE:
+            log.info("%s %s: done (%s)", self.s.day, self.name, reason)
+        self.state = DONE
+        self.done_reason = reason
+
+    def catch_up(self, upto: int) -> None:
+        for k in range(self.last_idx + 1, upto + 1):
+            self.last_idx = k
+            if self.state in (IN_TRADE, DONE):
+                break
+            self._step(k)
+
+    def _step(self, k: int) -> None:
+        c = self.s.cfg.setup_c
+        bar = self.s.bars[k]
+        tb = bar.ts.time()
+        if not (c.range_start <= tb < c.range_end):
+            return
+        if tb >= self.entry_end and self.state in PRE_TRADE:
+            self._finish("entry window over")
+            return
+        if self.start_idx < 0:
+            self.start_idx = k
+        new_extreme = (self.extreme_idx < 0
+                       or (bar.high > self.extreme if self.side is Side.SHORT else bar.low < self.extreme))
+        if self.state == PENDING:
+            if self._target_hit(bar):
+                self.cancel_reason = "target reached before entry"
+            return
+        if new_extreme:
+            # new range high / low: the zone is searched again from this candle
+            self.extreme = bar.high if self.side is Side.SHORT else bar.low
+            self.extreme_idx = k
+            if self.zone is not None:
+                log.info("%s %s: new range %s %.2f, zone dropped", self.s.day, self.name,
+                         "high" if self.side is Side.SHORT else "low", self.extreme)
+            self.zone, self.order, self.state = None, None, SEEK_ZONE
+            return
+        if self.state == READY:
+            if self._target_hit(bar):
+                self._finish("target reached before entry")
+                return
+            if self.zone is not None and self.zone.invalidated_by(bar):
+                log.info("%s %s: %s closed through, searching again", self.s.day, self.name, self.zone.kind)
+                self.zone, self.order, self.state = None, None, SEEK_ZONE
+            else:
+                return
+        self._seek_zone(k)
+
+    def _target_hit(self, bar: Bar) -> bool:
+        if not self.s.cfg.cancel_if_target_hit_before_entry or self.order is None:
+            return False
+        target = self.order[2]
+        return bar.low <= target if self.side is Side.SHORT else bar.high >= target
+
+    def _seek_zone(self, k: int) -> None:
+        cfg = self.s.cfg
+        c = cfg.setup_c
+        bars = self.s.bars
+        buf = cfg.stop_buffer_ticks * cfg.tick_size
+        stop_px = self.extreme + buf if self.side is Side.SHORT else self.extreme - buf
+
+        def ok(z: Zone) -> bool:
+            return z.top <= stop_px if self.side is Side.SHORT else z.bottom >= stop_px
+
+        # first FVG left by the move away from the range high / low
+        fvgs = [z for z in find_fvgs(bars, self.side, self.extreme_idx, k) if ok(z)]
+        if fvgs:
+            zone, mode = fvgs[0], cfg.fvg_entry
+        else:
+            # IFVG: an opposite FVG inside the range, body-closed through after the extreme
+            lb = min(cfg.ifvg_lookback_bars, self.extreme_idx - self.start_idx - 1)
+            ifvgs = [z for z in find_ifvgs(bars, self.side, self.extreme_idx, k, lb) if ok(z)]
+            if not ifvgs:
+                return
+            zone = min(ifvgs, key=lambda z: (z.active_idx, z.bottom if self.side is Side.SHORT else -z.top))
+            mode = cfg.ifvg_entry
+        sgn = self.side.sign
+        entry = cfg.round_price(zone.entry_price(mode))
+        risk = (entry - stop_px) * sgn
+        if risk <= 0:
+            return
+        stop = entry - sgn * c.max_stop_points if risk > c.max_stop_points else stop_px
+        stop = (math.floor if self.side is Side.LONG else math.ceil)(stop / cfg.tick_size + sgn * 1e-9) * cfg.tick_size
+        stop = cfg.round_price(stop)
+        target = cfg.round_price(entry + sgn * c.target_points)
+        self.zone = zone
+        self.order = (entry, stop, target)
+        self.state = READY
+        self.s._ready_counter += 1
+        self.ready_seq = self.s._ready_counter
+        log.info("%s %s: range %s %.2f, %s [%.2f-%.2f] -> entry %.2f stop %.2f target %.2f", self.s.day,
+                 self.name, "high" if self.side is Side.SHORT else "low", self.extreme, zone.kind,
+                 zone.bottom, zone.top, entry, stop, target)
 
 
 @dataclass
@@ -367,7 +495,7 @@ class ICTLiquidityStrategy:
         self.bars: list[Bar] = []
         self.swings = SwingTracker(cfg.swing_strength)
         self.trades_today = 0
-        self.trades_by_setup = {"A": 0, "B": 0}
+        self.trades_by_setup = {"A": 0, "B": 0, "C": 0}
         self._ready_counter = 0
         self._order_seq = 0
         # Setup A state
@@ -384,7 +512,7 @@ class ICTLiquidityStrategy:
         self.b_sweep_closed = False
 
         a, b = cfg.setup_a, cfg.setup_b
-        self.trackers: list[SetupTracker] = []
+        self.trackers: list = []
         if a.enabled:
             for side in (Side.LONG, Side.SHORT):
                 self.trackers.append(SetupTracker(self, "A", side, mss_start=a.mss_start,
@@ -395,8 +523,11 @@ class ICTLiquidityStrategy:
                 self.trackers.append(SetupTracker(self, "B", side, mss_start=b.mss_start,
                                                   entry_start=b.entry_start, entry_end=b.entry_end,
                                                   mss_filter=filt))
+        if cfg.setup_c.enabled:
+            for side in (Side.LONG, Side.SHORT):
+                self.trackers.append(RangeCTracker(self, side))
 
-    def _tracker(self, setup: str, side: Side) -> Optional[SetupTracker]:
+    def _tracker(self, setup: str, side: Side):
         for t in self.trackers:
             if t.setup == setup and t.side is side:
                 return t
@@ -437,7 +568,7 @@ class ICTLiquidityStrategy:
         if self.pending is not None:
             t = self._tracker(self.pending.setup, self.pending.side)
             reason = None
-            if now >= self.cfg.flatten_time:
+            if now >= self.cfg.flatten_for(self.pending.setup):
                 reason = "flatten time"
             elif t is None or t.state != PENDING:
                 reason = "setup invalidated"
@@ -458,10 +589,10 @@ class ICTLiquidityStrategy:
 
         # 4) place a new entry order
         if (self.position is None and self.pending is None
-                and self.trades_today < self.cfg.max_trades_per_day
-                and now < self.cfg.flatten_time):
+                and self.trades_today < self.cfg.max_trades_per_day):
             ready = [t for t in self.trackers if t.state == READY
                      and t.entry_start <= now < t.entry_end
+                     and now < self.cfg.flatten_for(t.setup)
                      and self.trades_by_setup[t.setup] < self.cfg.max_trades_per_setup
                      and not (t.setup == "B" and self.cfg.setup_b.wait_for_hourly_close
                               and not self.b_hour_checked)]
@@ -490,10 +621,11 @@ class ICTLiquidityStrategy:
         entry, stop, target = t.order
         self._order_seq += 1
         oid = f"{self.day:%Y%m%d}-{t.setup}-{t.side.name}-{self._order_seq}"
-        qty = self.cfg.setup_b.quantity if t.setup == "B" else self.cfg.quantity
+        qty = {"B": self.cfg.setup_b.quantity, "C": self.cfg.setup_c.quantity}.get(t.setup, self.cfg.quantity)
         order = PlaceBracket(oid, t.setup, t.side, qty, entry, stop, target,
                              t.zone.kind, bar.end,
-                             note=f"zone {t.zone.bottom:.2f}-{t.zone.top:.2f} sweep {t.extreme:.2f}")
+                             note=f"zone {t.zone.bottom:.2f}-{t.zone.top:.2f} "
+                                  f"{'range' if t.setup == 'C' else 'sweep'} {t.extreme:.2f}")
         t.state = PENDING
         t.cancel_reason = None
         self.pending = order
@@ -502,8 +634,9 @@ class ICTLiquidityStrategy:
         return order
 
     def _exit_reason(self, bar: Bar, i: int, now: time) -> Optional[str]:
-        """The only exit besides the bracket's target and stop: flat at 11:30."""
-        if now >= self.cfg.flatten_time:
+        """The only exit besides the bracket's target and stop: flat at 11:30 (Setup C: 11:59)."""
+        assert self.position is not None
+        if now >= self.cfg.flatten_for(self.position.order.setup):
             return "time exit"
         return None
 

@@ -6,8 +6,8 @@ Uses ``ib_async`` (the maintained successor of ib_insync):  pip install ib_async
   the 7:00-10:00 / 8am ranges, then feeds every completed bar to the strategy.
 * Entries are sent as native IB bracket orders: limit entry + take-profit limit
   + stop-loss stop, so the exchange-side TP/SL protect you even if the bot dies.
-* The 11:30 flatten cancels the TP/SL and sends a market
-  order. A wall-clock watchdog also flattens at 11:30 if bars stop arriving.
+* The 11:30 flatten (Setup C: 11:59) cancels the TP/SL and sends a market
+  order. A wall-clock watchdog also flattens then if bars stop arriving.
 
 ALWAYS run against a paper account first (TWS paper port 7497, Gateway 4002).
 """
@@ -127,15 +127,18 @@ class IBRunner:
 
     def _watchdog(self) -> None:
         now = datetime.now(NY)
-        flat_at = now.replace(hour=self.cfg.flatten_time.hour, minute=self.cfg.flatten_time.minute,
-                              second=0, microsecond=0)
+        # the open / working trade's own flatten time (Setup C: 11:59), else the last one
+        ft = self.cfg.flatten_for(self.bracket.order.setup) if self.bracket else self.cfg.last_flatten()
+        flat_at = now.replace(hour=ft.hour, minute=ft.minute, second=0, microsecond=0)
         if now >= flat_at + timedelta(seconds=20):
             if self.bracket and self.bracket.filled and not self.bracket.closed and self.close_reason is None:
                 log.warning("watchdog: past flatten time with an open position - closing")
                 self._execute(ClosePosition("time exit (watchdog)"))
             elif self.bracket and not self.bracket.filled and not self.bracket.cancelled:
                 self._execute(CancelOrder(self.bracket.order.order_id, "flatten time (watchdog)"))
-            if (self.exit_after_flatten and now >= flat_at + timedelta(minutes=2)
+            last = self.cfg.last_flatten()
+            done_at = max(flat_at, now.replace(hour=last.hour, minute=last.minute, second=0, microsecond=0))
+            if (self.exit_after_flatten and now >= done_at + timedelta(minutes=2)
                     and (self.bracket is None or self.bracket.closed or not self.bracket.filled)
                     and self._ib_position() == 0):
                 log.info("session finished - exiting")

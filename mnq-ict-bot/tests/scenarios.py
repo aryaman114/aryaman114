@@ -133,8 +133,8 @@ def a_short_ifvg_only() -> list[Bar]:
 
 def a_short_breaker() -> list[Bar]:
     """The last FVG [20015, 20022] sits BELOW the bearish breaker: the run of
-    down-close candles 9:55-9:57 (bodies 20024-20035) ending at the swing low the
-    MSS broke. Sell at the midpoint of its lower wick: (20024 + 20020) / 2 = 20022."""
+    down-close candles 9:55-9:57 (wick to wick 20020-20038) ending at the swing low
+    the MSS broke. Sell at its 50%: 20029, above the FVG."""
     bars = a_short_target()
     override(bars, at(10, 4), low=20022)
     override(bars, at(10, 6), high=20015)
@@ -290,3 +290,36 @@ def a_short_new_ifvg_wide_stop() -> list[Bar]:
     bars = a_short_new_ifvg()
     override(bars, at(10, 2), high=20200)
     return bars
+
+
+# --------------------------------------------------------------------------
+# Setup C: 10:00-12:00 range built live. 10:00 low 19998 is the range low; the
+# rally makes the range high 20060 at 10:03 (no bullish gaps on the way up).
+# The drop leaves a bearish FVG 20020-20033 (10:04 low 20033 > 10:06 high 20020),
+# midpoint 20026.5. 10:08 pulls back to 20028 -> SELL 20026.5, stop = range high 20060,
+# target 20026.5 - 130 = 19896.5, reached at 10:19.
+# --------------------------------------------------------------------------
+def c_short_target() -> list[Bar]:
+    rows = [
+        (10, 0, 20000, 20012, 19998, 20010),
+        (10, 1, 20010, 20022, 20008, 20020),
+        (10, 2, 20020, 20034, 20011, 20032),
+        (10, 3, 20032, 20060, 20021, 20055),   # range high 20060
+        (10, 4, 20055, 20057, 20033, 20036),   # FVG candle 1 (low 20033)
+        (10, 5, 20036, 20037, 20012, 20014),
+        (10, 6, 20014, 20020, 20005, 20008),   # FVG candle 3 (high 20020)
+        (10, 7, 20008, 20015, 20004, 20013),
+        (10, 8, 20013, 20028, 20012, 20024),   # touches 20026.5 -> sell filled
+    ]
+    o = 20024
+    for m in range(9, 25):
+        c = o - 12
+        rows.append((10, m, o, o + 2, c - 2, c))
+        o = c
+    return merge(flat(at(9, 30), at(10, 0), 20000), explicit(rows), flat(at(10, 25), at(12, 30), o))
+
+
+def c_short_drift() -> list[Bar]:
+    """Same sell, but after the fill price only drifts: the trade is closed at 11:59."""
+    bars = [b for b in c_short_target() if b.ts <= at(10, 8)]
+    return merge(bars, flat(at(10, 9), at(12, 30), 20010))

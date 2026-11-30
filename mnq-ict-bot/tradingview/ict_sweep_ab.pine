@@ -1,9 +1,11 @@
 //@version=6
-// MNQ ICT Liquidity Sweep - Setup A / Setup B
+// MNQ ICT Liquidity Sweep - Setup A / Setup B / Setup C
 // Draws the same logic the Python bot trades: range box -> sweep -> 1m MSS ->
 // FVG between swing and MSS (first & last marked, entry at the midpoint), or the
-// breaker block when it lies beyond that FVG (entry on its body), or - if no FVG -
+// breaker block (wick to wick) when its 50% lies beyond that FVG, or - if no FVG -
 // the IFVG (entry at its starting point) -> limit entry -> SL / TP / exit.
+// Setup C: 10:00-12:00 range; sell at the first FVG after the range high, buy at the
+// first FVG after the range low (IFVG if none); orders 10:00-11:00, closed at 11:59.
 // Use on a 1-MINUTE chart of MNQ (or NQ). All times are New York time by default.
 indicator("MNQ ICT Liquidity Sweep A/B", shorttitle = "ICT Sweep A/B", overlay = true,
      max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
@@ -41,6 +43,16 @@ bMaxSl      = input.float(130, "Max stop (points) - ignore setup if wider", minv
 bWait       = input.bool(true, "Trade only after 9am candle closed inside 8am range", group = G_B,
      tooltip = "The 9am candle closes at 10:00, so B orders are sent from 10:00 and only if it closed inside the 8am range.")
 
+G_C = "Setup C  (10-12 range reversal)"
+cOn         = input.bool(true, "Enable Setup C", group = G_C)
+cRangeS     = input.session("1000-1200", "Range", group = G_C)
+cEntryS     = input.session("1000-1100", "Entry window", group = G_C)
+cFlatH      = input.int(11, "Flatten at  hour", minval = 0, maxval = 23, inline = "cfl", group = G_C)
+cFlatM      = input.int(59, "minute", minval = 0, maxval = 59, inline = "cfl", group = G_C)
+cTpPts      = input.float(130, "Target (points)", minval = 1, group = G_C)
+cMaxSl      = input.float(130, "Max stop (points)", minval = 1, group = G_C,
+     tooltip = "Stop = range high (sell) / range low (buy), capped at this many points.")
+
 G_T = "Trade rules"
 tpPts       = input.float(130, "Target (points) - Setup A", minval = 1, group = G_T)
 maxSlPts    = input.float(130, "Max stop (points) - Setup A FVG / breaker", minval = 1, group = G_T)
@@ -52,17 +64,17 @@ fvgEntry    = input.string("Midpoint (50%)", "FVG entry price", options = ["Midp
 ifvgEntry   = input.string("Starting point", "IFVG entry price", options = ["Starting point", "Midpoint (50%)"], group = G_T,
      tooltip = "Starting point = the edge of the IFVG that price reaches first on the retracement.")
 brkOn       = input.bool(true, "Use breaker block when it is beyond the FVG", group = G_T,
-     tooltip = "Buy: if the breaker block is below the FVG, enter when price touches the breaker body. Sell: mirror image (breaker above the FVG).")
-brkEntry    = input.string("Wick midpoint", "Breaker entry price", options = ["Wick midpoint", "Body touch"], group = G_T,
-     tooltip = "Wick midpoint: buy = halfway between the breaker body top and its highest high; sell = halfway between the body bottom and its lowest low.")
+     tooltip = "Breaker = wick to wick (highest high to lowest low of its candles). Buy: if its entry is below the FVG, enter at the breaker. Sell: mirror image.")
+brkEntry    = input.string("Midpoint (50%)", "Breaker entry price", options = ["Midpoint (50%)", "Edge (first touch)"], group = G_T,
+     tooltip = "Midpoint = 50% of the wick-to-wick breaker. Edge = its high for a buy, its low for a sell.")
 brkLook     = input.int(5, "Breaker search (candles back from broken swing)", minval = 0, maxval = 20, group = G_T,
      tooltip = "Consecutive candles of the same type (up-close for buys, down-close for sells) are joined into one breaker block.")
 swingN      = input.int(2, "Swing (candles before & after)", minval = 1, maxval = 10, group = G_T)
 zoneBars    = input.int(20, "Bars to find FVG/IFVG after MSS", minval = 1, group = G_T)
 ifvgLook    = input.int(20, "IFVG lookback before sweep (bars)", minval = 1, group = G_T)
-flatH       = input.int(11, "Flatten at  hour", minval = 0, maxval = 23, inline = "fl", group = G_T)
+flatH       = input.int(11, "Flatten A / B at  hour", minval = 0, maxval = 23, inline = "fl", group = G_T)
 flatM       = input.int(30, "minute", minval = 0, maxval = 59, inline = "fl", group = G_T)
-maxTrades   = input.int(2, "Max trades per day", minval = 0, group = G_T)
+maxTrades   = input.int(3, "Max trades per day", minval = 0, group = G_T)
 maxPerSetup = input.int(1, "Max trades per setup", minval = 1, group = G_T)
 cancelOnTp  = input.bool(true, "Cancel order if target is hit before fill", group = G_T)
 
@@ -90,6 +102,13 @@ rbExtend = input.string("Entry window end", "Extend box until", options = ["Rang
 rbText   = input.string("Range B 8am", "Label", inline = "rb3", group = G_RB)
 rbPrices = input.bool(true, "High/Low prices", inline = "rb3", group = G_RB)
 rbMid    = input.bool(false, "Show 50% line", group = G_RB)
+
+G_RC = "Style: range box C"
+rcShow   = input.bool(true, "Show", group = G_RC)
+rcFill   = input.color(color.new(color.green, 92), "Fill", inline = "rc1", group = G_RC)
+rcBorder = input.color(color.new(color.green, 30), "Border", inline = "rc1", group = G_RC)
+rcText   = input.string("Range C 10-12", "Label", inline = "rc2", group = G_RC)
+rcPrices = input.bool(true, "High/Low prices", inline = "rc2", group = G_RC)
 
 G_M = "Style: sweep & MSS"
 showSweep = input.bool(true, "Show sweep marker", inline = "sw", group = G_M)
@@ -153,7 +172,13 @@ B_MS = f_sMin(bMssS)
 B_ME = f_eMin(bMssS)
 B_ES = f_sMin(bEntryS)
 B_EE = f_eMin(bEntryS)
+C_RS = f_sMin(cRangeS)
+C_RE = f_eMin(cRangeS)
+C_ES = f_sMin(cEntryS)
+C_EE = f_eMin(cEntryS)
 FLAT = flatH * 60 + flatM
+C_FLAT = cFlatH * 60 + cFlatM
+f_flat(string setup) => setup == "C" ? C_FLAT : FLAT
 TICK = syminfo.mintick
 LBL  = f_size(lblSize)
 
@@ -195,6 +220,7 @@ type Tracker
     bool   traded  = false
     int    zSetIdx = -1      // bar index at which the current zone was chosen
     bool   replaced = false  // order moved to a newer FVG
+    int    startIdx = -1     // Setup C: first bar of the range
     label  sweepLbl = na
     line   mssLn   = na
     label  mssLbl  = na
@@ -227,6 +253,7 @@ type Book
     int   today  = 0
     int   tA     = 0
     int   tB     = 0
+    int   tC     = 0
     int   total  = 0
     int   wins   = 0
     int   losses = 0
@@ -262,6 +289,9 @@ var float bLo = na
 var float bLast = na
 var float b9Hi = na     // 9am candle high / low so far
 var float b9Lo = na
+var float cHi = na
+var float cLo = na
+var box   rcBox = na
 var bool  bChecked = false
 var box   raBox = na
 var line  raMidLn = na
@@ -417,12 +447,12 @@ f_ifvg(int side, int extIdx, int upto, float stopPx) =>
     [zc1, zt, zb]
 
 // Breaker block left by the MSS.
-// Buy : the last UP-close candle at the swing high the MSS closed above (searching back
-//       up to brkLook candles) plus the up-close candles directly before it.
-// Sell: mirror - the last DOWN-close candle(s) at the swing low.
-// Zone = the combined BODIES of that run (wx = highest high for buys / lowest low for
-// sells, used for the wick-midpoint entry). A doji or an opposite candle ends the run.
-// A body close through the far side of the zone after the MSS kills it.
+// Buy : the up-close candle run at the swing high the MSS closed above - starting at the
+//       swing candle (or the nearest up-close candle before it, up to brkLook back), plus
+//       the up-close candles directly before it and directly after it (until the drop).
+// Sell: mirror - the down-close candle run at the swing low.
+// Zone = WICK TO WICK: highest high to lowest low of the run. A doji or an opposite
+// candle ends the run. A body close through the far side of the zone after the MSS kills it.
 f_isType(int side, int j) =>
     side == 1 ? xC.get(j) > xO.get(j) : xC.get(j) < xO.get(j)
 
@@ -437,24 +467,98 @@ f_breaker(int side, int refIdx, int mssIdx, int upto) =>
                 break
     float bt = na
     float bb = na
-    float wx = na
     if last >= 0
         bi := last
         while bi - 1 >= 0 and f_isType(side, bi - 1)
             bi -= 1
-        bt := math.max(xO.get(last), xC.get(last))
-        bb := math.min(xO.get(last), xC.get(last))
-        wx := side == 1 ? xH.get(last) : xL.get(last)
+        while last + 1 < mssIdx and f_isType(side, last + 1)
+            last += 1
+        bt := xH.get(bi)
+        bb := xL.get(bi)
         for q = bi to last
-            bt := math.max(bt, math.max(xO.get(q), xC.get(q)))
-            bb := math.min(bb, math.min(xO.get(q), xC.get(q)))
-            wx := side == 1 ? math.max(wx, xH.get(q)) : math.min(wx, xL.get(q))
+            bt := math.max(bt, xH.get(q))
+            bb := math.min(bb, xL.get(q))
         if mssIdx + 1 <= upto
             for q = mssIdx + 1 to upto
                 if (side == 1 and xC.get(q) < bb) or (side == -1 and xC.get(q) > bt)
                     bi := -1
                     break
-    [bi, bt, bb, wx]
+    [bi, bt, bb]
+
+// Setup C: the FIRST FVG whose 1st candle is at/after the range high / low candle
+// (a bearish gap left by the drop from the high, a bullish gap left by the rally from the low).
+f_firstFvg(int side, int extIdx, int upto, float stopPx) =>
+    int fc = -1
+    float ft = na
+    float fb = na
+    int j0 = math.max(extIdx + 1, 1)
+    if j0 <= upto - 1
+        for j = j0 to upto - 1
+            float t_ = na
+            float b_ = na
+            if side == -1 and xL.get(j - 1) > xH.get(j + 1)
+                t_ := xL.get(j - 1)
+                b_ := xH.get(j + 1)
+            else if side == 1 and xH.get(j - 1) < xL.get(j + 1)
+                t_ := xL.get(j + 1)
+                b_ := xH.get(j - 1)
+            if not na(t_) and (side == -1 ? t_ <= stopPx : b_ >= stopPx)
+                bool alive = true
+                if j + 2 <= upto
+                    for q = j + 2 to upto
+                        if (side == -1 and xC.get(q) > t_) or (side == 1 and xC.get(q) < b_)
+                            alive := false
+                            break
+                if alive
+                    fc := j - 1
+                    ft := t_
+                    fb := b_
+                    break
+    [fc, ft, fb]
+
+// Setup C, no FVG: the FIRST IFVG (opposite gap inside the range, body-closed through
+// after the range high / low). On a tie the one price reaches first.
+f_ifvgFirst(int side, int extIdx, int upto, float stopPx, int lb) =>
+    float zt = na
+    float zb = na
+    int zc1 = -1
+    int za = -1
+    float zn = na
+    int i0 = math.max(1, extIdx - lb)
+    if i0 <= upto - 1
+        for j = i0 to upto - 1
+            float t_ = na
+            float b_ = na
+            if side == -1 and xH.get(j - 1) < xL.get(j + 1)
+                t_ := xL.get(j + 1)
+                b_ := xH.get(j - 1)
+            else if side == 1 and xL.get(j - 1) > xH.get(j + 1)
+                t_ := xL.get(j - 1)
+                b_ := xH.get(j + 1)
+            if not na(t_) and (side == -1 ? t_ <= stopPx : b_ >= stopPx)
+                int inv = -1
+                int k0 = math.max(j + 2, extIdx)
+                if k0 <= upto
+                    for q = k0 to upto
+                        if (side == -1 and xC.get(q) < b_) or (side == 1 and xC.get(q) > t_)
+                            inv := q
+                            break
+                if inv >= 0
+                    bool alive = true
+                    if inv + 1 <= upto
+                        for q = inv + 1 to upto
+                            if (side == -1 and xC.get(q) > t_) or (side == 1 and xC.get(q) < b_)
+                                alive := false
+                                break
+                    if alive
+                        float near = side == -1 ? b_ : -t_
+                        if za < 0 or inv < za or (inv == za and near < zn)
+                            zt := t_
+                            zb := b_
+                            zc1 := j - 1
+                            za := inv
+                            zn := near
+    [zc1, zt, zb]
 
 // =============================================================================
 // TRACKER METHODS (one tracker per setup per direction)
@@ -579,7 +683,6 @@ method seekZone(Tracker t, int k) =>
         float zt = na
         float zb = na
         int zc1 = -1
-        float zw = na
         bool pickLast = fvgPick == "Last (nearest MSS)"
         float gT = pickLast ? lT : fT     // the FVG used (or beaten by the breaker)
         float gB = pickLast ? lB : fB
@@ -590,16 +693,16 @@ method seekZone(Tracker t, int k) =>
             zb := gB
             zc1 := gC
             if brkOn
-                [bi, bt, bb, bw] = f_breaker(t.side, t.refIdx, t.mssIdx, k)
+                [bi, bt, bb] = f_breaker(t.side, t.refIdx, t.mssIdx, k)
                 bool okStop = t.side == -1 ? bt <= swingStop : bb >= swingStop
-                // buy: breaker below the FVG / sell: breaker above the FVG
-                bool beyond = t.side == 1 ? bt <= gB : bb >= gT
+                // buy: breaker entry below the FVG / sell: breaker entry above the FVG
+                float be = brkEntry == "Midpoint (50%)" ? (bt + bb) / 2 : (t.side == 1 ? bt : bb)
+                bool beyond = t.side == 1 ? be <= gB : be >= gT
                 if bi >= 0 and okStop and beyond
                     zk := "BREAKER"
                     zt := bt
                     zb := bb
                     zc1 := bi
-                    zw := bw
         else
             [ic, it, ib] = f_ifvg(t.side, t.extIdx, k, swingStop)
             if ic >= 0
@@ -611,11 +714,10 @@ method seekZone(Tracker t, int k) =>
             if k - t.mssIdx >= zoneBars
                 t.finish()
         else
-            // FVG -> midpoint (default); IFVG -> starting point; breaker -> midpoint of its wick
+            // FVG -> midpoint (default); IFVG -> starting point; breaker -> 50% of its wick-to-wick range
             float edge = t.side == -1 ? zb : zt
-            bool useMid = zk == "FVG" ? fvgEntry == "Midpoint (50%)" : zk == "IFVG" ? ifvgEntry == "Midpoint (50%)" : false
-            bool wickMid = zk == "BREAKER" and brkEntry == "Wick midpoint" and not na(zw)
-            float ent = math.round_to_mintick(useMid ? (zt + zb) / 2 : wickMid ? (edge + zw) / 2 : edge)
+            bool useMid = zk == "FVG" ? fvgEntry == "Midpoint (50%)" : zk == "IFVG" ? ifvgEntry == "Midpoint (50%)" : brkEntry == "Midpoint (50%)"
+            float ent = math.round_to_mintick(useMid ? (zt + zb) / 2 : edge)
             float stp = na
             float tgt = na
             if t.setup == "B" and bCandles
@@ -645,15 +747,13 @@ method seekZone(Tracker t, int k) =>
                 if showZone
                     t.clearZones()
                     int rgt = f_ts(t.entE)
-                    string how = useMid ? "  entry 50%" : wickMid ? "  entry wick 50% " + f_px(ent) : zk == "BREAKER" ? "  entry body touch" : "  entry edge"
+                    string how = useMid ? "  entry 50% " + f_px(ent) : "  entry edge " + f_px(ent)
                     if zk == "IFVG"
                         t.zoneBx := f_zoneBox(xT.get(zc1), zt, zb, rgt, ifvgCol, t.setup + " IFVG" + how, false)
                     else
                         bool brk = zk == "BREAKER"
                         if brk
-                            float wt = wickMid ? math.max(zt, zw) : zt
-                            float wb = wickMid ? math.min(zb, zw) : zb
-                            t.zoneBx := f_zoneBox(xT.get(zc1), wt, wb, rgt, brkCol, t.setup + " breaker" + how, false)
+                            t.zoneBx := f_zoneBox(xT.get(zc1), zt, zb, rgt, brkCol, t.setup + " breaker" + how, false)
                         // first & last FVG of the swing-to-MSS leg
                         string usedTag = n == 1 ? " FVG" : pickLast ? " last FVG" : " first FVG"
                         box used = f_zoneBox(xT.get(gC), gT, gB, rgt, brk ? fvg2Col : fvgCol, t.setup + usedTag + (brk ? "" : how), brk)
@@ -763,8 +863,91 @@ method followNewFvg(Tracker t, int k) =>
             moved := true
     moved
 
+// Setup C: SELL from the range high, BUY from the range low (10:00-12:00, running high / low).
+method seekZoneC(Tracker t, int k) =>
+    float buf = slBufTicks * TICK
+    float stopPx = t.side == -1 ? t.ext + buf : t.ext - buf
+    string zk = ""
+    float zt = na
+    float zb = na
+    int zc1 = -1
+    [fc, ft, fb] = f_firstFvg(t.side, t.extIdx, k, stopPx)
+    if fc >= 0
+        zk := "FVG"
+        zt := ft
+        zb := fb
+        zc1 := fc
+    else
+        [ic, it, ib] = f_ifvgFirst(t.side, t.extIdx, k, stopPx, math.min(ifvgLook, t.extIdx - t.startIdx - 1))
+        if ic >= 0
+            zk := "IFVG"
+            zt := it
+            zb := ib
+            zc1 := ic
+    if zk != ""
+        bool useMid = zk == "FVG" ? fvgEntry == "Midpoint (50%)" : ifvgEntry == "Midpoint (50%)"
+        float ent = math.round_to_mintick(useMid ? (zt + zb) / 2 : (t.side == -1 ? zb : zt))
+        float rk = (ent - stopPx) * t.side
+        if rk > 0
+            float stp = rk > cMaxSl ? ent - t.side * cMaxSl : stopPx
+            stp := t.side == -1 ? math.ceil(stp / TICK - 1e-9) * TICK : math.floor(stp / TICK + 1e-9) * TICK
+            t.zKind := zk
+            t.zSetIdx := k
+            t.zTop := zt
+            t.zBot := zb
+            t.entry := ent
+            t.stop := stp
+            t.target := math.round_to_mintick(ent + t.side * cTpPts)
+            t.state := RD
+            seqCtr.set(0, seqCtr.get(0) + 1)
+            t.seq := seqCtr.get(0)
+            if showZone
+                t.clearZones()
+                t.zoneBx := f_zoneBox(xT.get(zc1), zt, zb, f_ts(t.entE), zk == "FVG" ? fvgCol : ifvgCol,
+                     "C range-" + (t.side == -1 ? "high " : "low ") + zk + (useMid ? "  entry 50% " : "  entry edge ") + f_px(ent), false)
+    0
+
+method stepC(Tracker t, int k) =>
+    int m = xM.get(k)
+    if m >= C_RS and m < C_RE
+        if m >= t.entE and t.state <= RD
+            t.finish()
+        else
+            if t.startIdx < 0
+                t.startIdx := k
+            bool newExt = t.extIdx < 0 or (t.side == -1 ? xH.get(k) > t.ext : xL.get(k) < t.ext)
+            if t.state == PD
+                if t.targetHit(k)
+                    t.cancelFlag := true
+            else if newExt
+                // new range high / low: the zone is searched again from this candle
+                t.ext := t.side == -1 ? xH.get(k) : xL.get(k)
+                t.extIdx := k
+                t.clearZones()
+                t.zKind := ""
+                t.target := na
+                t.state := SZ
+            else
+                bool seek = true
+                if t.state == RD
+                    if t.targetHit(k)
+                        t.finish()
+                        seek := false
+                    else if (t.side == -1 and xC.get(k) > t.zTop) or (t.side == 1 and xC.get(k) < t.zBot)
+                        t.clearZones()        // zone closed through: look again
+                        t.zKind := ""
+                        t.target := na
+                        t.state := SZ
+                    else
+                        seek := false
+                if seek
+                    t.seekZoneC(k)
+    0
+
 method step(Tracker t, int k) =>
-    if xM.get(k) >= t.entE and t.state <= RD
+    if t.setup == "C"
+        t.stepC(k)
+    else if xM.get(k) >= t.entE and t.state <= RD
         t.finish()
     else if t.state == WM
         t.stepMss(k)
@@ -867,7 +1050,7 @@ f_closeOrd(Ord o, float px, string why) =>
              style = o.side == 1 ? label.style_label_up : label.style_label_down,
              color = pts > 0 ? color.new(color.green, 20) : color.new(color.red, 20), textcolor = color.white, size = LBL)
     t.finish()
-    int done = o.setup == "A" ? bk.tA : bk.tB
+    int done = o.setup == "A" ? bk.tA : o.setup == "B" ? bk.tB : bk.tC
     if done >= maxPerSetup
         for x in trackers
             if x.setup == o.setup and x.state <= RD
@@ -905,10 +1088,17 @@ if inRun
         if bOn
             trackers.push(Tracker.new(setup = "B", side = 1, mssS = B_MS, mssE = B_ME, entS = B_ES, entE = B_EE, filterB = bMssInside))
             trackers.push(Tracker.new(setup = "B", side = -1, mssS = B_MS, mssE = B_ME, entS = B_ES, entE = B_EE, filterB = bMssInside))
+        if cOn
+            trackers.push(Tracker.new(setup = "C", side = 1, mssS = C_RS, mssE = C_EE, entS = C_ES, entE = C_EE, state = SZ))
+            trackers.push(Tracker.new(setup = "C", side = -1, mssS = C_RS, mssE = C_EE, entS = C_ES, entE = C_EE, state = SZ))
         seqCtr.set(0, 0)
         bk.today := 0
         bk.tA := 0
         bk.tB := 0
+        bk.tC := 0
+        cHi := na
+        cLo := na
+        rcBox := na
         aHi := na
         aLo := na
         bHi := na
@@ -944,9 +1134,11 @@ if inRun
                 bk.today := bk.today + 1
                 if ord.setup == "A"
                     bk.tA := bk.tA + 1
-                else
+                else if ord.setup == "B"
                     bk.tB := bk.tB + 1
-                int xEnd = f_ts(FLAT)
+                else
+                    bk.tC := bk.tC + 1
+                int xEnd = f_ts(f_flat(ord.setup))
                 f_setX2(ord, xEnd)
                 t.zoneRight(xEnd)
                 if not na(ord.eLb)
@@ -991,10 +1183,11 @@ if inRun
     xM.push(bm)
     f_updSwings(shI, shP, shC, slI, slP, slC, swingN)
 
-    // ---- 3) manage the open position: flat at 11:30 (TP / SL handled in step 1) --
+    // ---- 3) manage the open position: flat at 11:30, Setup C 11:59 (TP / SL in step 1)
     if not na(ord) and ord.filled and not ord.done
-        if nowM >= FLAT
-            f_closeOrd(ord, close, "11:30 exit")
+        int fm = f_flat(ord.setup)
+        if nowM >= fm
+            f_closeOrd(ord, close, str.tostring(int(math.floor(fm / 60))) + ":" + str.tostring(fm % 60, "00") + " exit")
 
     // ---- 4a) Setup A: range box + 5m sweep ------------------------------------
     if aOn
@@ -1081,6 +1274,19 @@ if inRun
                         else if not inside and bHourInside and t.state >= WM and t.state <= PD
                             t.finish()
 
+    // ---- 4c) Setup C: 10-12 range box (running high / low) ------------------------
+    if cOn and bm >= C_RS and bm < C_RE
+        cHi := na(cHi) ? high : math.max(cHi, high)
+        cLo := na(cLo) ? low : math.min(cLo, low)
+        if rcShow
+            if na(rcBox)
+                rcBox := box.new(left = time, top = cHi, right = f_ts(C_RE), bottom = cLo, xloc = xloc.bar_time, bgcolor = rcFill,
+                     border_color = f_op(rcBorder), border_width = 1, border_style = line.style_dashed,
+                     text_size = size.small, text_color = rcBorder, text_halign = text.align_right, text_valign = text.align_top)
+            box.set_top(rcBox, cHi)
+            box.set_bottom(rcBox, cLo)
+            box.set_text(rcBox, rcText + (rcPrices ? "   H " + f_px(cHi) + "  L " + f_px(cLo) : ""))
+
     // ---- 5) advance every setup ------------------------------------------------
     for t in trackers
         if t.state >= WM and t.state <= PD
@@ -1090,7 +1296,7 @@ if inRun
     if not na(ord) and not ord.done and not ord.filled
         Tracker t = trackers.get(ord.tr)
         string why = ""
-        if nowM >= FLAT
+        if nowM >= f_flat(ord.setup)
             why := "flatten time"
         else if t.state != PD
             why := "setup invalidated"
@@ -1145,13 +1351,13 @@ if inRun
 
     // ---- 7) place a new limit order ----------------------------------------------
     bool flatNow = na(ord) or ord.done
-    if flatNow and bk.today < maxTrades and nowM < FLAT
+    if flatNow and bk.today < maxTrades
         int bestI = -1
         int bestSeq = 0
         for [i, t] in trackers
-            int used = t.setup == "A" ? bk.tA : bk.tB
+            int used = t.setup == "A" ? bk.tA : t.setup == "B" ? bk.tB : bk.tC
             bool bHold = t.setup == "B" and bWait and not bChecked   // 9am close not known yet
-            if t.state == RD and nowM >= t.entS and nowM < t.entE and used < maxPerSetup and not bHold
+            if t.state == RD and nowM >= t.entS and nowM < t.entE and nowM < f_flat(t.setup) and used < maxPerSetup and not bHold
                 if bestI < 0 or t.seq < bestSeq
                     bestI := i
                     bestSeq := t.seq
@@ -1183,11 +1389,11 @@ var table tb = table.new(tablePos == "Top left" ? position.top_left : tablePos =
      2, 7, bgcolor = color.new(color.black, 20), border_width = 1, border_color = color.new(color.gray, 60))
 if barstate.islast
     if not is1m
-        table.cell(tb, 0, 0, "ICT Sweep A/B", text_color = color.white, text_size = size.small)
+        table.cell(tb, 0, 0, "ICT Sweep A/B/C", text_color = color.white, text_size = size.small)
         table.cell(tb, 1, 0, "Switch to a 1-minute chart", text_color = color.orange, text_size = size.small)
     else if showTable
         float wr = bk.total > 0 ? 100.0 * bk.wins / bk.total : 0.0
-        table.cell(tb, 0, 0, "ICT Sweep A/B", text_color = color.white, text_size = size.small)
+        table.cell(tb, 0, 0, "ICT Sweep A/B/C", text_color = color.white, text_size = size.small)
         table.cell(tb, 1, 0, "last " + str.tostring(daysBack) + " days", text_color = color.gray, text_size = size.small)
         table.cell(tb, 0, 1, "Trades", text_color = color.gray, text_size = size.small)
         table.cell(tb, 1, 1, str.tostring(bk.total), text_color = color.white, text_size = size.small)

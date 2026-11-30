@@ -21,7 +21,8 @@ namespace System.Windows.Media
         public static Brush RoyalBlue = new Brush("RoyalBlue"), MediumPurple = new Brush("MediumPurple"),
             Teal = new Brush("Teal"), Gold = new Brush("Gold"), DarkOrange = new Brush("DarkOrange"),
             Magenta = new Brush("Magenta"), DeepSkyBlue = new Brush("DeepSkyBlue"), Red = new Brush("Red"),
-            LimeGreen = new Brush("LimeGreen"), Orange = new Brush("Orange"), Transparent = new Brush("Transparent");
+            LimeGreen = new Brush("LimeGreen"), Orange = new Brush("Orange"), Transparent = new Brush("Transparent"),
+            SeaGreen = new Brush("SeaGreen");
     }
 }
 

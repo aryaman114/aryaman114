@@ -19,28 +19,28 @@ exact logic that trades live.
 ## The strategy
 
 All times are **New York time (ET)**. **1 contract** per trade, set separately for each
-setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 trades per day**
-(one per setup), and every position is **closed at 11:30**.
+setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, Setup C: `setup_c.quantity`, all 1).
+Maximum **3 trades per day** (one per setup). Setup A and B positions are **closed at 11:30**,
+Setup C positions at **11:59**.
 
-**Entry zone rule (both setups, both directions):**
+**Entry zone rule (Setups A and B, both directions; Setup C is described below):**
 - **Swing** = a 1m candle with **2 candles before and 2 after** that don't exceed it.
 - Look at the FVGs **between the swing high/low (the sweep) and the MSS candle**. Mark
   only the **first** and the **last** of them. The entry uses the **last** one, nearest
   the MSS (settable to the first).
 - **FVG entry = midpoint (50%)** of the gap.
-- **Breaker block:** for a buy, the bullish breaker is the last **up-close candle at the
-  swing high that the MSS broke**. For a sell (mirror image), it's the last
-  **down-close candle at the swing low that the MSS broke**. If the candles directly
-  before it are the **same type** (a continuous run of up-close or down-close candles),
-  they all join the breaker, and its zone is their **combined bodies**. A doji or an
-  opposite candle ends the run.
-  - **Buy:** if the breaker is **below the FVG** (price reaches the FVG first, then the
-    breaker), **enter at the breaker**, when price touches the **midpoint of its upper
-    wick**: halfway between the body top and the highest high of the breaker candles.
-  - **Sell:** if the breaker is **above the FVG**, enter when price touches the
-    **midpoint of its lower wick**: halfway between the body bottom and the lowest low.
-  - If the breaker overlaps or sits inside the FVG, or a candle has body-closed through
-    it, the FVG midpoint is used as usual.
+- **Breaker block:** for a buy, the bullish breaker is the **up-close candle at the swing
+  high that the MSS broke** (if the swing candle itself closed down, the nearest up-close
+  candle before it). For a sell (mirror image), it's the **down-close candle at the swing
+  low that the MSS broke**. Candles of the **same type** directly before it and directly
+  after it (until the drop / rally into the sweep starts) join the breaker. A doji or an
+  opposite candle ends the run. The zone is **wick to wick**: from the highest high to the
+  lowest low of those candles.
+  - **Buy:** if the breaker's **50%** is **below the FVG** (price reaches the FVG first,
+    then the breaker), **enter at the breaker's 50%**.
+  - **Sell:** if the breaker's **50%** is **above the FVG**, enter at the breaker's 50%.
+  - Otherwise, or if a candle has body-closed through the breaker, the FVG midpoint is
+    used as usual.
 - **If no FVG is present, use the IFVG.** **IFVG entry = its starting point**, the edge
   price reaches first on the retracement.
 - The order is sent and can fill **only inside the entry window**: **10:00–10:30** for A,
@@ -131,18 +131,45 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
   is skipped.
 - **Exit:** only at the target, the stop, or **11:30**. The stop and target never move.
 
-### Rules for both setups
+### Setup C: 10:00–12:00 range, reversal from the range high and low
+The range is built live from 10:00: the range high and low are the highest high and the
+lowest low since 10:00. There is no sweep or MSS step.
+
+**Sell setup (from the range high)**
+- **Zone:** the **first bearish FVG** that forms after the range-high candle, the gap
+  left by the drop from the high. If there is none, the **first IFVG**: a bullish FVG
+  inside the range that price body-closes below after the high.
+- **Entry:** sell limit at the **FVG midpoint**, or at the **IFVG starting point**.
+- **Stop:** the **range high**, capped at **130 points** (`setup_c.max_stop_points`).
+- **Target:** entry − **130 points** (`setup_c.target_points`).
+
+**Buy setup (from the range low)**, the mirror image:
+- **Zone:** the **first bullish FVG** after the range-low candle, or the first IFVG
+  (a bearish FVG that price body-closes above).
+- **Entry:** buy limit at the FVG midpoint or the IFVG starting point.
+- **Stop:** the **range low**, capped at 130 points. **Target:** entry + 130 points.
+
+**Both sides**
+- **Only one zone per side.** If price makes a **new range high** (low), the zone is
+  dropped and the search starts again from the new high (low). If a candle body-closes
+  through the zone, the next FVG / IFVG is used.
+- Orders are placed only **10:00–11:00**. An open Setup C trade is closed at **11:59**.
+- One Setup C trade per day. Only one order is working at a time across all setups, so
+  if both sides have a zone, the one found first is placed first.
+
+### Rules for all setups
 - Only one order or position is open at a time.
 - An order that hasn't filled is cancelled when its entry window ends, when price reaches
-  the target first, or at 11:30.
+  the target first, or at 11:30 (Setup C: 11:59).
 - After a setup has traded once, it is finished for the day.
-- **The 130-point target and the X-point stop cap (130) apply to Setup A only.** Setup B uses the
+- **The 130-point target and the X-point stop cap (130) apply to Setup A** (Setup C has its
+  own 130 / 130 settings). Setup B uses the
   hourly candles (`setup_b.stop_target_from_candles = true`; set it to false to use the
   Setup A points rules for B as well). A Setup B stop more than
   `setup_b.max_stop_points` (130) from the entry means the setup is skipped. The stop is
   not capped.
 - **The stop and target are fixed** for the whole trade. There's no trailing stop, no
-  breakeven and no early exit. A trade ends at the target, the stop, or 11:30.
+  breakeven and no early exit. A trade ends at the target, the stop, or 11:30 (C: 11:59).
 
 ### Places where I had to interpret your rules (all configurable)
 - **The 9am candle closes at 10:00, but the Setup B window starts at 9:45.** No B trade is
@@ -175,13 +202,13 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
   the swing. FVGs that price has already closed through are skipped.
 - **The FVG made by the MSS candle counts**: when the MSS candle is the middle candle of
   the gap, that gap is part of the leg. Its third candle is the one right after the MSS.
-- **Breaker candle**: the bot searches back from the swing the MSS broke, up to
-  `breaker_lookback_bars = 5` candles, for the last up-close candle (buy) or down-close
-  candle (sell). It then adds every consecutive candle of the same type before it.
-  "Below the FVG" means the breaker body's top is at or below the FVG's bottom (mirror
-  image for sells). The entry is the wick midpoint (`breaker_entry = "wick_mid"`). Set
-  `"body"` to enter on the body touch instead, or `use_breaker = false` to turn
-  breakers off.
+- **Breaker candle**: the bot starts at the swing the MSS broke and searches back, up to
+  `breaker_lookback_bars = 5` candles, for the first up-close candle (buy) or down-close
+  candle (sell). It then adds every consecutive candle of the same type before and after
+  it. The zone is wick to wick. "Below the FVG" means the breaker's entry (its 50%) is at or
+  below the FVG's bottom (mirror image for sells). Set `breaker_entry = "edge"` to enter
+  at the first touch (the breaker's high for buys, its low for sells) instead, or
+  `use_breaker = false` to turn breakers off.
 - **IFVG "starting point"**: the edge price reaches first when it retraces (the bottom
   for sells, the top for buys). Set `ifvg_entry = "ce"` for its midpoint, and
   `fvg_entry = "edge"` to enter FVGs at the edge instead of the midpoint.
@@ -215,8 +242,8 @@ the same trades, and it draws the setups on the chart.
 - It sends a limit entry with a stop loss and a profit target attached
   (`SetStopLoss` / `SetProfitTarget`), so the stop and target are working orders at the
   broker.
-- At 11:30 any open position is closed at market, and NinjaTrader cancels the stop and
-  target.
+- At 11:30 any open Setup A / B position is closed at market (Setup C at 11:59), and
+  NinjaTrader cancels the stop and target.
 - All rule times are New York time. The strategy converts from your NinjaTrader time
   zone, so it works wherever your PC is set.
 - Every setting (times, target, stop cap, FVG/IFVG/breaker entry modes, swing size,
@@ -231,7 +258,7 @@ the same trades, and it draws the setups on the chart.
 **Tested against the Python bot:** `ninjatrader/test/` compiles the strategy with C# 5
 rules against stand-ins for NinjaTrader's classes and runs it bar-by-bar on the same data
 as the Python backtester. `compare.py` checks every test scenario, their mirror images
-and the synthetic runs with different settings. All 23 cases
+and the synthetic runs with different settings. All 63 cases
 produce identical trades: entry, stop, target, exit
 time, exit price and reason.
 
@@ -254,11 +281,12 @@ What it draws:
 |---|---|
 | **Range box A** | 7:00–10:00 high and low, with prices |
 | **Range box B** | 8am hourly candle high and low |
+| **Range box C** | 10:00–12:00 high and low, growing live (green) |
 | **Sweep** | an orange tag at the sweep high or low |
 | **MSS** | a dashed line at the swing level that was broken, from the swing to the MSS candle |
-| **FVG / IFVG / breaker** | the entry FVG (teal), the other end of the leg (first or last FVG, dotted grey), the IFVG (yellow), or the breaker block (orange; the FVG it beat turns dotted grey). Each box is labelled, e.g. `A last FVG  entry 50%` or `A breaker  entry wick 50% 20022` |
+| **FVG / IFVG / breaker** | the entry FVG (teal), the other end of the leg (first or last FVG, dotted grey), the IFVG (yellow), or the breaker block (orange; the FVG it beat turns dotted grey). Each box is labelled, e.g. `A last FVG  entry 50% 20029` or `A breaker  entry 50% 20029`; Setup C zones read `C range-high FVG  entry 50% 20026.5` |
 | **Entry / SL / TP** | three lines with price labels (`SELL LIMIT 20020`, `SL 20070 (−50)`, `TP 19899 (+130)`), plus red and green risk/reward shading after the fill |
-| **Exit** | a result label: `TP +130`, `SL −50` or `11:30 exit +4.75` |
+| **Exit** | a result label: `TP +130`, `SL −50`, `11:30 exit +4.75` or (Setup C) `11:59 exit` |
 | **Stats table** | trades, win rate, net points and $, today's trade count |
 
 **Changing the drawings and rules:** open the indicator's *Settings* (gear icon).
@@ -363,7 +391,7 @@ ictbot/
   config.py      all strategy parameters (+ TOML loading)
   models.py      Bar, Side, order actions, Trade
   structure.py   swings, FVG, IFVG detection, zone selection
-  strategy.py    setup A/B state machines, risk & trade management
+  strategy.py    setup A/B/C state machines, risk & trade management
   backtest.py    bar-by-bar simulator + statistics
   data.py        CSV loader, Yahoo download, synthetic data
   broker/ib.py   Interactive Brokers live runner

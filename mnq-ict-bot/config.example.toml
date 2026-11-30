@@ -20,14 +20,14 @@ fvg_pick = "last"            # FVG to enter from: "last" (nearest MSS) or "first
 fvg_entry = "ce"             # FVG entry: "ce" = midpoint (50%), "edge" = first touch
 ifvg_entry = "edge"          # IFVG entry: "edge" = starting point (first touch), "ce" = midpoint
 use_breaker = true           # breaker block below the FVG (buy) / above it (sell) -> enter at the breaker
-breaker_entry = "wick_mid"   # "wick_mid" = midpoint of the breaker's wick (upper for buys, lower for sells), "body" = body touch
+breaker_entry = "mid"        # breaker = wick to wick (high to low): "mid" = 50%, "edge" = first touch
 breaker_lookback_bars = 5    # candles searched back from the broken swing for the breaker candle
 zone_search_bars_after_mss = 20
 ifvg_lookback_bars = 20
 
 cancel_if_target_hit_before_entry = true
-flatten_time = "11:30"       # everything closed
-max_trades_per_day = 2
+flatten_time = "11:30"       # Setup A / B closed (Setup C: setup_c.flatten_time)
+max_trades_per_day = 3
 max_trades_per_setup = 1
 
 [strategy.setup_a]           # 7-10am range, 5m sweep 10:00-10:20
@@ -60,3 +60,14 @@ wait_for_hourly_close = true      # B orders only after the 9am candle closed in
 stop_target_from_candles = true   # buy: SL 9am low, TP 8am high / sell: SL 9am high, TP 8am low
 max_stop_points = 130.0           # 9am-candle stop wider than this -> setup ignored
 quantity = 1                      # contracts per Setup B trade
+
+[strategy.setup_c]           # 10:00-12:00 range: sell from the range high, buy from the range low
+enabled = true
+range_start = "10:00"
+range_end = "12:00"
+entry_start = "10:00"             # orders only 10:00-11:00
+entry_end = "11:00"
+flatten_time = "11:59"            # open Setup C trade closed at 11:59
+target_points = 130.0
+max_stop_points = 130.0           # stop = range high (sell) / low (buy), at most this far
+quantity = 1                      # contracts per Setup C trade

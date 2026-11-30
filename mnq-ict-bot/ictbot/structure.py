@@ -75,20 +75,12 @@ class Zone:
     bottom: float
     formed_idx: int     # bar index where the gap's 3rd candle closed
     active_idx: int     # formed_idx for FVG, inversion bar for IFVG
-    # BREAKER only: end of the wick on the side price retraces into
-    # (highest high of the breaker candles for buys, lowest low for sells)
-    wick: Optional[float] = None
 
     def entry_price(self, mode: str) -> float:
         if mode == "ce":
             return (self.top + self.bottom) / 2.0
-        edge = self.bottom if self.side is Side.SHORT else self.top
-        if mode == "wick_mid":
-            # midpoint of the wick beyond the body: buys use the upper wick,
-            # sells the lower wick (the part price touches first)
-            return (edge + self.wick) / 2.0 if self.wick is not None else edge
         # "edge": first price reached on the retracement
-        return edge
+        return self.bottom if self.side is Side.SHORT else self.top
 
     @property
     def far_edge(self) -> float:
@@ -169,16 +161,17 @@ def find_breaker(bars: Sequence[Bar], side: Side, ref_idx: int, mss_idx: int, up
                  lookback: int = 5) -> Optional[Zone]:
     """Breaker block left behind by the MSS.
 
-    BUY : the last UP-close candle at the swing high that the MSS candle closed
-          above (searching back from that swing high up to ``lookback`` candles),
-          together with the up-close candles directly before it (a continuous run
-          of the same type). Price ran down through it into the sweep, then back up
-          through it, so it now acts as support. Zone = the combined bodies.
-    SELL: mirror image - the last DOWN-close candle(s) at the swing low the MSS
-          closed below. Zone = the combined bodies.
-    A doji or an opposite candle ends the run. A body close through the far side
-    of the zone after the MSS kills it. ``wick`` holds the highest high (buy) /
-    lowest low (sell) of the run, for the wick-midpoint entry.
+    BUY : the swing high that the MSS candle closed above. The breaker is the last
+          UP-close candle there before the drop into the sweep: starting at that swing
+          high (or, if the swing candle is not an up-close, the nearest up-close candle
+          before it, up to ``lookback`` candles back), the whole continuous run of
+          up-close candles around it - the ones directly before it and the ones
+          directly after it until the drop starts. Price ran down through it into the
+          sweep, then back up through it, so it now acts as support.
+    SELL: mirror image - the DOWN-close candle run at the swing low the MSS closed below.
+    Zone = WICK TO WICK: highest high to lowest low of the run. A doji or an opposite
+    candle ends the run. A body close through the far side of the zone after the MSS
+    kills it.
     """
     if ref_idx < 0:
         return None
@@ -189,14 +182,14 @@ def find_breaker(bars: Sequence[Bar], side: Side, ref_idx: int, mss_idx: int, up
     for j in range(ref_idx, max(-1, ref_idx - lookback - 1), -1):
         if not same(bars[j]):
             continue
-        first = j
+        first, last = j, j
         while first - 1 >= 0 and same(bars[first - 1]):
             first -= 1
-        run = bars[first:j + 1]
-        wick = max(b.high for b in run) if side is Side.LONG else min(b.low for b in run)
-        z = Zone("BREAKER", side, top=max(max(b.open, b.close) for b in run),
-                 bottom=min(min(b.open, b.close) for b in run), formed_idx=first, active_idx=mss_idx,
-                 wick=wick)
+        while last + 1 < mss_idx and same(bars[last + 1]):
+            last += 1
+        run = bars[first:last + 1]
+        z = Zone("BREAKER", side, top=max(b.high for b in run), bottom=min(b.low for b in run),
+                 formed_idx=first, active_idx=mss_idx)
         return None if _closed_through(bars, z, mss_idx + 1, upto) else z
     return None
 
@@ -212,14 +205,15 @@ class ZoneChoice:
 def find_entry_zone(bars: Sequence[Bar], side: Side, extreme_idx: int, mss_idx: int, upto: int,
                     *, lookback: int, stop_price: float, fvg_pick: str = "last",
                     ref_idx: int = -1, use_breaker: bool = False,
-                    breaker_lookback: int = 5) -> Optional[ZoneChoice]:
+                    breaker_lookback: int = 5, breaker_mode: str = "ce") -> Optional[ZoneChoice]:
     """Pick the zone to enter from after an MSS.
 
     * FVGs: only gaps between the swing (sweep extreme) and the MSS candle count.
       The first and the last of them are reported; the entry uses ``fvg_pick``.
-    * Breaker block: if it lies BELOW that FVG (buy) / ABOVE it (sell), price
-      reaches the FVG first and the breaker after it - the entry moves to the
-      breaker's body.
+    * Breaker block (wick to wick): if its entry price (``breaker_mode``: "ce" = 50%,
+      "edge" = first touch) lies BELOW that FVG (buy) / ABOVE it (sell), price
+      reaches the FVG first and the breaker entry after it - the entry moves to the
+      breaker.
     * Only if NO FVG is present: the newest valid IFVG (on a tie, the one price
       reaches first on the retracement).
     Zones beyond the stop (the sweep extreme) are ignored.
@@ -236,7 +230,8 @@ def find_entry_zone(bars: Sequence[Bar], side: Side, extreme_idx: int, mss_idx: 
         if use_breaker:
             brk = find_breaker(bars, side, ref_idx, mss_idx, upto, breaker_lookback)
             if brk is not None and ok(brk):
-                beyond = brk.top <= fvg.bottom if side is Side.LONG else brk.bottom >= fvg.top
+                e = brk.entry_price(breaker_mode)
+                beyond = e <= fvg.bottom if side is Side.LONG else e >= fvg.top
                 if beyond:
                     return ZoneChoice(brk, first, last, brk)
         return ZoneChoice(fvg, first, last)

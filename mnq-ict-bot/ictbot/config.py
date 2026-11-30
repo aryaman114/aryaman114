@@ -81,6 +81,32 @@ class SetupBConfig:
 
 
 @dataclass
+class SetupCConfig:
+    """Setup C - 10:00-12:00 range. Reversal trades from the range high and low.
+
+    The range is built live from 10:00 (running high / low).
+    SELL: the first bearish FVG that forms after the range-high candle (the gap left by
+          the drop from the high); if there is none, the first IFVG (a bullish FVG that
+          price body-closed below) -> sell limit at the FVG midpoint / IFVG starting point.
+    BUY : mirror image from the range low.
+    Only one zone per side. A new range high (low) starts the search again from there;
+    a zone that price body-closes through is replaced by the next one.
+    Stop = range high (sell) / range low (buy), capped at ``max_stop_points``.
+    Target = entry +/- ``target_points``.
+    """
+
+    enabled: bool = True
+    range_start: time = time(10, 0)
+    range_end: time = time(12, 0)
+    entry_start: time = time(10, 0)   # orders are only placed 10:00-11:00
+    entry_end: time = time(11, 0)
+    flatten_time: time = time(11, 59)  # an open Setup C trade is closed at 11:59
+    target_points: float = 130.0
+    max_stop_points: float = 130.0
+    quantity: int = 1
+
+
+@dataclass
 class StrategyConfig:
     timezone: str = "America/New_York"
 
@@ -104,10 +130,10 @@ class StrategyConfig:
     fvg_pick: str = "last"              # "last" = nearest the MSS, "first" = nearest the swing
     fvg_entry: str = "ce"               # "ce" = midpoint (50%) of the FVG, "edge" = first touch
     ifvg_entry: str = "edge"            # "edge" = starting point (first touch) of the IFVG, "ce" = midpoint
-    # Breaker block: if it sits below the FVG (buy) / above it (sell), enter at
-    # the breaker instead, when price touches its BODY.
+    # Breaker block (wick to wick: highest high to lowest low of its candles): if it sits
+    # below the FVG (buy) / above it (sell), enter at the breaker instead.
     use_breaker: bool = True
-    breaker_entry: str = "wick_mid"     # "wick_mid" = midpoint of the breaker's wick, "body" = body touch
+    breaker_entry: str = "mid"          # "mid" = 50% of the breaker, "edge" = first touch (top for buys)
     breaker_lookback_bars: int = 5      # candles searched back from the broken swing
                                         # (consecutive same-type candles join the breaker)
     zone_search_bars_after_mss: int = 20 # how long to wait for an FVG/IFVG to print after MSS
@@ -115,14 +141,22 @@ class StrategyConfig:
 
     # Trade management
     cancel_if_target_hit_before_entry: bool = True
-    flatten_time: time = time(11, 30)   # all positions closed
-    max_trades_per_day: int = 2
+    flatten_time: time = time(11, 30)   # Setup A / B positions closed (Setup C: setup_c.flatten_time)
+    max_trades_per_day: int = 3
     max_trades_per_setup: int = 1
 
     setup_a: SetupAConfig = field(default_factory=SetupAConfig)
     setup_b: SetupBConfig = field(default_factory=SetupBConfig)
+    setup_c: SetupCConfig = field(default_factory=SetupCConfig)
 
     # ------------------------------------------------------------------
+    def flatten_for(self, setup: str) -> time:
+        """Time at which a trade of ``setup`` is closed and its unfilled order cancelled."""
+        return self.setup_c.flatten_time if setup == "C" else self.flatten_time
+
+    def last_flatten(self) -> time:
+        return max(self.flatten_time, self.setup_c.flatten_time) if self.setup_c.enabled else self.flatten_time
+
     def round_price(self, price: float) -> float:
         ticks = round(price / self.tick_size)
         return round(ticks * self.tick_size, 6)
@@ -132,8 +166,9 @@ class StrategyConfig:
         data = dict(data)
         a = _build(SetupAConfig, data.pop("setup_a", {}))
         b = _build(SetupBConfig, data.pop("setup_b", {}))
+        c = _build(SetupCConfig, data.pop("setup_c", {}))
         cfg = _build(cls, data)
-        cfg.setup_a, cfg.setup_b = a, b
+        cfg.setup_a, cfg.setup_b, cfg.setup_c = a, b, c
         cfg.validate()
         return cfg
 
@@ -149,13 +184,15 @@ class StrategyConfig:
         for name in ("fvg_entry", "ifvg_entry"):
             if getattr(self, name) not in ("edge", "ce"):
                 raise ValueError(f"{name} must be 'edge' or 'ce'")
-        if self.breaker_entry not in ("wick_mid", "body"):
-            raise ValueError("breaker_entry must be 'wick_mid' or 'body'")
+        # old names from before the breaker became wick to wick
+        self.breaker_entry = {"wick_mid": "mid", "body": "edge"}.get(self.breaker_entry, self.breaker_entry)
+        if self.breaker_entry not in ("mid", "edge"):
+            raise ValueError("breaker_entry must be 'mid' or 'edge'")
         if self.fvg_pick not in ("first", "last"):
             raise ValueError("fvg_pick must be 'first' or 'last'")
         if self.swing_strength < 1:
             raise ValueError("swing_strength must be >= 1")
-        if self.quantity < 1 or self.setup_b.quantity < 1:
+        if self.quantity < 1 or self.setup_b.quantity < 1 or self.setup_c.quantity < 1:
             raise ValueError("quantity must be >= 1")
 
 

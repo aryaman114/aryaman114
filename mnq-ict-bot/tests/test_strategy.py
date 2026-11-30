@@ -7,12 +7,13 @@ from scenarios import (DAY, a_short_ifvg_wide_stop, a_short_new_ifvg_wide_stop, 
                        at, b_mss_before_930, b_short_target, mirror)
 
 
-def cfg(a=True, b=True, **kw) -> StrategyConfig:
+def cfg(a=True, b=True, c=False, **kw) -> StrategyConfig:
     kw.setdefault("target_points", 100)   # the hand-built price paths were drawn for a 100-pt target
-    c = StrategyConfig(**kw)
-    c.setup_a.enabled = a
-    c.setup_b.enabled = b
-    return c
+    s = StrategyConfig(**kw)
+    s.setup_a.enabled = a
+    s.setup_b.enabled = b
+    s.setup_c.enabled = c                 # Setup C has its own tests (test_setup_c.py)
+    return s
 
 
 def only(trades):
@@ -56,12 +57,12 @@ def test_breaker_block_above_fvg_is_the_sell_entry():
     bt = Backtester(cfg(b=False))
     t = only(bt.run(a_short_breaker()).trades)
     assert t.zone_kind == "BREAKER"
-    # lower wick of the breaker run: body bottom 20024, lowest low 20020 -> midpoint 20022
-    assert t.entry_price == 20022 and t.stop_price == 20070 and t.target_price == 19922
+    # 9:55, 9:56 and 9:57 are consecutive down-close candles -> one breaker, wick to wick
+    # 20020-20038; sell at its 50% = 20029, above the FVG 20015-20022
+    assert t.entry_price == 20029 and t.stop_price == 20070 and t.target_price == 19929
     assert t.exit_reason == "target"
     tr = next(x for x in bt.strategy.trackers if x.name == "A-SHORT")
-    # 9:55, 9:56 and 9:57 are consecutive down-close candles -> one breaker 20024-20035
-    assert (tr.breaker.bottom, tr.breaker.top) == (20024, 20035)
+    assert (tr.breaker.bottom, tr.breaker.top) == (20020, 20038)
     assert tr.breaker.formed_idx == next(i for i, b in enumerate(bt.strategy.bars) if b.ts == at(9, 55))
     assert (tr.last_fvg.bottom, tr.last_fvg.top) == (20015, 20022)
 
@@ -69,17 +70,21 @@ def test_breaker_block_above_fvg_is_the_sell_entry():
 def test_breaker_block_below_fvg_is_the_buy_entry_mirror():
     t = only(run_backtest(mirror(a_short_breaker(), 20025), cfg(b=False)).trades)
     assert (t.side, t.zone_kind) == (Side.LONG, "BREAKER")
-    # upper wick: body top 20026, highest high 20030 -> midpoint 20028
-    assert t.entry_price == 20028 and t.stop_price == 19980 and t.target_price == 20128
+    # wick to wick 20012-20030 -> 50% = 20021, below the FVG 20028-20035
+    assert t.entry_price == 20021 and t.stop_price == 19980 and t.target_price == 20121
 
 
-def test_breaker_body_touch_entry_option():
-    t = only(run_backtest(a_short_breaker(), cfg(b=False, breaker_entry="body")).trades)
-    assert (t.zone_kind, t.entry_price) == ("BREAKER", 20024)
+def test_breaker_edge_entry_option():
+    # edge = first touch = the breaker's low 20020, which is inside the FVG 20015-20022,
+    # so the breaker is not beyond the FVG and the FVG midpoint is used
+    t = only(run_backtest(a_short_breaker(), cfg(b=False, breaker_entry="edge")).trades)
+    assert (t.zone_kind, t.entry_price) == ("FVG", 20018.5)
+    # the old setting names still load
+    assert StrategyConfig.from_dict({"breaker_entry": "wick_mid"}).breaker_entry == "mid"
 
 
 def test_breaker_not_used_when_it_is_inside_or_beyond_the_fvg_or_disabled():
-    # default scenario: the breaker (20024-20027) is inside the FVG (20020-20038) -> FVG midpoint
+    # default scenario: the breaker's 50% (20029) is inside the FVG (20020-20038) -> FVG midpoint
     assert only(run_backtest(a_short_target(), cfg(b=False)).trades).zone_kind == "FVG"
     t = only(run_backtest(a_short_breaker(), cfg(b=False, use_breaker=False)).trades)
     assert (t.zone_kind, t.entry_price) == ("FVG", 20018.5)  # midpoint of 20015-20022
