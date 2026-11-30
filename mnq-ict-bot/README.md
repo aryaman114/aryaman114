@@ -65,10 +65,10 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
   **new FVG** above the current entry, the order moves to the **new FVG's midpoint**. If
   instead an **IFVG** forms there, the order moves to the **IFVG's starting point**. The
   newest zone wins. The target moves
-  to the new entry + 100, and the stop stays at the swing low (max 100 points). This
+  to the new entry + 100, and the stop stays at the swing low (max X points). This
   repeats for each new FVG while the order is unfilled.
-- **Stop loss:** the sweep swing low, or **entry − 100 points** if the swing is further.
-  For an **IFVG entry** the cap is **X points** instead (setting, default **130**).
+- **Stop loss:** the sweep swing low, at most **X points** from the entry (default
+  **130**). FVG/breaker entries and IFVG entries each have their own X setting.
 - **Target:** **entry + 100 points**.
 - **Exit:** only at the target, the stop, or **11:30**. The stop and target never move.
 
@@ -85,9 +85,9 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
 - **New FVG / IFVG:** if the entry isn't reached and price keeps falling and prints a
   **new FVG** below the current entry, the order moves to the **new FVG's midpoint**. A new
   **IFVG** there moves it to the **IFVG's starting point**. The target moves
-  to the new entry − 100, and the stop stays at the swing high (max 100 points).
-- **Stop loss:** the sweep swing high, or **entry + 100 points** if the swing is further.
-  For an **IFVG entry** the cap is **X points** instead (setting, default **130**).
+  to the new entry − 100, and the stop stays at the swing high (max X points).
+- **Stop loss:** the sweep swing high, at most **X points** from the entry (default
+  **130**). FVG/breaker entries and IFVG entries each have their own X setting.
 - **Target:** **entry − 100 points**.
 - **Exit:** only at the target, the stop, or **11:30**. The stop and target never move.
 
@@ -136,7 +136,7 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
 - An order that hasn't filled is cancelled when its entry window ends, when price reaches
   the target first, or at 11:30.
 - After a setup has traded once, it is finished for the day.
-- **The 100-point target and 100-point stop cap apply to Setup A only.** Setup B uses the
+- **The 100-point target and the X-point stop cap (130) apply to Setup A only.** Setup B uses the
   hourly candles (`setup_b.stop_target_from_candles = true`; set it to false to use the
   Setup A points rules for B as well). A Setup B stop more than
   `setup_b.max_stop_points` (130) from the entry means the setup is skipped. The stop is
@@ -160,8 +160,9 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
   `setup_a.follow_new_ifvg`; in NinjaTrader, "Move entry to a new IFVG".
 - **IFVG stop (Setup A):** when the entry is an IFVG (first choice, or after the order
   moved to a new IFVG), the stop is still the sweep high/low, but capped at
-  `ifvg_max_stop_points` (X, default 130) instead of 100. In NinjaTrader: "Max stop (points)
-  - Setup A IFVG entries". FVG and breaker entries keep the 100 cap.
+  `ifvg_max_stop_points` (X, default 130). FVG and breaker entries use
+  `max_stop_points` (X, default 130). In NinjaTrader: "Max stop (points) - Setup A FVG /
+  breaker" and "Max stop (points) - Setup A IFVG entries".
 - **Distance between the first and second FVG (Setup A):**
   `setup_a.new_fvg_min_distance` / `new_fvg_max_distance` (points, both 0 = off) limit
   how far the new FVG midpoint may be from the current entry. The order only moves when

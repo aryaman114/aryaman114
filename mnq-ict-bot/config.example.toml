@@ -9,7 +9,7 @@ point_value = 2.0            # $ per point per contract
 quantity = 1                 # contracts per Setup A trade
 
 target_points = 100.0        # take profit
-max_stop_points = 100.0      # stop = swing high/low, but never more than this
+max_stop_points = 130.0      # Setup A FVG / breaker entries: stop = swing high/low, at most this
 ifvg_max_stop_points = 130.0  # Setup A trades entered on an IFVG: stop capped at 130
 stop_buffer_ticks = 0        # extra ticks beyond the swing for the stop
 

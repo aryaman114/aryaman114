@@ -14,8 +14,8 @@ Flow for each setup and each direction (long and short are tracked separately):
            sweep extreme (a wick through it does not count).
 * Zone   : an FVG in the direction of the trade (or an IFVG if there is none).
 * Entry  : limit order at the zone, only inside the setup's entry window.
-* Stop   : A: the sweep extreme (swing high/low), capped at ``max_stop_points`` (100);
-           IFVG entries are capped at ``ifvg_max_stop_points`` (130).
+* Stop   : A: the sweep extreme (swing high/low), capped at ``max_stop_points`` (130) for
+           FVG / breaker entries and ``ifvg_max_stop_points`` (130) for IFVG entries.
            B: the 9am candle low (buy) / high (sell); more than 130 pts away -> no trade.
 * Target : A: ``target_points`` (100). B: the 8am candle high (buy) / low (sell).
            The stop and target are fixed for the whole trade.

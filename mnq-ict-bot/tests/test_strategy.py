@@ -103,10 +103,10 @@ def test_all_positions_closed_at_1130():
     assert t.exit_time == at(11, 30)
 
 
-def test_stop_capped_at_100_points():
+def test_stop_capped_at_130_points():
     t = only(run_backtest(a_short_wide_stop(), cfg(b=False)).trades)
     assert t.entry_price == 20029
-    assert t.stop_price == 20129  # swing high 20200 is 171pt away -> capped at 100
+    assert t.stop_price == 20159  # swing high 20200 is 171pt away -> capped at 130 (20029 + 130)
 
 
 def test_setup_b_short_waits_for_entry_window_and_hits_target():
@@ -159,13 +159,19 @@ def test_setup_a_moves_entry_to_a_new_ifvg_when_fvg_midpoint_not_reached():
     assert run_backtest(a_short_new_ifvg(), c).trades == []
 
 
+def test_fvg_and_ifvg_stop_caps_are_separate_settings():
+    c = cfg(b=False, max_stop_points=100)                       # FVG / breaker cap 100
+    assert only(run_backtest(a_short_wide_stop(), c).trades).stop_price == 20129
+    assert only(run_backtest(a_short_ifvg_wide_stop(), c).trades).stop_price == 20149   # IFVG still 130
+
+
 def test_ifvg_entries_cap_the_stop_at_130_points():
     t = only(run_backtest(a_short_ifvg_wide_stop(), cfg(b=False)).trades)
     assert (t.zone_kind, t.entry_price, t.stop_price) == ("IFVG", 20019, 20149)   # 20019 + 130
     t = only(run_backtest(a_short_new_ifvg_wide_stop(), cfg(b=False)).trades)
     assert (t.zone_kind, t.entry_price, t.stop_price) == ("IFVG", 20011, 20141)   # moved order: 20011 + 130
     t = only(run_backtest(a_short_wide_stop(), cfg(b=False)).trades)
-    assert (t.zone_kind, t.stop_price) == ("FVG", 20129)                         # FVG entries keep 100
+    assert (t.zone_kind, t.stop_price) == ("FVG", 20159)                         # FVG cap 130 too
     t = only(run_backtest(mirror(a_short_ifvg_wide_stop(), 20025), cfg(b=False)).trades)
     assert (t.side, t.entry_price, t.stop_price) == (Side.LONG, 20031, 19901)   # buy: 20031 - 130
     c = cfg(b=False, ifvg_max_stop_points=100)
@@ -300,7 +306,7 @@ def test_strategy_is_deterministic_on_random_data():
         assert (limit - t.stop_price) * t.side.sign > 0
         assert (t.target_price - limit) * t.side.sign > 0
         if t.setup == "A":
-            assert (limit - t.stop_price) * t.side.sign <= 100
+            assert (limit - t.stop_price) * t.side.sign <= 130
             assert (t.target_price - limit) * t.side.sign == 100
         assert (t.entry_price - limit) * t.side.sign <= 0
         assert t.exit_time.time() <= at(11, 30).time()

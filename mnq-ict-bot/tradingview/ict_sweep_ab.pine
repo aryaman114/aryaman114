@@ -44,7 +44,7 @@ bWait       = input.bool(true, "Trade only after 9am candle closed inside 8am ra
 
 G_T = "Trade rules"
 tpPts       = input.float(100, "Target (points) - Setup A", minval = 1, group = G_T)
-maxSlPts    = input.float(100, "Max stop (points) - Setup A", minval = 1, group = G_T)
+maxSlPts    = input.float(130, "Max stop (points) - Setup A FVG / breaker", minval = 1, group = G_T)
 ifvgSlPts   = input.float(130, "Max stop (points) - Setup A IFVG entries", minval = 1, group = G_T)
 slBufTicks  = input.int(0, "Stop buffer beyond swing (ticks)", minval = 0, group = G_T)
 fvgPick     = input.string("Last (nearest MSS)", "Enter from FVG", options = ["Last (nearest MSS)", "First (nearest swing)"], group = G_T,
