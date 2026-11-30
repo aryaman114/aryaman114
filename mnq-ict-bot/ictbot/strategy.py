@@ -30,7 +30,7 @@ from typing import Callable, Optional
 
 from .config import StrategyConfig
 from .models import ONE_MIN, Action, Bar, CancelOrder, ClosePosition, PlaceBracket, Side
-from .structure import SwingTracker, Zone, find_entry_zone, find_fvgs
+from .structure import SwingTracker, Zone, find_entry_zone, find_fvgs, find_ifvgs
 
 log = logging.getLogger("ictbot.strategy")
 
@@ -184,32 +184,40 @@ class SetupTracker:
                 self.cancel_reason = "target reached before entry"
 
     def _follow_new_fvg(self, k: int) -> bool:
-        """Setup A: entry not reached and price moved on, printing a NEW FVG beyond the
-        current entry -> move the order to that FVG's midpoint. Stop = sweep extreme
+        """Setup A: entry not reached and price moved on, printing a NEW FVG (or a new
+        IFVG) beyond the current entry -> move the order there: FVG midpoint / IFVG
+        starting point. The newest zone wins (FVG on a tie). Stop = sweep extreme
         (capped at max_stop_points), target = new entry +/- target_points."""
         cfg = self.s.cfg
-        if self.setup != "A" or not cfg.setup_a.follow_new_fvg or self.order is None:
+        a = cfg.setup_a
+        if self.setup != "A" or not (a.follow_new_fvg or a.follow_new_ifvg) or self.order is None:
             return False
         sgn = self.side.sign
         cur_entry = self.order[0]
         buf = cfg.stop_buffer_ticks * cfg.tick_size
         swing_stop = self.extreme + buf if self.side is Side.SHORT else self.extreme - buf
+        cands = []
+        if a.follow_new_fvg:
+            cands += [(z, cfg.fvg_entry) for z in find_fvgs(self.s.bars, self.side, self.zone_set_idx - 1, k)]
+        if a.follow_new_ifvg:
+            cands += [(z, cfg.ifvg_entry) for z in find_ifvgs(self.s.bars, self.side, self.extreme_idx, k,
+                                                               cfg.ifvg_lookback_bars)]
         best = None
-        for z in find_fvgs(self.s.bars, self.side, self.zone_set_idx - 1, k):
-            if z.formed_idx <= self.zone_set_idx:
-                continue
-            entry = cfg.round_price(z.entry_price(cfg.fvg_entry))
+        for z, mode in cands:
+            if z.active_idx <= self.zone_set_idx:
+                continue          # not new: formed / inverted before the current zone was chosen
+            entry = cfg.round_price(z.entry_price(mode))
             dist = (entry - cur_entry) * sgn
             if dist <= 0:
                 continue          # not beyond the current entry (in the trade's direction)
-            a = cfg.setup_a
             if dist < a.new_fvg_min_distance or (a.new_fvg_max_distance > 0 and dist > a.new_fvg_max_distance):
                 continue          # outside the allowed distance from the current entry
-            if best is None or z.formed_idx > best[0].formed_idx:
-                best = (z, entry)
+            key = (z.active_idx, z.kind == "FVG")
+            if best is None or key > best[2]:
+                best = (z, entry, key)
         if best is None:
             return False
-        z, entry = best
+        z, entry, _ = best
         risk = (entry - swing_stop) * sgn
         stop = entry - sgn * cfg.max_stop_points if risk > cfg.max_stop_points else swing_stop
         stop = (math.floor if self.side is Side.LONG else math.ceil)(stop / cfg.tick_size + sgn * 1e-9) * cfg.tick_size
@@ -220,8 +228,8 @@ class SetupTracker:
         self.first_fvg = self.last_fvg = None
         self.breaker = None
         self.order = (entry, stop, target)
-        log.info("%s %s: entry not reached, new FVG [%.2f-%.2f] -> entry moved to %.2f stop %.2f target %.2f",
-                 self.s.day, self.name, z.bottom, z.top, entry, stop, target)
+        log.info("%s %s: entry not reached, new %s [%.2f-%.2f] -> entry moved to %.2f stop %.2f target %.2f",
+                 self.s.day, self.name, z.kind, z.bottom, z.top, entry, stop, target)
         return True
 
     def _reset_to_mss(self, new_extreme: float, k: int) -> None:

@@ -256,3 +256,23 @@ def a_short_new_fvg() -> list[Bar]:
         o = c
     base = [b for b in a_base() if b.ts < at(10, 7)]
     return merge(base, explicit(rows), flat(at(10, 19), at(11, 45), o))
+
+
+def a_short_new_ifvg() -> list[Bar]:
+    """A sell: FVG entry 20029 not reached. Price bounces (bullish gap 20011-20012 at
+    10:09) and 10:10 closes below it -> IFVG; the order moves to its starting point
+    20011 and fills at 10:11. No new bearish FVG forms in between."""
+    rows = [
+        (10, 7, 20005, 20011, 19990, 19992),
+        (10, 8, 19992, 20003, 19991, 20002),
+        (10, 9, 20002, 20018, 20012, 20016),   # 10:07 high 20011 < 10:09 low 20012 -> bullish gap
+        (10, 10, 20016, 20017, 19995, 19998),  # body closes below 20011 -> IFVG
+        (10, 11, 19998, 20013, 19996, 20000),  # touches 20011 -> sell filled
+    ]
+    o = 20000
+    for m in range(12, 20):
+        c = o - 12
+        rows.append((10, m, o, o + 2, c - 2, c))
+        o = c
+    base = [b for b in a_base() if b.ts < at(10, 7)]
+    return merge(base, explicit(rows), flat(at(10, 20), at(11, 45), o))

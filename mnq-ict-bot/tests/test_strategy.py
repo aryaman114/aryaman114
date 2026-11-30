@@ -3,7 +3,7 @@ import pytest
 from ictbot.backtest import run_backtest
 from ictbot.config import StrategyConfig
 from ictbot.models import Side
-from scenarios import (DAY, a_short_new_fvg, b_short_9am_127, b_short_9am_closes_outside, b_short_wide_9am, a_short_breaker, a_short_runup_reversal, a_short_ifvg_only, a_short_pullback, a_short_target, a_short_time_exit, a_short_wide_stop,
+from scenarios import (DAY, a_short_new_fvg, a_short_new_ifvg, b_short_9am_127, b_short_9am_closes_outside, b_short_wide_9am, a_short_breaker, a_short_runup_reversal, a_short_ifvg_only, a_short_pullback, a_short_target, a_short_time_exit, a_short_wide_stop,
                        at, b_mss_before_930, b_short_target, mirror)
 
 
@@ -142,6 +142,21 @@ def test_setup_a_moves_entry_to_a_new_fvg_when_price_runs_away():
     c = cfg(b=False)
     c.setup_a.follow_new_fvg = False                 # off: the old 20029 order is never filled
     assert run_backtest(a_short_new_fvg(), c).trades == []
+
+
+def test_setup_a_moves_entry_to_a_new_ifvg_when_fvg_midpoint_not_reached():
+    t = only(run_backtest(a_short_new_ifvg(), cfg(b=False)).trades)
+    assert t.zone_kind == "IFVG"
+    assert (t.entry_price, t.stop_price, t.target_price) == (20011, 20070, 19911)
+    assert t.entry_time == at(10, 11) and t.exit_reason == "target"
+    c = cfg(b=False)
+    c.setup_a.follow_new_ifvg = False                # off: the 20029 order is never filled
+    assert run_backtest(a_short_new_ifvg(), c).trades == []
+    t = only(run_backtest(mirror(a_short_new_ifvg(), 20025), cfg(b=False)).trades)
+    assert (t.side, t.zone_kind, t.entry_price, t.target_price) == (Side.LONG, "IFVG", 20039, 20139)
+    c = cfg(b=False)
+    c.setup_a.new_fvg_min_distance = 25              # 18 pts from 20029 -> too close, stays
+    assert run_backtest(a_short_new_ifvg(), c).trades == []
 
 
 def test_setup_a_new_fvg_distance_limits():

@@ -61,8 +61,10 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
   the limit goes at the **midpoint of the breaker's upper wick** instead. With no FVG, the limit
   goes at the **IFVG starting point**. The order waits for the retracement and works only
   **10:00–10:30**.
-- **New FVG:** if the entry isn't reached and price keeps rising and prints a **new FVG**
-  above the current entry, the order moves to the **new FVG's midpoint**. The target moves
+- **New FVG / IFVG:** if the entry isn't reached and price keeps rising and prints a
+  **new FVG** above the current entry, the order moves to the **new FVG's midpoint**. If
+  instead an **IFVG** forms there, the order moves to the **IFVG's starting point**. The
+  newest zone wins. The target moves
   to the new entry + 100, and the stop stays at the swing low (max 100 points). This
   repeats for each new FVG while the order is unfilled.
 - **Stop loss:** the sweep swing low, or **entry − 100 points** if the swing is further.
@@ -79,8 +81,9 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
 - **Entry:** sell limit at the **FVG midpoint**. If the **breaker block is above the FVG**,
   the limit goes at the **midpoint of the breaker's lower wick** instead. With no FVG, the limit
   goes at the **IFVG starting point**. The order works only **10:00–10:30**.
-- **New FVG:** if the entry isn't reached and price keeps falling and prints a **new FVG**
-  below the current entry, the order moves to the **new FVG's midpoint**. The target moves
+- **New FVG / IFVG:** if the entry isn't reached and price keeps falling and prints a
+  **new FVG** below the current entry, the order moves to the **new FVG's midpoint**. A new
+  **IFVG** there moves it to the **IFVG's starting point**. The target moves
   to the new entry − 100, and the stop stays at the swing high (max 100 points).
 - **Stop loss:** the sweep swing high, or **entry + 100 points** if the swing is further.
 - **Target:** **entry − 100 points**.
@@ -149,6 +152,10 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
   zone was chosen and its midpoint is further along than the current entry (lower for a
   sell, higher for a buy). Price has moved on, so it's the midpoint price reaches first
   on a retracement. Setting: `setup_a.follow_new_fvg`.
+- **IFVG when the FVG midpoint isn't reached (Setup A):** an IFVG counts as a new zone
+  when it was inverted after the current entry was set and its starting point is further
+  along than the current entry. The same distance limits apply. Setting:
+  `setup_a.follow_new_ifvg`; in NinjaTrader, "Move entry to a new IFVG".
 - **Distance between the first and second FVG (Setup A):**
   `setup_a.new_fvg_min_distance` / `new_fvg_max_distance` (points, both 0 = off) limit
   how far the new FVG midpoint may be from the current entry. The order only moves when

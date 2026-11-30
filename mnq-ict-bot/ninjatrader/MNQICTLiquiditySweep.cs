@@ -10,8 +10,9 @@
 //             candles at the broken swing) lies beyond that FVG, enter at the midpoint of
 //             the breaker's wick instead. No FVG -> IFVG, entry at its starting point.
 //   Entry   : limit order only inside the entry window (A 10:00-10:30, B 9:45-10:20).
-//             A: if the entry is not reached and price prints a NEW FVG further along
-//             (optionally within a min / max distance), the order moves to its midpoint. B: no trade unless the 9am candle
+//             A: if the entry is not reached and price prints a NEW FVG (or IFVG) further
+//             along (optionally within a min / max distance), the order moves to the new
+//             FVG's midpoint (IFVG: its starting point). B: no trade unless the 9am candle
 //             closed inside the 8am range, so B orders go in from 10:00.
 //   Exit    : Setup A: TP 100 pts, SL = sweep extreme capped at 100 pts.
 //             Setup B: buy SL = 9am candle low, TP = 8am candle high (sell: the reverse);
@@ -253,6 +254,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AEntryStart = 1000; AEntryEnd = 1030;
                 AInvalidateOnCloseOutside = true;
                 AFollowNewFvg = true;
+                AFollowNewIfvg = true;
                 ANewFvgMinDistance = 0;
                 ANewFvgMaxDistance = 0;
                 // Setup B
@@ -764,20 +766,27 @@ namespace NinjaTrader.NinjaScript.Strategies
         // at MaxStopPoints), target = new entry +/- TargetPoints.
         private bool FollowNewFvg(IctTracker t, int k)
         {
-            if (t.Setup != "A" || !AFollowNewFvg || !t.HasOrder) return false;
+            if (t.Setup != "A" || !(AFollowNewFvg || AFollowNewIfvg) || !t.HasOrder) return false;
             int sgn = t.Side;
             double buf = StopBufferTicks * TickSize;
             double swingStop = t.Side == -1 ? t.Ext + buf : t.Ext - buf;
+            List<IctZone> cands = new List<IctZone>();
+            if (AFollowNewFvg) cands.AddRange(FindFvgs(t.Side, t.ZoneSetIdx - 1, k, -1));
+            if (AFollowNewIfvg) cands.AddRange(FindIfvgs(t.Side, t.ExtIdx, k, IfvgLookback));
             IctZone best = null;
             double bestEntry = 0;
-            foreach (IctZone z in FindFvgs(t.Side, t.ZoneSetIdx - 1, k, -1))
+            foreach (IctZone z in cands)
             {
-                if (z.FormedIdx <= t.ZoneSetIdx) continue;
-                double e = RoundPx(z.EntryPrice(FvgEntry == MnqIctFvgEntry.Midpoint ? "ce" : "edge"));
+                if (z.ActiveIdx <= t.ZoneSetIdx) continue;   // formed / inverted before the current zone
+                string mode = z.Kind == "FVG" ? (FvgEntry == MnqIctFvgEntry.Midpoint ? "ce" : "edge")
+                                              : (IfvgEntry == MnqIctIfvgEntry.Midpoint ? "ce" : "edge");
+                double e = RoundPx(z.EntryPrice(mode));
                 double dist = (e - t.Entry) * sgn;
                 if (dist <= 0) continue;   // not beyond the current entry
                 if (dist < ANewFvgMinDistance || (ANewFvgMaxDistance > 0 && dist > ANewFvgMaxDistance)) continue;
-                if (best == null || z.FormedIdx > best.FormedIdx) { best = z; bestEntry = e; }
+                bool newer = best == null || z.ActiveIdx > best.ActiveIdx
+                    || (z.ActiveIdx == best.ActiveIdx && z.Kind == "FVG" && best.Kind != "FVG");
+                if (newer) { best = z; bestEntry = e; }
             }
             if (best == null) return false;
             double risk = (bestEntry - swingStop) * sgn;
@@ -791,8 +800,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             t.Entry = bestEntry;
             t.Stop = stop;
             t.Target = RoundPx(bestEntry + sgn * TargetPoints);
-            Note(string.Format("{0}: entry not reached, new FVG [{1}-{2}] -> entry moved to {3} stop {4} target {5}",
-                t.Name, best.Bot, best.Top, t.Entry, t.Stop, t.Target));
+            Note(string.Format("{0}: entry not reached, new {1} [{2}-{3}] -> entry moved to {4} stop {5} target {6}",
+                t.Name, best.Kind, best.Bot, best.Top, t.Entry, t.Stop, t.Target));
             if (drawOk) DrawZones(t);
             return true;
         }
@@ -1223,6 +1232,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Move entry to a new FVG", Description = "If the FVG entry is not reached and price prints a new FVG further along, move the order to the new FVG's midpoint.", GroupName = "1. Setup A (7-10 range, 5m sweep)", Order = 9)]
         public bool AFollowNewFvg { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Move entry to a new IFVG", Description = "If the FVG midpoint is not reached and an IFVG forms further along, move the order to the IFVG's starting point. The newest zone wins.", GroupName = "1. Setup A (7-10 range, 5m sweep)", Order = 12)]
+        public bool AFollowNewIfvg { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, double.MaxValue)]

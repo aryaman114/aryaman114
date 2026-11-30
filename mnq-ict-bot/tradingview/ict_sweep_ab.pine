@@ -23,6 +23,8 @@ aEntryS     = input.session("1000-1030", "Entry window", group = G_A)
 aInvalidate = input.bool(true, "Drop setup if a 5m candle closes back outside", group = G_A)
 aFollow     = input.bool(true, "Move entry to a new FVG", group = G_A,
      tooltip = "If the FVG entry is not reached and price prints a new FVG further along, move the order to the new FVG's midpoint.")
+aFollowI    = input.bool(true, "Move entry to a new IFVG", group = G_A,
+     tooltip = "If the FVG midpoint is not reached and an IFVG forms further along, move the order to the IFVG's starting point. The newest zone wins.")
 aFvgMin     = input.float(0, "New FVG min distance (points)", minval = 0, group = G_A, inline = "nfd")
 aFvgMax     = input.float(0, "max (0 = no limit)", minval = 0, group = G_A, inline = "nfd")
 
@@ -670,13 +672,15 @@ method seekZone(Tracker t, int k) =>
 // TP = new entry +/- target points).
 method followNewFvg(Tracker t, int k) =>
     bool moved = false
-    if t.setup == "A" and aFollow and not na(t.entry) and t.zSetIdx >= 0
+    if t.setup == "A" and (aFollow or aFollowI) and not na(t.entry) and t.zSetIdx >= 0
         int bi = -1
         float bt = na
         float bb = na
         float be = na
+        int bAct = -1
+        string bKind = ""
         int j0 = math.max(t.zSetIdx, 1)
-        if j0 <= k - 1
+        if aFollow and j0 <= k - 1
             for j = j0 to k - 1
                 float t_ = na
                 float b_ = na
@@ -700,13 +704,51 @@ method followNewFvg(Tracker t, int k) =>
                         bt := t_
                         bb := b_
                         be := e
+                        bAct := j + 1
+                        bKind := "FVG"
+        // IFVGs inverted after the current zone was chosen (starting point entry)
+        int i0 = math.max(1, t.extIdx - ifvgLook)
+        if aFollowI and i0 <= k - 1
+            for j = i0 to k - 1
+                float t_ = na
+                float b_ = na
+                if t.side == -1 and xH.get(j - 1) < xL.get(j + 1)
+                    t_ := xL.get(j + 1)
+                    b_ := xH.get(j - 1)
+                else if t.side == 1 and xL.get(j - 1) > xH.get(j + 1)
+                    t_ := xL.get(j - 1)
+                    b_ := xH.get(j + 1)
+                if not na(t_)
+                    int inv = -1
+                    int q0 = math.max(j + 2, t.extIdx)
+                    if q0 <= k
+                        for q = q0 to k
+                            if (t.side == -1 and xC.get(q) < b_) or (t.side == 1 and xC.get(q) > t_)
+                                inv := q
+                                break
+                    if inv > t.zSetIdx
+                        bool alive = true
+                        if inv + 1 <= k
+                            for q = inv + 1 to k
+                                if (t.side == -1 and xC.get(q) > t_) or (t.side == 1 and xC.get(q) < b_)
+                                    alive := false
+                                    break
+                        float e = math.round_to_mintick(ifvgEntry == "Midpoint (50%)" ? (t_ + b_) / 2 : (t.side == -1 ? b_ : t_))
+                        float d = (e - t.entry) * t.side
+                        if alive and d > 0 and d >= aFvgMin and (aFvgMax <= 0 or d <= aFvgMax) and inv > bAct
+                            bi := j - 1
+                            bt := t_
+                            bb := b_
+                            be := e
+                            bAct := inv
+                            bKind := "IFVG"
         if bi >= 0
             float buf = slBufTicks * TICK
             float swingStop = t.side == -1 ? t.ext + buf : t.ext - buf
             float rk = (be - swingStop) * t.side
             float stp = rk > maxSlPts ? be - t.side * maxSlPts : swingStop
             stp := t.side == -1 ? math.ceil(stp / TICK - 1e-9) * TICK : math.floor(stp / TICK + 1e-9) * TICK
-            t.zKind := "FVG"
+            t.zKind := bKind
             t.zTop := bt
             t.zBot := bb
             t.entry := be
@@ -715,7 +757,7 @@ method followNewFvg(Tracker t, int k) =>
             t.zSetIdx := k
             if showZone
                 t.clearZones()
-                t.zoneBx := f_zoneBox(xT.get(bi), bt, bb, f_ts(t.entE), fvgCol, t.setup + " new FVG  entry " + f_px(be), false)
+                t.zoneBx := f_zoneBox(xT.get(bi), bt, bb, f_ts(t.entE), bKind == "FVG" ? fvgCol : ifvgCol, t.setup + " new " + bKind + "  entry " + f_px(be), false)
             moved := true
     moved
 
@@ -1075,12 +1117,12 @@ if inRun
                 line.set_y2(ord.tLn, t.target)
             if not na(ord.eLb)
                 label.set_y(ord.eLb, t.entry)
-                label.set_text(ord.eLb, t.setup + (t.side == 1 ? "  BUY LIMIT " : "  SELL LIMIT ") + f_px(t.entry) + "  (new FVG)")
+                label.set_text(ord.eLb, t.setup + (t.side == 1 ? "  BUY LIMIT " : "  SELL LIMIT ") + f_px(t.entry) + "  (new " + t.zKind + ")")
                 label.set_y(ord.sLb, t.stop)
                 label.set_text(ord.sLb, "SL " + f_px(t.stop) + "  (-" + str.tostring(math.abs(t.entry - t.stop), "#.##") + ")")
                 label.set_y(ord.tLb, t.target)
                 label.set_text(ord.tLb, "TP " + f_px(t.target) + "  (+" + str.tostring(math.abs(t.target - t.entry), "#.##") + ")")
-            alert("MNQ " + t.setup + (t.side == 1 ? " BUY LIMIT moved to " : " SELL LIMIT moved to ") + f_px(t.entry) + "  SL " + f_px(t.stop) + "  TP " + f_px(t.target) + "  (new FVG)", alert.freq_once_per_bar_close)
+            alert("MNQ " + t.setup + (t.side == 1 ? " BUY LIMIT moved to " : " SELL LIMIT moved to ") + f_px(t.entry) + "  SL " + f_px(t.stop) + "  TP " + f_px(t.target) + "  (new " + t.zKind + ")", alert.freq_once_per_bar_close)
         if why != ""
             ord.done := true
             if t.state == PD
