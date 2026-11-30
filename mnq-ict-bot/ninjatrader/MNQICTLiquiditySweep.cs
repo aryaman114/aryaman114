@@ -22,7 +22,7 @@
 //             FVG / breaker and IFVG entries each have their own setting).
 //             Setup B: buy SL = 9am candle low, TP = 8am candle high (sell: the reverse);
 //             if that SL is more than 130 pts from the entry the setup is ignored.
-//             A / B flat at 11:30, C at 11:59. Max 3 trades per day (1 per setup).
+//             Everything flat at 11:59 (A / B and C each have a setting). Max 3 trades per day (1 per setup).
 //             SL / TP never move.
 //
 // Install: copy this file to  Documents\NinjaTrader 8\bin\Custom\Strategies\
@@ -233,7 +233,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (State == State.SetDefaults)
             {
                 Description = "MNQ ICT liquidity sweep: Setup A (7-10 range, 5m sweep), Setup B (8am range, 9am sweep) "
-                    + "and Setup C (10-12 range reversal). FVG / breaker / IFVG limit entries, A/B flat 11:30, C 11:59.";
+                    + "and Setup C (10-12 range reversal). FVG / breaker / IFVG limit entries, all flat 11:59.";
                 Name = "MNQICTLiquiditySweep";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -297,7 +297,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ZoneSearchBars = 20;
                 IfvgLookback = 20;
                 CancelIfTargetFirst = true;
-                FlattenTime = 1130;
+                FlattenTime = 1159;
                 MaxTradesPerDay = 3;
                 MaxTradesPerSetup = 1;
                 // Display
@@ -435,7 +435,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             int now = bar.M + 1;   // minute at which this bar closed
             drawOk = ShowDrawings && (Count - 1 - CurrentBar) <= DrawDaysBack * 1440;
 
-            // 1) manage the open position: flat at 11:30 (TP / SL are working orders)
+            // 1) manage the open position: flat at 11:59 (TP / SL are working orders)
             if (pos != null && !pos.Closing)
             {
                 string why = ExitReason(bar, i, now);

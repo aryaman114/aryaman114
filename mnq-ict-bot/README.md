@@ -20,8 +20,8 @@ exact logic that trades live.
 
 All times are **New York time (ET)**. **1 contract** per trade, set separately for each
 setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, Setup C: `setup_c.quantity`, all 1).
-Maximum **3 trades per day** (one per setup). Setup A and B positions are **closed at 11:30**,
-Setup C positions at **11:59**.
+Maximum **3 trades per day** (one per setup). Every position is **closed at 11:59**
+(`flatten_time` for Setups A and B, `setup_c.flatten_time` for Setup C).
 
 **Entry zone rule (Setups A and B, both directions; Setup C is described below):**
 - **Swing** = a 1m candle with **2 candles before and 2 after** that don't exceed it.
@@ -70,7 +70,7 @@ Setup C positions at **11:59**.
 - **Stop loss:** the sweep swing low, at most **X points** from the entry (default
   **130**). FVG/breaker entries and IFVG entries each have their own X setting.
 - **Target:** **entry + 130 points** (setting, default 130).
-- **Exit:** only at the target, the stop, or **11:30**. The stop and target never move.
+- **Exit:** only at the target, the stop, or **11:59**. The stop and target never move.
 
 **🔴 Sell setup (A)**
 - Mark the **7:00–10:00 range** (high and low).
@@ -89,7 +89,7 @@ Setup C positions at **11:59**.
 - **Stop loss:** the sweep swing high, at most **X points** from the entry (default
   **130**). FVG/breaker entries and IFVG entries each have their own X setting.
 - **Target:** **entry − 130 points** (setting, default 130).
-- **Exit:** only at the target, the stop, or **11:30**. The stop and target never move.
+- **Exit:** only at the target, the stop, or **11:59**. The stop and target never move.
 
 ### Setup B: 8am hourly candle range, 9am hourly candle sweep
 
@@ -110,7 +110,7 @@ Setup C positions at **11:59**.
   10:00, the 9am candle's low so far is used.
 - **Target:** the **8am candle high**. If the entry is already at or above it, the trade
   is skipped.
-- **Exit:** only at the target, the stop, or **11:30**. The stop and target never move.
+- **Exit:** only at the target, the stop, or **11:59**. The stop and target never move.
 
 **🔴 Sell setup (B)**
 - Mark the **8:00 1h candle** high and low as the range.
@@ -129,7 +129,7 @@ Setup C positions at **11:59**.
   10:00, the 9am candle's high so far is used.
 - **Target:** the **8am candle low**. If the entry is already at or below it, the trade
   is skipped.
-- **Exit:** only at the target, the stop, or **11:30**. The stop and target never move.
+- **Exit:** only at the target, the stop, or **11:59**. The stop and target never move.
 
 ### Setup C: 10:00–12:00 range, reversal from the range high and low
 The range is built live from 10:00: the range high and low are the highest high and the
@@ -160,7 +160,7 @@ lowest low since 10:00. There is no sweep or MSS step.
 ### Rules for all setups
 - Only one order or position is open at a time.
 - An order that hasn't filled is cancelled when its entry window ends, when price reaches
-  the target first, or at 11:30 (Setup C: 11:59).
+  the target first, or at 11:59.
 - After a setup has traded once, it is finished for the day.
 - **The 130-point target and the X-point stop cap (130) apply to Setup A** (Setup C has its
   own 130 / 130 settings). Setup B uses the
@@ -169,7 +169,7 @@ lowest low since 10:00. There is no sweep or MSS step.
   `setup_b.max_stop_points` (130) from the entry means the setup is skipped. The stop is
   not capped.
 - **The stop and target are fixed** for the whole trade. There's no trailing stop, no
-  breakeven and no early exit. A trade ends at the target, the stop, or 11:30 (C: 11:59).
+  breakeven and no early exit. A trade ends at the target, the stop, or 11:59.
 
 ### Places where I had to interpret your rules (all configurable)
 - **The 9am candle closes at 10:00, but the Setup B window starts at 9:45.** No B trade is
@@ -242,8 +242,8 @@ the same trades, and it draws the setups on the chart.
 - It sends a limit entry with a stop loss and a profit target attached
   (`SetStopLoss` / `SetProfitTarget`), so the stop and target are working orders at the
   broker.
-- At 11:30 any open Setup A / B position is closed at market (Setup C at 11:59), and
-  NinjaTrader cancels the stop and target.
+- At 11:59 any open position is closed at market, and NinjaTrader cancels the stop and
+  target.
 - All rule times are New York time. The strategy converts from your NinjaTrader time
   zone, so it works wherever your PC is set.
 - Every setting (times, target, stop cap, FVG/IFVG/breaker entry modes, swing size,
@@ -286,13 +286,13 @@ What it draws:
 | **MSS** | a dashed line at the swing level that was broken, from the swing to the MSS candle |
 | **FVG / IFVG / breaker** | the entry FVG (teal), the other end of the leg (first or last FVG, dotted grey), the IFVG (yellow), or the breaker block (orange; the FVG it beat turns dotted grey). Each box is labelled, e.g. `A last FVG  entry 50% 20029` or `A breaker  entry 50% 20029`; Setup C zones read `C range-high FVG  entry 50% 20026.5` |
 | **Entry / SL / TP** | three lines with price labels (`SELL LIMIT 20020`, `SL 20070 (−50)`, `TP 19899 (+130)`), plus red and green risk/reward shading after the fill |
-| **Exit** | a result label: `TP +130`, `SL −50`, `11:30 exit +4.75` or (Setup C) `11:59 exit` |
+| **Exit** | a result label: `TP +130`, `SL −50`, or `11:59 exit +4.75` |
 | **Stats table** | trades, win rate, net points and $, today's trade count |
 
 **Changing the drawings and rules:** open the indicator's *Settings* (gear icon).
 - **Range boxes A and B:** show or hide; fill and border colour; border width and style
   (solid/dashed/dotted); extend the box to range end, sweep end, entry-window end or
-  11:30; label text; high/low prices; 50% line. The **range times** can also be edited.
+  the flatten time; label text; high/low prices; 50% line. The **range times** can also be edited.
 - **Sweep and MSS:** show or hide, colour, line style and width.
 - **FVG/IFVG/breaker zone:** show or hide, entry-FVG / other-FVG / IFVG / breaker
   colours, show or hide the second (first/last) FVG, label.
@@ -375,10 +375,10 @@ What the live runner does:
 - Replays today's 1m history to rebuild the 7–10 and 8am ranges, then trades on each new bar.
 - Sends each entry as an **IB bracket order** (limit entry + TP limit + SL stop). The
   exchange holds your stop and target even if the bot or your PC crashes.
-- For the 11:30 exit, it first cancels the TP and SL, waits for the cancel
+- For the 11:59 exit, it first cancels the TP and SL, waits for the cancel
   confirmation, then sends a market order. This order prevents a double fill that would
   leave you in a reversed position.
-- A wall-clock watchdog flattens at 11:30 even if bar data stops arriving.
+- A wall-clock watchdog flattens at 11:59 even if bar data stops arriving.
 - Logs every trade to `live_trades.csv` and exits after the session.
 
 To run it every weekday, schedule `python -m ictbot live --port 4002` around 6:55 ET with

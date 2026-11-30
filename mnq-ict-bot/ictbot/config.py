@@ -141,7 +141,7 @@ class StrategyConfig:
 
     # Trade management
     cancel_if_target_hit_before_entry: bool = True
-    flatten_time: time = time(11, 30)   # Setup A / B positions closed (Setup C: setup_c.flatten_time)
+    flatten_time: time = time(11, 59)   # Setup A / B positions closed (Setup C: setup_c.flatten_time)
     max_trades_per_day: int = 3
     max_trades_per_setup: int = 1
 

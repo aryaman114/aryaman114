@@ -101,23 +101,23 @@ def test_no_early_exit_on_opposite_mss():
     # price closes back above a swing high that formed after the entry: the trade is kept
     t = only(run_backtest(a_short_pullback(), cfg(b=False)).trades)
     assert t.exit_reason == "time exit"
-    assert t.exit_time == at(11, 30)
+    assert t.exit_time == at(11, 59)
     assert t.exit_price == 20008.25  # 11:29 close + 1 tick slippage
 
 
 def test_stop_stays_fixed_for_the_whole_trade():
     # +54 pts in profit, then back above the entry: no trailing / breakeven, the original
-    # stop (20070) stays and the trade is closed at 11:30
+    # stop (20070) stays and the trade is closed at 11:59
     t = only(run_backtest(a_short_runup_reversal(), cfg(b=False)).trades)
     assert t.stop_price == 20070
     assert t.exit_reason == "time exit"
-    assert (t.exit_time, t.exit_price) == (at(11, 30), 20030.25)
+    assert (t.exit_time, t.exit_price) == (at(11, 59), 20030.25)
 
 
-def test_all_positions_closed_at_1130():
+def test_all_positions_closed_at_1159():
     t = only(run_backtest(a_short_time_exit(), cfg(b=False)).trades)
     assert t.exit_reason == "time exit"
-    assert t.exit_time == at(11, 30)
+    assert t.exit_time == at(11, 59)
 
 
 def test_stop_capped_at_130_points():
@@ -326,7 +326,7 @@ def test_strategy_is_deterministic_on_random_data():
             assert (limit - t.stop_price) * t.side.sign <= 130
             assert (t.target_price - limit) * t.side.sign == 100
         assert (t.entry_price - limit) * t.side.sign <= 0
-        assert t.exit_time.time() <= at(11, 30).time()
+        assert t.exit_time.time() <= at(11, 59).time()
         w = {"A": ("10:00", "10:30"), "B": ("09:45", "10:20")}[t.setup]
         assert w[0] <= t.entry_time.strftime("%H:%M") < w[1]
     per_day = {}

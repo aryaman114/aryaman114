@@ -19,7 +19,7 @@ Flow for each setup and each direction (long and short are tracked separately):
            B: the 9am candle low (buy) / high (sell); more than 130 pts away -> no trade.
 * Target : A: ``target_points`` (130). B: the 8am candle high (buy) / low (sell).
            The stop and target are fixed for the whole trade.
-* 11:30  : everything is flattened.
+* 11:59  : everything is flattened (A / B: flatten_time, C: setup_c.flatten_time).
 """
 from __future__ import annotations
 
@@ -634,7 +634,7 @@ class ICTLiquidityStrategy:
         return order
 
     def _exit_reason(self, bar: Bar, i: int, now: time) -> Optional[str]:
-        """The only exit besides the bracket's target and stop: flat at 11:30 (Setup C: 11:59)."""
+        """The only exit besides the bracket's target and stop: flat at 11:59 (A / B and C each have their own setting)."""
         assert self.position is not None
         if now >= self.cfg.flatten_for(self.position.order.setup):
             return "time exit"

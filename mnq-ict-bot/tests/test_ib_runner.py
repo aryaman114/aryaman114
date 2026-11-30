@@ -127,7 +127,7 @@ def test_bracket_sent_and_target_fill_flows_back(runner):
     assert len(ib.trades) == 3  # no extra orders
 
 
-def test_1130_exit_cancels_legs_then_sends_market_order(runner):
+def test_1159_exit_cancels_legs_then_sends_market_order(runner):
     ib = runner.ib
 
     def broker(bar):

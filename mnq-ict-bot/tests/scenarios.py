@@ -99,12 +99,12 @@ def a_short_target() -> list[Bar]:
         rows.append((10, m, o, o + 2, c - 2, c))
         o = c
     bars = merge(a_base(), explicit(rows))
-    return merge(bars, flat(at(10, 17), at(11, 45), 19922))
+    return merge(bars, flat(at(10, 17), at(12, 15), 19922))
 
 
 def a_short_pullback() -> list[Bar]:
     """After entry price dips, then closes back above a lower swing high (20003).
-    There is no MSS exit: the trade is held until 11:30."""
+    There is no MSS exit: the trade is held until 11:59."""
     rows = [
         (10, 9, 20018, 20019, 19996, 19998),
         (10, 10, 19998, 19999, 19990, 19992),
@@ -115,11 +115,11 @@ def a_short_pullback() -> list[Bar]:
         (10, 15, 19987, 19990, 19984, 19989),
         (10, 16, 19989, 20012, 19988, 20008),  # closes above 20003: no early exit
     ]
-    return merge(a_base(), explicit(rows), flat(at(10, 17), at(11, 45), 20008))
+    return merge(a_base(), explicit(rows), flat(at(10, 17), at(12, 15), 20008))
 
 
 def a_short_time_exit() -> list[Bar]:
-    return merge(a_base(), flat(at(10, 9), at(11, 45), 20015))
+    return merge(a_base(), flat(at(10, 9), at(12, 15), 20015))
 
 
 def a_short_ifvg_only() -> list[Bar]:
@@ -143,7 +143,7 @@ def a_short_breaker() -> list[Bar]:
 
 def a_short_runup_reversal() -> list[Bar]:
     """Sell fills at 20029 (10:08), runs to 19975 (+54 pts), then rallies back to 20035.
-    The stop is fixed at 20070, so the trade is still open at 11:30."""
+    The stop is fixed at 20070, so the trade is still open at 11:59."""
     rows = [
         (10, 9, 20018, 20020, 20000, 20002),
         (10, 10, 20002, 20004, 19985, 19988),
@@ -151,7 +151,7 @@ def a_short_runup_reversal() -> list[Bar]:
         (10, 12, 19980, 20000, 19978, 19998),
         (10, 13, 19998, 20035, 19996, 20030),
     ]
-    return merge(a_base(), explicit(rows), flat(at(10, 14), at(11, 45), 20030))
+    return merge(a_base(), explicit(rows), flat(at(10, 14), at(12, 15), 20030))
 
 
 def a_short_wide_stop() -> list[Bar]:
@@ -207,7 +207,7 @@ def b_short_target(day: date = DAY) -> list[Bar]:
         c = o - 12
         rows.append((10, m, o, o + 2, c - 2, c))
         o = c
-    return merge(b_base(day), explicit(rows, day), flat(at(10, 7, day), at(11, 45, day), o))
+    return merge(b_base(day), explicit(rows, day), flat(at(10, 7, day), at(12, 15, day), o))
 
 
 def b_short_9am_closes_outside() -> list[Bar]:
@@ -255,7 +255,7 @@ def a_short_new_fvg() -> list[Bar]:
         rows.append((10, m, o, o + 2, c - 2, c))
         o = c
     base = [b for b in a_base() if b.ts < at(10, 7)]
-    return merge(base, explicit(rows), flat(at(10, 19), at(11, 45), o))
+    return merge(base, explicit(rows), flat(at(10, 19), at(12, 15), o))
 
 
 def a_short_new_ifvg() -> list[Bar]:
@@ -275,7 +275,7 @@ def a_short_new_ifvg() -> list[Bar]:
         rows.append((10, m, o, o + 2, c - 2, c))
         o = c
     base = [b for b in a_base() if b.ts < at(10, 7)]
-    return merge(base, explicit(rows), flat(at(10, 20), at(11, 45), o))
+    return merge(base, explicit(rows), flat(at(10, 20), at(12, 15), o))
 
 
 def a_short_ifvg_wide_stop() -> list[Bar]:

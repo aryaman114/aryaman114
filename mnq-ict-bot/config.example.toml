@@ -26,7 +26,7 @@ zone_search_bars_after_mss = 20
 ifvg_lookback_bars = 20
 
 cancel_if_target_hit_before_entry = true
-flatten_time = "11:30"       # Setup A / B closed (Setup C: setup_c.flatten_time)
+flatten_time = "11:59"       # Setup A / B closed (Setup C: setup_c.flatten_time)
 max_trades_per_day = 3
 max_trades_per_setup = 1
 
