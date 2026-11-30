@@ -42,10 +42,21 @@ def test_ifvg_short_is_bullish_gap_closed_below_after_the_sweep():
     (z,) = find_ifvgs(bars, Side.SHORT, extreme_idx=3, upto=5, lookback=30)
     assert (z.kind, z.bottom, z.top, z.active_idx) == ("IFVG", 11, 12, 5)
     assert z.entry_price("edge") == 11 and z.entry_price("ce") == 11.5
-    picked = find_entry_zone(bars, Side.SHORT, 3, 5, lookback=30, stop_price=18)
+    picked = find_entry_zone(bars, Side.SHORT, 3, 4, 5, lookback=30, stop_price=18).entry_zone
     # bars 3-5 also leave a bearish FVG [13.2, 14]: an FVG always wins over an IFVG
     assert (picked.kind, picked.bottom, picked.top) == ("FVG", 13.2, 14)
     no_fvg = bars[:5] + [Bar(bars[5].ts, 13, 14.5, 10, 10.2)]  # wick fills that FVG
-    picked = find_entry_zone(no_fvg, Side.SHORT, 3, 5, lookback=30, stop_price=18)
+    picked = find_entry_zone(no_fvg, Side.SHORT, 3, 4, 5, lookback=30, stop_price=18).entry_zone
     assert (picked.kind, picked.bottom, picked.top) == ("IFVG", 11, 12)
-    assert find_entry_zone(bars, Side.SHORT, 3, 5, lookback=30, stop_price=11.5) is None
+    assert find_entry_zone(bars, Side.SHORT, 3, 4, 5, lookback=30, stop_price=11.5) is None
+
+
+def test_fvgs_after_the_mss_candle_are_not_part_of_the_leg():
+    rows = [(20, 21, 19, 19.5), (19.5, 19.6, 15, 15.5), (15.5, 16, 14, 14.5),   # FVG [16, 19], middle = 1
+            (14.5, 15, 13, 13.5), (13.5, 13.6, 10, 10.5), (10.5, 11, 9, 9.5)]    # FVG [11, 13], middle = 4
+    bars = bars_from(rows)
+    # three gaps in the leg: [16, 19] (first), [13.6, 14] (middle), [11, 13] (last)
+    assert [(z.bottom, z.top) for z in find_fvgs(bars, Side.SHORT, 0, 5)] == [(16, 19), (13.6, 14), (11, 13)]
+    assert [(z.bottom, z.top) for z in find_fvgs(bars, Side.SHORT, 0, 5, last_mid=2)] == [(16, 19)]
+    ch = find_entry_zone(bars, Side.SHORT, 0, 4, 5, lookback=30, stop_price=21)
+    assert (ch.first_fvg.bottom, ch.last_fvg.bottom, ch.entry_zone.bottom) == (16, 11, 11)  # middle one ignored

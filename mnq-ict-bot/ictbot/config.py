@@ -51,7 +51,7 @@ class SetupBConfig:
     sweep_end: time = time(10, 0)
     mss_start: time = time(9, 30)     # MSS only counts from 9:30 onward
     entry_start: time = time(9, 45)
-    entry_end: time = time(10, 10)
+    entry_end: time = time(10, 20)
     # The 9am candle only closes at 10:00, but entries start at 9:45. So the
     # bot requires the MSS candle to close back inside the 8am range, and at
     # 10:00 it cancels any B setup that has not filled yet if the 9am candle
@@ -76,8 +76,13 @@ class StrategyConfig:
     stop_buffer_ticks: int = 0          # extra ticks beyond the swing high/low
 
     # Market structure
-    swing_strength: int = 2             # fractal: N bars each side define a swing
-    entry_mode: str = "edge"            # "edge" = first touch of the gap, "ce" = 50% of the gap
+    swing_strength: int = 2             # swing = 2 candles before and 2 after (5-candle fractal)
+    # Entry zone: FVGs between the swing (sweep extreme) and the MSS candle.
+    # Only the FIRST and the LAST of them are marked; the entry uses ``fvg_pick``.
+    # If no FVG is present the IFVG is used.
+    fvg_pick: str = "last"              # "last" = nearest the MSS, "first" = nearest the swing
+    fvg_entry: str = "ce"               # "ce" = midpoint (50%) of the FVG, "edge" = first touch
+    ifvg_entry: str = "edge"            # "edge" = starting point (first touch) of the IFVG, "ce" = midpoint
     zone_search_bars_after_mss: int = 5 # how long to wait for an FVG/IFVG to print after MSS
     ifvg_lookback_bars: int = 30        # how far before the sweep to look for an FVG to invert
 
@@ -117,8 +122,11 @@ class StrategyConfig:
         return cls.from_dict(raw.get("strategy", raw))
 
     def validate(self) -> None:
-        if self.entry_mode not in ("edge", "ce"):
-            raise ValueError("entry_mode must be 'edge' or 'ce'")
+        for name in ("fvg_entry", "ifvg_entry"):
+            if getattr(self, name) not in ("edge", "ce"):
+                raise ValueError(f"{name} must be 'edge' or 'ce'")
+        if self.fvg_pick not in ("first", "last"):
+            raise ValueError("fvg_pick must be 'first' or 'last'")
         if self.swing_strength < 1 or self.exit_swing_strength < 1:
             raise ValueError("swing strengths must be >= 1")
         if self.quantity < 1:

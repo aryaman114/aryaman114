@@ -100,15 +100,20 @@ def _closed_through(bars: Sequence[Bar], zone: Zone, start: int, end: int) -> bo
     return False
 
 
-def find_fvgs(bars: Sequence[Bar], side: Side, first_c1: int, upto: int) -> list[Zone]:
-    """FVGs in the direction of ``side`` whose 1st candle is at/after ``first_c1``.
+def find_fvgs(bars: Sequence[Bar], side: Side, first_c1: int, upto: int,
+              last_mid: Optional[int] = None) -> list[Zone]:
+    """FVGs in the direction of ``side``, oldest first.
 
+    The 1st candle must be at/after ``first_c1`` and the middle candle at/before
+    ``last_mid`` (when given) - i.e. the gap lies in the leg from the swing to the
+    MSS candle. The 3rd candle must have closed by ``upto``.
     Bearish FVG (for shorts): candle1.low > candle3.high, zone = [c3.high, c1.low].
     Bullish FVG (for longs):  candle1.high < candle3.low, zone = [c1.high, c3.low].
     Gaps already closed through (body close beyond the far edge) are dropped.
     """
     out: list[Zone] = []
-    for j in range(max(first_c1 + 1, 1), upto):
+    stop = upto if last_mid is None else min(upto, last_mid + 1)
+    for j in range(max(first_c1 + 1, 1), stop):
         c1, c3 = bars[j - 1], bars[j + 1]
         if side is Side.SHORT and c1.low > c3.high:
             z = Zone("FVG", side, top=c1.low, bottom=c3.high, formed_idx=j + 1, active_idx=j + 1)
@@ -152,25 +157,36 @@ def find_ifvgs(bars: Sequence[Bar], side: Side, extreme_idx: int, upto: int, loo
     return out
 
 
-def find_entry_zone(bars: Sequence[Bar], side: Side, extreme_idx: int, upto: int,
-                    *, lookback: int, stop_price: float) -> Optional[Zone]:
+@dataclass(frozen=True)
+class ZoneChoice:
+    entry_zone: Zone
+    first_fvg: Optional[Zone] = None   # marked on the chart
+    last_fvg: Optional[Zone] = None    # marked on the chart
+
+
+def find_entry_zone(bars: Sequence[Bar], side: Side, extreme_idx: int, mss_idx: int, upto: int,
+                    *, lookback: int, stop_price: float, fvg_pick: str = "last") -> Optional[ZoneChoice]:
     """Pick the zone to enter from after an MSS.
 
-    Rule: use the newest valid FVG. Only if NO FVG is present, use the newest
-    valid IFVG. Zones beyond the stop (the sweep extreme) are ignored. On a tie
-    the zone price reaches first on the retracement wins.
+    * FVGs: only gaps between the swing (sweep extreme) and the MSS candle count.
+      The first and the last of them are reported; the entry uses ``fvg_pick``.
+    * Only if NO such FVG is present: the newest valid IFVG (on a tie, the one
+      price reaches first on the retracement).
+    Zones beyond the stop (the sweep extreme) are ignored.
     """
     def ok(z: Zone) -> bool:
         if side is Side.SHORT:
             return z.top <= stop_price
         return z.bottom >= stop_price
 
+    fvgs = [z for z in find_fvgs(bars, side, extreme_idx, upto, last_mid=mss_idx) if ok(z)]
+    if fvgs:
+        first, last = fvgs[0], fvgs[-1]
+        return ZoneChoice(last if fvg_pick == "last" else first, first, last)
+
     def key(z: Zone):
         near = -z.bottom if side is Side.SHORT else z.top
         return (z.active_idx, near)
 
-    fvgs = [z for z in find_fvgs(bars, side, extreme_idx, upto) if ok(z)]
-    if fvgs:
-        return max(fvgs, key=key)
     ifvgs = [z for z in find_ifvgs(bars, side, extreme_idx, upto, lookback) if ok(z)]
-    return max(ifvgs, key=key) if ifvgs else None
+    return ZoneChoice(max(ifvgs, key=key)) if ifvgs else None

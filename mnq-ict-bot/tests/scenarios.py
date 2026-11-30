@@ -64,7 +64,7 @@ def mirror(bars: list[Bar], pivot: float) -> list[Bar]:
 # --------------------------------------------------------------------------
 # Setup A: 7-10 range [20000, 20050]; 10:00 5m candle sweeps 20050 to 20070
 # and closes at 20040; 10:05 1m closes 20012 through the 20020 swing low (MSS);
-# bearish FVG [20020, 20038]; retrace fills a sell at 20020.
+# bearish FVG [20020, 20038]; retrace fills a sell at its midpoint 20029.
 # --------------------------------------------------------------------------
 A_CORE = [
     (9, 55, 20035, 20038, 20030, 20031),
@@ -80,7 +80,7 @@ A_CORE = [
     (10, 5, 20040, 20041, 20010, 20012),  # MSS: body close below 20020
     (10, 6, 20012, 20020, 20000, 20005),  # FVG [20020, 20038]
     (10, 7, 20005, 20015, 20001, 20010),
-    (10, 8, 20010, 20025, 20008, 20018),  # retrace -> sell 20020 fills
+    (10, 8, 20010, 20030, 20008, 20018),  # retrace -> sell at FVG midpoint 20029 fills
 ]
 
 
@@ -137,8 +137,9 @@ def a_short_wide_stop() -> list[Bar]:
 
 # --------------------------------------------------------------------------
 # Setup B: 8am candle [20000, 20050]; 9am candle sweeps to 20070 at 9:18;
-# 9:35 closes 20018 through the 20030 swing low; FVG [20025, 20040];
-# entry window opens 9:45; retrace fills a sell at 20025 at 9:47.
+# 9:35 closes 20018 through the 20030 swing low. The leg 9:18 -> 9:35 has
+# FVGs [20053, 20058] (first), [20046, 20050] and [20025, 20040] (last);
+# entry window opens 9:45; retrace fills a sell at 20032.5 (last FVG midpoint).
 # --------------------------------------------------------------------------
 def b_base(day: date = DAY) -> list[Bar]:
     pre = zigzag(at(7, 0, day), at(9, 0, day), 20005, 20045)
@@ -160,7 +161,7 @@ def b_base(day: date = DAY) -> list[Bar]:
         (9, 36, 20018, 20025, 20008, 20010),  # FVG [20025, 20040]
         (9, 45, 20006, 20012, 20005, 20011),
         (9, 46, 20011, 20020, 20010, 20019),
-        (9, 47, 20019, 20027, 20017, 20022),  # fills sell 20025
+        (9, 47, 20019, 20034, 20017, 20022),  # fills sell at the last FVG's midpoint 20032.5
         (9, 48, 20022, 20023, 20015, 20016),
     ]
     return merge(pre, flat(at(9, 0, day), at(9, 11, day), 20035),

@@ -9,10 +9,10 @@ from ictbot.config import StrategyConfig
 
 def test_toml_round_trip(tmp_path):
     p = tmp_path / "c.toml"
-    p.write_text('[strategy]\ntarget_points = 80\nentry_mode = "ce"\n'
+    p.write_text('[strategy]\ntarget_points = 80\nfvg_entry = "edge"\n'
                  '[strategy.setup_b]\nentry_end = "10:05"\nenabled = false\n')
     c = StrategyConfig.load(p)
-    assert c.target_points == 80 and c.entry_mode == "ce"
+    assert c.target_points == 80 and c.fvg_entry == "edge" and c.ifvg_entry == "edge"
     assert c.setup_b.entry_end == time(10, 5) and not c.setup_b.enabled
     assert c.setup_a.entry_end == time(10, 30)
 

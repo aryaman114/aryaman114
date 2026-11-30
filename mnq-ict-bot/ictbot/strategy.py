@@ -100,6 +100,8 @@ class SetupTracker:
         self.consumed_ref: Optional[int] = None
         self.mss_idx: int = -1
         self.zone: Optional[Zone] = None
+        self.first_fvg: Optional[Zone] = None
+        self.last_fvg: Optional[Zone] = None
         self.order: Optional[tuple[float, float, float]] = None  # entry, stop, target
         self.ready_seq: int = 0
         self.cancel_reason: Optional[str] = None
@@ -216,14 +218,16 @@ class SetupTracker:
             return
         buf = cfg.stop_buffer_ticks * cfg.tick_size
         swing_stop = self.extreme + buf if self.side is Side.SHORT else self.extreme - buf
-        zone = find_entry_zone(self.s.bars, self.side, self.extreme_idx, k,
-                               lookback=cfg.ifvg_lookback_bars,
-                               stop_price=swing_stop)
-        if zone is None:
+        choice = find_entry_zone(self.s.bars, self.side, self.extreme_idx, self.mss_idx, k,
+                                 lookback=cfg.ifvg_lookback_bars, stop_price=swing_stop,
+                                 fvg_pick=cfg.fvg_pick)
+        if choice is None:
             if k - self.mss_idx >= cfg.zone_search_bars_after_mss:
                 self._finish("no FVG/IFVG after MSS")
             return
-        entry = cfg.round_price(zone.entry_price(cfg.entry_mode))
+        zone = choice.entry_zone
+        mode = cfg.fvg_entry if zone.kind == "FVG" else cfg.ifvg_entry
+        entry = cfg.round_price(zone.entry_price(mode))
         sgn = self.side.sign
         risk = (entry - swing_stop) * sgn  # positive number of points
         if risk <= 0:
@@ -236,12 +240,18 @@ class SetupTracker:
         stop = (math.floor if self.side is Side.LONG else math.ceil)(stop / cfg.tick_size) * cfg.tick_size
         target = cfg.round_price(entry + sgn * cfg.target_points)
         self.zone = zone
+        self.first_fvg, self.last_fvg = choice.first_fvg, choice.last_fvg
         self.order = (entry, stop, target)
         self.state = READY
         self.s._ready_counter += 1
         self.ready_seq = self.s._ready_counter
-        log.info("%s %s: %s [%.2f-%.2f] -> entry %.2f stop %.2f target %.2f", self.s.day, self.name,
-                 zone.kind, zone.bottom, zone.top, entry, stop, target)
+        if choice.first_fvg is not None and choice.first_fvg is not choice.last_fvg:
+            f, l = choice.first_fvg, choice.last_fvg
+            log.info("%s %s: first FVG [%.2f-%.2f], last FVG [%.2f-%.2f]", self.s.day, self.name,
+                     f.bottom, f.top, l.bottom, l.top)
+        log.info("%s %s: %s [%.2f-%.2f] -> entry %.2f (%s) stop %.2f target %.2f", self.s.day, self.name,
+                 zone.kind, zone.bottom, zone.top, entry, "midpoint" if mode == "ce" else "edge",
+                 stop, target)
 
 
 @dataclass

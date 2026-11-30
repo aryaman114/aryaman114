@@ -12,9 +12,12 @@ target_points = 100.0        # take profit
 max_stop_points = 100.0      # stop = swing high/low, but never more than this
 stop_buffer_ticks = 0        # extra ticks beyond the swing for the stop
 
-swing_strength = 2           # 1m fractal size used for MSS (bars on each side)
-entry_mode = "edge"          # "edge" = first touch of the FVG/IFVG, "ce" = 50% of it
-# zone rule (fixed): FVG first; if no FVG is present, the IFVG is used
+swing_strength = 2           # swing = 2 candles before and 2 after
+# Entry zone: FVGs between the swing (sweep high/low) and the MSS candle.
+# Only the first and last FVG are marked; if no FVG is present, the IFVG is used.
+fvg_pick = "last"            # FVG to enter from: "last" (nearest MSS) or "first" (nearest swing)
+fvg_entry = "ce"             # FVG entry: "ce" = midpoint (50%), "edge" = first touch
+ifvg_entry = "edge"          # IFVG entry: "edge" = starting point (first touch), "ce" = midpoint
 zone_search_bars_after_mss = 5
 ifvg_lookback_bars = 30
 
@@ -46,6 +49,6 @@ sweep_start = "09:00"
 sweep_end = "10:00"
 mss_start = "09:30"
 entry_start = "09:45"
-entry_end = "10:10"
+entry_end = "10:20"
 require_mss_close_inside_range = true
 require_hourly_close_inside = true

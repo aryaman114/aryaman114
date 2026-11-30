@@ -116,8 +116,8 @@ def test_bracket_sent_and_target_fill_flows_back(runner):
 
     feed(runner, a_short_target(), broker)
     parent, tp, sl = ib.trades[:3]
-    assert (parent.order.action, parent.order.kind, parent.order.price) == ("SELL", "LMT", 20020)
-    assert (tp.order.kind, tp.order.price, sl.order.kind, sl.order.price) == ("LMT", 19920, "STP", 20070)
+    assert (parent.order.action, parent.order.kind, parent.order.price) == ("SELL", "LMT", 20029)
+    assert (tp.order.kind, tp.order.price, sl.order.kind, sl.order.price) == ("LMT", 19929, "STP", 20070)
     assert runner.bracket.closed and runner.strategy.position is None
     assert runner.strategy.trades_today == 1
     assert len(ib.trades) == 3  # no extra orders

@@ -22,9 +22,10 @@ def only(trades):
 def test_setup_a_short_hits_100pt_target():
     t = only(run_backtest(a_short_target(), cfg(b=False)).trades)
     assert (t.setup, t.side, t.zone_kind) == ("A", Side.SHORT, "FVG")
-    assert t.entry_price == 20020 and t.stop_price == 20070 and t.target_price == 19920
+    # FVG [20020, 20038] -> entry at its midpoint
+    assert t.entry_price == 20029 and t.stop_price == 20070 and t.target_price == 19929
     assert t.entry_time == at(10, 8)
-    assert t.exit_reason == "target" and t.exit_price == 19920
+    assert t.exit_reason == "target" and t.exit_price == 19929
     assert t.pnl_points == 100
     assert t.pnl_usd == pytest.approx(200 - 1.24)
 
@@ -41,7 +42,7 @@ def test_ifvg_used_when_no_fvg_is_present():
 def test_setup_a_long_is_mirror_of_short():
     t = only(run_backtest(mirror(a_short_target(), 20025), cfg(b=False)).trades)
     assert (t.setup, t.side) == ("A", Side.LONG)
-    assert t.entry_price == 20030 and t.stop_price == 19980 and t.target_price == 20130
+    assert t.entry_price == 20021 and t.stop_price == 19980 and t.target_price == 20121
     assert t.exit_reason == "target" and t.pnl_points == 100
 
 
@@ -50,7 +51,7 @@ def test_setup_a_exits_on_opposite_1m_mss_before_target():
     assert t.exit_reason.startswith("opposite MSS")
     assert t.exit_time == at(10, 17)
     assert t.exit_price == 20008.25  # close + 1 tick slippage
-    assert t.pnl_points == pytest.approx(11.75)
+    assert t.pnl_points == pytest.approx(20.75)  # 20029 - 20008.25
 
 
 def test_mss_exit_can_be_disabled():
@@ -66,22 +67,51 @@ def test_all_positions_closed_at_1130():
 
 def test_stop_capped_at_100_points():
     t = only(run_backtest(a_short_wide_stop(), cfg(b=False)).trades)
-    assert t.entry_price == 20020
-    assert t.stop_price == 20120  # swing high 20200 is 180pt away -> capped
+    assert t.entry_price == 20029
+    assert t.stop_price == 20129  # swing high 20200 is 171pt away -> capped at 100
 
 
 def test_setup_b_short_waits_for_entry_window_and_hits_target():
     t = only(run_backtest(b_short_target(), cfg(a=False)).trades)
     assert (t.setup, t.side, t.zone_kind) == ("B", Side.SHORT, "FVG")
     assert t.entry_time == at(9, 47)          # zone was ready at 9:37, window opens 9:45
-    assert t.entry_price == 20025 and t.stop_price == 20070 and t.target_price == 19925
+    assert t.entry_price == 20032.5 and t.stop_price == 20070 and t.target_price == 19932.5
     assert t.exit_reason == "target" and t.pnl_points == 100
+
+
+def test_only_first_and_last_fvg_of_the_leg_are_marked():
+    from ictbot.backtest import Backtester
+    bt = Backtester(cfg(a=False))
+    bt.run(b_short_target())
+    tr = next(t for t in bt.strategy.trackers if t.name == "B-SHORT")
+    # leg 9:18 swing high -> 9:35 MSS holds three FVGs; only first and last are kept
+    assert (tr.first_fvg.bottom, tr.first_fvg.top) == (20053, 20058)
+    assert (tr.last_fvg.bottom, tr.last_fvg.top) == (20025, 20040)
+    assert tr.zone is tr.last_fvg
+
+
+def test_fvg_pick_first_uses_the_fvg_nearest_the_swing():
+    from ictbot.backtest import Backtester
+    bt = Backtester(cfg(a=False, fvg_pick="first"))
+    bt.run(b_short_target())
+    tr = next(t for t in bt.strategy.trackers if t.name == "B-SHORT")
+    assert tr.zone is tr.first_fvg and tr.order[0] == 20055.5  # midpoint of [20053, 20058]
+
+
+def test_fvg_edge_entry_option():
+    t = only(run_backtest(a_short_target(), cfg(b=False, fvg_entry="edge")).trades)
+    assert t.entry_price == 20020
+
+
+def test_setup_b_entry_window_ends_1020():
+    c = cfg(a=False)
+    assert (c.setup_b.entry_start.strftime("%H:%M"), c.setup_b.entry_end.strftime("%H:%M")) == ("09:45", "10:20")
 
 
 def test_setup_b_long_mirror():
     t = only(run_backtest(mirror(b_short_target(), 20025), cfg(a=False)).trades)
     assert (t.setup, t.side) == ("B", Side.LONG)
-    assert t.entry_price == 20025 and t.target_price == 20125
+    assert t.entry_price == 20017.5 and t.target_price == 20117.5
 
 
 def test_setup_b_ignores_mss_before_930():
@@ -119,7 +149,7 @@ def test_strategy_is_deterministic_on_random_data():
         assert (t.target_price - limit) * t.side.sign == 100
         assert (t.entry_price - limit) * t.side.sign <= 0
         assert t.exit_time.time() <= at(11, 30).time()
-        w = {"A": ("10:00", "10:30"), "B": ("09:45", "10:10")}[t.setup]
+        w = {"A": ("10:00", "10:30"), "B": ("09:45", "10:20")}[t.setup]
         assert w[0] <= t.entry_time.strftime("%H:%M") < w[1]
     per_day = {}
     for t in r1.trades:
