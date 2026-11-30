@@ -260,7 +260,7 @@ the same trades, and it draws the setups on the chart.
 **Tested against the Python bot:** `ninjatrader/test/` compiles the strategy with C# 5
 rules against stand-ins for NinjaTrader's classes and runs it bar-by-bar on the same data
 as the Python backtester. `compare.py` checks every test scenario, their mirror images
-and the synthetic runs with different settings. All 63 cases
+and the synthetic runs with different settings. All 65 cases
 produce identical trades: entry, stop, target, exit
 time, exit price and reason.
 
