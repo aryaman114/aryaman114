@@ -253,7 +253,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ARangeStart = 700; ARangeEnd = 1000;
                 ASweepStart = 1000; ASweepEnd = 1020;
                 AEntryStart = 1000; AEntryEnd = 1030;
-                AInvalidateOnCloseOutside = true;
                 AFollowNewFvg = true;
                 AFollowNewIfvg = true;
                 ANewFvgMinDistance = 0;
@@ -519,15 +518,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void OnACandle(IctCandle5 c, int i)
         {
             if (double.IsInfinity(aHi) || double.IsInfinity(aLo)) return;
-            if (AInvalidateOnCloseOutside)
-            {
-                foreach (IctTracker t in trackers)
-                {
-                    if (t.Setup != "A" || !(t.State == WM || t.State == SZ || t.State == RD)) continue;
-                    if ((t.Side == -1 && c.C > aHi) || (t.Side == 1 && c.C < aLo))
-                        Finish(t, "5m candle closed outside the range (sweep failed)");
-                }
-            }
             if (c.Start < Hm(ASweepStart) || c.Start >= Hm(ASweepEnd)) return;
             if (!(c.C > aLo && c.C < aHi)) return;   // body must close back inside the range
             IctTracker sell = FindTracker("A", -1), buy = FindTracker("A", 1);
@@ -1228,10 +1218,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(0, 2359)]
         [Display(Name = "Entry window end (HHMM)", GroupName = "1. Setup A (7-10 range, 5m sweep)", Order = 7)]
         public int AEntryEnd { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "Drop setup if a 5m candle closes back outside", GroupName = "1. Setup A (7-10 range, 5m sweep)", Order = 8)]
-        public bool AInvalidateOnCloseOutside { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "Move entry to a new FVG", Description = "If the FVG entry is not reached and price prints a new FVG further along, move the order to the new FVG's midpoint.", GroupName = "1. Setup A (7-10 range, 5m sweep)", Order = 9)]

@@ -185,8 +185,6 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
 - **IFVG "starting point"**: the edge price reaches first when it retraces (the bottom
   for sells, the top for buys). Set `ifvg_entry = "ce"` for its midpoint, and
   `fvg_entry = "edge"` to enter FVGs at the edge instead of the midpoint.
-- **Setup A failed sweep**: if a later 5m candle closes back outside the range on the
-  swept side before entry, the setup is dropped.
 - If price reaches the target before the retracement fills the order, the order
   is cancelled.
 

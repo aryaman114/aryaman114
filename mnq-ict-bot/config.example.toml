@@ -40,7 +40,6 @@ sweep_timeframe_min = 5
 mss_start = "10:00"
 entry_start = "10:00"
 entry_end = "10:30"
-invalidate_on_5m_close_outside = true
 follow_new_fvg = true            # entry not reached + new FVG further along -> move the order there
 follow_new_ifvg = true           # ... same for a new IFVG (entry at its starting point)
 new_fvg_min_distance = 0.0        # move only if the new FVG midpoint is at least this far (points)

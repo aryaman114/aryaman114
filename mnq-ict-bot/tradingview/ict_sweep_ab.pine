@@ -20,7 +20,6 @@ aOn         = input.bool(true, "Enable Setup A", group = G_A)
 aRangeS     = input.session("0700-1000", "Range", group = G_A)
 aSweepS     = input.session("1000-1020", "Sweep window (5m candles)", group = G_A)
 aEntryS     = input.session("1000-1030", "Entry window", group = G_A)
-aInvalidate = input.bool(true, "Drop setup if a 5m candle closes back outside", group = G_A)
 aFollow     = input.bool(true, "Move entry to a new FVG", group = G_A,
      tooltip = "If the FVG entry is not reached and price prints a new FVG further along, move the order to the new FVG's midpoint.")
 aFollowI    = input.bool(true, "Move entry to a new IFVG", group = G_A,
@@ -816,11 +815,6 @@ method startSweep(Tracker t, float ex, int exIdx, int upto) =>
 
 f_onACandle(int cs, float ch, float cl, float cc, int hiI, int loI, int upto) =>
     if not na(aHi)
-        if aInvalidate
-            for t in trackers
-                if t.setup == "A" and (t.state == WM or t.state == SZ or t.state == RD)
-                    if (t.side == -1 and cc > aHi) or (t.side == 1 and cc < aLo)
-                        t.finish()
         if cs >= A_SS and cs < A_SE and cc > aLo and cc < aHi
             for t in trackers
                 if t.setup == "A"

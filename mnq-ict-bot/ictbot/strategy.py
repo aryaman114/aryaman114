@@ -528,13 +528,6 @@ class ICTLiquidityStrategy:
         if not (math.isfinite(hi) and math.isfinite(lo)):
             return
         ct = c.start.time()
-        # failed sweep: a 5m candle closes back outside the range on the swept side
-        if a.invalidate_on_5m_close_outside:
-            for t in self.trackers:
-                if t.setup != "A" or t.state not in (WAIT_MSS, SEEK_ZONE, READY):
-                    continue
-                if (t.side is Side.SHORT and c.close > hi) or (t.side is Side.LONG and c.close < lo):
-                    t._finish("5m candle closed outside the range (sweep failed)")
         if not (a.sweep_start <= ct < a.sweep_end):
             return
         inside = lo < c.close < hi

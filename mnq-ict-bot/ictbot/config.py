@@ -35,9 +35,6 @@ class SetupAConfig:
     mss_start: time = time(10, 0)
     entry_start: time = time(10, 0)
     entry_end: time = time(10, 30)
-    # After the sweep, a later 5m candle CLOSING back outside the range
-    # (beyond the swept side) means the sweep failed -> drop the setup.
-    invalidate_on_5m_close_outside: bool = True
     # If the FVG entry is not reached and price keeps moving and prints a NEW FVG beyond
     # the current entry, move the limit to the new FVG's midpoint (repeats while unfilled).
     follow_new_fvg: bool = True
@@ -162,10 +159,16 @@ class StrategyConfig:
             raise ValueError("quantity must be >= 1")
 
 
+# settings that were removed: still accepted in old config files, but ignored
+_REMOVED_KEYS = {"invalidate_on_5m_close_outside"}
+
+
 def _build(klass, values: dict[str, Any]):
     names = {f.name: f for f in dataclasses.fields(klass)}
     kwargs = {}
     for key, val in values.items():
+        if key in _REMOVED_KEYS:
+            continue
         if key not in names:
             raise ValueError(f"unknown config key for {klass.__name__}: {key}")
         default = names[key].default
