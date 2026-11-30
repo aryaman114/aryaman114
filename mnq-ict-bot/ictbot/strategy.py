@@ -15,8 +15,7 @@ Flow for each setup and each direction (long and short are tracked separately):
 * Zone   : an FVG in the direction of the trade (or an IFVG if there is none).
 * Entry  : limit order at the zone, only inside the setup's entry window.
 * Stop   : the sweep extreme (swing high/low), capped at ``max_stop_points``.
-* Target : ``target_points`` (100). Trailing stop (Setup A only by default): from +50 pts
-           in profit the stop follows the best price 50 pts behind it.
+* Target : ``target_points`` (100). The stop and target are fixed for the whole trade.
 * 11:30  : everything is flattened.
 """
 from __future__ import annotations
@@ -28,7 +27,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Callable, Optional
 
 from .config import StrategyConfig
-from .models import ONE_MIN, Action, Bar, CancelOrder, ClosePosition, ModifyStop, PlaceBracket, Side
+from .models import ONE_MIN, Action, Bar, CancelOrder, ClosePosition, PlaceBracket, Side
 from .structure import SwingTracker, Zone, find_entry_zone
 
 log = logging.getLogger("ictbot.strategy")
@@ -272,8 +271,6 @@ class Position:
     entry_time: datetime
     entry_idx: int
     closing: bool = False
-    best_price: float = math.nan       # best price reached after the fill bar
-    stop_now: float = math.nan         # current stop (moves with the trailing stop)
 
 
 class ICTLiquidityStrategy:
@@ -352,8 +349,6 @@ class ICTLiquidityStrategy:
             if reason:
                 self.position.closing = True
                 actions.append(ClosePosition(reason))
-            else:
-                actions.extend(self._trail(bar, i))
 
         # 2) update ranges / sweeps / trackers
         self._update_setup_a(bar, i)
@@ -417,37 +412,6 @@ class ICTLiquidityStrategy:
         if now >= self.cfg.flatten_time:
             return "time exit"
         return None
-
-    def _trail(self, bar: Bar, i: int) -> list[Action]:
-        """Trailing stop: from ``trailing_start_points`` in profit, keep the stop
-        ``trailing_distance_points`` behind the best price. Never loosens it."""
-        cfg, pos = self.cfg, self.position
-        assert pos is not None
-        on = cfg.setup_a.trailing_stop if pos.order.setup == "A" else cfg.setup_b.trailing_stop
-        if not on or i <= pos.entry_idx:
-            return []   # the fill candle is skipped: its extreme may have printed before the fill
-        side, sgn = pos.order.side, pos.order.side.sign
-        if math.isnan(pos.best_price):
-            pos.best_price = pos.entry_price
-        if math.isnan(pos.stop_now):
-            pos.stop_now = pos.order.stop_price
-        pos.best_price = max(pos.best_price, bar.high) if side is Side.LONG else min(pos.best_price, bar.low)
-        if (pos.best_price - pos.entry_price) * sgn < cfg.trailing_start_points:
-            return []
-        raw = pos.best_price - sgn * cfg.trailing_distance_points
-        ticks = raw / cfg.tick_size
-        new = (math.floor(ticks + 1e-9) if side is Side.LONG else math.ceil(ticks - 1e-9)) * cfg.tick_size
-        new = cfg.round_price(new)
-        if (new - pos.stop_now) * sgn <= 0:
-            return []   # only tighten
-        pos.stop_now = new
-        if (side is Side.LONG and bar.close <= new) or (side is Side.SHORT and bar.close >= new):
-            log.info("%s %s: trailing stop %.2f already crossed on close -> exit at market", self.day,
-                     pos.order.order_id, new)
-            pos.closing = True
-            return [ClosePosition("trailing exit")]
-        log.info("%s %s: trailing stop -> %.2f (best %.2f)", self.day, pos.order.order_id, new, pos.best_price)
-        return [ModifyStop(new, "trailing")]
 
     # ------------------------------------------------------------------
     def _update_setup_a(self, bar: Bar, i: int) -> None:

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Iterable, Optional
 
 from .config import StrategyConfig
-from .models import Bar, CancelOrder, ClosePosition, ModifyStop, PlaceBracket, Side, Trade
+from .models import Bar, CancelOrder, ClosePosition, PlaceBracket, Side, Trade
 from .strategy import ICTLiquidityStrategy
 
 log = logging.getLogger("ictbot.backtest")
@@ -109,10 +109,6 @@ class Backtester:
         elif isinstance(action, ClosePosition):
             if self.open_trade is not None:
                 self._close(bar.close, bar.end, action.reason, slip=True)
-        elif isinstance(action, ModifyStop):
-            if self.open_trade is not None:   # works from the next bar
-                self.open_trade.extra["stop_now"] = action.stop_price
-                self.open_trade.extra["stop_moved"] = action.reason
 
     def _process_fills(self, bar: Bar) -> None:
         if self.open_trade is not None:
@@ -143,8 +139,8 @@ class Backtester:
     def _check_exit(self, bar: Bar, *, fill_bar: bool) -> None:
         tr = self.open_trade
         assert tr is not None
-        stop, target = tr.extra.get("stop_now", tr.stop_price), tr.target_price
-        sl = tr.extra["stop_moved"] + " stop" if "stop_moved" in tr.extra else "stop loss"
+        stop, target = tr.stop_price, tr.target_price
+        sl = "stop loss"
         if tr.side is Side.LONG:
             if not fill_bar and bar.open <= stop:
                 return self._close(bar.open, bar.ts, sl + " (gap)", slip=True)

@@ -38,7 +38,6 @@ class SetupAConfig:
     # After the sweep, a later 5m candle CLOSING back outside the range
     # (beyond the swept side) means the sweep failed -> drop the setup.
     invalidate_on_5m_close_outside: bool = True
-    trailing_stop: bool = True          # trailing stop for Setup A trades (on/off)
 
 
 @dataclass
@@ -59,7 +58,6 @@ class SetupBConfig:
     # closed outside the 8am range.
     require_mss_close_inside_range: bool = True
     require_hourly_close_inside: bool = True
-    trailing_stop: bool = False         # trailing stop for Setup B trades (off: fixed SL/TP)
 
 
 @dataclass
@@ -96,13 +94,6 @@ class StrategyConfig:
 
     # Trade management
     cancel_if_target_hit_before_entry: bool = True
-    # Trailing stop (switched on per setup: setup_a.trailing_stop / setup_b.trailing_stop):
-    # once a closed 1m candle has traded ``trailing_start_points`` in profit, the stop
-    # follows the best price at ``trailing_distance_points`` behind it. It only ever moves
-    # in the trade's favour. Checked on each 1m close; if a candle already closed through
-    # the new stop level, the position is closed at market.
-    trailing_start_points: float = 50.0
-    trailing_distance_points: float = 50.0
     flatten_time: time = time(11, 30)   # all positions closed
     max_trades_per_day: int = 2
     max_trades_per_setup: int = 1

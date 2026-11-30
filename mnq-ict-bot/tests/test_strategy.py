@@ -3,16 +3,14 @@ import pytest
 from ictbot.backtest import run_backtest
 from ictbot.config import StrategyConfig
 from ictbot.models import Side
-from scenarios import (DAY, a_short_breaker, a_short_trail, a_short_trail_same_bar, a_short_ifvg_only, a_short_pullback, a_short_target, a_short_time_exit, a_short_wide_stop,
+from scenarios import (DAY, a_short_breaker, a_short_runup_reversal, a_short_ifvg_only, a_short_pullback, a_short_target, a_short_time_exit, a_short_wide_stop,
                        at, b_mss_before_930, b_short_target, mirror)
 
 
-def cfg(a=True, b=True, trail_a=True, trail_b=False, **kw) -> StrategyConfig:
+def cfg(a=True, b=True, **kw) -> StrategyConfig:
     c = StrategyConfig(**kw)
     c.setup_a.enabled = a
     c.setup_b.enabled = b
-    c.setup_a.trailing_stop = trail_a
-    c.setup_b.trailing_stop = trail_b
     return c
 
 
@@ -90,54 +88,13 @@ def test_no_early_exit_on_opposite_mss():
     assert t.exit_price == 20008.25  # 11:29 close + 1 tick slippage
 
 
-def test_trailing_stop_follows_price_50_points_behind():
-    t = only(run_backtest(a_short_trail(), cfg(b=False)).trades)
-    assert t.stop_price == 20070                    # original stop is kept in the record
-    assert t.extra["stop_now"] == 20025             # best low 19975 + 50
-    assert t.exit_reason == "trailing stop"
-    assert t.exit_time == at(10, 13)
-    assert t.pnl_points == pytest.approx(3.75)      # 20029 - (20025 + 1 tick slippage)
-
-
-def test_trailing_stop_ratchets_and_target_still_wins():
-    # the A sell runs to target; the stop tightens bar by bar on the way down
-    t = only(run_backtest(a_short_target(), cfg(b=False)).trades)
-    assert t.exit_reason == "target"
-    assert t.extra["stop_now"] == 19982             # last trail: best low 19932 + 50
-
-
-def test_trailing_stop_mirror_for_buys():
-    t = only(run_backtest(mirror(a_short_trail(), 20025), cfg(b=False)).trades)
-    assert (t.side, t.entry_price, t.extra["stop_now"], t.exit_reason) == (Side.LONG, 20021, 20025, "trailing stop")
-
-
-def test_candle_closing_through_new_trail_level_exits_at_market():
-    t = only(run_backtest(a_short_trail_same_bar(), cfg(b=False)).trades)
-    assert t.exit_reason == "trailing exit"
-    assert (t.exit_time, t.exit_price) == (at(10, 12), 20031.25)
-
-
-def test_trailing_stop_off_keeps_the_original_stop():
-    t = only(run_backtest(a_short_trail(), cfg(b=False, trail_a=False)).trades)
-    assert "stop_now" not in t.extra
+def test_stop_stays_fixed_for_the_whole_trade():
+    # +54 pts in profit, then back above the entry: no trailing / breakeven, the original
+    # stop (20070) stays and the trade is closed at 11:30
+    t = only(run_backtest(a_short_runup_reversal(), cfg(b=False)).trades)
+    assert t.stop_price == 20070
     assert t.exit_reason == "time exit"
-
-
-def test_setup_b_has_no_trailing_stop_by_default():
-    t = only(run_backtest(b_short_target(), cfg(a=False)).trades)
-    assert "stop_now" not in t.extra and t.exit_reason == "target"
-    # it can be switched on for B as well
-    t = only(run_backtest(b_short_target(), cfg(a=False, trail_b=True)).trades)
-    assert t.extra["stop_now"] < t.entry_price and t.exit_reason == "target"
-
-
-def test_trailing_start_and_distance_are_settings():
-    # 60 pts never reached (best was +54) -> no trailing
-    t = only(run_backtest(a_short_trail(), cfg(b=False, trailing_start_points=60)).trades)
-    assert t.exit_reason == "time exit"
-    # 30-point distance: stop 19975 + 30 = 20005 -> exit 20005.25
-    t = only(run_backtest(a_short_trail(), cfg(b=False, trailing_distance_points=30)).trades)
-    assert (t.extra["stop_now"], t.exit_price, t.exit_reason) == (20005, 20005.25, "trailing stop")
+    assert (t.exit_time, t.exit_price) == (at(11, 30), 20030.25)
 
 
 def test_all_positions_closed_at_1130():

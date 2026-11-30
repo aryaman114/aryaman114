@@ -26,8 +26,7 @@ from ictbot.config import StrategyConfig  # noqa: E402
 from ictbot.data import save_csv, synthetic_days  # noqa: E402
 
 REASON = {"target": "T", "stop loss": "S", "stop loss (gap)": "S", "time exit": "X",
-          "trailing stop": "TR", "trailing stop (gap)": "TR", "trailing exit": "TRX",
-          "Profit target": "T", "Stop loss": "S", "Time exit": "X", "Trailing stop": "TR", "Trailing exit": "TRX"}
+          "Profit target": "T", "Stop loss": "S", "Time exit": "X"}
 
 
 def py_trades(bars, cfg):
@@ -54,18 +53,16 @@ def cs_trades(exe, bars, args):
     return rows
 
 
-def cfg_for(a=True, b=True, trail_a=True, trail_b=False, **kw):
+def cfg_for(a=True, b=True, **kw):
     c = StrategyConfig(**kw)
     c.setup_a.enabled = a
     c.setup_b.enabled = b
-    c.setup_a.trailing_stop = trail_a
-    c.setup_b.trailing_stop = trail_b
     return c
 
 
 def main(exe: str) -> int:
     cases = []
-    for name in ("a_short_target", "a_short_pullback", "a_short_trail", "a_short_trail_same_bar", "a_short_time_exit", "a_short_wide_stop",
+    for name in ("a_short_target", "a_short_pullback", "a_short_runup_reversal", "a_short_time_exit", "a_short_wide_stop",
                  "a_short_ifvg_only", "a_short_breaker"):
         bars = getattr(sc, name)()
         cases.append((name, bars, cfg_for(b=False), ["EnableSetupB=False"]))
@@ -82,15 +79,6 @@ def main(exe: str) -> int:
     cases.append(("synthetic 250 days seed 9", list(synthetic_days(250, seed=9)), cfg_for(), []))
     cases.append(("synthetic, no breaker", list(synthetic_days(150, seed=4)),
                   cfg_for(use_breaker=False), ["UseBreaker=False"]))
-    cases.append(("synthetic, trailing off", list(synthetic_days(150, seed=5)),
-                  cfg_for(trail_a=False), ["ATrailingStop=False"]))
-    cases.append(("synthetic, trailing on for A and B", list(synthetic_days(150, seed=8)),
-                  cfg_for(trail_b=True), ["BTrailingStop=True"]))
-    cases.append(("b_short_target, B trailing on", sc.b_short_target(), cfg_for(a=False, trail_b=True),
-                  ["EnableSetupA=False", "BTrailingStop=True"]))
-    cases.append(("synthetic, trail from 30 pts at 20 pts", list(synthetic_days(150, seed=6)),
-                  cfg_for(trailing_start_points=30, trailing_distance_points=20),
-                  ["TrailStartPoints=30", "TrailDistancePoints=20"]))
 
     failed = 0
     for name, bars, cfg, args in cases:

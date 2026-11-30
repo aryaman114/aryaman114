@@ -73,15 +73,7 @@ class ClosePosition:
     reason: str
 
 
-@dataclass(frozen=True)
-class ModifyStop:
-    """Move the working stop-loss of the open position (trailing stop)."""
-
-    stop_price: float
-    reason: str
-
-
-Action = Union[PlaceBracket, CancelOrder, ClosePosition, ModifyStop]
+Action = Union[PlaceBracket, CancelOrder, ClosePosition]
 
 
 @dataclass
@@ -116,7 +108,6 @@ class Trade:
             "exit_time": self.exit_time.strftime("%H:%M") if self.exit_time else "",
             "exit": self.exit_price,
             "exit_reason": self.exit_reason,
-            "trailed_stop": self.extra.get("stop_now", ""),
             "pnl_points": round(self.pnl_points, 2),
             "pnl_usd": round(self.pnl_usd, 2),
         }
