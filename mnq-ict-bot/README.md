@@ -133,27 +133,29 @@ Maximum **3 trades per day** (one per setup). Every position is **closed at 11:5
 
 ### Setup C: 10:00–12:00 range, reversal from the range high and low
 The range is built live from 10:00: the range high and low are the highest high and the
-lowest low since 10:00. There is no sweep or MSS step.
+lowest low since 10:00. The range high (or low) plays the part of the sweep in Setup A.
 
 **Sell setup (from the range high)**
-- **Zone:** the **first bearish FVG** that forms after the range-high candle, the gap
-  left by the drop from the high. If there is none, the **first IFVG**: a bullish FVG
-  inside the range that price body-closes below after the high.
-- **Entry:** sell limit at the **FVG midpoint**, or at the **IFVG starting point**.
+- **1m MSS:** after the range high, a 1m candle **body-closes below** the last swing low
+  (2 candles before and 2 after) that formed before the high.
+- **Entry zone:** the same rule as Setups A and B. Look at the FVGs between that swing and
+  the MSS candle, and enter at the **midpoint of the last one**, which is normally the FVG
+  the MSS candle makes. If the breaker block's 50% is above that FVG, enter there. If there's
+  no FVG, enter at the IFVG starting point.
 - **Stop:** the **range high**, capped at **130 points** (`setup_c.max_stop_points`).
 - **Target:** entry − **130 points** (`setup_c.target_points`).
 
 **Buy setup (from the range low)**, the mirror image:
-- **Zone:** the **first bullish FVG** after the range-low candle, or the first IFVG
-  (a bearish FVG that price body-closes above).
-- **Entry:** buy limit at the FVG midpoint or the IFVG starting point.
+- **1m MSS:** after the range low, a 1m candle **body-closes above** the last swing high
+  that formed before the low.
+- **Entry:** the last FVG midpoint between the swing and the MSS candle (breaker / IFVG
+  rules as above).
 - **Stop:** the **range low**, capped at 130 points. **Target:** entry + 130 points.
 
 **Both sides**
-- **Only one zone per side.** If price makes a **new range high** (low), the zone is
-  dropped and the search starts again from the new high (low). If a candle body-closes
-  through the zone, the next FVG / IFVG is used.
-- Orders are placed only **10:00–11:00**. An open Setup C trade is closed at **11:59**.
+- If price makes a **new range high** (low) before the order goes in, the zone is dropped and
+  a new MSS is needed. No MSS, no trade.
+- Orders are placed only **10:00–11:00**. An open trade is closed at **11:59**.
 - One Setup C trade per day. Only one order is working at a time across all setups, so
   if both sides have a zone, the one found first is placed first.
 
@@ -282,9 +284,9 @@ What it draws:
 | **Range box A** | 7:00–10:00 high and low, with prices |
 | **Range box B** | 8am hourly candle high and low |
 | **Range box C** | 10:00–12:00 high and low, growing live (green) |
-| **Sweep** | an orange tag at the sweep high or low |
+| **Sweep** | an orange tag at the sweep high or low (Setup C: `C range high` / `C range low`) |
 | **MSS** | a dashed line at the swing level that was broken, from the swing to the MSS candle |
-| **FVG / IFVG / breaker** | the entry FVG (teal), the other end of the leg (first or last FVG, dotted grey), the IFVG (yellow), or the breaker block (orange; the FVG it beat turns dotted grey). Each box is labelled, e.g. `A last FVG  entry 50% 20029` or `A breaker  entry 50% 20029`; Setup C zones read `C range-high FVG  entry 50% 20026.5` |
+| **FVG / IFVG / breaker** | the entry FVG (teal), the other end of the leg (first or last FVG, dotted grey), the IFVG (yellow), or the breaker block (orange; the FVG it beat turns dotted grey). Each box is labelled, e.g. `A last FVG  entry 50% 20029` or `A breaker  entry 50% 20029`; Setup C zones read `C last FVG  entry 50% 20016` |
 | **Entry / SL / TP** | three lines with price labels (`SELL LIMIT 20020`, `SL 20070 (−50)`, `TP 19899 (+130)`), plus red and green risk/reward shading after the fill |
 | **Exit** | a result label: `TP +130`, `SL −50`, or `11:59 exit +4.75` |
 | **Stats table** | trades, win rate, net points and $, today's trade count |

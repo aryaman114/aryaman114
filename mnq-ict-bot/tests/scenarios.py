@@ -293,33 +293,43 @@ def a_short_new_ifvg_wide_stop() -> list[Bar]:
 
 
 # --------------------------------------------------------------------------
-# Setup C: 10:00-12:00 range built live. 10:00 low 19998 is the range low; the
-# rally makes the range high 20060 at 10:03 (no bullish gaps on the way up).
-# The drop leaves a bearish FVG 20020-20033 (10:04 low 20033 > 10:06 high 20020),
-# midpoint 20026.5. 10:08 pulls back to 20028 -> SELL 20026.5, stop = range high 20060,
-# target 20026.5 - 130 = 19896.5, reached at 10:19.
+# Setup C: 10:00-12:00 range built live. The rally makes the range high 20060 at
+# 10:05. The last swing low before it is 20010 (10:03). 10:08 closes 20004 below it:
+# the MSS. FVGs between the swing and the MSS: 20024-20040 (first) and 20012-20020
+# (last, made by the MSS candle) -> SELL at its midpoint 20016, filled at 10:11.
+# Stop = range high 20060 (44 pts), target 20016 - 130 = 19886, reached at 10:22.
 # --------------------------------------------------------------------------
 def c_short_target() -> list[Bar]:
     rows = [
-        (10, 0, 20000, 20012, 19998, 20010),
-        (10, 1, 20010, 20022, 20008, 20020),
-        (10, 2, 20020, 20034, 20011, 20032),
-        (10, 3, 20032, 20060, 20021, 20055),   # range high 20060
-        (10, 4, 20055, 20057, 20033, 20036),   # FVG candle 1 (low 20033)
-        (10, 5, 20036, 20037, 20012, 20014),
-        (10, 6, 20014, 20020, 20005, 20008),   # FVG candle 3 (high 20020)
-        (10, 7, 20008, 20015, 20004, 20013),
-        (10, 8, 20013, 20028, 20012, 20024),   # touches 20026.5 -> sell filled
+        (10, 0, 20000, 20015, 19998, 20014),
+        (10, 1, 20014, 20030, 20013, 20028),
+        (10, 2, 20028, 20032, 20020, 20030),
+        (10, 3, 20024, 20025, 20010, 20014),   # swing low 20010
+        (10, 4, 20014, 20040, 20012, 20038),
+        (10, 5, 20038, 20060, 20036, 20055),   # range high 20060
+        (10, 6, 20055, 20057, 20040, 20042),
+        (10, 7, 20042, 20044, 20020, 20022),
+        (10, 8, 20022, 20024, 20002, 20004),   # MSS: closes below 20010
+        (10, 9, 20004, 20012, 19998, 20000),   # MSS FVG 20012-20020
+        (10, 10, 20000, 20008, 19996, 20006),
+        (10, 11, 20006, 20018, 20005, 20014),  # touches 20016 -> sell filled
     ]
-    o = 20024
-    for m in range(9, 25):
+    o = 20014
+    for m in range(12, 30):
         c = o - 12
         rows.append((10, m, o, o + 2, c - 2, c))
         o = c
-    return merge(flat(at(9, 30), at(10, 0), 20000), explicit(rows), flat(at(10, 25), at(12, 30), o))
+    return merge(flat(at(9, 30), at(10, 0), 20000), explicit(rows), flat(at(10, 30), at(12, 30), o))
 
 
 def c_short_drift() -> list[Bar]:
     """Same sell, but after the fill price only drifts: the trade is closed at 11:59."""
-    bars = [b for b in c_short_target() if b.ts <= at(10, 8)]
-    return merge(bars, flat(at(10, 9), at(12, 30), 20010))
+    bars = [b for b in c_short_target() if b.ts <= at(10, 11)]
+    return merge(bars, flat(at(10, 12), at(12, 30), 20010))
+
+
+def c_short_no_mss() -> list[Bar]:
+    """Same rally and drop, but the drop stops at 20012, above the 20010 swing low:
+    no MSS, so no Setup C trade even though bearish FVGs formed."""
+    bars = [b for b in c_short_target() if b.ts < at(10, 8)]
+    return merge(bars, flat(at(10, 8), at(12, 30), 20013))

@@ -3,10 +3,9 @@
 // Same rules as the Python bot in this repository:
 //   Setup A : 7:00-10:00 range, 5m candle sweeps it 10:00-10:20 and closes back inside
 //   Setup B : 8am 1h candle is the range, 9am 1h candle sweeps it, MSS from 9:30
-//   Setup C : 10:00-12:00 range built live. SELL at the first bearish FVG left by the drop
-//             from the range high (IFVG if none), BUY at the first bullish FVG from the
-//             range low. Orders 10:00-11:00, SL = range high / low (max 130), TP 130,
-//             closed at 11:59.
+//   Setup C : 10:00-12:00 range built live. SELL: after the range high, the 1m MSS and its
+//             FVG (same zone rules as A). BUY: mirror from the range low.
+//             Orders 10:00-11:00, SL = range high / low (max 130), TP 130.
 //   MSS     : a 1m candle BODY-closes through the last swing (2 candles before & after)
 //             that formed before the sweep extreme
 //   Zone    : FVGs between the swing and the MSS candle - first & last are marked,
@@ -180,7 +179,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool Traded;
             public int ZoneSetIdx = -1;     // bar index at which the current zone was chosen
             public bool Replaced;           // order moved to a newer FVG
-            public int StartIdx = -1;       // Setup C: first bar of the range
             public string Name { get { return Setup + (Side == 1 ? "-BUY" : "-SELL"); } }
         }
 
@@ -383,12 +381,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             if (EnableSetupC)
             {
-                for (int s = 1; s >= -1; s -= 2)
-                {
-                    IctTracker c = NewTracker("C", s, Hm(CRangeStart), Hm(CEntryStart), Hm(CEntryEnd), false);
-                    c.State = SZ;   // Setup C has no sweep / MSS: it looks for its zone straight away
-                    trackers.Add(c);
-                }
+                // same sweep -> MSS -> FVG machine; the "sweep extreme" is the range high / low
+                trackers.Add(NewTracker("C", 1, Hm(CRangeStart), Hm(CEntryStart), Hm(CEntryEnd), false));
+                trackers.Add(NewTracker("C", -1, Hm(CRangeStart), Hm(CEntryStart), Hm(CEntryEnd), false));
             }
         }
 
@@ -449,7 +444,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // 2) ranges, sweeps, setups
             UpdateSetupA(bar, i);
             UpdateSetupB(bar, i, now);
-            UpdateSetupC(bar);
+            UpdateSetupC(bar, i);
             foreach (IctTracker t in trackers)
                 CatchUp(t, i);
 
@@ -589,13 +584,16 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
-        // Setup C range box (10:00-12:00, running high / low). The trading logic is in StepC.
-        private void UpdateSetupC(IctBar bar)
+        // Setup C: the first bar of the 10:00-12:00 range starts both sides; from then on the
+        // tracker's extreme follows every new range high (sell) / low (buy).
+        private void UpdateSetupC(IctBar bar, int i)
         {
             if (!EnableSetupC || bar.M < Hm(CRangeStart) || bar.M >= Hm(CRangeEnd)) return;
             if (double.IsInfinity(cHi)) cBoxStart = bar.T;
             cHi = Math.Max(cHi, bar.H);
             cLo = Math.Min(cLo, bar.L);
+            foreach (IctTracker t in trackers)
+                if (t.Setup == "C" && t.State == WS) StartSweep(t, t.Side == -1 ? bar.H : bar.L, i, i);
         }
         #endregion
 
@@ -642,7 +640,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void Step(IctTracker t, int k)
         {
-            if (t.Setup == "C") { StepC(t, k); return; }
             IctBar b = bars[k];
             if (b.M >= t.EntryEnd && PreTrade(t))
             {
@@ -769,9 +766,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 double risk = (entry - swingStop) * sgn;
                 if (risk <= 0) return;
-                double cap = z.Kind == "IFVG" ? IfvgMaxStopPoints : MaxStopPoints;
+                // Setup C: stop = range high / low with its own cap and target
+                double cap = t.Setup == "C" ? CMaxStopPoints : z.Kind == "IFVG" ? IfvgMaxStopPoints : MaxStopPoints;
                 stop = risk > cap ? entry - sgn * cap : swingStop;
-                target = entry + sgn * TargetPoints;
+                target = entry + sgn * (t.Setup == "C" ? CTargetPoints : TargetPoints);
             }
             double ticks = stop / TickSize;
             stop = (t.Side == 1 ? Math.Floor(ticks + 1e-9) : Math.Ceiling(ticks - 1e-9)) * TickSize;
@@ -793,109 +791,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (drawOk) DrawZones(t);
         }
         #endregion
-
-        // Setup C, one side: SELL from the range high, BUY from the range low (10:00-12:00).
-        // The range high / low is the running extreme since 10:00. A new extreme drops the zone
-        // and the search starts again from that candle. A zone price closes through is replaced.
-        private void StepC(IctTracker t, int k)
-        {
-            IctBar b = bars[k];
-            if (b.M < Hm(CRangeStart) || b.M >= Hm(CRangeEnd)) return;
-            if (b.M >= t.EntryEnd && PreTrade(t))
-            {
-                Finish(t, "entry window over");
-                return;
-            }
-            if (t.StartIdx < 0) t.StartIdx = k;
-            bool newExt = t.ExtIdx < 0 || (t.Side == -1 ? b.H > t.Ext : b.L < t.Ext);
-            if (t.State == PD)
-            {
-                if (TargetHit(t, b)) t.CancelReason = "target reached before entry";
-                return;
-            }
-            if (newExt)
-            {
-                t.Ext = t.Side == -1 ? b.H : b.L;
-                t.ExtIdx = k;
-                if (t.IctZone != null)
-                {
-                    Note(string.Format("{0}: new range {1} {2}, zone dropped", t.Name, t.Side == -1 ? "high" : "low", t.Ext));
-                    RemoveZoneDrawings(t);
-                }
-                t.IctZone = null;
-                t.HasOrder = false;
-                t.State = SZ;
-                return;
-            }
-            if (t.State == RD)
-            {
-                if (TargetHit(t, b))
-                {
-                    Finish(t, "target reached before entry");
-                    return;
-                }
-                if (t.IctZone != null && t.IctZone.InvalidatedBy(b))
-                {
-                    Note(t.Name + ": " + t.IctZone.Kind + " closed through, searching again");
-                    RemoveZoneDrawings(t);
-                    t.IctZone = null;
-                    t.HasOrder = false;
-                    t.State = SZ;
-                }
-                else return;
-            }
-            SeekZoneC(t, k);
-        }
-
-        private void SeekZoneC(IctTracker t, int k)
-        {
-            double buf = StopBufferTicks * TickSize;
-            double stopPx = t.Side == -1 ? t.Ext + buf : t.Ext - buf;
-            IctZone zone = null;
-            string mode = null;
-            foreach (IctZone z in FindFvgs(t.Side, t.ExtIdx, k, -1))   // first FVG after the range extreme
-            {
-                if (!OkStop(z, stopPx)) continue;
-                zone = z;
-                mode = FvgEntry == MnqIctFvgEntry.Midpoint ? "ce" : "edge";
-                break;
-            }
-            if (zone == null)
-            {
-                // IFVG: an opposite FVG inside the range, body-closed through after the extreme
-                int lb = Math.Min(IfvgLookback, t.ExtIdx - t.StartIdx - 1);
-                foreach (IctZone z in FindIfvgs(t.Side, t.ExtIdx, k, lb))
-                {
-                    if (!OkStop(z, stopPx)) continue;
-                    double near = t.Side == -1 ? z.Bot : -z.Top;
-                    double bestNear = zone == null ? 0 : (t.Side == -1 ? zone.Bot : -zone.Top);
-                    if (zone == null || z.ActiveIdx < zone.ActiveIdx || (z.ActiveIdx == zone.ActiveIdx && near < bestNear))
-                        zone = z;
-                }
-                if (zone == null) return;
-                mode = IfvgEntry == MnqIctIfvgEntry.Midpoint ? "ce" : "edge";
-            }
-            int sgn = t.Side;
-            double entry = RoundPx(zone.EntryPrice(mode));
-            double risk = (entry - stopPx) * sgn;
-            if (risk <= 0) return;
-            double stop = risk > CMaxStopPoints ? entry - sgn * CMaxStopPoints : stopPx;
-            double ticks = stop / TickSize;
-            stop = RoundPx((t.Side == 1 ? Math.Floor(ticks + 1e-9) : Math.Ceiling(ticks - 1e-9)) * TickSize);
-            t.IctZone = zone;
-            t.ZoneSetIdx = k;
-            t.First = t.Last = t.Breaker = null;
-            t.Entry = entry;
-            t.Stop = stop;
-            t.Target = RoundPx(entry + sgn * CTargetPoints);
-            t.HasOrder = true;
-            t.State = RD;
-            readyCounter++;
-            t.ReadySeq = readyCounter;
-            Note(string.Format("{0}: range {1} {2}, {3} [{4}-{5}] -> entry {6} stop {7} target {8}", t.Name,
-                t.Side == -1 ? "high" : "low", t.Ext, zone.Kind, zone.Bot, zone.Top, entry, t.Stop, t.Target));
-            if (drawOk) DrawZones(t);
-        }
 
         // Setup A: the entry was not reached and price moved on, printing a NEW FVG beyond the
         // current entry -> move the order to that FVG's midpoint. Stop = sweep extreme (capped
@@ -1227,7 +1122,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void DrawSweep(IctTracker t)
         {
-            Draw.Text(this, P + t.Name + "sw", false, t.Setup + " sweep", TimeAt(t.ExtIdx), t.Ext,
+            string txt = t.Setup == "C" ? (t.Side == -1 ? "C range high" : "C range low") : t.Setup + " sweep";
+            Draw.Text(this, P + t.Name + "sw", false, txt, TimeAt(t.ExtIdx), t.Ext,
                 t.Side == -1 ? 12 : -12, Brushes.Orange, font, TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
         }
 
@@ -1256,12 +1152,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             RemoveZoneDrawings(t);
             DateTime end = bars[bars.Count - 1].T;
-            if (t.Setup == "C")
-            {
-                DrawZoneRect(P + t.Name + "z1", t.IctZone, end, t.IctZone.Kind == "IFVG" ? IfvgBrush : FvgBrush,
-                    "C range-" + (t.Side == -1 ? "high " : "low ") + t.IctZone.Kind + " (entry " + t.Entry + ")", false);
-                return;
-            }
             if (t.IctZone.Kind == "IFVG")
             {
                 DrawZoneRect(P + t.Name + "z1", t.IctZone, end, IfvgBrush, t.Setup + " IFVG (entry " + t.Entry + ")", false);

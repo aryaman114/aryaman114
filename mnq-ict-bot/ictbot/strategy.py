@@ -1,4 +1,7 @@
-"""ICT liquidity-sweep strategy for MNQ (Setup A and Setup B).
+"""ICT liquidity-sweep strategy for MNQ (Setup A, Setup B and Setup C).
+
+Setup C runs through the same machine: its "sweep extreme" is the running 10:00-12:00
+range high (sell) / low (buy).
 
 The strategy is driven by completed 1-minute bars (New York time). It returns
 ``Action`` objects (place bracket / cancel / close) and is told about fills
@@ -311,12 +314,17 @@ class SetupTracker:
             risk = (entry - swing_stop) * sgn  # positive number of points
             if risk <= 0:
                 return
-            cap = cfg.ifvg_max_stop_points if zone.kind == "IFVG" else cfg.max_stop_points
+            if self.setup == "C":
+                # Setup C: stop = range high / low, its own cap and target
+                cap, tp_pts = cfg.setup_c.max_stop_points, cfg.setup_c.target_points
+            else:
+                cap = cfg.ifvg_max_stop_points if zone.kind == "IFVG" else cfg.max_stop_points
+                tp_pts = cfg.target_points
             if risk > cap:
                 stop = entry - sgn * cap
             else:
                 stop = swing_stop
-            target = entry + sgn * cfg.target_points
+            target = entry + sgn * tp_pts
         # round the stop away from entry so the tick rounding never shrinks risk
         stop = (math.floor if self.side is Side.LONG else math.ceil)(stop / cfg.tick_size + sgn * 1e-9) * cfg.tick_size
         stop = cfg.round_price(stop)
@@ -336,134 +344,6 @@ class SetupTracker:
                  zone.kind, zone.bottom, zone.top, entry,
                  "midpoint" if mode == "ce" else "edge",
                  stop, target)
-
-
-class RangeCTracker:
-    """Setup C, one side: reversal from the 10:00-12:00 range high (SELL) or low (BUY).
-
-    Same interface as ``SetupTracker`` for the strategy's order handling (state, order,
-    zone, ready_seq, entry window, cancel_reason, replaced, catch_up, _finish).
-    States used: SEEK_ZONE -> READY -> PENDING -> IN_TRADE -> DONE.
-    """
-
-    def __init__(self, strat: "ICTLiquidityStrategy", side: Side):
-        c = strat.cfg.setup_c
-        self.s = strat
-        self.setup = "C"
-        self.side = side
-        self.entry_start = c.entry_start
-        self.entry_end = c.entry_end
-        self.state = SEEK_ZONE
-        self.start_idx: int = -1        # first bar of the range (10:00)
-        self.extreme: float = math.nan  # range high (SELL) / range low (BUY) so far
-        self.extreme_idx: int = -1
-        self.last_idx: int = -1
-        self.zone: Optional[Zone] = None
-        self.order: Optional[tuple[float, float, float]] = None
-        self.ready_seq: int = 0
-        self.cancel_reason: Optional[str] = None
-        self.replaced: bool = False
-        self.done_reason: str = ""
-
-    @property
-    def name(self) -> str:
-        return f"C-{self.side.name}"
-
-    def _finish(self, reason: str) -> None:
-        if self.state != DONE:
-            log.info("%s %s: done (%s)", self.s.day, self.name, reason)
-        self.state = DONE
-        self.done_reason = reason
-
-    def catch_up(self, upto: int) -> None:
-        for k in range(self.last_idx + 1, upto + 1):
-            self.last_idx = k
-            if self.state in (IN_TRADE, DONE):
-                break
-            self._step(k)
-
-    def _step(self, k: int) -> None:
-        c = self.s.cfg.setup_c
-        bar = self.s.bars[k]
-        tb = bar.ts.time()
-        if not (c.range_start <= tb < c.range_end):
-            return
-        if tb >= self.entry_end and self.state in PRE_TRADE:
-            self._finish("entry window over")
-            return
-        if self.start_idx < 0:
-            self.start_idx = k
-        new_extreme = (self.extreme_idx < 0
-                       or (bar.high > self.extreme if self.side is Side.SHORT else bar.low < self.extreme))
-        if self.state == PENDING:
-            if self._target_hit(bar):
-                self.cancel_reason = "target reached before entry"
-            return
-        if new_extreme:
-            # new range high / low: the zone is searched again from this candle
-            self.extreme = bar.high if self.side is Side.SHORT else bar.low
-            self.extreme_idx = k
-            if self.zone is not None:
-                log.info("%s %s: new range %s %.2f, zone dropped", self.s.day, self.name,
-                         "high" if self.side is Side.SHORT else "low", self.extreme)
-            self.zone, self.order, self.state = None, None, SEEK_ZONE
-            return
-        if self.state == READY:
-            if self._target_hit(bar):
-                self._finish("target reached before entry")
-                return
-            if self.zone is not None and self.zone.invalidated_by(bar):
-                log.info("%s %s: %s closed through, searching again", self.s.day, self.name, self.zone.kind)
-                self.zone, self.order, self.state = None, None, SEEK_ZONE
-            else:
-                return
-        self._seek_zone(k)
-
-    def _target_hit(self, bar: Bar) -> bool:
-        if not self.s.cfg.cancel_if_target_hit_before_entry or self.order is None:
-            return False
-        target = self.order[2]
-        return bar.low <= target if self.side is Side.SHORT else bar.high >= target
-
-    def _seek_zone(self, k: int) -> None:
-        cfg = self.s.cfg
-        c = cfg.setup_c
-        bars = self.s.bars
-        buf = cfg.stop_buffer_ticks * cfg.tick_size
-        stop_px = self.extreme + buf if self.side is Side.SHORT else self.extreme - buf
-
-        def ok(z: Zone) -> bool:
-            return z.top <= stop_px if self.side is Side.SHORT else z.bottom >= stop_px
-
-        # first FVG left by the move away from the range high / low
-        fvgs = [z for z in find_fvgs(bars, self.side, self.extreme_idx, k) if ok(z)]
-        if fvgs:
-            zone, mode = fvgs[0], cfg.fvg_entry
-        else:
-            # IFVG: an opposite FVG inside the range, body-closed through after the extreme
-            lb = min(cfg.ifvg_lookback_bars, self.extreme_idx - self.start_idx - 1)
-            ifvgs = [z for z in find_ifvgs(bars, self.side, self.extreme_idx, k, lb) if ok(z)]
-            if not ifvgs:
-                return
-            zone = min(ifvgs, key=lambda z: (z.active_idx, z.bottom if self.side is Side.SHORT else -z.top))
-            mode = cfg.ifvg_entry
-        sgn = self.side.sign
-        entry = cfg.round_price(zone.entry_price(mode))
-        risk = (entry - stop_px) * sgn
-        if risk <= 0:
-            return
-        stop = entry - sgn * c.max_stop_points if risk > c.max_stop_points else stop_px
-        stop = (math.floor if self.side is Side.LONG else math.ceil)(stop / cfg.tick_size + sgn * 1e-9) * cfg.tick_size
-        stop = cfg.round_price(stop)
-        target = cfg.round_price(entry + sgn * c.target_points)
-        self.zone = zone
-        self.order = (entry, stop, target)
-        self.state = READY
-        self.s._ready_counter += 1
-        self.ready_seq = self.s._ready_counter
-        log.info("%s %s: range %s %.2f, %s [%.2f-%.2f] -> entry %.2f stop %.2f target %.2f", self.s.day,
-                 self.name, "high" if self.side is Side.SHORT else "low", self.extreme, zone.kind,
-                 zone.bottom, zone.top, entry, stop, target)
 
 
 @dataclass
@@ -523,9 +403,13 @@ class ICTLiquidityStrategy:
                 self.trackers.append(SetupTracker(self, "B", side, mss_start=b.mss_start,
                                                   entry_start=b.entry_start, entry_end=b.entry_end,
                                                   mss_filter=filt))
-        if cfg.setup_c.enabled:
+        c = cfg.setup_c
+        if c.enabled:
+            # Setup C uses the same sweep -> MSS -> FVG machine: the "sweep extreme" is the
+            # range high (sell) / low (buy), started at 10:00 and moved by every new high / low.
             for side in (Side.LONG, Side.SHORT):
-                self.trackers.append(RangeCTracker(self, side))
+                self.trackers.append(SetupTracker(self, "C", side, mss_start=c.range_start,
+                                                  entry_start=c.entry_start, entry_end=c.entry_end))
 
     def _tracker(self, setup: str, side: Side):
         for t in self.trackers:
@@ -561,6 +445,7 @@ class ICTLiquidityStrategy:
         # 2) update ranges / sweeps / trackers
         self._update_setup_a(bar, i)
         self._update_setup_b(bar, i, now)
+        self._update_setup_c(bar, i)
         for t in self.trackers:
             t.catch_up(i)
 
@@ -708,6 +593,17 @@ class ICTLiquidityStrategy:
                 elif not closed_inside and b.require_hourly_close_inside and t.state in PRE_TRADE + (PENDING,):
                     # PENDING trackers are cancelled in step 3 of on_bar
                     t._finish("9am candle closed outside the 8am range")
+
+    # ------------------------------------------------------------------
+    def _update_setup_c(self, bar: Bar, i: int) -> None:
+        """Setup C: the first bar of the 10:00-12:00 range starts both sides. From then on
+        the tracker's extreme follows every new range high (sell) / low (buy)."""
+        c = self.cfg.setup_c
+        if not c.enabled or not (c.range_start <= bar.ts.time() < c.range_end):
+            return
+        for t in self.trackers:
+            if t.setup == "C" and t.state == WAIT_SWEEP:
+                t.start_sweep(bar.high if t.side is Side.SHORT else bar.low, i, i)
 
     # ==================================================================
     # executor callbacks

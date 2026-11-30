@@ -85,12 +85,13 @@ class SetupCConfig:
     """Setup C - 10:00-12:00 range. Reversal trades from the range high and low.
 
     The range is built live from 10:00 (running high / low).
-    SELL: the first bearish FVG that forms after the range-high candle (the gap left by
-          the drop from the high); if there is none, the first IFVG (a bullish FVG that
-          price body-closed below) -> sell limit at the FVG midpoint / IFVG starting point.
+    SELL: after the range high, wait for the 1m MSS - a candle body-closing below the last
+          swing low (2 candles before & after) that formed before the high. Entry zone =
+          the FVGs between that swing and the MSS candle, same rules as Setup A: last FVG
+          midpoint (normally the FVG the MSS candle makes), the breaker if its 50% lies
+          beyond that FVG, or the IFVG starting point if there is no FVG.
     BUY : mirror image from the range low.
-    Only one zone per side. A new range high (low) starts the search again from there;
-    a zone that price body-closes through is replaced by the next one.
+    A new range high (low) before the order goes in means a new MSS is needed.
     Stop = range high (sell) / range low (buy), capped at ``max_stop_points``.
     Target = entry +/- ``target_points``.
     """

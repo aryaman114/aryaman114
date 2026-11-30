@@ -120,7 +120,7 @@ def main(exe: str) -> int:
     c_c.setup_c.target_points, c_c.setup_c.max_stop_points = 60, 40
     cases.append(("synthetic C only, TP 60 / max stop 40", list(synthetic_days(200, seed=8)), c_c,
                   ["EnableSetupA=False", "EnableSetupB=False", "CTargetPoints=60", "CMaxStopPoints=40"]))
-    for name in ("c_short_target", "c_short_drift"):
+    for name in ("c_short_target", "c_short_drift", "c_short_no_mss"):
         bars = getattr(sc, name)()
         cases.append((name, bars, cfg_for(a=False, b=False, c=True), ["EnableSetupA=False", "EnableSetupB=False"]))
         cases.append((name + " (mirror)", sc.mirror(bars, 20000), cfg_for(a=False, b=False, c=True),
