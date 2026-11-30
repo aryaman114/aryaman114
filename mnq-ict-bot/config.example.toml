@@ -25,7 +25,7 @@ zone_search_bars_after_mss = 5
 ifvg_lookback_bars = 30
 
 cancel_if_target_hit_before_entry = true
-trailing_enabled = true        # on/off: trailing stop
+# trailing stop: switched on per setup (setup_a.trailing_stop / setup_b.trailing_stop below)
 trailing_start_points = 50.0   # start trailing once the trade is this far in profit
 trailing_distance_points = 50.0  # stop follows the best price at this distance
 flatten_time = "11:30"       # everything closed
@@ -43,6 +43,7 @@ mss_start = "10:00"
 entry_start = "10:00"
 entry_end = "10:30"
 invalidate_on_5m_close_outside = true
+trailing_stop = true         # Setup A trades use the trailing stop
 
 [strategy.setup_b]           # 8am 1h candle range, 9am 1h candle sweep
 enabled = true
@@ -55,3 +56,4 @@ entry_start = "09:45"
 entry_end = "10:20"
 require_mss_close_inside_range = true
 require_hourly_close_inside = true
+trailing_stop = false        # Setup B trades keep a fixed SL / TP

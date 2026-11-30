@@ -7,10 +7,12 @@ from scenarios import (DAY, a_short_breaker, a_short_trail, a_short_trail_same_b
                        at, b_mss_before_930, b_short_target, mirror)
 
 
-def cfg(a=True, b=True, **kw) -> StrategyConfig:
+def cfg(a=True, b=True, trail_a=True, trail_b=False, **kw) -> StrategyConfig:
     c = StrategyConfig(**kw)
     c.setup_a.enabled = a
     c.setup_b.enabled = b
+    c.setup_a.trailing_stop = trail_a
+    c.setup_b.trailing_stop = trail_b
     return c
 
 
@@ -116,9 +118,17 @@ def test_candle_closing_through_new_trail_level_exits_at_market():
 
 
 def test_trailing_stop_off_keeps_the_original_stop():
-    t = only(run_backtest(a_short_trail(), cfg(b=False, trailing_enabled=False)).trades)
+    t = only(run_backtest(a_short_trail(), cfg(b=False, trail_a=False)).trades)
     assert "stop_now" not in t.extra
     assert t.exit_reason == "time exit"
+
+
+def test_setup_b_has_no_trailing_stop_by_default():
+    t = only(run_backtest(b_short_target(), cfg(a=False)).trades)
+    assert "stop_now" not in t.extra and t.exit_reason == "target"
+    # it can be switched on for B as well
+    t = only(run_backtest(b_short_target(), cfg(a=False, trail_b=True)).trades)
+    assert t.extra["stop_now"] < t.entry_price and t.exit_reason == "target"
 
 
 def test_trailing_start_and_distance_are_settings():

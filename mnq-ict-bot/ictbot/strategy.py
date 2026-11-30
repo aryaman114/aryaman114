@@ -15,8 +15,8 @@ Flow for each setup and each direction (long and short are tracked separately):
 * Zone   : an FVG in the direction of the trade (or an IFVG if there is none).
 * Entry  : limit order at the zone, only inside the setup's entry window.
 * Stop   : the sweep extreme (swing high/low), capped at ``max_stop_points``.
-* Target : ``target_points`` (100). Optional trailing stop: from +50 pts in profit the
-           stop follows the best price 50 pts behind it.
+* Target : ``target_points`` (100). Trailing stop (Setup A only by default): from +50 pts
+           in profit the stop follows the best price 50 pts behind it.
 * 11:30  : everything is flattened.
 """
 from __future__ import annotations
@@ -423,7 +423,8 @@ class ICTLiquidityStrategy:
         ``trailing_distance_points`` behind the best price. Never loosens it."""
         cfg, pos = self.cfg, self.position
         assert pos is not None
-        if not cfg.trailing_enabled or i <= pos.entry_idx:
+        on = cfg.setup_a.trailing_stop if pos.order.setup == "A" else cfg.setup_b.trailing_stop
+        if not on or i <= pos.entry_idx:
             return []   # the fill candle is skipped: its extreme may have printed before the fill
         side, sgn = pos.order.side, pos.order.side.sign
         if math.isnan(pos.best_price):

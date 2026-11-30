@@ -21,6 +21,7 @@ aRangeS     = input.session("0700-1000", "Range", group = G_A)
 aSweepS     = input.session("1000-1020", "Sweep window (5m candles)", group = G_A)
 aEntryS     = input.session("1000-1030", "Entry window", group = G_A)
 aInvalidate = input.bool(true, "Drop setup if a 5m candle closes back outside", group = G_A)
+aTrail      = input.bool(true, "Trailing stop", group = G_A, tooltip = "Setup A trades: from the start level the stop follows the best price at the trail distance (see Trade rules).")
 
 G_B = "Setup B  (8am range, 9am sweep)"
 bOn         = input.bool(true, "Enable Setup B", group = G_B)
@@ -30,6 +31,7 @@ bMssS       = input.session("0930-1020", "MSS window", group = G_B)
 bEntryS     = input.session("0945-1020", "Entry window", group = G_B)
 bMssInside  = input.bool(true, "MSS candle must close inside the 8am range", group = G_B)
 bHourInside = input.bool(true, "Cancel unfilled B if 9am candle closes outside", group = G_B)
+bTrail      = input.bool(false, "Trailing stop", group = G_B, tooltip = "Setup B trades: off = fixed SL / TP.")
 
 G_T = "Trade rules"
 tpPts       = input.float(100, "Target (points)", minval = 1, group = G_T)
@@ -54,8 +56,6 @@ flatM       = input.int(30, "minute", minval = 0, maxval = 59, inline = "fl", gr
 maxTrades   = input.int(2, "Max trades per day", minval = 0, group = G_T)
 maxPerSetup = input.int(1, "Max trades per setup", minval = 1, group = G_T)
 cancelOnTp  = input.bool(true, "Cancel order if target is hit before fill", group = G_T)
-trailOn     = input.bool(true, "Trailing stop", group = G_T,
-     tooltip = "On/off. Once a closed 1m candle has traded the start level in profit, the stop follows the best price at the trail distance and never loosens. If a candle already closed through the new stop level, the trade is closed at market.")
 trailStart  = input.float(50, "Trailing starts at (points in profit)", minval = 0, group = G_T)
 trailDist   = input.float(50, "Trail distance (points behind best price)", minval = 1, group = G_T)
 
@@ -874,7 +874,7 @@ if inRun
     if not na(ord) and ord.filled and not ord.done
         if nowM >= FLAT
             f_closeOrd(ord, close, "11:30 exit")
-        else if trailOn and k > ord.fillIdx
+        else if (ord.setup == "A" ? aTrail : bTrail) and k > ord.fillIdx
             // the fill candle is skipped: its extreme may have printed before the fill
             ord.best := ord.side == 1 ? math.max(ord.best, high) : math.min(ord.best, low)
             if (ord.best - ord.fillPx) * ord.side >= trailStart

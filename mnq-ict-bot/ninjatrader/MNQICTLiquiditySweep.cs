@@ -11,8 +11,8 @@
 //             the breaker's wick instead. No FVG -> IFVG, entry at its starting point.
 //   Entry   : limit order only inside the entry window (A 10:00-10:30, B 9:45-10:20)
 //   Exit    : TP 100 pts, SL = sweep extreme capped at 100 pts, everything flat at
-//             11:30, max 2 trades per day. Optional trailing stop (on by default):
-//             from +50 pts in profit the stop follows the best price 50 pts behind.
+//             11:30, max 2 trades per day. Trailing stop for Setup A (on by default;
+//             off for Setup B): from +50 pts the stop follows the best price 50 pts behind.
 //
 // Install: copy this file to  Documents\NinjaTrader 8\bin\Custom\Strategies\
 //          then NinjaScript Editor -> Compile (F5).
@@ -248,6 +248,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ASweepStart = 1000; ASweepEnd = 1020;
                 AEntryStart = 1000; AEntryEnd = 1030;
                 AInvalidateOnCloseOutside = true;
+                ATrailingStop = true;
                 // Setup B
                 EnableSetupB = true;
                 BRangeStart = 800; BRangeEnd = 900;
@@ -256,6 +257,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BEntryStart = 945; BEntryEnd = 1020;
                 BMssCloseInsideRange = true;
                 BCancelIfHourClosesOutside = true;
+                BTrailingStop = false;
                 // Trade rules
                 Contracts = 1;
                 TargetPoints = 100;
@@ -271,7 +273,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ZoneSearchBars = 5;
                 IfvgLookback = 30;
                 CancelIfTargetFirst = true;
-                UseTrailingStop = true;
                 TrailStartPoints = 50;
                 TrailDistancePoints = 50;
                 FlattenTime = 1130;
@@ -455,7 +456,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         // through the new stop level, the position is closed at market.
         private void Trail(IctBar bar, int i)
         {
-            if (!UseTrailingStop || i <= pos.EntryIdx) return;
+            bool on = pos.Ord.Setup == "A" ? ATrailingStop : BTrailingStop;
+            if (!on || i <= pos.EntryIdx) return;
             int side = pos.Ord.Side;
             pos.Best = side == 1 ? Math.Max(pos.Best, bar.H) : Math.Min(pos.Best, bar.L);
             if ((pos.Best - pos.Entry) * side < TrailStartPoints) return;
@@ -1137,6 +1139,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool AInvalidateOnCloseOutside { get; set; }
 
         [NinjaScriptProperty]
+        [Display(Name = "Trailing stop", Description = "Setup A trades: from the start level the stop follows the best price at the trail distance (see 3. Trade rules).", GroupName = "1. Setup A (7-10 range, 5m sweep)", Order = 9)]
+        public bool ATrailingStop { get; set; }
+
+        [NinjaScriptProperty]
         [Display(Name = "Enable Setup B", GroupName = "2. Setup B (8am range, 9am sweep)", Order = 1)]
         public bool EnableSetupB { get; set; }
 
@@ -1182,6 +1188,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Cancel unfilled B if 9am candle closes outside", GroupName = "2. Setup B (8am range, 9am sweep)", Order = 10)]
         public bool BCancelIfHourClosesOutside { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Trailing stop", Description = "Setup B trades: off = fixed SL / TP. On = same trailing stop as Setup A.", GroupName = "2. Setup B (8am range, 9am sweep)", Order = 11)]
+        public bool BTrailingStop { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, int.MaxValue)]
@@ -1248,12 +1258,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool CancelIfTargetFirst { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Trailing stop", Description = "On/off. From the start level the stop follows the best price at the trail distance and never loosens.", GroupName = "3. Trade rules", Order = 20)]
-        public bool UseTrailingStop { get; set; }
-
-        [NinjaScriptProperty]
         [Range(0, double.MaxValue)]
-        [Display(Name = "Trailing starts at (points in profit)", GroupName = "3. Trade rules", Order = 21)]
+        [Display(Name = "Trailing starts at (points in profit)", Description = "Used by the setups whose Trailing stop is on (Setup A by default).", GroupName = "3. Trade rules", Order = 21)]
         public double TrailStartPoints { get; set; }
 
         [NinjaScriptProperty]

@@ -54,10 +54,12 @@ def cs_trades(exe, bars, args):
     return rows
 
 
-def cfg_for(a=True, b=True, **kw):
+def cfg_for(a=True, b=True, trail_a=True, trail_b=False, **kw):
     c = StrategyConfig(**kw)
     c.setup_a.enabled = a
     c.setup_b.enabled = b
+    c.setup_a.trailing_stop = trail_a
+    c.setup_b.trailing_stop = trail_b
     return c
 
 
@@ -81,7 +83,11 @@ def main(exe: str) -> int:
     cases.append(("synthetic, no breaker", list(synthetic_days(150, seed=4)),
                   cfg_for(use_breaker=False), ["UseBreaker=False"]))
     cases.append(("synthetic, trailing off", list(synthetic_days(150, seed=5)),
-                  cfg_for(trailing_enabled=False), ["UseTrailingStop=False"]))
+                  cfg_for(trail_a=False), ["ATrailingStop=False"]))
+    cases.append(("synthetic, trailing on for A and B", list(synthetic_days(150, seed=8)),
+                  cfg_for(trail_b=True), ["BTrailingStop=True"]))
+    cases.append(("b_short_target, B trailing on", sc.b_short_target(), cfg_for(a=False, trail_b=True),
+                  ["EnableSetupA=False", "BTrailingStop=True"]))
     cases.append(("synthetic, trail from 30 pts at 20 pts", list(synthetic_days(150, seed=6)),
                   cfg_for(trailing_start_points=30, trailing_distance_points=20),
                   ["TrailStartPoints=30", "TrailDistancePoints=20"]))

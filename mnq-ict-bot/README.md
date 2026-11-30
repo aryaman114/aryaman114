@@ -61,8 +61,8 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
   **10:00–10:30**.
 - **Stop loss:** the sweep swing low, or **entry − 100 points** if the swing is further.
 - **Target:** **entry + 100 points**.
-- **Exit:** only at the target, the stop, or **11:30**. With the **trailing stop** on,
-  from **+50 points** the stop follows the best price **50 points** behind it.
+- **Exit:** the target, the **trailing stop** or **11:30**. From **+50 points** the
+  stop follows the best price **50 points** behind it (Setup A only).
 
 **🔴 Sell setup (A)**
 - Mark the **7:00–10:00 range** (high and low).
@@ -76,8 +76,8 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
   goes at the **IFVG starting point**. The order works only **10:00–10:30**.
 - **Stop loss:** the sweep swing high, or **entry + 100 points** if the swing is further.
 - **Target:** **entry − 100 points**.
-- **Exit:** only at the target, the stop, or **11:30**. With the **trailing stop** on,
-  from **+50 points** the stop follows the best price **50 points** behind it.
+- **Exit:** the target, the **trailing stop** or **11:30**. From **+50 points** the
+  stop follows the best price **50 points** behind it (Setup A only).
 
 ### Setup B: 8am hourly candle range, 9am hourly candle sweep
 
@@ -94,7 +94,8 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
   works only **9:45–10:20**.
 - **Stop loss:** the sweep swing low, capped at **100 points**.
 - **Target:** **+100 points**.
-- **Exit:** only at the target, the stop, or **11:30** (trailing stop from +50 points if on).
+- **Exit:** only at the target, the fixed stop, or **11:30**. Setup B has **no
+  trailing stop** (it can be switched on in the settings).
 
 **🔴 Sell setup (B)**
 - Mark the **8:00 1h candle** high and low as the range.
@@ -109,16 +110,18 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
   works only **9:45–10:20**.
 - **Stop loss:** the sweep swing high, capped at **100 points**.
 - **Target:** **−100 points**.
-- **Exit:** only at the target, the stop, or **11:30** (trailing stop from +50 points if on).
+- **Exit:** only at the target, the fixed stop, or **11:30**. Setup B has **no
+  trailing stop** (it can be switched on in the settings).
 
 ### Rules for both setups
 - Only one order or position is open at a time.
 - An order that hasn't filled is cancelled when its entry window ends, when price reaches
   the target first, or at 11:30.
 - After a setup has traded once, it is finished for the day.
-- **Trailing stop (on/off, on by default):** once a closed 1m candle has traded
-  **50 points** in profit, the stop follows the best price reached, **50 points**
-  behind it. For a buy it trails below the highest high; for a sell, above the lowest
+- **Trailing stop, Setup A only:** on for Setup A, off for Setup B (Setup B keeps a
+  fixed stop and target). Each setup has its own on/off switch. Once a closed 1m candle
+  has traded **50 points** in profit, the stop follows the best price reached,
+  **50 points** behind it. For a buy it trails below the highest high; for a sell, above the lowest
   low. It only moves in the trade's favour and is checked at each 1m close.
   - Example (sell at 20029): price trades down to 19975 (+54), so the stop moves to
     20025. Further lows pull it down 1-for-1.
@@ -126,8 +129,8 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
     printed before the fill.
   - If a candle has already closed through the new stop level, the position is closed
     at market ("trailing exit").
-  - Settings: `trailing_enabled`, `trailing_start_points` (50) and
-    `trailing_distance_points` (50).
+  - Settings: `setup_a.trailing_stop` (true), `setup_b.trailing_stop` (false),
+    `trailing_start_points` (50) and `trailing_distance_points` (50).
 
 ### Places where I had to interpret your rules (all configurable)
 - **The 9am candle closes at 10:00, but Setup B entries start at 9:45.** The bot therefore
@@ -188,7 +191,7 @@ the same trades, and it draws the setups on the chart.
 - All rule times are New York time. The strategy converts from your NinjaTrader time
   zone, so it works wherever your PC is set.
 - Every setting (times, target, stop cap, FVG/IFVG/breaker entry modes, swing size,
-  trailing stop on/off / start / distance, max trades, colours) is in the strategy's property
+  trailing stop on/off per setup / start / distance, max trades, colours) is in the strategy's property
   grid.
 - The trailing stop moves the working stop order with `SetStopLoss` from the first 1m close
   that is 50 points in profit.
@@ -199,7 +202,7 @@ the same trades, and it draws the setups on the chart.
 **Tested against the Python bot:** `ninjatrader/test/` compiles the strategy with C# 5
 rules against stand-ins for NinjaTrader's classes and runs it bar-by-bar on the same data
 as the Python backtester. `compare.py` checks every test scenario, their mirror images
-and the synthetic runs, with the trailing stop on, off and with other settings. All 27 cases
+and the synthetic runs, with the trailing stop on, off and with other settings. All 29 cases
 produce identical trades: entry, stop, target, exit
 time, exit price and reason.
 
@@ -242,7 +245,8 @@ What it draws:
 - **Trade rules:** target points, max stop, stop buffer, which FVG to enter (last/first),
   FVG entry (midpoint/edge), IFVG entry (starting point/midpoint), breaker on/off and
   how far back to search for it,
-  swing strength, trailing stop on/off with its start and distance, flatten time, max
+  swing strength, trailing stop start and distance (the on/off switch is in each setup's
+  group), flatten time, max
   trades, and every session window.
 
 **Alerts:** *Create alert* → condition *ICT Sweep A/B* → *Any alert() function call*. You
