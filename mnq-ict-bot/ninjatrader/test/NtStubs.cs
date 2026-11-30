@@ -156,6 +156,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             MarketPosition marketPosition, string orderId, DateTime time) { }
         protected virtual void OnPositionUpdate(Position position, double averagePrice, int quantity, MarketPosition marketPosition) { }
 
+        // members the real NinjaTrader Strategy base class also has (name-clash check)
+        public object Swing(int strength) { return null; }
+        public void Log(string message, int logLevel) { }
+        public object Zone, Tracker, Choice;
+
         public bool Quiet = true;
         public void Print(object o) { if (!Quiet) Console.WriteLine(o); }
         public void RemoveDrawObject(string tag) { }

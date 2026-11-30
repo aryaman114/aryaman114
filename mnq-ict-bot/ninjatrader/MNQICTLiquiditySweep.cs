@@ -54,14 +54,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         private const int IT = 5;   // in trade
         private const int DN = 6;   // finished for the day
 
-        private class Bar1
+        private class IctBar
         {
             public double O, H, L, C;
             public DateTime T;      // NinjaTrader bar time stamp (bar close), used for drawing
             public int M;           // New York minute of day of the bar OPEN
         }
 
-        private class Swing
+        private class IctSwing
         {
             public int Idx;
             public double Px;
@@ -70,24 +70,24 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // Fractal swings: n candles before (strictly lower highs / higher lows) and
         // n candles after (lower-or-equal highs / higher-or-equal lows).
-        private class SwingTracker
+        private class IctSwingTracker
         {
             public readonly int N;
-            public readonly List<Swing> Highs = new List<Swing>();
-            public readonly List<Swing> Lows = new List<Swing>();
-            public SwingTracker(int n) { N = n; }
+            public readonly List<IctSwing> Highs = new List<IctSwing>();
+            public readonly List<IctSwing> Lows = new List<IctSwing>();
+            public IctSwingTracker(int n) { N = n; }
 
-            public void Update(List<Bar1> bars)
+            public void Update(List<IctBar> bars)
             {
                 int i = bars.Count - 1;
                 int j = i - N;
                 if (j - N < 0) return;
-                Bar1 c = bars[j];
+                IctBar c = bars[j];
                 bool isH = true, isL = true;
                 for (int q = j - N; q <= i; q++)
                 {
                     if (q == j) continue;
-                    Bar1 b = bars[q];
+                    IctBar b = bars[q];
                     if (q < j)
                     {
                         if (!(c.H > b.H)) isH = false;
@@ -99,16 +99,16 @@ namespace NinjaTrader.NinjaScript.Strategies
                         if (!(c.L <= b.L)) isL = false;
                     }
                 }
-                if (isH) Highs.Add(new Swing { Idx = j, Px = c.H, Conf = i });
-                if (isL) Lows.Add(new Swing { Idx = j, Px = c.L, Conf = i });
+                if (isH) Highs.Add(new IctSwing { Idx = j, Px = c.H, Conf = i });
+                if (isL) Lows.Add(new IctSwing { Idx = j, Px = c.L, Conf = i });
             }
 
             // newest swing with Idx < beforeIdx (if >= 0), Idx >= minIdx (if >= 0), known by confBy
-            public static Swing Latest(List<Swing> list, int beforeIdx, int minIdx, int confBy)
+            public static IctSwing Latest(List<IctSwing> list, int beforeIdx, int minIdx, int confBy)
             {
                 for (int q = list.Count - 1; q >= 0; q--)
                 {
-                    Swing s = list[q];
+                    IctSwing s = list[q];
                     if (beforeIdx >= 0 && s.Idx >= beforeIdx) continue;
                     if (s.Conf > confBy) continue;
                     if (minIdx >= 0 && s.Idx < minIdx) return null;
@@ -118,7 +118,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
-        private class Zone
+        private class IctZone
         {
             public string Kind;     // FVG, IFVG, BREAKER
             public int Side;        // 1 buy, -1 sell
@@ -135,25 +135,25 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return Edge;
             }
 
-            public bool InvalidatedBy(Bar1 b)
+            public bool InvalidatedBy(IctBar b)
             {
                 return Side == -1 ? b.C > Top : b.C < Bot;
             }
         }
 
-        private class Choice
+        private class IctChoice
         {
-            public Zone Entry, First, Last, Breaker;
+            public IctZone Entry, First, Last, Breaker;
         }
 
-        private class Candle5
+        private class IctCandle5
         {
             public int Start;
             public double O, H, L, C;
             public int HiIdx, LoIdx;
         }
 
-        private class Tracker
+        private class IctTracker
         {
             public string Setup;
             public int Side;
@@ -163,7 +163,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public double Ext = double.NaN;
             public int ExtIdx = -1, LastIdx = -1, ConsumedRef = -1, MssIdx = -1, MssRefIdx = -1;
             public double MssPx = double.NaN;
-            public Zone Zone, First, Last, Breaker;
+            public IctZone IctZone, First, Last, Breaker;
             public bool HasOrder;
             public double Entry = double.NaN, Stop = double.NaN, Target = double.NaN;
             public int ReadySeq;
@@ -172,18 +172,18 @@ namespace NinjaTrader.NinjaScript.Strategies
             public string Name { get { return Setup + (Side == 1 ? "-BUY" : "-SELL"); } }
         }
 
-        private class OrderInfo
+        private class IctOrder
         {
             public string Signal, Setup, Kind;
-            public Tracker Tr;
+            public IctTracker Tr;
             public int Side;
             public double Entry, Stop, Target;
             public DateTime PlacedTime;
         }
 
-        private class Pos
+        private class IctPos
         {
-            public OrderInfo Ord;
+            public IctOrder Ord;
             public double Entry;
             public int EntryIdx;
             public bool Closing;
@@ -197,17 +197,17 @@ namespace NinjaTrader.NinjaScript.Strategies
         private TimeZoneInfo etZone;
         private bool barsOk;
         private DateTime day = DateTime.MinValue;
-        private List<Bar1> bars = new List<Bar1>();
-        private SwingTracker swings;
-        private List<Tracker> trackers = new List<Tracker>();
+        private List<IctBar> bars = new List<IctBar>();
+        private IctSwingTracker swings;
+        private List<IctTracker> trackers = new List<IctTracker>();
         private int tradesToday, tradesA, tradesB, readyCounter, orderSeq;
         private double aHi, aLo, bHi, bLo, bLast;
         private bool bChecked;
-        private Candle5 cur5;
+        private IctCandle5 cur5;
         private DateTime aBoxStart, bBoxStart;
-        private OrderInfo pending, lastOrder;
+        private IctOrder pending, lastOrder;
         private Order entryOrder;
-        private Pos pos;
+        private IctPos pos;
         private string lastExitName;
         private double lastExitPrice;
         private bool drawOk;
@@ -317,7 +317,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private double RoundPx(double p) { return Instrument.MasterInstrument.RoundToTickSize(p); }
 
-        private void Log(string msg)
+        private void Note(string msg)
         {
             if (PrintEvents) Print(day.ToString("yyyy-MM-dd") + " " + msg);
         }
@@ -328,15 +328,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             day = d;
             P = "ICT" + d.ToString("yyyyMMdd");
-            bars = new List<Bar1>();
-            swings = new SwingTracker(SwingStrength);
+            bars = new List<IctBar>();
+            swings = new IctSwingTracker(SwingStrength);
             tradesToday = tradesA = tradesB = readyCounter = orderSeq = 0;
             aHi = double.NegativeInfinity; aLo = double.PositiveInfinity;
             bHi = double.NegativeInfinity; bLo = double.PositiveInfinity;
             bLast = double.NaN;
             bChecked = false;
             cur5 = null;
-            trackers = new List<Tracker>();
+            trackers = new List<IctTracker>();
             if (EnableSetupA)
             {
                 trackers.Add(NewTracker("A", 1, Hm(ASweepStart), Hm(AEntryStart), Hm(AEntryEnd), false));
@@ -349,9 +349,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
-        private static Tracker NewTracker(string setup, int side, int mssStart, int entryStart, int entryEnd, bool filterB)
+        private static IctTracker NewTracker(string setup, int side, int mssStart, int entryStart, int entryEnd, bool filterB)
         {
-            Tracker t = new Tracker();
+            IctTracker t = new IctTracker();
             t.Setup = setup;
             t.Side = side;
             t.MssStart = mssStart;
@@ -361,14 +361,14 @@ namespace NinjaTrader.NinjaScript.Strategies
             return t;
         }
 
-        private Tracker FindTracker(string setup, int side)
+        private IctTracker FindTracker(string setup, int side)
         {
-            foreach (Tracker t in trackers)
+            foreach (IctTracker t in trackers)
                 if (t.Setup == setup && t.Side == side) return t;
             return null;
         }
 
-        private static bool PreTrade(Tracker t) { return t.State <= RD; }
+        private static bool PreTrade(IctTracker t) { return t.State <= RD; }
         #endregion
 
         #region Main loop
@@ -382,7 +382,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (pos != null) Print("MNQICTLiquiditySweep: new day with an open position - still managing it");
                 ResetDay(etOpen.Date);
             }
-            Bar1 bar = new Bar1();
+            IctBar bar = new IctBar();
             bar.O = Open[0]; bar.H = High[0]; bar.L = Low[0]; bar.C = Close[0];
             bar.T = Time[0];
             bar.M = etOpen.Hour * 60 + etOpen.Minute;
@@ -410,13 +410,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             // 2) ranges, sweeps, setups
             UpdateSetupA(bar, i);
             UpdateSetupB(bar, i, now);
-            foreach (Tracker t in trackers)
+            foreach (IctTracker t in trackers)
                 CatchUp(t, i);
 
             // 3) cancel the working entry order?
             if (pending != null)
             {
-                Tracker t = pending.Tr;
+                IctTracker t = pending.Tr;
                 string why = null;
                 if (now >= Hm(FlattenTime)) why = "flatten time";
                 else if (t == null || t.State != PD) why = "setup invalidated";
@@ -424,7 +424,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 else if (t.CancelReason != null) why = t.CancelReason;
                 if (why != null)
                 {
-                    Log("cancel " + pending.Signal + ": " + why);
+                    Note("cancel " + pending.Signal + ": " + why);
                     if (entryOrder != null) CancelOrder(entryOrder);
                     if (t != null && t.State == PD) Finish(t, why);
                     lastOrder = pending;
@@ -435,8 +435,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             // 4) place a new limit order (only inside the entry window)
             if (pos == null && pending == null && tradesToday < MaxTradesPerDay && now < Hm(FlattenTime))
             {
-                Tracker best = null;
-                foreach (Tracker t in trackers)
+                IctTracker best = null;
+                foreach (IctTracker t in trackers)
                 {
                     int used = t.Setup == "A" ? tradesA : tradesB;
                     if (t.State == RD && now >= t.EntryStart && now < t.EntryEnd && used < MaxTradesPerSetup)
@@ -451,7 +451,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         // Once a closed 1m candle has traded BreakevenTriggerPoints in profit, move the stop to
         // the entry price (+ offset). The fill candle is skipped (its extreme may have printed
         // before the fill). If that candle already closed back at/through entry, exit at market.
-        private void Breakeven(Bar1 bar, int i)
+        private void Breakeven(IctBar bar, int i)
         {
             if (!UseBreakeven || pos.BeDone || i <= pos.EntryIdx) return;
             int side = pos.Ord.Side;
@@ -461,17 +461,17 @@ namespace NinjaTrader.NinjaScript.Strategies
             pos.BeDone = true;
             if ((side == 1 && bar.C <= be) || (side == -1 && bar.C >= be))
             {
-                Log(string.Format("{0}: +{1} pts reached but closed back at entry -> exit at market", pos.Ord.Signal, BreakevenTriggerPoints));
+                Note(string.Format("{0}: +{1} pts reached but closed back at entry -> exit at market", pos.Ord.Signal, BreakevenTriggerPoints));
                 pos.Closing = true;
                 ExitAtMarket("Breakeven exit");
                 return;
             }
-            Log(string.Format("{0}: +{1} pts reached -> stop to breakeven {2}", pos.Ord.Signal, BreakevenTriggerPoints, be));
+            Note(string.Format("{0}: +{1} pts reached -> stop to breakeven {2}", pos.Ord.Signal, BreakevenTriggerPoints, be));
             SetStopLoss(pos.Ord.Signal, CalculationMode.Price, be, false);
             pos.Ord.Stop = be;   // the chart's SL line follows
         }
 
-        private string ExitReason(Bar1 bar, int i, int now)
+        private string ExitReason(IctBar bar, int i, int now)
         {
             if (now >= Hm(FlattenTime)) return "Time exit";
             return null;
@@ -479,7 +479,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         #endregion
 
         #region Setup A / Setup B
-        private void UpdateSetupA(Bar1 bar, int i)
+        private void UpdateSetupA(IctBar bar, int i)
         {
             if (!EnableSetupA) return;
             int rs = Hm(ARangeStart), re = Hm(ARangeEnd);
@@ -489,14 +489,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                 aHi = Math.Max(aHi, bar.H);
                 aLo = Math.Min(aLo, bar.L);
             }
-            List<Candle5> done = Add5m(bar, i);
+            List<IctCandle5> done = Add5m(bar, i);
             if (bar.M < re) return;   // candles before the range end are not sweep candles
-            foreach (Candle5 c in done) OnACandle(c, i);
+            foreach (IctCandle5 c in done) OnACandle(c, i);
         }
 
-        private List<Candle5> Add5m(Bar1 bar, int i)
+        private List<IctCandle5> Add5m(IctBar bar, int i)
         {
-            List<Candle5> done = new List<Candle5>();
+            List<IctCandle5> done = new List<IctCandle5>();
             int bucket = (bar.M / 5) * 5;
             if (cur5 != null && cur5.Start != bucket)
             {
@@ -505,7 +505,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             if (cur5 == null)
             {
-                cur5 = new Candle5 { Start = bucket, O = bar.O, H = bar.H, L = bar.L, C = bar.C, HiIdx = i, LoIdx = i };
+                cur5 = new IctCandle5 { Start = bucket, O = bar.O, H = bar.H, L = bar.L, C = bar.C, HiIdx = i, LoIdx = i };
             }
             else
             {
@@ -521,12 +521,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             return done;
         }
 
-        private void OnACandle(Candle5 c, int i)
+        private void OnACandle(IctCandle5 c, int i)
         {
             if (double.IsInfinity(aHi) || double.IsInfinity(aLo)) return;
             if (AInvalidateOnCloseOutside)
             {
-                foreach (Tracker t in trackers)
+                foreach (IctTracker t in trackers)
                 {
                     if (t.Setup != "A" || !(t.State == WM || t.State == SZ || t.State == RD)) continue;
                     if ((t.Side == -1 && c.C > aHi) || (t.Side == 1 && c.C < aLo))
@@ -535,12 +535,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             if (c.Start < Hm(ASweepStart) || c.Start >= Hm(ASweepEnd)) return;
             if (!(c.C > aLo && c.C < aHi)) return;   // body must close back inside the range
-            Tracker sell = FindTracker("A", -1), buy = FindTracker("A", 1);
+            IctTracker sell = FindTracker("A", -1), buy = FindTracker("A", 1);
             if (c.H > aHi && sell != null) StartSweep(sell, c.H, c.HiIdx, i);
             if (c.L < aLo && buy != null) StartSweep(buy, c.L, c.LoIdx, i);
         }
 
-        private void UpdateSetupB(Bar1 bar, int i, int now)
+        private void UpdateSetupB(IctBar bar, int i, int now)
         {
             if (!EnableSetupB) return;
             if (bar.M >= Hm(BRangeStart) && bar.M < Hm(BRangeEnd))
@@ -554,7 +554,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (bar.M >= Hm(BSweepStart) && bar.M < Hm(BSweepEnd))
             {
                 bLast = bar.C;
-                Tracker sell = FindTracker("B", -1), buy = FindTracker("B", 1);
+                IctTracker sell = FindTracker("B", -1), buy = FindTracker("B", 1);
                 if (bar.H > bHi && sell != null) StartSweep(sell, bar.H, i, i);
                 if (bar.L < bLo && buy != null) StartSweep(buy, bar.L, i, i);
             }
@@ -562,7 +562,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 bChecked = true;
                 bool inside = bLast > bLo && bLast < bHi;
-                foreach (Tracker t in trackers)
+                foreach (IctTracker t in trackers)
                 {
                     if (t.Setup != "B") continue;
                     if (t.State == WS) Finish(t, "9am candle did not sweep the 8am range");
@@ -574,37 +574,37 @@ namespace NinjaTrader.NinjaScript.Strategies
         #endregion
 
         #region Setup state machine
-        private void Finish(Tracker t, string reason)
+        private void Finish(IctTracker t, string reason)
         {
-            if (t.State != DN) Log(t.Name + ": done (" + reason + ")");
+            if (t.State != DN) Note(t.Name + ": done (" + reason + ")");
             t.State = DN;
         }
 
-        private double Beyond(Tracker t, Bar1 b)
+        private double Beyond(IctTracker t, IctBar b)
         {
             if (t.Side == -1) return b.H > t.Ext ? b.H : double.NaN;
             return b.L < t.Ext ? b.L : double.NaN;
         }
 
-        private bool TargetHit(Tracker t, Bar1 b)
+        private bool TargetHit(IctTracker t, IctBar b)
         {
             if (!CancelIfTargetFirst || !t.HasOrder) return false;
             return t.Side == -1 ? b.L <= t.Target : b.H >= t.Target;
         }
 
-        private void StartSweep(Tracker t, double ext, int extIdx, int upto)
+        private void StartSweep(IctTracker t, double ext, int extIdx, int upto)
         {
             if (t.State != WS) return;
             t.State = WM;
             t.Ext = ext;
             t.ExtIdx = extIdx;
             t.LastIdx = extIdx - 1;
-            Log(string.Format("{0}: liquidity sweep at {1}", t.Name, ext));
+            Note(string.Format("{0}: liquidity sweep at {1}", t.Name, ext));
             if (drawOk) DrawSweep(t);
             CatchUp(t, upto);
         }
 
-        private void CatchUp(Tracker t, int upto)
+        private void CatchUp(IctTracker t, int upto)
         {
             for (int k = t.LastIdx + 1; k <= upto; k++)
             {
@@ -614,9 +614,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
-        private void Step(Tracker t, int k)
+        private void Step(IctTracker t, int k)
         {
-            Bar1 b = bars[k];
+            IctBar b = bars[k];
             if (b.M >= t.EntryEnd && PreTrade(t))
             {
                 Finish(t, "entry window over");
@@ -643,11 +643,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     Finish(t, "target reached before entry");
                 }
-                else if (t.Zone != null && t.Zone.InvalidatedBy(b))
+                else if (t.IctZone != null && t.IctZone.InvalidatedBy(b))
                 {
-                    Log(t.Name + ": " + t.Zone.Kind + " closed through, searching again");
+                    Note(t.Name + ": " + t.IctZone.Kind + " closed through, searching again");
                     RemoveZoneDrawings(t);
-                    t.Zone = null;
+                    t.IctZone = null;
                     t.HasOrder = false;
                     t.State = SZ;
                     SeekZone(t, k);
@@ -659,21 +659,21 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
-        private void ResetToMss(Tracker t, double nx, int k)
+        private void ResetToMss(IctTracker t, double nx, int k)
         {
             t.State = WM;
             t.Ext = nx;
             t.ExtIdx = k;
-            t.Zone = null;
+            t.IctZone = null;
             t.HasOrder = false;
             RemoveMssDrawings(t);
             RemoveZoneDrawings(t);
             if (drawOk) DrawSweep(t);
         }
 
-        private void StepMss(Tracker t, int k)
+        private void StepMss(IctTracker t, int k)
         {
-            Bar1 b = bars[k];
+            IctBar b = bars[k];
             double nx = Beyond(t, b);
             if (!double.IsNaN(nx))
             {
@@ -681,9 +681,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 t.ExtIdx = k;
                 if (drawOk) DrawSweep(t);
             }
-            Swing rf = t.Side == -1
-                ? SwingTracker.Latest(swings.Lows, t.ExtIdx, -1, k)
-                : SwingTracker.Latest(swings.Highs, t.ExtIdx, -1, k);
+            IctSwing rf = t.Side == -1
+                ? IctSwingTracker.Latest(swings.Lows, t.ExtIdx, -1, k)
+                : IctSwingTracker.Latest(swings.Highs, t.ExtIdx, -1, k);
             bool broke = rf != null && (t.Side == -1 ? b.C < rf.Px : b.C > rf.Px);
             if (!broke) return;
             if (t.ConsumedRef == rf.Idx) return;
@@ -697,23 +697,23 @@ namespace NinjaTrader.NinjaScript.Strategies
             t.MssRefIdx = rf.Idx;
             t.MssPx = rf.Px;
             t.State = SZ;
-            Log(string.Format("{0}: MSS close {1} through swing {2}", t.Name, b.C, rf.Px));
+            Note(string.Format("{0}: MSS close {1} through swing {2}", t.Name, b.C, rf.Px));
             if (drawOk) DrawMss(t);
             SeekZone(t, k);
         }
 
-        private void SeekZone(Tracker t, int k)
+        private void SeekZone(IctTracker t, int k)
         {
             if (k < t.MssIdx + 1) return;   // let the MSS candle complete its 3-candle pattern
             double buf = StopBufferTicks * TickSize;
             double swingStop = t.Side == -1 ? t.Ext + buf : t.Ext - buf;
-            Choice ch = FindEntryZone(t.Side, t.ExtIdx, t.MssIdx, k, swingStop, t.MssRefIdx);
+            IctChoice ch = FindEntryZone(t.Side, t.ExtIdx, t.MssIdx, k, swingStop, t.MssRefIdx);
             if (ch == null)
             {
                 if (k - t.MssIdx >= ZoneSearchBars) Finish(t, "no FVG/IFVG after MSS");
                 return;
             }
-            Zone z = ch.Entry;
+            IctZone z = ch.Entry;
             string mode;
             if (z.Kind == "FVG") mode = FvgEntry == MnqIctFvgEntry.Midpoint ? "ce" : "edge";
             else if (z.Kind == "IFVG") mode = IfvgEntry == MnqIctIfvgEntry.Midpoint ? "ce" : "edge";
@@ -726,7 +726,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             double ticks = stop / TickSize;
             stop = (t.Side == 1 ? Math.Floor(ticks + 1e-9) : Math.Ceiling(ticks - 1e-9)) * TickSize;
             stop = RoundPx(stop);
-            t.Zone = z;
+            t.IctZone = z;
             t.First = ch.First;
             t.Last = ch.Last;
             t.Breaker = ch.Breaker;
@@ -737,14 +737,14 @@ namespace NinjaTrader.NinjaScript.Strategies
             t.State = RD;
             readyCounter++;
             t.ReadySeq = readyCounter;
-            Log(string.Format("{0}: {1} [{2}-{3}] -> entry {4} ({5}) stop {6} target {7}", t.Name, z.Kind, z.Bot, z.Top,
+            Note(string.Format("{0}: {1} [{2}-{3}] -> entry {4} ({5}) stop {6} target {7}", t.Name, z.Kind, z.Bot, z.Top,
                 entry, mode == "ce" ? "midpoint" : mode == "wick_mid" ? "wick midpoint" : "edge", stop, t.Target));
             if (drawOk) DrawZones(t);
         }
         #endregion
 
         #region FVG / IFVG / breaker
-        private bool ClosedThrough(Zone z, int start, int end)
+        private bool ClosedThrough(IctZone z, int start, int end)
         {
             for (int k = start; k <= end; k++)
                 if (z.InvalidatedBy(bars[k])) return true;
@@ -752,18 +752,18 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         // FVGs whose 1st candle is at/after firstC1 and whose middle candle is at/before lastMid
-        private List<Zone> FindFvgs(int side, int firstC1, int upto, int lastMid)
+        private List<IctZone> FindFvgs(int side, int firstC1, int upto, int lastMid)
         {
-            List<Zone> res = new List<Zone>();
+            List<IctZone> res = new List<IctZone>();
             int stop = lastMid < 0 ? upto : Math.Min(upto, lastMid + 1);
             for (int j = Math.Max(firstC1 + 1, 1); j < stop; j++)
             {
-                Bar1 c1 = bars[j - 1], c3 = bars[j + 1];
-                Zone z = null;
+                IctBar c1 = bars[j - 1], c3 = bars[j + 1];
+                IctZone z = null;
                 if (side == -1 && c1.L > c3.H)
-                    z = new Zone { Kind = "FVG", Side = side, Top = c1.L, Bot = c3.H };
+                    z = new IctZone { Kind = "FVG", Side = side, Top = c1.L, Bot = c3.H };
                 else if (side == 1 && c1.H < c3.L)
-                    z = new Zone { Kind = "FVG", Side = side, Top = c3.L, Bot = c1.H };
+                    z = new IctZone { Kind = "FVG", Side = side, Top = c3.L, Bot = c1.H };
                 if (z == null) continue;
                 z.FormedIdx = j + 1; z.ActiveIdx = j + 1; z.StartIdx = j - 1;
                 if (!ClosedThrough(z, j + 2, upto)) res.Add(z);
@@ -772,12 +772,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         // IFVG: an opposite FVG that price body-closed through after the sweep extreme
-        private List<Zone> FindIfvgs(int side, int extIdx, int upto, int lookback)
+        private List<IctZone> FindIfvgs(int side, int extIdx, int upto, int lookback)
         {
-            List<Zone> res = new List<Zone>();
+            List<IctZone> res = new List<IctZone>();
             for (int j = Math.Max(1, extIdx - lookback); j < upto; j++)
             {
-                Bar1 c1 = bars[j - 1], c3 = bars[j + 1];
+                IctBar c1 = bars[j - 1], c3 = bars[j + 1];
                 double top, bot;
                 if (side == -1 && c1.H < c3.L) { top = c3.L; bot = c1.H; }
                 else if (side == 1 && c1.L > c3.H) { top = c1.L; bot = c3.H; }
@@ -788,20 +788,20 @@ namespace NinjaTrader.NinjaScript.Strategies
                     if ((side == -1 && bars[k].C < bot) || (side == 1 && bars[k].C > top)) { inv = k; break; }
                 }
                 if (inv < 0) continue;
-                Zone z = new Zone { Kind = "IFVG", Side = side, Top = top, Bot = bot, FormedIdx = j + 1, ActiveIdx = inv, StartIdx = j - 1 };
+                IctZone z = new IctZone { Kind = "IFVG", Side = side, Top = top, Bot = bot, FormedIdx = j + 1, ActiveIdx = inv, StartIdx = j - 1 };
                 if (!ClosedThrough(z, inv + 1, upto)) res.Add(z);
             }
             return res;
         }
 
-        private bool SameType(int side, Bar1 b)
+        private bool SameType(int side, IctBar b)
         {
             return side == 1 ? b.C > b.O : b.C < b.O;
         }
 
         // Breaker: the last up-close (buy) / down-close (sell) candle at the swing the MSS broke,
         // plus the consecutive candles of the same type before it. Zone = combined bodies.
-        private Zone FindBreaker(int side, int refIdx, int mssIdx, int upto, int lookback)
+        private IctZone FindBreaker(int side, int refIdx, int mssIdx, int upto, int lookback)
         {
             if (refIdx < 0) return null;
             for (int j = refIdx; j >= Math.Max(0, refIdx - lookback); j--)
@@ -813,37 +813,37 @@ namespace NinjaTrader.NinjaScript.Strategies
                 double wick = side == 1 ? double.NegativeInfinity : double.PositiveInfinity;
                 for (int q = first; q <= j; q++)
                 {
-                    Bar1 b = bars[q];
+                    IctBar b = bars[q];
                     top = Math.Max(top, Math.Max(b.O, b.C));
                     bot = Math.Min(bot, Math.Min(b.O, b.C));
                     wick = side == 1 ? Math.Max(wick, b.H) : Math.Min(wick, b.L);
                 }
-                Zone z = new Zone { Kind = "BREAKER", Side = side, Top = top, Bot = bot, FormedIdx = first, ActiveIdx = mssIdx, StartIdx = first, Wick = wick };
+                IctZone z = new IctZone { Kind = "BREAKER", Side = side, Top = top, Bot = bot, FormedIdx = first, ActiveIdx = mssIdx, StartIdx = first, Wick = wick };
                 return ClosedThrough(z, mssIdx + 1, upto) ? null : z;
             }
             return null;
         }
 
-        private static bool OkStop(Zone z, double stop)
+        private static bool OkStop(IctZone z, double stop)
         {
             return z.Side == -1 ? z.Top <= stop : z.Bot >= stop;
         }
 
-        private Choice FindEntryZone(int side, int extIdx, int mssIdx, int upto, double stopPx, int refIdx)
+        private IctChoice FindEntryZone(int side, int extIdx, int mssIdx, int upto, double stopPx, int refIdx)
         {
-            List<Zone> fvgs = new List<Zone>();
-            foreach (Zone z in FindFvgs(side, extIdx, upto, mssIdx))
+            List<IctZone> fvgs = new List<IctZone>();
+            foreach (IctZone z in FindFvgs(side, extIdx, upto, mssIdx))
                 if (OkStop(z, stopPx)) fvgs.Add(z);
             if (fvgs.Count > 0)
             {
-                Choice ch = new Choice();
+                IctChoice ch = new IctChoice();
                 ch.First = fvgs[0];
                 ch.Last = fvgs[fvgs.Count - 1];
-                Zone fvg = FvgPick == MnqIctFvgPick.Last ? ch.Last : ch.First;
+                IctZone fvg = FvgPick == MnqIctFvgPick.Last ? ch.Last : ch.First;
                 ch.Entry = fvg;
                 if (UseBreaker)
                 {
-                    Zone brk = FindBreaker(side, refIdx, mssIdx, upto, BreakerLookback);
+                    IctZone brk = FindBreaker(side, refIdx, mssIdx, upto, BreakerLookback);
                     if (brk != null && OkStop(brk, stopPx))
                     {
                         bool beyond = side == 1 ? brk.Top <= fvg.Bot : brk.Bot >= fvg.Top;
@@ -856,8 +856,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
                 return ch;
             }
-            Zone best = null;
-            foreach (Zone z in FindIfvgs(side, extIdx, upto, IfvgLookback))
+            IctZone best = null;
+            foreach (IctZone z in FindIfvgs(side, extIdx, upto, IfvgLookback))
             {
                 if (!OkStop(z, stopPx)) continue;
                 if (best == null || z.ActiveIdx > best.ActiveIdx
@@ -865,19 +865,19 @@ namespace NinjaTrader.NinjaScript.Strategies
                     best = z;
             }
             if (best == null) return null;
-            Choice c = new Choice();
+            IctChoice c = new IctChoice();
             c.Entry = best;
             return c;
         }
 
-        private static double Near(Zone z) { return z.Side == -1 ? -z.Bot : z.Top; }
+        private static double Near(IctZone z) { return z.Side == -1 ? -z.Bot : z.Top; }
         #endregion
 
         #region Orders
-        private void PlaceEntry(Tracker t)
+        private void PlaceEntry(IctTracker t)
         {
             orderSeq++;
-            OrderInfo o = new OrderInfo();
+            IctOrder o = new IctOrder();
             o.Signal = string.Format("{0}{1}{2}-{3}", t.Setup, t.Side == 1 ? "L" : "S", day.ToString("MMdd"), orderSeq);
             o.Setup = t.Setup;
             o.Side = t.Side;
@@ -885,13 +885,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             o.Entry = t.Entry;
             o.Stop = t.Stop;
             o.Target = t.Target;
-            o.Kind = t.Zone.Kind;
+            o.Kind = t.IctZone.Kind;
             o.PlacedTime = Time[0];
             t.State = PD;
             t.CancelReason = null;
             pending = o;
             lastOrder = o;
-            Log(string.Format("place {0} {1} {2} @ {3} SL {4} TP {5} ({6})", o.Signal, t.Side == 1 ? "BUY LIMIT" : "SELL LIMIT",
+            Note(string.Format("place {0} {1} {2} @ {3} SL {4} TP {5} ({6})", o.Signal, t.Side == 1 ? "BUY LIMIT" : "SELL LIMIT",
                 Contracts, o.Entry, o.Stop, o.Target, o.Kind));
             SetStopLoss(o.Signal, CalculationMode.Price, o.Stop, false);
             SetProfitTarget(o.Signal, CalculationMode.Price, o.Target);
@@ -903,13 +903,13 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void ExitAtMarket(string why)
         {
-            Log(string.Format("exit {0} at market ({1})", pos.Ord.Signal, why));
+            Note(string.Format("exit {0} at market ({1})", pos.Ord.Signal, why));
             if (pos.Ord.Side == 1) ExitLong(why, pos.Ord.Signal);
             else ExitShort(why, pos.Ord.Signal);
         }
 
-        protected override void OnOrderUpdate(Order order, double limitPrice, double stopPrice, int quantity, int filled,
-            double averageFillPrice, OrderState orderState, DateTime time, ErrorCode error, string comment)
+        protected override void OnOrderUpdate(Cbi.Order order, double limitPrice, double stopPrice, int quantity, int filled,
+            double averageFillPrice, Cbi.OrderState orderState, DateTime time, Cbi.ErrorCode error, string comment)
         {
             if (pending != null && order.Name == pending.Signal)
             {
@@ -929,8 +929,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
-        protected override void OnExecutionUpdate(Execution execution, string executionId, double price, int quantity,
-            MarketPosition marketPosition, string orderId, DateTime time)
+        protected override void OnExecutionUpdate(Cbi.Execution execution, string executionId, double price, int quantity,
+            Cbi.MarketPosition marketPosition, string orderId, DateTime time)
         {
             if (execution == null || execution.Order == null) return;
             string n = execution.Order.Name;
@@ -942,17 +942,17 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
-        protected override void OnPositionUpdate(Position position, double averagePrice, int quantity, MarketPosition marketPosition)
+        protected override void OnPositionUpdate(Cbi.Position position, double averagePrice, int quantity, Cbi.MarketPosition marketPosition)
         {
             if (marketPosition != MarketPosition.Flat && pos == null)
             {
-                OrderInfo o = pending != null ? pending : lastOrder;
+                IctOrder o = pending != null ? pending : lastOrder;
                 if (o == null) return;
-                if (pending == null) Log("late fill for cancelled order " + o.Signal + " - managing the position");
-                Tracker t = o.Tr;
+                if (pending == null) Note("late fill for cancelled order " + o.Signal + " - managing the position");
+                IctTracker t = o.Tr;
                 if (t != null) { t.State = IT; t.Traded = true; }
                 pending = null;
-                pos = new Pos();
+                pos = new IctPos();
                 pos.Ord = o;
                 pos.Entry = averagePrice;
                 pos.EntryIdx = bars.Count;   // the bar the fill happened in
@@ -960,7 +960,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 pos.EntryTime = Time[0];
                 tradesToday++;
                 if (o.Setup == "A") tradesA++; else tradesB++;
-                Log(string.Format("FILLED {0} @ {1}", o.Signal, averagePrice));
+                Note(string.Format("FILLED {0} @ {1}", o.Signal, averagePrice));
             }
             else if (marketPosition == MarketPosition.Flat && pos != null)
             {
@@ -972,14 +972,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                 statTrades++;
                 if (pts > 0) statWins++;
                 statPoints += pts;
-                Log(string.Format("CLOSED {0} @ {1} ({2}) {3:+0.00;-0.00} pts | total {4} trades, {5} wins, {6:+0.00;-0.00} pts",
+                Note(string.Format("CLOSED {0} @ {1} ({2}) {3:+0.00;-0.00} pts | total {4} trades, {5} wins, {6:+0.00;-0.00} pts",
                     pos.Ord.Signal, px, why, pts, statTrades, statWins, statPoints));
                 if (drawOk) DrawExit(pos, px, why, pts);
-                Tracker t = pos.Ord.Tr;
+                IctTracker t = pos.Ord.Tr;
                 if (t != null) Finish(t, "trade closed: " + why);
                 int used = pos.Ord.Setup == "A" ? tradesA : tradesB;
                 if (used >= MaxTradesPerSetup)
-                    foreach (Tracker x in trackers)
+                    foreach (IctTracker x in trackers)
                         if (x.Setup == pos.Ord.Setup && PreTrade(x)) Finish(x, "max trades for this setup reached");
                 pos = null;
                 lastExitName = null;
@@ -992,13 +992,13 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private DateTime TimeAt(int idx) { return bars[idx].T; }
 
-        private void DrawSweep(Tracker t)
+        private void DrawSweep(IctTracker t)
         {
             Draw.Text(this, P + t.Name + "sw", false, t.Setup + " sweep", TimeAt(t.ExtIdx), t.Ext,
                 t.Side == -1 ? 12 : -12, Brushes.Orange, font, TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
         }
 
-        private void DrawMss(Tracker t)
+        private void DrawMss(IctTracker t)
         {
             Draw.Line(this, P + t.Name + "mss", false, TimeAt(t.MssRefIdx), t.MssPx, TimeAt(t.MssIdx), t.MssPx,
                 MssBrush, DashStyleHelper.Dash, 1);
@@ -1006,13 +1006,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                 t.Side == -1 ? -10 : 10, MssBrush, font, TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
         }
 
-        private void RemoveMssDrawings(Tracker t)
+        private void RemoveMssDrawings(IctTracker t)
         {
             RemoveDrawObject(P + t.Name + "mss");
             RemoveDrawObject(P + t.Name + "msst");
         }
 
-        private void DrawZoneRect(string tag, Zone z, DateTime end, Brush br, string label, bool wick)
+        private void DrawZoneRect(string tag, IctZone z, DateTime end, Brush br, string label, bool wick)
         {
             double top = z.Top, bot = z.Bot;
             if (wick && !double.IsNaN(z.Wick)) { top = Math.Max(top, z.Wick); bot = Math.Min(bot, z.Wick); }
@@ -1021,18 +1021,18 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Brushes.Transparent, Brushes.Transparent, 0);
         }
 
-        private void DrawZones(Tracker t)
+        private void DrawZones(IctTracker t)
         {
             RemoveZoneDrawings(t);
             DateTime end = bars[bars.Count - 1].T;
-            if (t.Zone.Kind == "IFVG")
+            if (t.IctZone.Kind == "IFVG")
             {
-                DrawZoneRect(P + t.Name + "z1", t.Zone, end, IfvgBrush, t.Setup + " IFVG (entry " + t.Entry + ")", false);
+                DrawZoneRect(P + t.Name + "z1", t.IctZone, end, IfvgBrush, t.Setup + " IFVG (entry " + t.Entry + ")", false);
                 return;
             }
-            bool brk = t.Zone.Kind == "BREAKER";
+            bool brk = t.IctZone.Kind == "BREAKER";
             if (brk)
-                DrawZoneRect(P + t.Name + "z1", t.Zone, end, BreakerBrush, t.Setup + " breaker (entry " + t.Entry + ")", true);
+                DrawZoneRect(P + t.Name + "z1", t.IctZone, end, BreakerBrush, t.Setup + " breaker (entry " + t.Entry + ")", true);
             bool two = t.First != null && t.Last != null && t.First != t.Last;
             if (t.Last != null)
                 DrawZoneRect(P + t.Name + "z2", t.Last, end, FvgBrush, t.Setup + (two ? " last FVG" : " FVG")
@@ -1042,13 +1042,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                     + (!brk && FvgPick == MnqIctFvgPick.First ? " (entry " + t.Entry + ")" : ""), false);
         }
 
-        private void RemoveZoneDrawings(Tracker t)
+        private void RemoveZoneDrawings(IctTracker t)
         {
             string[] tags = { "z1", "z1t", "z2", "z2t", "z3", "z3t" };
             foreach (string s in tags) RemoveDrawObject(P + t.Name + s);
         }
 
-        private void DrawOrder(OrderInfo o, DateTime end)
+        private void DrawOrder(IctOrder o, DateTime end)
         {
             string tg = P + o.Signal;
             Draw.Line(this, tg + "e", false, o.PlacedTime, o.Entry, end, o.Entry, EntryBrush, DashStyleHelper.Solid, 2);
@@ -1062,7 +1062,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
         }
 
-        private void DrawExit(Pos p, double px, string why, double pts)
+        private void DrawExit(IctPos p, double px, string why, double pts)
         {
             Draw.Text(this, P + p.Ord.Signal + "x", false, string.Format("{0} {1:+0.00;-0.00}", why, pts), Time[0], px,
                 p.Ord.Side == 1 ? -14 : 14, pts > 0 ? TargetBrush : StopBrush, font, TextAlignment.Center,
@@ -1070,7 +1070,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         // Extend the live drawings to the current bar
-        private void RefreshDrawings(Bar1 bar)
+        private void RefreshDrawings(IctBar bar)
         {
             if (EnableSetupA && !double.IsInfinity(aHi) && bar.M < Hm(AEntryEnd))
             {
@@ -1084,8 +1084,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Draw.Text(this, P + "RBt", false, string.Format("Range B  H {0}  L {1}", bHi, bLo), bBoxStart, bLo, -10,
                     RangeBBrush, font, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
             }
-            foreach (Tracker t in trackers)
-                if ((t.State == RD || t.State == PD || t.State == IT) && t.Zone != null) DrawZones(t);
+            foreach (IctTracker t in trackers)
+                if ((t.State == RD || t.State == PD || t.State == IT) && t.IctZone != null) DrawZones(t);
             if (pending != null) DrawOrder(pending, bar.T);
             if (pos != null) DrawOrder(pos.Ord, bar.T);
         }

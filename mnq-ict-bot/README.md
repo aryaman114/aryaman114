@@ -166,6 +166,12 @@ the same trades, and it draws the setups on the chart.
 **Install**
 1. Copy `MNQICTLiquiditySweep.cs` to `Documents\NinjaTrader 8\bin\Custom\Strategies\`.
 2. NinjaTrader → *New* → *NinjaScript Editor* → press **F5** to compile.
+   - Only this one file goes into the folder. Don't copy `ninjatrader/test/`, which
+     contains test stand-ins for NinjaTrader's own classes.
+   - Delete any older or duplicate copies first, such as
+     `MNQICTLiquiditySweep (1).cs` from a repeated download. Two copies of the same
+     strategy stop *every* NinjaScript file from compiling ("already contains a
+     definition for ...").
 3. Open a **1-minute MNQ** chart with *Trading hours* = **CME US Index Futures ETH** (the
    7:00 range needs pre-market bars). Add the strategy **MNQICTLiquiditySweep**, choose
    your account (start with **Sim101**) and enable it.
