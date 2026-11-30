@@ -81,6 +81,12 @@ def main(exe: str) -> int:
     c_ni2 = cfg_for(b=False)
     c_ni2.setup_a.new_fvg_min_distance = 25
     cases.append(("a_short_new_ifvg, min distance 25", sc.a_short_new_ifvg(), c_ni2, ["EnableSetupB=False", "ANewFvgMinDistance=25"]))
+    for name in ("a_short_ifvg_wide_stop", "a_short_new_ifvg_wide_stop"):
+        bars = getattr(sc, name)()
+        cases.append((name, bars, cfg_for(b=False), ["EnableSetupB=False"]))
+        cases.append((name + " (mirror)", sc.mirror(bars, 20025), cfg_for(b=False), ["EnableSetupB=False"]))
+        c_x = cfg_for(b=False, ifvg_max_stop_points=75)
+        cases.append((name + ", IFVG stop 75", bars, c_x, ["EnableSetupB=False", "IfvgMaxStopPoints=75"]))
     for mn, mx in ((30, 0), (40, 0), (0, 50), (0, 30)):
         c_d = cfg_for(b=False)
         c_d.setup_a.new_fvg_min_distance, c_d.setup_a.new_fvg_max_distance = mn, mx

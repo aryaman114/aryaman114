@@ -14,7 +14,8 @@
 //             along (optionally within a min / max distance), the order moves to the new
 //             FVG's midpoint (IFVG: its starting point). B: no trade unless the 9am candle
 //             closed inside the 8am range, so B orders go in from 10:00.
-//   Exit    : Setup A: TP 100 pts, SL = sweep extreme capped at 100 pts.
+//   Exit    : Setup A: TP 100 pts, SL = sweep extreme capped at 100 pts (IFVG entries:
+//             capped at the IFVG max stop, 130 pts by default).
 //             Setup B: buy SL = 9am candle low, TP = 8am candle high (sell: the reverse);
 //             if that SL is more than 130 pts from the entry the setup is ignored.
 //             Everything flat at 11:30, max 2 trades per day. SL / TP never move.
@@ -273,6 +274,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Contracts = 1;
                 TargetPoints = 100;
                 MaxStopPoints = 100;
+                IfvgMaxStopPoints = 130;
                 StopBufferTicks = 0;
                 SwingStrength = 2;
                 FvgPick = MnqIctFvgPick.Last;
@@ -737,7 +739,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 double risk = (entry - swingStop) * sgn;
                 if (risk <= 0) return;
-                stop = risk > MaxStopPoints ? entry - sgn * MaxStopPoints : swingStop;
+                double cap = z.Kind == "IFVG" ? IfvgMaxStopPoints : MaxStopPoints;
+                stop = risk > cap ? entry - sgn * cap : swingStop;
                 target = entry + sgn * TargetPoints;
             }
             double ticks = stop / TickSize;
@@ -763,7 +766,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // Setup A: the entry was not reached and price moved on, printing a NEW FVG beyond the
         // current entry -> move the order to that FVG's midpoint. Stop = sweep extreme (capped
-        // at MaxStopPoints), target = new entry +/- TargetPoints.
+        // at MaxStopPoints, IFVG: IfvgMaxStopPoints), target = new entry +/- TargetPoints.
         private bool FollowNewFvg(IctTracker t, int k)
         {
             if (t.Setup != "A" || !(AFollowNewFvg || AFollowNewIfvg) || !t.HasOrder) return false;
@@ -790,7 +793,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             if (best == null) return false;
             double risk = (bestEntry - swingStop) * sgn;
-            double stop = risk > MaxStopPoints ? bestEntry - sgn * MaxStopPoints : swingStop;
+            double cap = best.Kind == "IFVG" ? IfvgMaxStopPoints : MaxStopPoints;
+            double stop = risk > cap ? bestEntry - sgn * cap : swingStop;
             double ticks = stop / TickSize;
             stop = RoundPx((t.Side == 1 ? Math.Floor(ticks + 1e-9) : Math.Ceiling(ticks - 1e-9)) * TickSize);
             RemoveZoneDrawings(t);
@@ -1326,6 +1330,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(1, double.MaxValue)]
         [Display(Name = "Max stop (points) - Setup A", GroupName = "3. Trade rules", Order = 3)]
         public double MaxStopPoints { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, double.MaxValue)]
+        [Display(Name = "Max stop (points) - Setup A IFVG entries", Description = "Setup A trades entered on an IFVG: stop = sweep high/low, capped at this many points (FVG / breaker entries use the max stop above).", GroupName = "3. Trade rules", Order = 3)]
+        public double IfvgMaxStopPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, int.MaxValue)]

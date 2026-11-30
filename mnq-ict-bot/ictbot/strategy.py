@@ -14,7 +14,8 @@ Flow for each setup and each direction (long and short are tracked separately):
            sweep extreme (a wick through it does not count).
 * Zone   : an FVG in the direction of the trade (or an IFVG if there is none).
 * Entry  : limit order at the zone, only inside the setup's entry window.
-* Stop   : A: the sweep extreme (swing high/low), capped at ``max_stop_points``.
+* Stop   : A: the sweep extreme (swing high/low), capped at ``max_stop_points`` (100);
+           IFVG entries are capped at ``ifvg_max_stop_points`` (130).
            B: the 9am candle low (buy) / high (sell); more than 130 pts away -> no trade.
 * Target : A: ``target_points`` (100). B: the 8am candle high (buy) / low (sell).
            The stop and target are fixed for the whole trade.
@@ -219,7 +220,8 @@ class SetupTracker:
             return False
         z, entry, _ = best
         risk = (entry - swing_stop) * sgn
-        stop = entry - sgn * cfg.max_stop_points if risk > cfg.max_stop_points else swing_stop
+        cap = cfg.ifvg_max_stop_points if z.kind == "IFVG" else cfg.max_stop_points
+        stop = entry - sgn * cap if risk > cap else swing_stop
         stop = (math.floor if self.side is Side.LONG else math.ceil)(stop / cfg.tick_size + sgn * 1e-9) * cfg.tick_size
         stop = cfg.round_price(stop)
         target = cfg.round_price(entry + sgn * cfg.target_points)
@@ -308,8 +310,9 @@ class SetupTracker:
             risk = (entry - swing_stop) * sgn  # positive number of points
             if risk <= 0:
                 return
-            if risk > cfg.max_stop_points:
-                stop = entry - sgn * cfg.max_stop_points
+            cap = cfg.ifvg_max_stop_points if zone.kind == "IFVG" else cfg.max_stop_points
+            if risk > cap:
+                stop = entry - sgn * cap
             else:
                 stop = swing_stop
             target = entry + sgn * cfg.target_points

@@ -45,6 +45,7 @@ bWait       = input.bool(true, "Trade only after 9am candle closed inside 8am ra
 G_T = "Trade rules"
 tpPts       = input.float(100, "Target (points) - Setup A", minval = 1, group = G_T)
 maxSlPts    = input.float(100, "Max stop (points) - Setup A", minval = 1, group = G_T)
+ifvgSlPts   = input.float(130, "Max stop (points) - Setup A IFVG entries", minval = 1, group = G_T)
 slBufTicks  = input.int(0, "Stop buffer beyond swing (ticks)", minval = 0, group = G_T)
 fvgPick     = input.string("Last (nearest MSS)", "Enter from FVG", options = ["Last (nearest MSS)", "First (nearest swing)"], group = G_T,
      tooltip = "FVGs between the swing high/low and the MSS candle. Only the first and the last are marked. If no FVG is present the IFVG is used.")
@@ -624,7 +625,8 @@ method seekZone(Tracker t, int k) =>
                 tgt := t.side == -1 ? bLo : bHi
             else
                 float rk = (ent - swingStop) * t.side
-                stp := rk > maxSlPts ? ent - t.side * maxSlPts : swingStop
+                float cap = zk == "IFVG" ? ifvgSlPts : maxSlPts
+                stp := rk > cap ? ent - t.side * cap : swingStop
                 tgt := ent + t.side * tpPts
             bool tooWide = t.setup == "B" and bCandles and (ent - stp) * t.side > bMaxSl
             if tooWide
@@ -746,7 +748,8 @@ method followNewFvg(Tracker t, int k) =>
             float buf = slBufTicks * TICK
             float swingStop = t.side == -1 ? t.ext + buf : t.ext - buf
             float rk = (be - swingStop) * t.side
-            float stp = rk > maxSlPts ? be - t.side * maxSlPts : swingStop
+            float cap = bKind == "IFVG" ? ifvgSlPts : maxSlPts
+            float stp = rk > cap ? be - t.side * cap : swingStop
             stp := t.side == -1 ? math.ceil(stp / TICK - 1e-9) * TICK : math.floor(stp / TICK + 1e-9) * TICK
             t.zKind := bKind
             t.zTop := bt

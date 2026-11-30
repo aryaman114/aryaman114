@@ -96,6 +96,7 @@ class StrategyConfig:
     # Risk / targets (Setup A; Setup B uses the hourly candles, see SetupBConfig)
     target_points: float = 100.0
     max_stop_points: float = 100.0
+    ifvg_max_stop_points: float = 130.0  # Setup A trades entered on an IFVG: stop cap 130
     stop_buffer_ticks: int = 0          # extra ticks beyond the swing high/low
 
     # Market structure

@@ -276,3 +276,17 @@ def a_short_new_ifvg() -> list[Bar]:
         o = c
     base = [b for b in a_base() if b.ts < at(10, 7)]
     return merge(base, explicit(rows), flat(at(10, 20), at(11, 45), o))
+
+
+def a_short_ifvg_wide_stop() -> list[Bar]:
+    """IFVG entry (20019) with the sweep high at 20200 (181 pts away)."""
+    bars = a_short_ifvg_only()
+    override(bars, at(10, 2), high=20200)
+    return bars
+
+
+def a_short_new_ifvg_wide_stop() -> list[Bar]:
+    """Order moved to the new IFVG (20011) with the sweep high at 20200 (189 pts away)."""
+    bars = a_short_new_ifvg()
+    override(bars, at(10, 2), high=20200)
+    return bars

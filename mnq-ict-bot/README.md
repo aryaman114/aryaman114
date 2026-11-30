@@ -68,6 +68,7 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
   to the new entry + 100, and the stop stays at the swing low (max 100 points). This
   repeats for each new FVG while the order is unfilled.
 - **Stop loss:** the sweep swing low, or **entry − 100 points** if the swing is further.
+  For an **IFVG entry** the cap is **X points** instead (setting, default **130**).
 - **Target:** **entry + 100 points**.
 - **Exit:** only at the target, the stop, or **11:30**. The stop and target never move.
 
@@ -86,6 +87,7 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
   **IFVG** there moves it to the **IFVG's starting point**. The target moves
   to the new entry − 100, and the stop stays at the swing high (max 100 points).
 - **Stop loss:** the sweep swing high, or **entry + 100 points** if the swing is further.
+  For an **IFVG entry** the cap is **X points** instead (setting, default **130**).
 - **Target:** **entry − 100 points**.
 - **Exit:** only at the target, the stop, or **11:30**. The stop and target never move.
 
@@ -156,6 +158,10 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
   when it was inverted after the current entry was set and its starting point is further
   along than the current entry. The same distance limits apply. Setting:
   `setup_a.follow_new_ifvg`; in NinjaTrader, "Move entry to a new IFVG".
+- **IFVG stop (Setup A):** when the entry is an IFVG (first choice, or after the order
+  moved to a new IFVG), the stop is still the sweep high/low, but capped at
+  `ifvg_max_stop_points` (X, default 130) instead of 100. In NinjaTrader: "Max stop (points)
+  - Setup A IFVG entries". FVG and breaker entries keep the 100 cap.
 - **Distance between the first and second FVG (Setup A):**
   `setup_a.new_fvg_min_distance` / `new_fvg_max_distance` (points, both 0 = off) limit
   how far the new FVG midpoint may be from the current entry. The order only moves when
