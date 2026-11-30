@@ -87,9 +87,11 @@ def test_breaker_joins_consecutive_candles_of_the_same_type():
             (12.2, 12.3, 7, 7.5),  # 5 sweep low
             (7.5, 15, 7.4, 14.5)]  # 6 MSS
     z = find_breaker(bars_from(rows), Side.LONG, ref_idx=4, mss_idx=6, upto=6)
-    assert (z.bottom, z.top, z.formed_idx) == (8.2, 12.5, 1)
+    assert (z.bottom, z.top, z.formed_idx, z.wick) == (8.2, 12.5, 1, 13)
     assert z.entry_price("edge") == 12.5
+    assert z.entry_price("wick_mid") == 12.75      # upper wick 12.5 .. 13
     # sell side is the mirror image
     from scenarios import mirror
     zs = find_breaker(mirror(bars_from(rows), 10), Side.SHORT, ref_idx=4, mss_idx=6, upto=6)
     assert (zs.bottom, zs.top, zs.formed_idx, zs.entry_price("edge")) == (7.5, 11.8, 1, 7.5)
+    assert (zs.wick, zs.entry_price("wick_mid")) == (7, 7.25)  # lower wick 7 .. 7.5

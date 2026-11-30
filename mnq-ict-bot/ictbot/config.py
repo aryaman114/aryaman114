@@ -86,6 +86,7 @@ class StrategyConfig:
     # Breaker block: if it sits below the FVG (buy) / above it (sell), enter at
     # the breaker instead, when price touches its BODY.
     use_breaker: bool = True
+    breaker_entry: str = "wick_mid"     # "wick_mid" = midpoint of the breaker's wick, "body" = body touch
     breaker_lookback_bars: int = 5      # candles searched back from the broken swing
                                         # (consecutive same-type candles join the breaker)
     zone_search_bars_after_mss: int = 5 # how long to wait for an FVG/IFVG to print after MSS
@@ -130,6 +131,8 @@ class StrategyConfig:
         for name in ("fvg_entry", "ifvg_entry"):
             if getattr(self, name) not in ("edge", "ce"):
                 raise ValueError(f"{name} must be 'edge' or 'ce'")
+        if self.breaker_entry not in ("wick_mid", "body"):
+            raise ValueError("breaker_entry must be 'wick_mid' or 'body'")
         if self.fvg_pick not in ("first", "last"):
             raise ValueError("fvg_pick must be 'first' or 'last'")
         if self.swing_strength < 1 or self.exit_swing_strength < 1:

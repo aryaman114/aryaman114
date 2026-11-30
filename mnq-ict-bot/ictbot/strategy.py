@@ -231,8 +231,9 @@ class SetupTracker:
                 self._finish("no FVG/IFVG after MSS")
             return
         zone = choice.entry_zone
-        # FVG -> midpoint, IFVG -> starting point, breaker -> first touch of its body
-        mode = {"FVG": cfg.fvg_entry, "IFVG": cfg.ifvg_entry}.get(zone.kind, "edge")
+        # FVG -> midpoint, IFVG -> starting point, breaker -> midpoint of its wick
+        mode = {"FVG": cfg.fvg_entry, "IFVG": cfg.ifvg_entry,
+                "BREAKER": "wick_mid" if cfg.breaker_entry == "wick_mid" else "edge"}[zone.kind]
         entry = cfg.round_price(zone.entry_price(mode))
         sgn = self.side.sign
         risk = (entry - swing_stop) * sgn  # positive number of points
@@ -257,7 +258,8 @@ class SetupTracker:
                      f.bottom, f.top, l.bottom, l.top)
         log.info("%s %s: %s [%.2f-%.2f] -> entry %.2f (%s) stop %.2f target %.2f", self.s.day, self.name,
                  zone.kind, zone.bottom, zone.top, entry,
-                 "midpoint" if mode == "ce" else ("body touch" if zone.kind == "BREAKER" else "edge"),
+                 {"ce": "midpoint", "wick_mid": "wick midpoint"}.get(
+                     mode, "body touch" if zone.kind == "BREAKER" else "edge"),
                  stop, target)
 
 

@@ -34,9 +34,10 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
   they all join the breaker, and its zone is their **combined bodies**. A doji or an
   opposite candle ends the run.
   - **Buy:** if the breaker is **below the FVG** (price reaches the FVG first, then the
-    breaker), **enter at the breaker**, when price touches its **body** (the body top).
-  - **Sell:** if the breaker is **above the FVG**, enter when price touches its body
-    (the body bottom).
+    breaker), **enter at the breaker**, when price touches the **midpoint of its upper
+    wick**: halfway between the body top and the highest high of the breaker candles.
+  - **Sell:** if the breaker is **above the FVG**, enter when price touches the
+    **midpoint of its lower wick**: halfway between the body bottom and the lowest low.
   - If the breaker overlaps or sits inside the FVG, or a candle has body-closed through
     it, the FVG midpoint is used as usual.
 - **If no FVG is present, use the IFVG.** **IFVG entry = its starting point**, the edge
@@ -55,7 +56,7 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
 - **Entry zone (1m):** the last bullish FVG between the swing low and the MSS candle.
   If there is none, an IFVG: a bearish FVG that price has body-closed above.
 - **Entry:** buy limit at the **FVG midpoint**. If the **breaker block is below the FVG**,
-  the limit goes at the **top of the breaker's body** instead. With no FVG, the limit
+  the limit goes at the **midpoint of the breaker's upper wick** instead. With no FVG, the limit
   goes at the **IFVG starting point**. The order waits for the retracement and works only
   **10:00–10:30**.
 - **Stop loss:** the sweep swing low, or **entry − 100 points** if the swing is further.
@@ -71,7 +72,7 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
 - **Entry zone (1m):** the last bearish FVG between the swing high and the MSS candle.
   If there is none, an IFVG: a bullish FVG that price has body-closed below.
 - **Entry:** sell limit at the **FVG midpoint**. If the **breaker block is above the FVG**,
-  the limit goes at the **bottom of the breaker's body** instead. With no FVG, the limit
+  the limit goes at the **midpoint of the breaker's lower wick** instead. With no FVG, the limit
   goes at the **IFVG starting point**. The order works only **10:00–10:30**.
 - **Stop loss:** the sweep swing high, or **entry + 100 points** if the swing is further.
 - **Target:** **entry − 100 points**.
@@ -88,8 +89,8 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
   is inside the 8am range.
 - **Entry zone (1m):** the last bullish FVG between the swing low and the MSS candle,
   else an IFVG.
-- **Entry:** buy limit at the **FVG midpoint**, or at the **breaker body** if the
-  breaker is below the FVG, or at the **IFVG starting point** if there's no FVG. The order
+- **Entry:** buy limit at the **FVG midpoint**, or at the **breaker's wick midpoint** if
+  the breaker is below the FVG, or at the **IFVG starting point** if there's no FVG. The order
   works only **9:45–10:20**.
 - **Stop loss:** the sweep swing low, capped at **100 points**.
 - **Target:** **+100 points**.
@@ -103,8 +104,8 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
   is inside the 8am range.
 - **Entry zone (1m):** the last bearish FVG between the swing high and the MSS candle,
   else an IFVG.
-- **Entry:** sell limit at the **FVG midpoint**, or at the **breaker body** if the
-  breaker is above the FVG, or at the **IFVG starting point** if there's no FVG. The order
+- **Entry:** sell limit at the **FVG midpoint**, or at the **breaker's wick midpoint** if
+  the breaker is above the FVG, or at the **IFVG starting point** if there's no FVG. The order
   works only **9:45–10:20**.
 - **Stop loss:** the sweep swing high, capped at **100 points**.
 - **Target:** **−100 points**.
@@ -130,8 +131,11 @@ All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades p
   the gap, that gap is part of the leg. Its third candle is the one right after the MSS.
 - **Breaker candle**: the bot searches back from the swing the MSS broke, up to
   `breaker_lookback_bars = 5` candles, for the last up-close candle (buy) or down-close
-  candle (sell). It then adds every consecutive candle of the same type before it. "Below the FVG" means the breaker body's top is at or below the FVG's
-  bottom (mirror image for sells). Set `use_breaker = false` to turn breakers off.
+  candle (sell). It then adds every consecutive candle of the same type before it.
+  "Below the FVG" means the breaker body's top is at or below the FVG's bottom (mirror
+  image for sells). The entry is the wick midpoint (`breaker_entry = "wick_mid"`). Set
+  `"body"` to enter on the body touch instead, or `use_breaker = false` to turn
+  breakers off.
 - **IFVG "starting point"**: the edge price reaches first when it retraces (the bottom
   for sells, the top for buys). Set `ifvg_entry = "ce"` for its midpoint, and
   `fvg_entry = "edge"` to enter FVGs at the edge instead of the midpoint.
@@ -159,7 +163,7 @@ What it draws:
 | **Range box B** | 8am hourly candle high and low |
 | **Sweep** | an orange tag at the sweep high or low |
 | **MSS** | a dashed line at the swing level that was broken, from the swing to the MSS candle |
-| **FVG / IFVG / breaker** | the entry FVG (teal), the other end of the leg (first or last FVG, dotted grey), the IFVG (yellow), or the breaker block (orange; the FVG it beat turns dotted grey). Each box is labelled, e.g. `A last FVG  entry 50%` or `A breaker  entry body touch` |
+| **FVG / IFVG / breaker** | the entry FVG (teal), the other end of the leg (first or last FVG, dotted grey), the IFVG (yellow), or the breaker block (orange; the FVG it beat turns dotted grey). Each box is labelled, e.g. `A last FVG  entry 50%` or `A breaker  entry wick 50% 20022` |
 | **Entry / SL / TP** | three lines with price labels (`SELL LIMIT 20020`, `SL 20070 (−50)`, `TP 19920 (+100)`), plus red and green risk/reward shading after the fill |
 | **Exit** | a result label: `TP +100`, `SL −50`, `MSS exit +11.75` or `11:30 exit` |
 | **Stats table** | trades, win rate, net points and $, today's trade count |

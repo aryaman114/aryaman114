@@ -42,6 +42,8 @@ ifvgEntry   = input.string("Starting point", "IFVG entry price", options = ["Sta
      tooltip = "Starting point = the edge of the IFVG that price reaches first on the retracement.")
 brkOn       = input.bool(true, "Use breaker block when it is beyond the FVG", group = G_T,
      tooltip = "Buy: if the breaker block is below the FVG, enter when price touches the breaker body. Sell: mirror image (breaker above the FVG).")
+brkEntry    = input.string("Wick midpoint", "Breaker entry price", options = ["Wick midpoint", "Body touch"], group = G_T,
+     tooltip = "Wick midpoint: buy = halfway between the breaker body top and its highest high; sell = halfway between the body bottom and its lowest low.")
 brkLook     = input.int(5, "Breaker search (candles back from broken swing)", minval = 0, maxval = 20, group = G_T,
      tooltip = "Consecutive candles of the same type (up-close for buys, down-close for sells) are joined into one breaker block.")
 swingN      = input.int(2, "Swing (candles before & after)", minval = 1, maxval = 10, group = G_T)
@@ -409,7 +411,8 @@ f_ifvg(int side, int extIdx, int upto, float stopPx) =>
 // Buy : the last UP-close candle at the swing high the MSS closed above (searching back
 //       up to brkLook candles) plus the up-close candles directly before it.
 // Sell: mirror - the last DOWN-close candle(s) at the swing low.
-// Zone = the combined BODIES of that run. A doji or an opposite candle ends the run.
+// Zone = the combined BODIES of that run (wx = highest high for buys / lowest low for
+// sells, used for the wick-midpoint entry). A doji or an opposite candle ends the run.
 // A body close through the far side of the zone after the MSS kills it.
 f_isType(int side, int j) =>
     side == 1 ? xC.get(j) > xO.get(j) : xC.get(j) < xO.get(j)
@@ -425,21 +428,24 @@ f_breaker(int side, int refIdx, int mssIdx, int upto) =>
                 break
     float bt = na
     float bb = na
+    float wx = na
     if last >= 0
         bi := last
         while bi - 1 >= 0 and f_isType(side, bi - 1)
             bi -= 1
         bt := math.max(xO.get(last), xC.get(last))
         bb := math.min(xO.get(last), xC.get(last))
+        wx := side == 1 ? xH.get(last) : xL.get(last)
         for q = bi to last
             bt := math.max(bt, math.max(xO.get(q), xC.get(q)))
             bb := math.min(bb, math.min(xO.get(q), xC.get(q)))
+            wx := side == 1 ? math.max(wx, xH.get(q)) : math.min(wx, xL.get(q))
         if mssIdx + 1 <= upto
             for q = mssIdx + 1 to upto
                 if (side == 1 and xC.get(q) < bb) or (side == -1 and xC.get(q) > bt)
                     bi := -1
                     break
-    [bi, bt, bb]
+    [bi, bt, bb, wx]
 
 // =============================================================================
 // TRACKER METHODS (one tracker per setup per direction)
@@ -564,6 +570,7 @@ method seekZone(Tracker t, int k) =>
         float zt = na
         float zb = na
         int zc1 = -1
+        float zw = na
         bool pickLast = fvgPick == "Last (nearest MSS)"
         float gT = pickLast ? lT : fT     // the FVG used (or beaten by the breaker)
         float gB = pickLast ? lB : fB
@@ -574,7 +581,7 @@ method seekZone(Tracker t, int k) =>
             zb := gB
             zc1 := gC
             if brkOn
-                [bi, bt, bb] = f_breaker(t.side, t.refIdx, t.mssIdx, k)
+                [bi, bt, bb, bw] = f_breaker(t.side, t.refIdx, t.mssIdx, k)
                 bool okStop = t.side == -1 ? bt <= swingStop : bb >= swingStop
                 // buy: breaker below the FVG / sell: breaker above the FVG
                 bool beyond = t.side == 1 ? bt <= gB : bb >= gT
@@ -583,6 +590,7 @@ method seekZone(Tracker t, int k) =>
                     zt := bt
                     zb := bb
                     zc1 := bi
+                    zw := bw
         else
             [ic, it, ib] = f_ifvg(t.side, t.extIdx, k, swingStop)
             if ic >= 0
@@ -594,10 +602,11 @@ method seekZone(Tracker t, int k) =>
             if k - t.mssIdx >= zoneBars
                 t.finish()
         else
-            // FVG -> midpoint (default); IFVG -> starting point; breaker -> touch of its body
+            // FVG -> midpoint (default); IFVG -> starting point; breaker -> midpoint of its wick
             float edge = t.side == -1 ? zb : zt
             bool useMid = zk == "FVG" ? fvgEntry == "Midpoint (50%)" : zk == "IFVG" ? ifvgEntry == "Midpoint (50%)" : false
-            float ent = math.round_to_mintick(useMid ? (zt + zb) / 2 : edge)
+            bool wickMid = zk == "BREAKER" and brkEntry == "Wick midpoint" and not na(zw)
+            float ent = math.round_to_mintick(useMid ? (zt + zb) / 2 : wickMid ? (edge + zw) / 2 : edge)
             float risk = (ent - swingStop) * t.side
             if risk > 0
                 float stp = risk > maxSlPts ? ent - t.side * maxSlPts : swingStop
@@ -614,13 +623,15 @@ method seekZone(Tracker t, int k) =>
                 if showZone
                     t.clearZones()
                     int rgt = f_ts(t.entE)
-                    string how = useMid ? "  entry 50%" : zk == "BREAKER" ? "  entry body touch" : "  entry edge"
+                    string how = useMid ? "  entry 50%" : wickMid ? "  entry wick 50% " + f_px(ent) : zk == "BREAKER" ? "  entry body touch" : "  entry edge"
                     if zk == "IFVG"
                         t.zoneBx := f_zoneBox(xT.get(zc1), zt, zb, rgt, ifvgCol, t.setup + " IFVG" + how, false)
                     else
                         bool brk = zk == "BREAKER"
                         if brk
-                            t.zoneBx := f_zoneBox(xT.get(zc1), zt, zb, rgt, brkCol, t.setup + " breaker" + how, false)
+                            float wt = wickMid ? math.max(zt, zw) : zt
+                            float wb = wickMid ? math.min(zb, zw) : zb
+                            t.zoneBx := f_zoneBox(xT.get(zc1), wt, wb, rgt, brkCol, t.setup + " breaker" + how, false)
                         // first & last FVG of the swing-to-MSS leg
                         string usedTag = n == 1 ? " FVG" : pickLast ? " last FVG" : " first FVG"
                         box used = f_zoneBox(xT.get(gC), gT, gB, rgt, brk ? fvg2Col : fvgCol, t.setup + usedTag + (brk ? "" : how), brk)

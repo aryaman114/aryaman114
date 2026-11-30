@@ -44,7 +44,8 @@ def test_breaker_block_above_fvg_is_the_sell_entry():
     bt = Backtester(cfg(b=False))
     t = only(bt.run(a_short_breaker()).trades)
     assert t.zone_kind == "BREAKER"
-    assert t.entry_price == 20024 and t.stop_price == 20070 and t.target_price == 19924
+    # lower wick of the breaker run: body bottom 20024, lowest low 20020 -> midpoint 20022
+    assert t.entry_price == 20022 and t.stop_price == 20070 and t.target_price == 19922
     assert t.exit_reason == "target"
     tr = next(x for x in bt.strategy.trackers if x.name == "A-SHORT")
     # 9:55, 9:56 and 9:57 are consecutive down-close candles -> one breaker 20024-20035
@@ -56,7 +57,13 @@ def test_breaker_block_above_fvg_is_the_sell_entry():
 def test_breaker_block_below_fvg_is_the_buy_entry_mirror():
     t = only(run_backtest(mirror(a_short_breaker(), 20025), cfg(b=False)).trades)
     assert (t.side, t.zone_kind) == (Side.LONG, "BREAKER")
-    assert t.entry_price == 20026 and t.stop_price == 19980 and t.target_price == 20126
+    # upper wick: body top 20026, highest high 20030 -> midpoint 20028
+    assert t.entry_price == 20028 and t.stop_price == 19980 and t.target_price == 20128
+
+
+def test_breaker_body_touch_entry_option():
+    t = only(run_backtest(a_short_breaker(), cfg(b=False, breaker_entry="body")).trades)
+    assert (t.zone_kind, t.entry_price) == ("BREAKER", 20024)
 
 
 def test_breaker_not_used_when_it_is_inside_or_beyond_the_fvg_or_disabled():

@@ -132,7 +132,7 @@ def a_short_ifvg_only() -> list[Bar]:
 def a_short_breaker() -> list[Bar]:
     """The last FVG [20015, 20022] sits BELOW the bearish breaker: the run of
     down-close candles 9:55-9:57 (bodies 20024-20035) ending at the swing low the
-    MSS broke. Sell when price touches the breaker body at 20024."""
+    MSS broke. Sell at the midpoint of its lower wick: (20024 + 20020) / 2 = 20022."""
     bars = a_short_target()
     override(bars, at(10, 4), low=20022)
     override(bars, at(10, 6), high=20015)

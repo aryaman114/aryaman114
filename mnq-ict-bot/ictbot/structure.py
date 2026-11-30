@@ -67,20 +67,28 @@ class SwingTracker:
 
 @dataclass(frozen=True)
 class Zone:
-    """An entry zone (FVG or IFVG) for a trade in direction ``side``."""
+    """An entry zone (FVG, IFVG or BREAKER) for a trade in direction ``side``."""
 
-    kind: str           # "FVG" or "IFVG"
+    kind: str           # "FVG", "IFVG" or "BREAKER"
     side: Side          # direction of the trade this zone is used for
     top: float
     bottom: float
     formed_idx: int     # bar index where the gap's 3rd candle closed
     active_idx: int     # formed_idx for FVG, inversion bar for IFVG
+    # BREAKER only: end of the wick on the side price retraces into
+    # (highest high of the breaker candles for buys, lowest low for sells)
+    wick: Optional[float] = None
 
     def entry_price(self, mode: str) -> float:
         if mode == "ce":
             return (self.top + self.bottom) / 2.0
+        edge = self.bottom if self.side is Side.SHORT else self.top
+        if mode == "wick_mid":
+            # midpoint of the wick beyond the body: buys use the upper wick,
+            # sells the lower wick (the part price touches first)
+            return (edge + self.wick) / 2.0 if self.wick is not None else edge
         # "edge": first price reached on the retracement
-        return self.bottom if self.side is Side.SHORT else self.top
+        return edge
 
     @property
     def far_edge(self) -> float:
@@ -169,7 +177,8 @@ def find_breaker(bars: Sequence[Bar], side: Side, ref_idx: int, mss_idx: int, up
     SELL: mirror image - the last DOWN-close candle(s) at the swing low the MSS
           closed below. Zone = the combined bodies.
     A doji or an opposite candle ends the run. A body close through the far side
-    of the zone after the MSS kills it.
+    of the zone after the MSS kills it. ``wick`` holds the highest high (buy) /
+    lowest low (sell) of the run, for the wick-midpoint entry.
     """
     if ref_idx < 0:
         return None
@@ -184,8 +193,10 @@ def find_breaker(bars: Sequence[Bar], side: Side, ref_idx: int, mss_idx: int, up
         while first - 1 >= 0 and same(bars[first - 1]):
             first -= 1
         run = bars[first:j + 1]
+        wick = max(b.high for b in run) if side is Side.LONG else min(b.low for b in run)
         z = Zone("BREAKER", side, top=max(max(b.open, b.close) for b in run),
-                 bottom=min(min(b.open, b.close) for b in run), formed_idx=first, active_idx=mss_idx)
+                 bottom=min(min(b.open, b.close) for b in run), formed_idx=first, active_idx=mss_idx,
+                 wick=wick)
         return None if _closed_through(bars, z, mss_idx + 1, upto) else z
     return None
 
