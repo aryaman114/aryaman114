@@ -18,7 +18,8 @@ exact logic that trades live.
 
 ## The strategy
 
-All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades per day**
+All times are **New York time (ET)**. **1 contract** per trade, set separately for each
+setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 trades per day**
 (one per setup), and every position is **closed at 11:30**.
 
 **Entry zone rule (both setups, both directions):**
@@ -237,6 +238,8 @@ What it draws:
   that never traded, stats table position.
 - **Setup B:** "SL / TP from the hourly candles" on/off, and "Max stop (points)", 130 by
   default: a wider 9am-candle stop means the setup is ignored.
+- **Contracts:** one setting per setup. In NinjaTrader these are "Contracts - Setup A"
+  under *3. Trade rules* and "Contracts" under *2. Setup B*, both 1.
 - **Trade rules:** target points and max stop (Setup A), stop buffer, which FVG to enter (last/first),
   FVG entry (midpoint/edge), IFVG entry (starting point/midpoint), breaker on/off and
   how far back to search for it,

@@ -46,12 +46,12 @@ public static class Harness
             if (Environment.GetEnvironmentVariable("NT_VERBOSE") == "1") m.Quiet = false;
         };
         s.Run(times, o, h, l, c, ny);
-        Console.WriteLine("setup,side,entry_time,entry,stop,target,exit_time,exit,reason");
+        Console.WriteLine("setup,side,entry_time,entry,stop,target,exit_time,exit,reason,qty");
         foreach (var t in s.Trades)
         {
-            Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "{0},{1},{2:yyyy-MM-dd HH:mm},{3},{4},{5},{6:yyyy-MM-dd HH:mm},{7},{8}",
+            Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "{0},{1},{2:yyyy-MM-dd HH:mm},{3},{4},{5},{6:yyyy-MM-dd HH:mm},{7},{8},{9}",
                 t.Signal.Substring(0, 1), t.Side == 1 ? "LONG" : "SHORT", t.EntryTime, t.Entry, t.Stop, t.Target,
-                t.ExitTime, t.Exit, t.Reason));
+                t.ExitTime, t.Exit, t.Reason, t.Qty));
         }
         return 0;
     }

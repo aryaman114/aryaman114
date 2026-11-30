@@ -415,7 +415,8 @@ class ICTLiquidityStrategy:
         entry, stop, target = t.order
         self._order_seq += 1
         oid = f"{self.day:%Y%m%d}-{t.setup}-{t.side.name}-{self._order_seq}"
-        order = PlaceBracket(oid, t.setup, t.side, self.cfg.quantity, entry, stop, target,
+        qty = self.cfg.setup_b.quantity if t.setup == "B" else self.cfg.quantity
+        order = PlaceBracket(oid, t.setup, t.side, qty, entry, stop, target,
                              t.zone.kind, bar.end,
                              note=f"zone {t.zone.bottom:.2f}-{t.zone.top:.2f} sweep {t.extreme:.2f}")
         t.state = PENDING

@@ -67,6 +67,7 @@ class SetupBConfig:
     # The 9am-candle stop may be at most this far from the entry. Wider -> the setup is
     # ignored (no trade), it is not capped.
     max_stop_points: float = 130.0
+    quantity: int = 1                   # contracts per Setup B trade
 
 
 @dataclass
@@ -77,7 +78,7 @@ class StrategyConfig:
     symbol: str = "MNQ"
     tick_size: float = 0.25
     point_value: float = 2.0
-    quantity: int = 1
+    quantity: int = 1                   # contracts per Setup A trade (Setup B: setup_b.quantity)
 
     # Risk / targets (Setup A; Setup B uses the hourly candles, see SetupBConfig)
     target_points: float = 100.0
@@ -143,7 +144,7 @@ class StrategyConfig:
             raise ValueError("fvg_pick must be 'first' or 'last'")
         if self.swing_strength < 1:
             raise ValueError("swing_strength must be >= 1")
-        if self.quantity < 1:
+        if self.quantity < 1 or self.setup_b.quantity < 1:
             raise ValueError("quantity must be >= 1")
 
 

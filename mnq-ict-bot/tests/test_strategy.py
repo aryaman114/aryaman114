@@ -134,6 +134,18 @@ def test_setup_b_ignored_when_9am_stop_is_more_than_130_points():
     assert only(run_backtest(b_short_wide_9am(), c).trades).stop_price == 20200
 
 
+def test_contracts_per_setup():
+    t = only(run_backtest(b_short_target(), cfg(a=False)).trades)
+    assert t.qty == 1                                   # Setup B default: 1 contract
+    c = cfg(a=False, quantity=3)                        # Setup A size does not affect B
+    assert only(run_backtest(b_short_target(), c).trades).qty == 1
+    c.setup_b.quantity = 2
+    t = only(run_backtest(b_short_target(), c).trades)
+    assert t.qty == 2 and t.pnl_points == 65           # 32.5 pts x 2 contracts
+    t = only(run_backtest(a_short_target(), cfg(b=False, quantity=3)).trades)
+    assert t.qty == 3
+
+
 def test_setup_b_can_use_the_setup_a_points_rules():
     c = cfg(a=False)
     c.setup_b.stop_target_from_candles = False

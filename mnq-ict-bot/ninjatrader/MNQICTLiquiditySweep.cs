@@ -179,6 +179,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public IctTracker Tr;
             public int Side;
             public double Entry, Stop, Target;
+            public int Qty;
             public DateTime PlacedTime;
         }
 
@@ -256,6 +257,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BCancelIfHourClosesOutside = true;
                 BStopTargetFromCandles = true;
                 BMaxStopPoints = 130;
+                BContracts = 1;
                 // Trade rules
                 Contracts = 1;
                 TargetPoints = 100;
@@ -878,17 +880,18 @@ namespace NinjaTrader.NinjaScript.Strategies
             o.Target = t.Target;
             o.Kind = t.IctZone.Kind;
             o.PlacedTime = Time[0];
+            o.Qty = t.Setup == "B" ? BContracts : Contracts;
             t.State = PD;
             t.CancelReason = null;
             pending = o;
             lastOrder = o;
             Note(string.Format("place {0} {1} {2} @ {3} SL {4} TP {5} ({6})", o.Signal, t.Side == 1 ? "BUY LIMIT" : "SELL LIMIT",
-                Contracts, o.Entry, o.Stop, o.Target, o.Kind));
+                o.Qty, o.Entry, o.Stop, o.Target, o.Kind));
             SetStopLoss(o.Signal, CalculationMode.Price, o.Stop, false);
             SetProfitTarget(o.Signal, CalculationMode.Price, o.Target);
             entryOrder = t.Side == 1
-                ? EnterLongLimit(0, true, Contracts, o.Entry, o.Signal)
-                : EnterShortLimit(0, true, Contracts, o.Entry, o.Signal);
+                ? EnterLongLimit(0, true, o.Qty, o.Entry, o.Signal)
+                : EnterShortLimit(0, true, o.Qty, o.Entry, o.Signal);
             if (drawOk) DrawOrder(o, Time[0]);
         }
 
@@ -1178,7 +1181,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(1, int.MaxValue)]
-        [Display(Name = "Contracts", GroupName = "3. Trade rules", Order = 1)]
+        [Display(Name = "Contracts", Description = "Contracts per Setup B trade.", GroupName = "2. Setup B (8am range, 9am sweep)", Order = 13)]
+        public int BContracts { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, int.MaxValue)]
+        [Display(Name = "Contracts - Setup A", GroupName = "3. Trade rules", Order = 1)]
         public int Contracts { get; set; }
 
         [NinjaScriptProperty]

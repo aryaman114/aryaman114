@@ -123,7 +123,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     public class HarnessTrade
     {
         public string Signal; public int Side; public DateTime EntryTime, ExitTime;
-        public double Entry, Stop, Target, Exit; public string Reason;
+        public double Entry, Stop, Target, Exit; public string Reason; public int Qty;
     }
 
     public abstract class Strategy : NinjaScriptBase
@@ -242,7 +242,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             working = null;
             w.OrderState = OrderState.Filled;
             posSide = w.Side; posEntry = px; posSignal = w.Name;
-            open = new HarnessTrade { Signal = w.Name, Side = w.Side, EntryTime = barOpen, Entry = px,
+            open = new HarnessTrade { Signal = w.Name, Side = w.Side, EntryTime = barOpen, Entry = px, Qty = w.Quantity,
                 Stop = stops[w.Name], Target = targets[w.Name] };
             OnOrderUpdate(w, w.LimitPrice, 0, w.Quantity, w.Quantity, px, OrderState.Filled, ht[k], ErrorCode.NoError, "");
             OnExecutionUpdate(new Execution { Order = w }, "x", px, w.Quantity, w.Side == 1 ? MarketPosition.Long : MarketPosition.Short, "o", ht[k]);

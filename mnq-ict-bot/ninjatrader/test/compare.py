@@ -36,7 +36,7 @@ def py_trades(bars, cfg):
         reason = REASON[t.exit_reason]
         out.append((t.setup, t.side.name, t.entry_time.strftime("%Y-%m-%d %H:%M"), round(t.entry_price, 2),
                     round(t.stop_price, 2), round(t.target_price, 2), t.exit_time.strftime("%Y-%m-%d %H:%M"),
-                    round(t.exit_price, 2), reason))
+                    round(t.exit_price, 2), reason, t.qty))
     return out
 
 
@@ -49,7 +49,8 @@ def cs_trades(exe, bars, args):
     rows = []
     for r in csv.DictReader(io.StringIO(out)):
         rows.append((r["setup"], r["side"], r["entry_time"], round(float(r["entry"]), 2), round(float(r["stop"]), 2),
-                     round(float(r["target"]), 2), r["exit_time"], round(float(r["exit"]), 2), REASON[r["reason"]]))
+                     round(float(r["target"]), 2), r["exit_time"], round(float(r["exit"]), 2), REASON[r["reason"]],
+                     int(r["qty"])))
     return rows
 
 
@@ -92,6 +93,10 @@ def main(exe: str) -> int:
     c_off2.setup_b.stop_target_from_candles = False
     cases.append(("synthetic, B on points rules", list(synthetic_days(150, seed=5)), c_off2,
                   ["BStopTargetFromCandles=False"]))
+    c_q = cfg_for(quantity=3)
+    c_q.setup_b.quantity = 2
+    cases.append(("synthetic, 3 contracts A / 2 contracts B", list(synthetic_days(120, seed=11)), c_q,
+                  ["Contracts=3", "BContracts=2"]))
     cases.append(("synthetic, no breaker", list(synthetic_days(150, seed=4)),
                   cfg_for(use_breaker=False), ["UseBreaker=False"]))
 
