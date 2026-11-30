@@ -17,6 +17,10 @@
 //  Max trades   : 1 per day. If that trade closes at a net LOSS, one 2nd trade is allowed
 //                 (same rules, still inside the entry window) with a FIXED 1 lot (setting),
 //                 or, with the fixed-lot option off, at 50% of the contracts (setting).
+//  News rule    : no trading from 2 min BEFORE to 2 min AFTER each news time you enter (New York time):
+//                 no new setups, working entry orders are cancelled and (setting) open positions are closed
+//                 just before the window opens. Checked on a 1-minute series that is added automatically.
+//                 News times: "08:30" = every day, "2026-12-04 08:30" = that date only (comma separated).
 //
 //  Orders go straight to the account selected in NinjaTrader (Tradovate / Rithmic / prop firm). No webhook needed.
 //  Stop loss and targets are real bracket orders (SetStopLoss / SetProfitTarget per entry signal).
@@ -41,9 +45,16 @@ namespace NinjaTrader.NinjaScript.Strategies
 {
     public class CRTGoldBot : Strategy
     {
-        // series index: 0 = 5m (primary chart), 1 = 15m (added)
+        // series index: 0 = 5m (primary chart), 1 = 15m (added), 2 = 1m (added, news timing)
         private const int S5  = 0;
         private const int S15 = 1;
+        private const int S1  = 2;
+
+        // ── news rule ──
+        private readonly List<TimeSpan> newsDaily = new List<TimeSpan>();   // "HH:mm"            -> every day (NY)
+        private readonly List<DateTime> newsDated = new List<DateTime>();   // "yyyy-MM-dd HH:mm" -> that date (NY)
+        private bool     newsBlackout;                                       // inside (or 1 min before) a news window
+        private DateTime newsEventNy;                                        // news time of the current window (NY)
 
         private TimeZoneInfo nyTz;
         private bool         settingsOK = true;
@@ -142,6 +153,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 SecondTradeFixedLots = true;
                 SecondTradeLots      = 1;
 
+                UseNewsTimes      = true;
+                NewsTimes         = "";
+                NewsMinutesBefore = 2;
+                NewsMinutesAfter  = 2;
+                NewsFlatten       = true;
+
                 UseBias           = false;
                 BiasPriceVsOpen   = false;
                 UseSizeFilter     = false;
@@ -157,6 +174,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             else if (State == State.Configure)
             {
                 AddDataSeries(BarsPeriodType.Minute, 15);
+                AddDataSeries(BarsPeriodType.Minute, 1);    // news window timing
             }
             else if (State == State.DataLoaded)
             {
@@ -169,6 +187,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 chartOK = BarsArray[0].BarsPeriod.BarsPeriodType == BarsPeriodType.Minute && 15 % BarsArray[0].BarsPeriod.Value == 0;
                 if (!chartOK)
                     Print("CRTGoldBot: run this strategy on a 5-minute chart (1, 3 or 15 minutes also work).");
+
+                ParseNewsTimes();
             }
         }
 
@@ -204,13 +224,110 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (IsLive(l2Order)) CancelOrder(l2Order);
         }
 
+        // ───────────────────────────── news rule ─────────────────────────────
+        // "08:30, 10:00, 2026-12-04 08:30" -> two daily times + one dated time (New York time)
+        private void ParseNewsTimes()
+        {
+            newsDaily.Clear();
+            newsDated.Clear();
+            if (string.IsNullOrWhiteSpace(NewsTimes))
+                return;
+
+            string[] parts = NewsTimes.Split(new[] { ',', ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (string raw in parts)
+            {
+                string   p = raw.Trim();
+                DateTime dt;
+                if (DateTime.TryParseExact(p, new[] { "yyyy-MM-dd HH:mm", "yyyy-MM-dd H:mm" },
+                        System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out dt))
+                    newsDated.Add(dt);
+                else if (DateTime.TryParseExact(p, new[] { "HH:mm", "H:mm" },
+                        System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out dt))
+                    newsDaily.Add(dt.TimeOfDay);
+                else if (p.Length > 0)
+                    Print("CRTGoldBot: news time '" + p + "' not understood (use HH:mm or yyyy-MM-dd HH:mm).");
+            }
+            Print("CRTGoldBot: news rule loaded " + newsDaily.Count + " daily and " + newsDated.Count + " dated news time(s).");
+        }
+
+        // Is 'ny' inside [news - before - lead, news + after) for any news time? lead = minutes early (to act before the window)
+        private bool InNewsWindow(DateTime ny, int leadMinutes, out DateTime eventNy)
+        {
+            eventNy = DateTime.MinValue;
+            if (!UseNewsTimes)
+                return false;
+
+            foreach (TimeSpan ts in newsDaily)
+                for (int dd = -1; dd <= 1; dd++)                 // windows that cross midnight
+                    if (Hit(ny, ny.Date.AddDays(dd) + ts, leadMinutes)) { eventNy = ny.Date.AddDays(dd) + ts; return true; }
+
+            foreach (DateTime ev in newsDated)
+                if (Hit(ny, ev, leadMinutes)) { eventNy = ev; return true; }
+
+            return false;
+        }
+
+        private bool Hit(DateTime ny, DateTime ev, int leadMinutes)
+        {
+            return ny >= ev.AddMinutes(-NewsMinutesBefore - leadMinutes) && ny < ev.AddMinutes(NewsMinutesAfter);
+        }
+
+        // Runs on every 1-minute bar close. Acts one minute early so orders are done before the window opens.
+        private void CheckNews()
+        {
+            DateTime ny = ToNy(Times[S1][0]);
+            DateTime ev;
+            bool     was = newsBlackout;
+            newsBlackout = InNewsWindow(ny, 1, out ev);
+            if (!newsBlackout)
+                return;
+
+            newsEventNy = ev;
+            if (!was)
+                Print("CRTGoldBot: news blackout for " + ev.ToString("yyyy-MM-dd HH:mm") + " NY (" + NewsMinutesBefore
+                      + " min before to " + NewsMinutesAfter + " min after).");
+
+            if (ShowMarks && !was)
+            {
+                Draw.VerticalLine(this, "crtNews" + ev.ToString("yyyyMMddHHmm"), Times[S1][0], Brushes.Orange, DashStyleHelper.Dash, 1);
+                Draw.Text(this, "crtNewsT" + ev.ToString("yyyyMMddHHmm"), false, "NEWS " + ev.ToString("HH:mm") + " - no trading", Times[S1][0],
+                          Highs[S1][0] + 30 * TickSize, 0, Brushes.Orange, new SimpleFont("Arial", 10), TextAlignment.Center,
+                          Brushes.Transparent, Brushes.Transparent, 0);
+            }
+
+            // working entry orders -> cancel (the setup is dropped, the bot keeps hunting after the window)
+            if (pending || IsLive(l1Order) || IsLive(l2Order))
+            {
+                CancelEntries();
+                if (pending)
+                {
+                    pending = false;
+                    tDir    = 0;
+                    DrawZones(Times[S1][0], true);
+                }
+            }
+
+            // open position -> close before the news (once, at the start of the window)
+            if (NewsFlatten && !was)
+            {
+                if (Position.MarketPosition == MarketPosition.Long)  ExitLong("News exit");
+                if (Position.MarketPosition == MarketPosition.Short) ExitShort("News exit");
+            }
+        }
+
         // ───────────────────────────── main loop ─────────────────────────────
         protected override void OnBarUpdate()
         {
             if (!settingsOK || !chartOK)
                 return;
-            if (CurrentBars[S5] < BarsRequiredToTrade || CurrentBars[S15] < BarsRequiredToTrade)
+            if (CurrentBars[S5] < BarsRequiredToTrade || CurrentBars[S15] < BarsRequiredToTrade || CurrentBars[S1] < 1)
                 return;
+
+            if (BarsInProgress == S1)
+            {
+                CheckNews();
+                return;
+            }
 
             if (BarsInProgress == S5)
                 OnFiveMinuteBar();
@@ -467,7 +584,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             bool   dowOK       = !UseDowFilter || (d == DayOfWeek.Monday && TradeMon) || (d == DayOfWeek.Tuesday && TradeTue)
                                  || (d == DayOfWeek.Wednesday && TradeWed) || (d == DayOfWeek.Thursday && TradeThu)
                                  || (d == DayOfWeek.Friday && TradeFri);
-            bool   commonOK    = sizeOK && newsOK && dowOK;
+            DateTime evNy;
+            bool   newsTimeOK  = !newsBlackout && !InNewsWindow(nowNy, 1, out evNy);    // 2 min before / after news
+            bool   commonOK    = sizeOK && newsOK && dowOK && newsTimeOK;
 
             bool goLong  = mssLong && !mssShort && biasLongOK && commonOK;
             bool goShort = mssShort && !mssLong && biasShortOK && commonOK;
@@ -687,7 +806,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void DrawPanel(bool inRange, bool inPos)
         {
-            string state = inPos ? (Position.MarketPosition == MarketPosition.Long ? "LONG" : "SHORT") + (tp1Done ? " (TP1 hit)" : "")
+            string state = newsBlackout && !inPos ? "News blackout (" + newsEventNy.ToString("HH:mm") + ")"
+                         : inPos ? (Position.MarketPosition == MarketPosition.Long ? "LONG" : "SHORT") + (tp1Done ? " (TP1 hit)" : "")
                          : pending ? "Waiting for retrace @ " + Px(tEntry)
                          : tradedToday ? "Done for today"
                          : rangeLocked && inWindow ? "Hunting" + (tradesToday >= 1 ? " 2nd trade (" + (SecondTradeFixedLots ? SecondTradeLots + " lot" : SecondTradePercent + "%") + ")" : "")
@@ -860,6 +980,27 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Show range / MSS / zones / labels / panel", Order = 1, GroupName = "5. Chart")]
         public bool ShowMarks { get; set; }
+
+        // 6. News rule
+        [NinjaScriptProperty]
+        [Display(Name = "No trading around news times", Order = 1, GroupName = "6. News rule (New York)")]
+        public bool UseNewsTimes { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "News times (HH:mm = every day, yyyy-MM-dd HH:mm = that date; comma separated)", Order = 2, GroupName = "6. News rule (New York)")]
+        public string NewsTimes { get; set; }
+
+        [NinjaScriptProperty, Range(0, 120)]
+        [Display(Name = "Minutes before news", Order = 3, GroupName = "6. News rule (New York)")]
+        public int NewsMinutesBefore { get; set; }
+
+        [NinjaScriptProperty, Range(0, 120)]
+        [Display(Name = "Minutes after news", Order = 4, GroupName = "6. News rule (New York)")]
+        public int NewsMinutesAfter { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Close open position before news (off = keep it with SL / TP)", Order = 5, GroupName = "6. News rule (New York)")]
+        public bool NewsFlatten { get; set; }
         #endregion
     }
 }
