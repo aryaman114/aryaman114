@@ -120,6 +120,8 @@ lblSize   = input.string("Small", "Size", options = ["Tiny", "Small", "Normal", 
 showExit  = input.bool(true, "Show exit result", group = G_O)
 keepUnfil = input.bool(true, "Keep unfilled orders (greyed)", group = G_O)
 hideNoTrd = input.bool(false, "Hide sweep/MSS of setups that never traded", group = G_O)
+opPct     = input.int(30, "Colour opacity (%)", minval = 0, maxval = 100, group = G_O,
+     tooltip = "Opacity of lines and box borders. Box fills stay light and price labels stay fully visible.")
 showTable = input.bool(true, "Show stats table", inline = "tb", group = G_O)
 tablePos  = input.string("Top right", "", options = ["Top right", "Top left", "Bottom right", "Bottom left"], inline = "tb", group = G_O)
 
@@ -132,6 +134,8 @@ f_style(string s) => s == "Dashed" ? line.style_dashed : s == "Dotted" ? line.st
 f_size(string s) => s == "Tiny" ? size.tiny : s == "Normal" ? size.normal : s == "Large" ? size.large : size.small
 f_px(float p) => str.tostring(p, format.mintick)
 f_pts(float p) => (p >= 0 ? "+" : "") + str.tostring(p, "#.##")
+// line / border colour at the "Colour opacity" setting (never more opaque than chosen)
+f_op(color c) => color.new(c, math.max(color.t(c), 100 - opPct))
 
 A_RS = f_sMin(aRangeS)
 A_RE = f_eMin(aRangeS)
@@ -553,7 +557,7 @@ method stepMss(Tracker t, int k) =>
             t.state := SZ
             if showMss
                 t.mssLn := line.new(x1 = xT.get(ri), y1 = rp, x2 = xT.get(k), y2 = rp, xloc = xloc.bar_time,
-                     color = mssCol, style = f_style(mssStyle), width = mssWidth)
+                     color = f_op(mssCol), style = f_style(mssStyle), width = mssWidth)
                 t.mssLbl := label.new(x = xT.get(k), y = rp, text = "MSS", xloc = xloc.bar_time,
                      style = t.side == -1 ? label.style_label_up : label.style_label_down,
                      color = color.new(color.black, 100), textcolor = mssCol, size = size.small)
@@ -561,7 +565,7 @@ method stepMss(Tracker t, int k) =>
 
 f_zoneBox(int left, float top, float bot, int right, color c, string txt, bool dotted) =>
     box.new(left = left, top = top, right = right, bottom = bot, xloc = xloc.bar_time, bgcolor = c,
-         border_color = color.new(c, 40), border_width = 1, border_style = dotted ? line.style_dotted : line.style_solid,
+         border_color = color.new(c, 100 - opPct), border_width = 1, border_style = dotted ? line.style_dotted : line.style_solid,
          text = zoneText ? txt : "", text_size = size.tiny, text_color = color.new(color.gray, 0), text_halign = text.align_left)
 
 method seekZone(Tracker t, int k) =>
@@ -962,11 +966,11 @@ if inRun
                 int rgt = f_ts(raExtend == "Range end" ? A_RE : raExtend == "Sweep window end" ? A_SE : raExtend == "Entry window end" ? A_EE : FLAT)
                 if na(raBox)
                     raBox := box.new(left = time, top = aHi, right = rgt, bottom = aLo, xloc = xloc.bar_time, bgcolor = raFill,
-                         border_color = raBorder, border_width = raWidth, border_style = f_style(raStyle),
+                         border_color = f_op(raBorder), border_width = raWidth, border_style = f_style(raStyle),
                          text_size = size.small, text_color = raBorder, text_halign = text.align_left, text_valign = text.align_top)
                     if raMid
                         raMidLn := line.new(x1 = time, y1 = (aHi + aLo) / 2, x2 = rgt, y2 = (aHi + aLo) / 2, xloc = xloc.bar_time,
-                             color = raBorder, style = line.style_dotted)
+                             color = f_op(raBorder), style = line.style_dotted)
                 box.set_top(raBox, aHi)
                 box.set_bottom(raBox, aLo)
                 box.set_text(raBox, raText + (raPrices ? "   H " + f_px(aHi) + "  L " + f_px(aLo) : ""))
@@ -1006,11 +1010,11 @@ if inRun
                 int rgt = f_ts(rbExtend == "Range end" ? B_RE : rbExtend == "Sweep candle end" ? B_SE : rbExtend == "Entry window end" ? B_EE : FLAT)
                 if na(rbBox)
                     rbBox := box.new(left = time, top = bHi, right = rgt, bottom = bLo, xloc = xloc.bar_time, bgcolor = rbFill,
-                         border_color = rbBorder, border_width = rbWidth, border_style = f_style(rbStyle),
+                         border_color = f_op(rbBorder), border_width = rbWidth, border_style = f_style(rbStyle),
                          text_size = size.small, text_color = rbBorder, text_halign = text.align_left, text_valign = text.align_bottom)
                     if rbMid
                         rbMidLn := line.new(x1 = time, y1 = (bHi + bLo) / 2, x2 = rgt, y2 = (bHi + bLo) / 2, xloc = xloc.bar_time,
-                             color = rbBorder, style = line.style_dotted)
+                             color = f_op(rbBorder), style = line.style_dotted)
                 box.set_top(rbBox, bHi)
                 box.set_bottom(rbBox, bLo)
                 box.set_text(rbBox, rbText + (rbPrices ? "   H " + f_px(bHi) + "  L " + f_px(bLo) : ""))
@@ -1120,9 +1124,9 @@ if inRun
             if showOrder
                 int x2 = f_ts(t.entE)
                 string st = f_style(ordStyle)
-                ord.eLn := line.new(x1 = time, y1 = t.entry, x2 = x2, y2 = t.entry, xloc = xloc.bar_time, color = entryCol, width = ordWidth, style = st)
-                ord.sLn := line.new(x1 = time, y1 = t.stop, x2 = x2, y2 = t.stop, xloc = xloc.bar_time, color = slCol, width = ordWidth, style = st)
-                ord.tLn := line.new(x1 = time, y1 = t.target, x2 = x2, y2 = t.target, xloc = xloc.bar_time, color = tpCol, width = ordWidth, style = st)
+                ord.eLn := line.new(x1 = time, y1 = t.entry, x2 = x2, y2 = t.entry, xloc = xloc.bar_time, color = f_op(entryCol), width = ordWidth, style = st)
+                ord.sLn := line.new(x1 = time, y1 = t.stop, x2 = x2, y2 = t.stop, xloc = xloc.bar_time, color = f_op(slCol), width = ordWidth, style = st)
+                ord.tLn := line.new(x1 = time, y1 = t.target, x2 = x2, y2 = t.target, xloc = xloc.bar_time, color = f_op(tpCol), width = ordWidth, style = st)
                 if lblShow
                     float riskPts = math.abs(t.entry - t.stop)
                     ord.eLb := label.new(x = x2, y = t.entry, text = t.setup + (t.side == 1 ? "  BUY LIMIT " : "  SELL LIMIT ") + f_px(t.entry) + "  (" + t.zKind + ")",

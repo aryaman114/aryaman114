@@ -212,6 +212,9 @@ the same trades, and it draws the setups on the chart.
 - The **Strategy Analyzer** can backtest it on historical MNQ data. *Fill limit orders on
   touch* is on, to match the Python backtester.
 - Events (sweep, MSS, zone, order, fill, exit) print to *New → Output*.
+- **Colour opacity:** lines and box borders are drawn at **30%** opacity ("Colour opacity
+  (%)" under *4. Display*). Box fills stay lighter, and price labels stay fully visible.
+  TradingView has the same setting.
 
 **Tested against the Python bot:** `ninjatrader/test/` compiles the strategy with C# 5
 rules against stand-ins for NinjaTrader's classes and runs it bar-by-bar on the same data

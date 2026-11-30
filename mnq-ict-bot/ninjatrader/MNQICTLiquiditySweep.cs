@@ -289,6 +289,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowDrawings = true;
                 DrawDaysBack = 20;
                 PrintEvents = true;
+                ColorOpacity = 30;
                 RangeABrush = Brushes.RoyalBlue;
                 RangeBBrush = Brushes.MediumPurple;
                 FvgBrush = Brushes.Teal;
@@ -306,6 +307,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (!barsOk)
                     Print("MNQICTLiquiditySweep: run this strategy on a 1-MINUTE chart. It is idle on other bar types.");
                 ResetDay(DateTime.MinValue);
+                opCache = new Dictionary<Brush, Brush>();
             }
         }
 
@@ -1057,6 +1059,21 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         #region Drawing
         private SimpleFont font = new SimpleFont("Arial", 10);
+        private Dictionary<Brush, Brush> opCache = new Dictionary<Brush, Brush>();
+
+        // Same colour at ColorOpacity % (frozen, as NinjaTrader requires for drawing brushes).
+        // Used for lines and box borders; price labels keep their full colour.
+        private Brush Op(Brush b)
+        {
+            if (b == null) return b;
+            Brush c;
+            if (opCache.TryGetValue(b, out c)) return c;
+            c = b.Clone();
+            c.Opacity = Math.Max(0, Math.Min(100, ColorOpacity)) / 100.0;
+            c.Freeze();
+            opCache[b] = c;
+            return c;
+        }
 
         private DateTime TimeAt(int idx) { return bars[idx].T; }
 
@@ -1069,7 +1086,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void DrawMss(IctTracker t)
         {
             Draw.Line(this, P + t.Name + "mss", false, TimeAt(t.MssRefIdx), t.MssPx, TimeAt(t.MssIdx), t.MssPx,
-                MssBrush, DashStyleHelper.Dash, 1);
+                Op(MssBrush), DashStyleHelper.Dash, 1);
             Draw.Text(this, P + t.Name + "msst", false, "MSS", TimeAt(t.MssIdx), t.MssPx,
                 t.Side == -1 ? -10 : 10, MssBrush, font, TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
         }
@@ -1084,7 +1101,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             double top = z.Top, bot = z.Bot;
             if (wick && !double.IsNaN(z.Wick)) { top = Math.Max(top, z.Wick); bot = Math.Min(bot, z.Wick); }
-            Draw.Rectangle(this, tag, false, TimeAt(z.StartIdx), top, end, bot, br, br, 20);
+            Draw.Rectangle(this, tag, false, TimeAt(z.StartIdx), top, end, bot, Op(br), br, 20);
             Draw.Text(this, tag + "t", false, label, TimeAt(z.StartIdx), top, 8, br, font, TextAlignment.Left,
                 Brushes.Transparent, Brushes.Transparent, 0);
         }
@@ -1124,9 +1141,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void DrawOrder(IctOrder o, DateTime end)
         {
             string tg = P + o.Signal;
-            Draw.Line(this, tg + "e", false, o.PlacedTime, o.Entry, end, o.Entry, EntryBrush, DashStyleHelper.Solid, 2);
-            Draw.Line(this, tg + "s", false, o.PlacedTime, o.Stop, end, o.Stop, StopBrush, DashStyleHelper.Solid, 2);
-            Draw.Line(this, tg + "t", false, o.PlacedTime, o.Target, end, o.Target, TargetBrush, DashStyleHelper.Solid, 2);
+            Draw.Line(this, tg + "e", false, o.PlacedTime, o.Entry, end, o.Entry, Op(EntryBrush), DashStyleHelper.Solid, 2);
+            Draw.Line(this, tg + "s", false, o.PlacedTime, o.Stop, end, o.Stop, Op(StopBrush), DashStyleHelper.Solid, 2);
+            Draw.Line(this, tg + "t", false, o.PlacedTime, o.Target, end, o.Target, Op(TargetBrush), DashStyleHelper.Solid, 2);
             Draw.Text(this, tg + "et", false, (o.Side == 1 ? "BUY " : "SELL ") + o.Entry, end, o.Entry, 0, EntryBrush, font,
                 TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
             Draw.Text(this, tg + "st", false, "SL " + o.Stop, end, o.Stop, 0, StopBrush, font,
@@ -1147,13 +1164,13 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (EnableSetupA && !double.IsInfinity(aHi) && bar.M < Hm(AEntryEnd))
             {
-                Draw.Rectangle(this, P + "RA", false, aBoxStart, aHi, bar.T, aLo, RangeABrush, RangeABrush, 8);
+                Draw.Rectangle(this, P + "RA", false, aBoxStart, aHi, bar.T, aLo, Op(RangeABrush), RangeABrush, 8);
                 Draw.Text(this, P + "RAt", false, string.Format("Range A  H {0}  L {1}", aHi, aLo), aBoxStart, aHi, 10,
                     RangeABrush, font, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
             }
             if (EnableSetupB && !double.IsInfinity(bHi) && bar.M < Hm(BEntryEnd))
             {
-                Draw.Rectangle(this, P + "RB", false, bBoxStart, bHi, bar.T, bLo, RangeBBrush, RangeBBrush, 8);
+                Draw.Rectangle(this, P + "RB", false, bBoxStart, bHi, bar.T, bLo, Op(RangeBBrush), RangeBBrush, 8);
                 Draw.Text(this, P + "RBt", false, string.Format("Range B  H {0}  L {1}", bHi, bLo), bBoxStart, bLo, -10,
                     RangeBBrush, font, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
             }
@@ -1370,6 +1387,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [Display(Name = "Print events to Output window", GroupName = "4. Display", Order = 3)]
         public bool PrintEvents { get; set; }
+
+        [Range(0, 100)]
+        [Display(Name = "Colour opacity (%)", Description = "Opacity of lines and box borders (box fills stay light, price labels stay fully visible).", GroupName = "4. Display", Order = 4)]
+        public int ColorOpacity { get; set; }
 
         [XmlIgnore]
         [Display(Name = "Range A", GroupName = "5. Colors", Order = 1)]

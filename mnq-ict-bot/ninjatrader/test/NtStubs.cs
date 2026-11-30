@@ -9,7 +9,13 @@ using System.Collections.Generic;
 
 namespace System.Windows.Media
 {
-    public class Brush { public string Name; public Brush(string n) { Name = n; } }
+    public class Brush
+    {
+        public string Name; public double Opacity = 1.0; public bool IsFrozen;
+        public Brush(string n) { Name = n; }
+        public Brush Clone() { Brush b = new Brush(Name); b.Opacity = Opacity; return b; }
+        public void Freeze() { IsFrozen = true; }
+    }
     public static class Brushes
     {
         public static Brush RoyalBlue = new Brush("RoyalBlue"), MediumPurple = new Brush("MediumPurple"),
