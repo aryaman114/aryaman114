@@ -7,3 +7,4 @@ data/*.csv
 live_trades.csv
 trades*.csv
 config.toml
+*.exe

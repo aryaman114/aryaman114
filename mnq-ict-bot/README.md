@@ -148,6 +148,45 @@ All rules are fields in [`config.example.toml`](config.example.toml).
 
 ---
 
+## NinjaTrader 8 strategy
+
+[`ninjatrader/MNQICTLiquiditySweep.cs`](ninjatrader/MNQICTLiquiditySweep.cs) is the same
+bot as a single NinjaTrader 8 strategy file. It has the same rules, the same defaults and
+the same trades, and it draws the setups on the chart.
+
+**Install**
+1. Copy `MNQICTLiquiditySweep.cs` to `Documents\NinjaTrader 8\bin\Custom\Strategies\`.
+2. NinjaTrader → *New* → *NinjaScript Editor* → press **F5** to compile.
+3. Open a **1-minute MNQ** chart with *Trading hours* = **CME US Index Futures ETH** (the
+   7:00 range needs pre-market bars). Add the strategy **MNQICTLiquiditySweep**, choose
+   your account (start with **Sim101**) and enable it.
+
+**How it trades**
+- It sends a limit entry with a stop loss and a profit target attached
+  (`SetStopLoss` / `SetProfitTarget`), so the stop and target are working orders at the
+  broker.
+- An opposite-MSS exit or the 11:30 flatten closes the position at market, and
+  NinjaTrader cancels the stop and target.
+- All rule times are New York time. The strategy converts from your NinjaTrader time
+  zone, so it works wherever your PC is set.
+- Every setting (times, target, stop cap, FVG/IFVG/breaker entry modes, swing size,
+  max trades, colours) is in the strategy's property grid.
+- The **Strategy Analyzer** can backtest it on historical MNQ data. *Fill limit orders on
+  touch* is on, to match the Python backtester.
+- Events (sweep, MSS, zone, order, fill, exit) print to *New → Output*.
+
+**Tested against the Python bot:** `ninjatrader/test/` compiles the strategy with C# 5
+rules against stand-ins for NinjaTrader's classes and runs it bar-by-bar on the same data
+as the Python backtester. `compare.py` checks every test scenario, their mirror images
+and 650 synthetic days. All 21 cases produce identical trades: entry, stop, target, exit
+time, exit price and reason.
+
+```bash
+cd ninjatrader/test
+mcs -langversion:5 -r:System.Xml.dll -out:harness.exe NtStubs.cs Harness.cs ../MNQICTLiquiditySweep.cs
+python compare.py harness.exe
+```
+
 ## TradingView chart indicator
 
 [`tradingview/ict_sweep_ab.pine`](tradingview/ict_sweep_ab.pine) draws the same logic
@@ -270,6 +309,9 @@ ictbot/
   data.py        CSV loader, Yahoo download, synthetic data
   broker/ib.py   Interactive Brokers live runner
   cli.py         command line
+ninjatrader/
+  MNQICTLiquiditySweep.cs   NinjaTrader 8 strategy (same rules, draws on the chart)
+  test/                     compiles + runs it against the Python bot for identical trades
 tradingview/
   ict_sweep_ab.pine   chart indicator (range boxes, sweep, MSS, FVG/IFVG, entry/SL/TP)
 tests/           hand-built price paths for each rule + broker routing tests
