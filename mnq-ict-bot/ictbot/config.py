@@ -94,7 +94,7 @@ class StrategyConfig:
     quantity: int = 1                   # contracts per Setup A trade (Setup B: setup_b.quantity)
 
     # Risk / targets (Setup A; Setup B uses the hourly candles, see SetupBConfig)
-    target_points: float = 100.0
+    target_points: float = 130.0         # Setup A take profit (default 130)
     max_stop_points: float = 130.0       # Setup A FVG / breaker entries: stop cap (X, default 130)
     ifvg_max_stop_points: float = 130.0  # Setup A IFVG entries: stop cap (X, default 130)
     stop_buffer_ticks: int = 0          # extra ticks beyond the swing high/low

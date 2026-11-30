@@ -65,11 +65,11 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
   **new FVG** above the current entry, the order moves to the **new FVG's midpoint**. If
   instead an **IFVG** forms there, the order moves to the **IFVG's starting point**. The
   newest zone wins. The target moves
-  to the new entry + 100, and the stop stays at the swing low (max X points). This
+  to the new entry + 130, and the stop stays at the swing low (max X points). This
   repeats for each new FVG while the order is unfilled.
 - **Stop loss:** the sweep swing low, at most **X points** from the entry (default
   **130**). FVG/breaker entries and IFVG entries each have their own X setting.
-- **Target:** **entry + 100 points**.
+- **Target:** **entry + 130 points** (setting, default 130).
 - **Exit:** only at the target, the stop, or **11:30**. The stop and target never move.
 
 **🔴 Sell setup (A)**
@@ -85,10 +85,10 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
 - **New FVG / IFVG:** if the entry isn't reached and price keeps falling and prints a
   **new FVG** below the current entry, the order moves to the **new FVG's midpoint**. A new
   **IFVG** there moves it to the **IFVG's starting point**. The target moves
-  to the new entry − 100, and the stop stays at the swing high (max X points).
+  to the new entry − 130, and the stop stays at the swing high (max X points).
 - **Stop loss:** the sweep swing high, at most **X points** from the entry (default
   **130**). FVG/breaker entries and IFVG entries each have their own X setting.
-- **Target:** **entry − 100 points**.
+- **Target:** **entry − 130 points** (setting, default 130).
 - **Exit:** only at the target, the stop, or **11:30**. The stop and target never move.
 
 ### Setup B: 8am hourly candle range, 9am hourly candle sweep
@@ -136,13 +136,13 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
 - An order that hasn't filled is cancelled when its entry window ends, when price reaches
   the target first, or at 11:30.
 - After a setup has traded once, it is finished for the day.
-- **The 100-point target and the X-point stop cap (130) apply to Setup A only.** Setup B uses the
+- **The 130-point target and the X-point stop cap (130) apply to Setup A only.** Setup B uses the
   hourly candles (`setup_b.stop_target_from_candles = true`; set it to false to use the
   Setup A points rules for B as well). A Setup B stop more than
   `setup_b.max_stop_points` (130) from the entry means the setup is skipped. The stop is
   not capped.
 - **The stop and target are fixed** for the whole trade. There's no trailing stop, no
-  breakeven and no early exit. A trade ends at the 100-point target, the stop, or 11:30.
+  breakeven and no early exit. A trade ends at the target, the stop, or 11:30.
 
 ### Places where I had to interpret your rules (all configurable)
 - **The 9am candle closes at 10:00, but the Setup B window starts at 9:45.** No B trade is
@@ -187,7 +187,7 @@ setup (Setup A: `quantity`, Setup B: `setup_b.quantity`, both 1). Maximum **2 tr
   `fvg_entry = "edge"` to enter FVGs at the edge instead of the midpoint.
 - **Setup A failed sweep**: if a later 5m candle closes back outside the range on the
   swept side before entry, the setup is dropped.
-- If price reaches the 100-point target before the retracement fills the order, the order
+- If price reaches the target before the retracement fills the order, the order
   is cancelled.
 
 All rules are fields in [`config.example.toml`](config.example.toml).
@@ -259,8 +259,8 @@ What it draws:
 | **Sweep** | an orange tag at the sweep high or low |
 | **MSS** | a dashed line at the swing level that was broken, from the swing to the MSS candle |
 | **FVG / IFVG / breaker** | the entry FVG (teal), the other end of the leg (first or last FVG, dotted grey), the IFVG (yellow), or the breaker block (orange; the FVG it beat turns dotted grey). Each box is labelled, e.g. `A last FVG  entry 50%` or `A breaker  entry wick 50% 20022` |
-| **Entry / SL / TP** | three lines with price labels (`SELL LIMIT 20020`, `SL 20070 (−50)`, `TP 19920 (+100)`), plus red and green risk/reward shading after the fill |
-| **Exit** | a result label: `TP +100`, `SL −50` or `11:30 exit +4.75` |
+| **Entry / SL / TP** | three lines with price labels (`SELL LIMIT 20020`, `SL 20070 (−50)`, `TP 19899 (+130)`), plus red and green risk/reward shading after the fill |
+| **Exit** | a result label: `TP +130`, `SL −50` or `11:30 exit +4.75` |
 | **Stats table** | trades, win rate, net points and $, today's trade count |
 
 **Changing the drawings and rules:** open the indicator's *Settings* (gear icon).

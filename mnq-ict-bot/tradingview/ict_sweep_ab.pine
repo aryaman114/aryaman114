@@ -43,7 +43,7 @@ bWait       = input.bool(true, "Trade only after 9am candle closed inside 8am ra
      tooltip = "The 9am candle closes at 10:00, so B orders are sent from 10:00 and only if it closed inside the 8am range.")
 
 G_T = "Trade rules"
-tpPts       = input.float(100, "Target (points) - Setup A", minval = 1, group = G_T)
+tpPts       = input.float(130, "Target (points) - Setup A", minval = 1, group = G_T)
 maxSlPts    = input.float(130, "Max stop (points) - Setup A FVG / breaker", minval = 1, group = G_T)
 ifvgSlPts   = input.float(130, "Max stop (points) - Setup A IFVG entries", minval = 1, group = G_T)
 slBufTicks  = input.int(0, "Stop buffer beyond swing (ticks)", minval = 0, group = G_T)

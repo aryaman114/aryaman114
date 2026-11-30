@@ -81,7 +81,7 @@ def runner(monkeypatch):
     mod.MarketOrder = lambda action, qty: FakeOrder(action, qty, "MKT")
     monkeypatch.setitem(sys.modules, "ib_async", mod)
     from ictbot.broker.ib import IBRunner
-    cfg = StrategyConfig()
+    cfg = StrategyConfig(target_points=100)   # the test price paths were drawn for a 100-pt target
     cfg.setup_b.enabled = False
     r = IBRunner(cfg, trade_log="/dev/null")
     r.ib = FakeIB()

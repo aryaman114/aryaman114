@@ -8,6 +8,7 @@ from scenarios import (DAY, a_short_ifvg_wide_stop, a_short_new_ifvg_wide_stop, 
 
 
 def cfg(a=True, b=True, **kw) -> StrategyConfig:
+    kw.setdefault("target_points", 100)   # the hand-built price paths were drawn for a 100-pt target
     c = StrategyConfig(**kw)
     c.setup_a.enabled = a
     c.setup_b.enabled = b
@@ -17,6 +18,17 @@ def cfg(a=True, b=True, **kw) -> StrategyConfig:
 def only(trades):
     assert len(trades) == 1, [t.to_row() for t in trades]
     return trades[0]
+
+
+def test_setup_a_default_target_is_130_points():
+    assert StrategyConfig().target_points == 130
+    t = only(run_backtest(a_short_target(), cfg(b=False, target_points=130)).trades)
+    assert (t.entry_price, t.target_price) == (20029, 19899)        # 20029 - 130
+    t = only(run_backtest(mirror(a_short_target(), 20025), cfg(b=False, target_points=130)).trades)
+    assert (t.entry_price, t.target_price) == (20021, 20151)        # buy: 20021 + 130
+    # Setup B keeps its own target (8am candle), whatever target_points is
+    t = only(run_backtest(b_short_target(), cfg(a=False, target_points=130)).trades)
+    assert t.target_price == 20000
 
 
 def test_setup_a_short_hits_100pt_target():

@@ -17,7 +17,7 @@ Flow for each setup and each direction (long and short are tracked separately):
 * Stop   : A: the sweep extreme (swing high/low), capped at ``max_stop_points`` (130) for
            FVG / breaker entries and ``ifvg_max_stop_points`` (130) for IFVG entries.
            B: the 9am candle low (buy) / high (sell); more than 130 pts away -> no trade.
-* Target : A: ``target_points`` (100). B: the 8am candle high (buy) / low (sell).
+* Target : A: ``target_points`` (130). B: the 8am candle high (buy) / low (sell).
            The stop and target are fixed for the whole trade.
 * 11:30  : everything is flattened.
 """

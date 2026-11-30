@@ -14,7 +14,7 @@
 //             along (optionally within a min / max distance), the order moves to the new
 //             FVG's midpoint (IFVG: its starting point). B: no trade unless the 9am candle
 //             closed inside the 8am range, so B orders go in from 10:00.
-//   Exit    : Setup A: TP 100 pts, SL = sweep extreme capped at X pts (130 by default;
+//   Exit    : Setup A: TP 130 pts, SL = sweep extreme capped at X pts (130 by default;
 //             FVG / breaker and IFVG entries each have their own setting).
 //             Setup B: buy SL = 9am candle low, TP = 8am candle high (sell: the reverse);
 //             if that SL is more than 130 pts from the entry the setup is ignored.
@@ -272,7 +272,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BContracts = 1;
                 // Trade rules
                 Contracts = 1;
-                TargetPoints = 100;
+                TargetPoints = 130;
                 MaxStopPoints = 130;
                 IfvgMaxStopPoints = 130;
                 StopBufferTicks = 0;

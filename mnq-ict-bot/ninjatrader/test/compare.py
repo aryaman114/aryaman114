@@ -81,6 +81,10 @@ def main(exe: str) -> int:
     c_ni2 = cfg_for(b=False)
     c_ni2.setup_a.new_fvg_min_distance = 25
     cases.append(("a_short_new_ifvg, min distance 25", sc.a_short_new_ifvg(), c_ni2, ["EnableSetupB=False", "ANewFvgMinDistance=25"]))
+    cases.append(("a_short_target, target 100", sc.a_short_target(), cfg_for(b=False, target_points=100),
+                  ["EnableSetupB=False", "TargetPoints=100"]))
+    cases.append(("synthetic, target 100", list(synthetic_days(150, seed=14)), cfg_for(target_points=100),
+                  ["TargetPoints=100"]))
     cases.append(("a_short_wide_stop, FVG max stop 100", sc.a_short_wide_stop(), cfg_for(b=False, max_stop_points=100),
                   ["EnableSetupB=False", "MaxStopPoints=100"]))
     for name in ("a_short_ifvg_wide_stop", "a_short_new_ifvg_wide_stop"):
