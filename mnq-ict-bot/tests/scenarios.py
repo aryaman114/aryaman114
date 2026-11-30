@@ -1,0 +1,177 @@
+"""Hand-built 1m price paths that exercise each rule of the strategy."""
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from ictbot.models import Bar
+
+NY = ZoneInfo("America/New_York")
+DAY = date(2026, 11, 30)
+
+
+def at(h: int, m: int, day: date = DAY) -> datetime:
+    return datetime(day.year, day.month, day.day, h, m, tzinfo=NY)
+
+
+def zigzag(start: datetime, end: datetime, lo: float, hi: float, period: int = 80) -> list[Bar]:
+    """Slow triangle wave strictly inside [lo, hi] (step <= 1pt, so no FVGs)."""
+    out, k, t = [], 0, start
+    prev = lo
+    while t < end:
+        ph = (k % period) / period
+        tri = 1 - abs(2 * ph - 1)
+        c = round((lo + 1 + (hi - lo - 2) * tri) * 4) / 4
+        o = prev
+        out.append(Bar(t, o, max(o, c) + 0.75, min(o, c) - 0.75, c))
+        prev, k, t = c, k + 1, t + timedelta(minutes=1)
+    return out
+
+
+def flat(start: datetime, end: datetime, price: float) -> list[Bar]:
+    out, t = [], start
+    while t < end:
+        out.append(Bar(t, price, price + 1, price - 1, price))
+        t += timedelta(minutes=1)
+    return out
+
+
+def explicit(rows, day: date = DAY) -> list[Bar]:
+    return [Bar(at(h, m, day), o, hi, lo, c) for (h, m, o, hi, lo, c) in rows]
+
+
+def override(bars: list[Bar], when: datetime, *, high=None, low=None) -> None:
+    for i, b in enumerate(bars):
+        if b.ts == when:
+            bars[i] = Bar(b.ts, b.open, high if high is not None else b.high,
+                          low if low is not None else b.low, b.close)
+
+
+def merge(*parts: list[Bar]) -> list[Bar]:
+    by_ts: dict = {}
+    for p in parts:
+        for b in p:
+            by_ts[b.ts] = b
+    return [by_ts[k] for k in sorted(by_ts)]
+
+
+def mirror(bars: list[Bar], pivot: float) -> list[Bar]:
+    """Reflect prices around ``pivot`` - turns a short scenario into a long one."""
+    f = lambda x: 2 * pivot - x  # noqa: E731
+    return [Bar(b.ts, f(b.open), f(b.low), f(b.high), f(b.close)) for b in bars]
+
+
+# --------------------------------------------------------------------------
+# Setup A: 7-10 range [20000, 20050]; 10:00 5m candle sweeps 20050 to 20070
+# and closes at 20040; 10:05 1m closes 20012 through the 20020 swing low (MSS);
+# bearish FVG [20020, 20038]; retrace fills a sell at 20020.
+# --------------------------------------------------------------------------
+A_CORE = [
+    (9, 55, 20035, 20038, 20030, 20031),
+    (9, 56, 20031, 20033, 20025, 20027),
+    (9, 57, 20027, 20029, 20020, 20024),  # swing low 20020
+    (9, 58, 20024, 20030, 20022, 20029),
+    (9, 59, 20029, 20034, 20028, 20033),
+    (10, 0, 20033, 20045, 20032, 20044),
+    (10, 1, 20044, 20058, 20043, 20057),
+    (10, 2, 20057, 20070, 20048, 20060),  # sweep high 20070
+    (10, 3, 20060, 20065, 20040, 20050),
+    (10, 4, 20050, 20052, 20038, 20040),  # 5m closes 20040 inside the range
+    (10, 5, 20040, 20041, 20010, 20012),  # MSS: body close below 20020
+    (10, 6, 20012, 20020, 20000, 20005),  # FVG [20020, 20038]
+    (10, 7, 20005, 20015, 20001, 20010),
+    (10, 8, 20010, 20025, 20008, 20018),  # retrace -> sell 20020 fills
+]
+
+
+def a_base() -> list[Bar]:
+    pre = zigzag(at(7, 0), at(9, 55), 20005, 20045)
+    override(pre, at(7, 30), high=20050)
+    override(pre, at(7, 45), low=20000)
+    return pre + explicit(A_CORE)
+
+
+def a_short_target() -> list[Bar]:
+    rows = [(10, 9, 20018, 20020, 20004, 20006)]
+    o = 20006
+    for m in range(10, 17):
+        c = o - 12
+        rows.append((10, m, o, o + 2, c - 2, c))
+        o = c
+    bars = merge(a_base(), explicit(rows))
+    return merge(bars, flat(at(10, 17), at(11, 45), 19922))
+
+
+def a_short_mss_exit() -> list[Bar]:
+    rows = [
+        (10, 9, 20018, 20019, 19996, 19998),
+        (10, 10, 19998, 19999, 19990, 19992),
+        (10, 11, 19992, 19996, 19988, 19994),
+        (10, 12, 19994, 20003, 19993, 20000),  # lower swing high 20003
+        (10, 13, 20000, 20001, 19990, 19991),
+        (10, 14, 19991, 19994, 19985, 19987),
+        (10, 15, 19987, 19990, 19984, 19989),
+        (10, 16, 19989, 20012, 19988, 20008),  # closes above 20003 -> opposite MSS
+    ]
+    return merge(a_base(), explicit(rows), flat(at(10, 17), at(11, 45), 20008))
+
+
+def a_short_time_exit() -> list[Bar]:
+    return merge(a_base(), flat(at(10, 9), at(11, 45), 20015))
+
+
+def a_short_wide_stop() -> list[Bar]:
+    bars = a_short_target()
+    override(bars, at(10, 2), high=20200)
+    return bars
+
+
+# --------------------------------------------------------------------------
+# Setup B: 8am candle [20000, 20050]; 9am candle sweeps to 20070 at 9:18;
+# 9:35 closes 20018 through the 20030 swing low; FVG [20025, 20040];
+# entry window opens 9:45; retrace fills a sell at 20025 at 9:47.
+# --------------------------------------------------------------------------
+def b_base(day: date = DAY) -> list[Bar]:
+    pre = zigzag(at(7, 0, day), at(9, 0, day), 20005, 20045)
+    override(pre, at(8, 20, day), high=20050)
+    override(pre, at(8, 40, day), low=20000)
+    rows = [
+        (9, 11, 20035, 20036, 20033, 20034),
+        (9, 12, 20034, 20035, 20032, 20033),
+        (9, 13, 20033, 20034, 20030, 20032),  # swing low 20030
+        (9, 14, 20032, 20040, 20031, 20039),
+        (9, 15, 20039, 20048, 20038, 20047),
+        (9, 16, 20047, 20055, 20046, 20054),  # sweeps the 8am high
+        (9, 17, 20054, 20062, 20052, 20060),
+        (9, 18, 20060, 20070, 20058, 20062),  # extreme 20070
+        (9, 19, 20062, 20064, 20050, 20052),
+        (9, 20, 20052, 20053, 20044, 20045),
+        (9, 34, 20045, 20046, 20040, 20041),
+        (9, 35, 20041, 20042, 20015, 20018),  # MSS after 9:30
+        (9, 36, 20018, 20025, 20008, 20010),  # FVG [20025, 20040]
+        (9, 45, 20006, 20012, 20005, 20011),
+        (9, 46, 20011, 20020, 20010, 20019),
+        (9, 47, 20019, 20027, 20017, 20022),  # fills sell 20025
+        (9, 48, 20022, 20023, 20015, 20016),
+    ]
+    return merge(pre, flat(at(9, 0, day), at(9, 11, day), 20035),
+                 flat(at(9, 21, day), at(9, 34, day), 20045),
+                 flat(at(9, 37, day), at(9, 45, day), 20006),
+                 flat(at(9, 49, day), at(10, 0, day), 20010),
+                 explicit(rows, day))
+
+
+def b_short_target(day: date = DAY) -> list[Bar]:
+    rows, o = [], 20010
+    for m in range(0, 7):
+        c = o - 12
+        rows.append((10, m, o, o + 2, c - 2, c))
+        o = c
+    return merge(b_base(day), explicit(rows, day), flat(at(10, 7, day), at(11, 45, day), 19926))
+
+
+def b_mss_before_930() -> list[Bar]:
+    bars = [b for b in b_short_target() if not (at(9, 21) <= b.ts < at(9, 49))]
+    rows = [(9, 25, 20045, 20046, 20015, 20018)]  # structure breaks at 9:25 - too early
+    return merge(bars, flat(at(9, 21), at(9, 25), 20045), explicit(rows),
+                 flat(at(9, 26), at(9, 49), 20020))

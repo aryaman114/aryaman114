@@ -1,0 +1,180 @@
+"""ICT market-structure primitives: swings, fair value gaps and inverse FVGs.
+
+All functions work on a list of 1-minute ``Bar`` objects and never look at
+bars beyond the index they are told to stop at, so they are free of
+look-ahead bias in the backtest.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional, Sequence
+
+from .models import Bar, Side
+
+
+@dataclass(frozen=True)
+class Swing:
+    idx: int            # index of the pivot bar
+    price: float
+    confirmed_idx: int  # first bar index at which the pivot is known
+
+
+class SwingTracker:
+    """Incremental fractal swing detector.
+
+    A swing high at bar ``j`` needs ``n`` bars on the left with strictly lower
+    highs and ``n`` bars on the right with lower-or-equal highs. It is only
+    confirmed once those ``n`` right-hand bars have closed.
+    """
+
+    def __init__(self, strength: int):
+        self.n = strength
+        self.highs: list[Swing] = []
+        self.lows: list[Swing] = []
+
+    def update(self, bars: Sequence[Bar]) -> None:
+        i = len(bars) - 1
+        j = i - self.n
+        if j - self.n < 0:
+            return
+        c = bars[j]
+        left = bars[j - self.n:j]
+        right = bars[j + 1:i + 1]
+        if all(c.high > b.high for b in left) and all(c.high >= b.high for b in right):
+            self.highs.append(Swing(j, c.high, i))
+        if all(c.low < b.low for b in left) and all(c.low <= b.low for b in right):
+            self.lows.append(Swing(j, c.low, i))
+
+    @staticmethod
+    def _latest(swings: list[Swing], *, before_idx: Optional[int] = None,
+                min_idx: Optional[int] = None, confirmed_by: Optional[int] = None) -> Optional[Swing]:
+        for s in reversed(swings):
+            if before_idx is not None and s.idx >= before_idx:
+                continue
+            if confirmed_by is not None and s.confirmed_idx > confirmed_by:
+                continue
+            if min_idx is not None and s.idx < min_idx:
+                return None
+            return s
+        return None
+
+    def latest_high(self, **kw) -> Optional[Swing]:
+        return self._latest(self.highs, **kw)
+
+    def latest_low(self, **kw) -> Optional[Swing]:
+        return self._latest(self.lows, **kw)
+
+
+@dataclass(frozen=True)
+class Zone:
+    """An entry zone (FVG or IFVG) for a trade in direction ``side``."""
+
+    kind: str           # "FVG" or "IFVG"
+    side: Side          # direction of the trade this zone is used for
+    top: float
+    bottom: float
+    formed_idx: int     # bar index where the gap's 3rd candle closed
+    active_idx: int     # formed_idx for FVG, inversion bar for IFVG
+
+    def entry_price(self, mode: str) -> float:
+        if mode == "ce":
+            return (self.top + self.bottom) / 2.0
+        # "edge": first price reached on the retracement
+        return self.bottom if self.side is Side.SHORT else self.top
+
+    @property
+    def far_edge(self) -> float:
+        return self.top if self.side is Side.SHORT else self.bottom
+
+    def invalidated_by(self, bar: Bar) -> bool:
+        """A candle CLOSING through the far side of the zone kills it."""
+        if self.side is Side.SHORT:
+            return bar.close > self.top
+        return bar.close < self.bottom
+
+
+def _closed_through(bars: Sequence[Bar], zone: Zone, start: int, end: int) -> bool:
+    for k in range(start, end + 1):
+        if zone.invalidated_by(bars[k]):
+            return True
+    return False
+
+
+def find_fvgs(bars: Sequence[Bar], side: Side, first_c1: int, upto: int) -> list[Zone]:
+    """FVGs in the direction of ``side`` whose 1st candle is at/after ``first_c1``.
+
+    Bearish FVG (for shorts): candle1.low > candle3.high, zone = [c3.high, c1.low].
+    Bullish FVG (for longs):  candle1.high < candle3.low, zone = [c1.high, c3.low].
+    Gaps already closed through (body close beyond the far edge) are dropped.
+    """
+    out: list[Zone] = []
+    for j in range(max(first_c1 + 1, 1), upto):
+        c1, c3 = bars[j - 1], bars[j + 1]
+        if side is Side.SHORT and c1.low > c3.high:
+            z = Zone("FVG", side, top=c1.low, bottom=c3.high, formed_idx=j + 1, active_idx=j + 1)
+        elif side is Side.LONG and c1.high < c3.low:
+            z = Zone("FVG", side, top=c3.low, bottom=c1.high, formed_idx=j + 1, active_idx=j + 1)
+        else:
+            continue
+        if not _closed_through(bars, z, j + 2, upto):
+            out.append(z)
+    return out
+
+
+def find_ifvgs(bars: Sequence[Bar], side: Side, extreme_idx: int, upto: int, lookback: int) -> list[Zone]:
+    """Inverse FVGs usable for a trade in direction ``side``.
+
+    For a SHORT: a *bullish* FVG that price later CLOSES below (bottom broken by
+    a body close) after the sweep extreme. It flips into resistance.
+    For a LONG: a *bearish* FVG that price later closes above.
+    """
+    out: list[Zone] = []
+    for j in range(max(1, extreme_idx - lookback), upto):
+        c1, c3 = bars[j - 1], bars[j + 1]
+        if side is Side.SHORT and c1.high < c3.low:
+            top, bottom = c3.low, c1.high
+            broke = lambda b: b.close < bottom  # noqa: E731
+        elif side is Side.LONG and c1.low > c3.high:
+            top, bottom = c1.low, c3.high
+            broke = lambda b: b.close > top  # noqa: E731
+        else:
+            continue
+        inv_idx = None
+        for k in range(max(j + 2, extreme_idx), upto + 1):
+            if broke(bars[k]):
+                inv_idx = k
+                break
+        if inv_idx is None:
+            continue
+        z = Zone("IFVG", side, top=top, bottom=bottom, formed_idx=j + 1, active_idx=inv_idx)
+        if not _closed_through(bars, z, inv_idx + 1, upto):
+            out.append(z)
+    return out
+
+
+def find_entry_zone(bars: Sequence[Bar], side: Side, extreme_idx: int, upto: int,
+                    *, lookback: int, priority: str, stop_price: float) -> Optional[Zone]:
+    """Pick the FVG / IFVG to enter from after an MSS.
+
+    ``priority='fvg_first'``: newest valid FVG, else newest valid IFVG.
+    ``priority='most_recent'``: whichever zone became active last.
+    Zones that sit beyond the stop (the sweep extreme) are ignored.
+    """
+    def ok(z: Zone) -> bool:
+        if side is Side.SHORT:
+            return z.top <= stop_price
+        return z.bottom >= stop_price
+
+    fvgs = [z for z in find_fvgs(bars, side, extreme_idx, upto) if ok(z)]
+    ifvgs = [z for z in find_ifvgs(bars, side, extreme_idx, upto, lookback) if ok(z)]
+    # newest zone first; on a tie, the one price reaches first on the retracement
+    def key(z: Zone):
+        near = -z.bottom if side is Side.SHORT else z.top
+        return (z.active_idx, near)
+
+    if priority == "fvg_first":
+        if fvgs:
+            return max(fvgs, key=key)
+        return max(ifvgs, key=key) if ifvgs else None
+    allz = fvgs + ifvgs
+    return max(allz, key=lambda z: (z.active_idx, z.kind == "FVG", key(z)[1])) if allz else None

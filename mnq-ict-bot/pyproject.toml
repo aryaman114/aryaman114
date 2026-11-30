@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mnq-ict-bot"
+version = "0.1.0"
+description = "Automated MNQ futures bot: ICT liquidity sweep -> MSS -> FVG/IFVG entries"
+requires-python = ">=3.11"
+dependencies = ["pandas>=2.0", "tzdata; platform_system == 'Windows'"]
+
+[project.optional-dependencies]
+live = ["ib_async>=1.0"]
+data = ["yfinance>=0.2"]
+dev = ["pytest>=7"]
+
+[project.scripts]
+ictbot = "ictbot.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["ictbot*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,554 @@
+"""ICT liquidity-sweep strategy for MNQ (Setup A and Setup B).
+
+The strategy is driven by completed 1-minute bars (New York time). It returns
+``Action`` objects (place bracket / cancel / close) and is told about fills
+through ``on_entry_filled`` and ``on_position_closed``. The exact same object
+is used by the backtester and by the live broker runner.
+
+Flow for each setup and each direction (long and short are tracked separately):
+
+    WAIT_SWEEP -> WAIT_MSS -> SEEK_ZONE -> READY -> PENDING -> IN_TRADE -> DONE
+
+* Sweep  : price trades beyond the range and the candle closes back inside.
+* MSS    : a 1m candle BODY-closes beyond the last swing that formed before the
+           sweep extreme (a wick through it does not count).
+* Zone   : an FVG in the direction of the trade (or an IFVG if there is none).
+* Entry  : limit order at the zone, only inside the setup's entry window.
+* Stop   : the sweep extreme (swing high/low), capped at ``max_stop_points``.
+* Target : ``target_points`` (100). Exit early on an opposite 1m MSS.
+* 11:30  : everything is flattened.
+"""
+from __future__ import annotations
+
+import logging
+import math
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from typing import Callable, Optional
+
+from .config import StrategyConfig
+from .models import ONE_MIN, Action, Bar, CancelOrder, ClosePosition, PlaceBracket, Side
+from .structure import SwingTracker, Zone, find_entry_zone
+
+log = logging.getLogger("ictbot.strategy")
+
+WAIT_SWEEP, WAIT_MSS, SEEK_ZONE, READY, PENDING, IN_TRADE, DONE = (
+    "WAIT_SWEEP", "WAIT_MSS", "SEEK_ZONE", "READY", "PENDING", "IN_TRADE", "DONE")
+PRE_TRADE = (WAIT_SWEEP, WAIT_MSS, SEEK_ZONE, READY)
+
+
+@dataclass
+class Candle:
+    start: datetime
+    open: float
+    high: float
+    low: float
+    close: float
+    high_idx: int
+    low_idx: int
+
+
+class CandleAggregator:
+    """Builds N-minute candles out of 1m bars (handles missing minutes)."""
+
+    def __init__(self, minutes: int):
+        self.minutes = minutes
+        self.cur: Optional[Candle] = None
+
+    def _bucket(self, ts: datetime) -> datetime:
+        m = (ts.hour * 60 + ts.minute) // self.minutes * self.minutes
+        return ts.replace(hour=m // 60, minute=m % 60, second=0, microsecond=0)
+
+    def add(self, bar: Bar, idx: int) -> list[Candle]:
+        done: list[Candle] = []
+        b = self._bucket(bar.ts)
+        if self.cur is not None and self.cur.start != b:
+            done.append(self.cur)
+            self.cur = None
+        if self.cur is None:
+            self.cur = Candle(b, bar.open, bar.high, bar.low, bar.close, idx, idx)
+        else:
+            c = self.cur
+            if bar.high > c.high:
+                c.high, c.high_idx = bar.high, idx
+            if bar.low < c.low:
+                c.low, c.low_idx = bar.low, idx
+            c.close = bar.close
+        if bar.end >= self.cur.start + timedelta(minutes=self.minutes):
+            done.append(self.cur)
+            self.cur = None
+        return done
+
+
+class SetupTracker:
+    """State machine for one setup in one direction on one day."""
+
+    def __init__(self, strat: "ICTLiquidityStrategy", setup: str, side: Side, *,
+                 mss_start: time, entry_start: time, entry_end: time,
+                 mss_filter: Optional[Callable[[Bar], bool]] = None):
+        self.s = strat
+        self.setup = setup
+        self.side = side
+        self.mss_start = mss_start
+        self.entry_start = entry_start
+        self.entry_end = entry_end
+        self.mss_filter = mss_filter
+        self.state = WAIT_SWEEP
+        self.extreme: float = math.nan
+        self.extreme_idx: int = -1
+        self.last_idx: int = -1
+        self.consumed_ref: Optional[int] = None
+        self.mss_idx: int = -1
+        self.zone: Optional[Zone] = None
+        self.order: Optional[tuple[float, float, float]] = None  # entry, stop, target
+        self.ready_seq: int = 0
+        self.cancel_reason: Optional[str] = None
+        self.done_reason: str = ""
+
+    # -- helpers -------------------------------------------------------
+    @property
+    def name(self) -> str:
+        return f"{self.setup}-{self.side.name}"
+
+    def _finish(self, reason: str) -> None:
+        if self.state != DONE:
+            log.info("%s %s: done (%s)", self.s.day, self.name, reason)
+        self.state = DONE
+        self.done_reason = reason
+
+    def _beyond(self, bar: Bar) -> Optional[float]:
+        """New extreme made by ``bar`` (higher high for shorts, lower low for longs)."""
+        if self.side is Side.SHORT:
+            return bar.high if bar.high > self.extreme else None
+        return bar.low if bar.low < self.extreme else None
+
+    # -- lifecycle -----------------------------------------------------
+    def start_sweep(self, extreme: float, extreme_idx: int, upto: int) -> None:
+        if self.state != WAIT_SWEEP:
+            return
+        self.state = WAIT_MSS
+        self.extreme, self.extreme_idx = extreme, extreme_idx
+        self.last_idx = extreme_idx - 1
+        log.info("%s %s: liquidity sweep at %.2f (%s)", self.s.day, self.name, extreme,
+                 self.s.bars[extreme_idx].ts.strftime("%H:%M"))
+        self.catch_up(upto)
+
+    def catch_up(self, upto: int) -> None:
+        for k in range(self.last_idx + 1, upto + 1):
+            if self.state in (WAIT_SWEEP, IN_TRADE, DONE):
+                break
+            self._step(k)
+            self.last_idx = k
+
+    def _step(self, k: int) -> None:
+        bar = self.s.bars[k]
+        if bar.ts.time() >= self.entry_end and self.state in PRE_TRADE:
+            self._finish("entry window over")
+            return
+        if self.state == WAIT_MSS:
+            self._step_mss(k, bar)
+        elif self.state == SEEK_ZONE:
+            new = self._beyond(bar)
+            if new is not None:
+                self._reset_to_mss(new, k)
+                self._step_mss(k, bar)
+                return
+            self._seek_zone(k)
+        elif self.state == READY:
+            new = self._beyond(bar)
+            if new is not None:
+                self._reset_to_mss(new, k)
+                self._step_mss(k, bar)
+                return
+            if self._target_hit(bar):
+                self._finish("target reached before entry")
+                return
+            if self.zone is not None and self.zone.invalidated_by(bar):
+                log.info("%s %s: %s closed through, searching again", self.s.day, self.name, self.zone.kind)
+                self.zone, self.order, self.state = None, None, SEEK_ZONE
+                self._seek_zone(k)
+        elif self.state == PENDING:
+            if self._target_hit(bar):
+                self.cancel_reason = "target reached before entry"
+
+    def _reset_to_mss(self, new_extreme: float, k: int) -> None:
+        self.state = WAIT_MSS
+        self.extreme, self.extreme_idx = new_extreme, k
+        self.zone, self.order = None, None
+
+    def _target_hit(self, bar: Bar) -> bool:
+        if not self.s.cfg.cancel_if_target_hit_before_entry or self.order is None:
+            return False
+        target = self.order[2]
+        return bar.low <= target if self.side is Side.SHORT else bar.high >= target
+
+    def _step_mss(self, k: int, bar: Bar) -> None:
+        new = self._beyond(bar)
+        if new is not None:
+            self.extreme, self.extreme_idx = new, k
+        sw = self.s.swings
+        if self.side is Side.SHORT:
+            ref = sw.latest_low(before_idx=self.extreme_idx, confirmed_by=k)
+            broke = ref is not None and bar.close < ref.price
+        else:
+            ref = sw.latest_high(before_idx=self.extreme_idx, confirmed_by=k)
+            broke = ref is not None and bar.close > ref.price
+        if not broke:
+            return
+        if self.consumed_ref == ref.idx:
+            return  # this swing was already broken before the MSS window opened
+        if bar.ts.time() < self.mss_start:
+            self.consumed_ref = ref.idx
+            return
+        if self.mss_filter is not None and not self.mss_filter(bar):
+            return
+        self.mss_idx = k
+        self.state = SEEK_ZONE
+        log.info("%s %s: MSS at %s close %.2f through swing %.2f", self.s.day, self.name,
+                 bar.ts.strftime("%H:%M"), bar.close, ref.price)
+        self._seek_zone(k)
+
+    def _seek_zone(self, k: int) -> None:
+        cfg = self.s.cfg
+        if k < self.mss_idx + 1:
+            # wait for the MSS candle to close out its 3-candle pattern: the
+            # displacement candle is usually the middle candle of the FVG
+            return
+        buf = cfg.stop_buffer_ticks * cfg.tick_size
+        swing_stop = self.extreme + buf if self.side is Side.SHORT else self.extreme - buf
+        zone = find_entry_zone(self.s.bars, self.side, self.extreme_idx, k,
+                               lookback=cfg.ifvg_lookback_bars, priority=cfg.zone_priority,
+                               stop_price=swing_stop)
+        if zone is None:
+            if k - self.mss_idx >= cfg.zone_search_bars_after_mss:
+                self._finish("no FVG/IFVG after MSS")
+            return
+        entry = cfg.round_price(zone.entry_price(cfg.entry_mode))
+        sgn = self.side.sign
+        risk = (entry - swing_stop) * sgn  # positive number of points
+        if risk <= 0:
+            return
+        if risk > cfg.max_stop_points:
+            stop = entry - sgn * cfg.max_stop_points
+        else:
+            stop = swing_stop
+        # round the stop away from entry so the tick rounding never shrinks risk
+        stop = (math.floor if self.side is Side.LONG else math.ceil)(stop / cfg.tick_size) * cfg.tick_size
+        target = cfg.round_price(entry + sgn * cfg.target_points)
+        self.zone = zone
+        self.order = (entry, stop, target)
+        self.state = READY
+        self.s._ready_counter += 1
+        self.ready_seq = self.s._ready_counter
+        log.info("%s %s: %s [%.2f-%.2f] -> entry %.2f stop %.2f target %.2f", self.s.day, self.name,
+                 zone.kind, zone.bottom, zone.top, entry, stop, target)
+
+
+@dataclass
+class Position:
+    order: PlaceBracket
+    tracker: Optional[SetupTracker]
+    entry_price: float
+    entry_time: datetime
+    entry_idx: int
+    closing: bool = False
+    best_price: float = math.nan
+
+
+class ICTLiquidityStrategy:
+    def __init__(self, cfg: Optional[StrategyConfig] = None):
+        self.cfg = cfg or StrategyConfig()
+        self.day: Optional[date] = None
+        self.pending: Optional[PlaceBracket] = None
+        self.position: Optional[Position] = None
+        self.warmup = False
+        self._last_order: Optional[PlaceBracket] = None
+        self._reset_day(None)
+
+    # ==================================================================
+    # day state
+    # ==================================================================
+    def _reset_day(self, day: Optional[date]) -> None:
+        cfg = self.cfg
+        self.day = day
+        self.bars: list[Bar] = []
+        self.swings = SwingTracker(cfg.swing_strength)
+        self.exit_swings = (self.swings if cfg.exit_swing_strength == cfg.swing_strength
+                            else SwingTracker(cfg.exit_swing_strength))
+        self.trades_today = 0
+        self.trades_by_setup = {"A": 0, "B": 0}
+        self._ready_counter = 0
+        self._order_seq = 0
+        # Setup A state
+        self.a_high = -math.inf
+        self.a_low = math.inf
+        self.agg5 = CandleAggregator(cfg.setup_a.sweep_timeframe_min)
+        # Setup B state
+        self.b_high = -math.inf
+        self.b_low = math.inf
+        self.b_last_close = math.nan
+        self.b_hour_checked = False
+        self.b_sweep_closed = False
+
+        a, b = cfg.setup_a, cfg.setup_b
+        self.trackers: list[SetupTracker] = []
+        if a.enabled:
+            for side in (Side.LONG, Side.SHORT):
+                self.trackers.append(SetupTracker(self, "A", side, mss_start=a.mss_start,
+                                                  entry_start=a.entry_start, entry_end=a.entry_end))
+        if b.enabled:
+            filt = self._b_mss_filter if b.require_mss_close_inside_range else None
+            for side in (Side.LONG, Side.SHORT):
+                self.trackers.append(SetupTracker(self, "B", side, mss_start=b.mss_start,
+                                                  entry_start=b.entry_start, entry_end=b.entry_end,
+                                                  mss_filter=filt))
+
+    def _tracker(self, setup: str, side: Side) -> Optional[SetupTracker]:
+        for t in self.trackers:
+            if t.setup == setup and t.side is side:
+                return t
+        return None
+
+    def _b_mss_filter(self, bar: Bar) -> bool:
+        return self.b_low < bar.close < self.b_high
+
+    # ==================================================================
+    # main entry point
+    # ==================================================================
+    def on_bar(self, bar: Bar) -> list[Action]:
+        if bar.ts.date() != self.day:
+            if self.position is not None:
+                log.warning("new day with an open position - keeping it under management")
+            self._reset_day(bar.ts.date())
+        self.bars.append(bar)
+        i = len(self.bars) - 1
+        self.swings.update(self.bars)
+        if self.exit_swings is not self.swings:
+            self.exit_swings.update(self.bars)
+
+        now = bar.end.time()
+        actions: list[Action] = []
+
+        # 1) manage the open position
+        if self.position is not None and not self.position.closing:
+            reason = self._exit_reason(bar, i, now)
+            if reason:
+                self.position.closing = True
+                actions.append(ClosePosition(reason))
+
+        # 2) update ranges / sweeps / trackers
+        self._update_setup_a(bar, i)
+        self._update_setup_b(bar, i, now)
+        for t in self.trackers:
+            t.catch_up(i)
+
+        # 3) manage the working entry order
+        if self.pending is not None:
+            t = self._tracker(self.pending.setup, self.pending.side)
+            reason = None
+            if now >= self.cfg.flatten_time:
+                reason = "flatten time"
+            elif t is None or t.state != PENDING:
+                reason = "setup invalidated"
+            elif now >= t.entry_end:
+                reason = "entry window closed"
+            elif t.cancel_reason:
+                reason = t.cancel_reason
+            if reason:
+                actions.append(CancelOrder(self.pending.order_id, reason))
+                log.info("%s cancel %s: %s", self.day, self.pending.order_id, reason)
+                if t is not None and t.state == PENDING:
+                    t._finish(reason)
+                self._last_order = self.pending
+                self.pending = None
+
+        # 4) place a new entry order
+        if (self.position is None and self.pending is None
+                and self.trades_today < self.cfg.max_trades_per_day
+                and now < self.cfg.flatten_time):
+            ready = [t for t in self.trackers if t.state == READY
+                     and t.entry_start <= now < t.entry_end
+                     and self.trades_by_setup[t.setup] < self.cfg.max_trades_per_setup]
+            if ready:
+                t = min(ready, key=lambda x: x.ready_seq)
+                actions.append(self._place(t, bar))
+
+        if self.warmup:
+            return []
+        return actions
+
+    # ------------------------------------------------------------------
+    def _place(self, t: SetupTracker, bar: Bar) -> PlaceBracket:
+        assert t.order is not None and t.zone is not None
+        entry, stop, target = t.order
+        self._order_seq += 1
+        oid = f"{self.day:%Y%m%d}-{t.setup}-{t.side.name}-{self._order_seq}"
+        order = PlaceBracket(oid, t.setup, t.side, self.cfg.quantity, entry, stop, target,
+                             t.zone.kind, bar.end,
+                             note=f"zone {t.zone.bottom:.2f}-{t.zone.top:.2f} sweep {t.extreme:.2f}")
+        t.state = PENDING
+        t.cancel_reason = None
+        self.pending = order
+        log.info("%s place %s %s %s @ %.2f SL %.2f TP %.2f (%s)", self.day, oid, t.side.name,
+                 order.qty, entry, stop, target, t.zone.kind)
+        return order
+
+    def _exit_reason(self, bar: Bar, i: int, now: time) -> Optional[str]:
+        pos = self.position
+        assert pos is not None
+        side = pos.order.side
+        if math.isnan(pos.best_price):
+            pos.best_price = pos.entry_price
+        pos.best_price = max(pos.best_price, bar.high) if side is Side.LONG else min(pos.best_price, bar.low)
+        if now >= self.cfg.flatten_time:
+            return "time exit"
+        if not self.cfg.mss_exit_enabled:
+            return None
+        favorable = (pos.best_price - pos.entry_price) * side.sign
+        if favorable < self.cfg.mss_exit_min_favorable_points:
+            return None
+        if side is Side.LONG:
+            sw = self.exit_swings.latest_low(min_idx=pos.entry_idx, confirmed_by=i)
+            if sw is not None and bar.close < sw.price:
+                return f"opposite MSS (close {bar.close:.2f} < swing low {sw.price:.2f})"
+        else:
+            sw = self.exit_swings.latest_high(min_idx=pos.entry_idx, confirmed_by=i)
+            if sw is not None and bar.close > sw.price:
+                return f"opposite MSS (close {bar.close:.2f} > swing high {sw.price:.2f})"
+        return None
+
+    # ------------------------------------------------------------------
+    def _update_setup_a(self, bar: Bar, i: int) -> None:
+        a = self.cfg.setup_a
+        if not a.enabled:
+            return
+        tb = bar.ts.time()
+        if a.range_start <= tb < a.range_end:
+            self.a_high = max(self.a_high, bar.high)
+            self.a_low = min(self.a_low, bar.low)
+        if tb < a.range_end:
+            self.agg5.add(bar, i)  # keep the aggregator aligned, candles before 10:00 unused
+            return
+        for c in self.agg5.add(bar, i):
+            self._on_a_candle(c, i)
+
+    def _on_a_candle(self, c: Candle, i: int) -> None:
+        a = self.cfg.setup_a
+        hi, lo = self.a_high, self.a_low
+        if not (math.isfinite(hi) and math.isfinite(lo)):
+            return
+        ct = c.start.time()
+        # failed sweep: a 5m candle closes back outside the range on the swept side
+        if a.invalidate_on_5m_close_outside:
+            for t in self.trackers:
+                if t.setup != "A" or t.state not in (WAIT_MSS, SEEK_ZONE, READY):
+                    continue
+                if (t.side is Side.SHORT and c.close > hi) or (t.side is Side.LONG and c.close < lo):
+                    t._finish("5m candle closed outside the range (sweep failed)")
+        if not (a.sweep_start <= ct < a.sweep_end):
+            return
+        inside = lo < c.close < hi
+        if not inside:
+            return
+        short_t = self._tracker("A", Side.SHORT)
+        long_t = self._tracker("A", Side.LONG)
+        if c.high > hi and short_t is not None:
+            short_t.start_sweep(c.high, c.high_idx, i)
+        if c.low < lo and long_t is not None:
+            long_t.start_sweep(c.low, c.low_idx, i)
+
+    # ------------------------------------------------------------------
+    def _update_setup_b(self, bar: Bar, i: int, now: time) -> None:
+        b = self.cfg.setup_b
+        if not b.enabled:
+            return
+        tb = bar.ts.time()
+        if b.range_start <= tb < b.range_end:
+            self.b_high = max(self.b_high, bar.high)
+            self.b_low = min(self.b_low, bar.low)
+            return
+        if not (math.isfinite(self.b_high) and math.isfinite(self.b_low)):
+            return
+        if b.sweep_start <= tb < b.sweep_end:
+            self.b_last_close = bar.close
+            if bar.high > self.b_high:
+                t = self._tracker("B", Side.SHORT)
+                if t is not None:
+                    t.start_sweep(bar.high, i, i)
+            if bar.low < self.b_low:
+                t = self._tracker("B", Side.LONG)
+                if t is not None:
+                    t.start_sweep(bar.low, i, i)
+        if not self.b_hour_checked and now >= b.sweep_end:
+            self.b_hour_checked = True
+            closed_inside = self.b_low < self.b_last_close < self.b_high
+            for t in self.trackers:
+                if t.setup != "B":
+                    continue
+                if t.state == WAIT_SWEEP:
+                    t._finish("9am candle did not sweep the 8am range")
+                elif not closed_inside and b.require_hourly_close_inside and t.state in PRE_TRADE + (PENDING,):
+                    # PENDING trackers are cancelled in step 3 of on_bar
+                    t._finish("9am candle closed outside the 8am range")
+
+    # ==================================================================
+    # executor callbacks
+    # ==================================================================
+    def on_entry_filled(self, order_id: str, price: float, ts: datetime) -> None:
+        if self.pending is not None and self.pending.order_id == order_id:
+            order = self.pending
+        elif self._last_order is not None and self._last_order.order_id == order_id:
+            # filled while our cancel was in flight - manage the position anyway
+            log.warning("late fill for cancelled order %s - managing the position", order_id)
+            order = self._last_order
+        else:
+            log.error("fill for unknown order %s ignored", order_id)
+            return
+        t = self._tracker(order.setup, order.side)
+        if t is not None:
+            t.state = IN_TRADE
+        self.pending = None
+        self.position = Position(order, t, price, ts, entry_idx=len(self.bars))
+        self.trades_today += 1
+        self.trades_by_setup[order.setup] = self.trades_by_setup.get(order.setup, 0) + 1
+        log.info("%s FILLED %s %s @ %.2f", self.day, order.order_id, order.side.name, price)
+
+    def on_order_cancelled(self, order_id: str) -> None:
+        if self.pending is not None and self.pending.order_id == order_id:
+            self._last_order = self.pending
+            t = self._tracker(self.pending.setup, self.pending.side)
+            if t is not None and t.state == PENDING:
+                t._finish("order cancelled")
+            self.pending = None
+
+    def on_position_closed(self, price: float, ts: datetime, reason: str) -> None:
+        pos = self.position
+        if pos is None:
+            return
+        log.info("%s CLOSED %s @ %.2f (%s)", self.day, pos.order.order_id, price, reason)
+        if pos.tracker is not None:
+            pos.tracker._finish(f"trade closed: {reason}")
+        if self.trades_by_setup.get(pos.order.setup, 0) >= self.cfg.max_trades_per_setup:
+            for t in self.trackers:
+                if t.setup == pos.order.setup and t.state in PRE_TRADE:
+                    t._finish("max trades for this setup reached")
+        self.position = None
+
+    # ------------------------------------------------------------------
+    def end_warmup(self) -> None:
+        """Called by the live runner after replaying today's history.
+
+        Orders 'placed' during the replay never reached the broker, so put the
+        setup back to READY; the next live bar re-places it if still valid.
+        """
+        self.warmup = False
+        if self.pending is not None:
+            t = self._tracker(self.pending.setup, self.pending.side)
+            if t is not None and t.state == PENDING:
+                t.state = READY
+            self.pending = None
+        self.position = None
+
+    def status(self) -> str:
+        parts = [f"{t.name}:{t.state}" for t in self.trackers]
+        return f"{self.day} trades={self.trades_today} " + " ".join(parts)

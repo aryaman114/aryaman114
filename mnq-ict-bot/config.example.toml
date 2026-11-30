@@ -1,0 +1,51 @@
+# MNQ ICT liquidity-sweep bot - all values below are the defaults.
+# Copy to config.toml, edit, and pass with --config config.toml
+# All times are New York time (ET).
+
+[strategy]
+symbol = "MNQ"
+tick_size = 0.25
+point_value = 2.0            # $ per point per contract
+quantity = 1                 # lot size
+
+target_points = 100.0        # take profit
+max_stop_points = 100.0      # stop = swing high/low, but never more than this
+stop_buffer_ticks = 0        # extra ticks beyond the swing for the stop
+
+swing_strength = 2           # 1m fractal size used for MSS (bars on each side)
+entry_mode = "edge"          # "edge" = first touch of the FVG/IFVG, "ce" = 50% of it
+zone_priority = "fvg_first"  # "fvg_first" (FVG, else IFVG) or "most_recent"
+zone_search_bars_after_mss = 5
+ifvg_lookback_bars = 30
+
+mss_exit_enabled = true      # close at market on an opposite 1m MSS before the target
+exit_swing_strength = 2
+mss_exit_min_favorable_points = 0.0
+cancel_if_target_hit_before_entry = true
+flatten_time = "11:30"       # everything closed
+max_trades_per_day = 2
+max_trades_per_setup = 1
+
+[strategy.setup_a]           # 7-10am range, 5m sweep 10:00-10:20
+enabled = true
+range_start = "07:00"
+range_end = "10:00"
+sweep_start = "10:00"
+sweep_end = "10:20"
+sweep_timeframe_min = 5
+mss_start = "10:00"
+entry_start = "10:00"
+entry_end = "10:30"
+invalidate_on_5m_close_outside = true
+
+[strategy.setup_b]           # 8am 1h candle range, 9am 1h candle sweep
+enabled = true
+range_start = "08:00"
+range_end = "09:00"
+sweep_start = "09:00"
+sweep_end = "10:00"
+mss_start = "09:30"
+entry_start = "09:45"
+entry_end = "10:10"
+require_mss_close_inside_range = true
+require_hourly_close_inside = true

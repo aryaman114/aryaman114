@@ -1,0 +1,141 @@
+"""Strategy configuration. Every rule of the trading plan is a field here.
+
+All clock times are New York time (America/New_York), the standard for ICT
+sessions and for CME equity-index futures such as MNQ.
+"""
+from __future__ import annotations
+
+import dataclasses
+from dataclasses import dataclass, field
+from datetime import time
+from pathlib import Path
+from typing import Any
+
+try:  # Python 3.11+
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover
+    tomllib = None  # type: ignore
+
+
+def _t(s: str) -> time:
+    h, m = s.split(":")
+    return time(int(h), int(m))
+
+
+@dataclass
+class SetupAConfig:
+    """Setup A - 7:00-10:00 range, 5m sweep 10:00-10:20, 1m MSS + FVG/IFVG."""
+
+    enabled: bool = True
+    range_start: time = time(7, 0)
+    range_end: time = time(10, 0)
+    sweep_start: time = time(10, 0)   # first 5m candle that may sweep
+    sweep_end: time = time(10, 20)    # 5m candles must START before this (last = 10:15)
+    sweep_timeframe_min: int = 5
+    mss_start: time = time(10, 0)
+    entry_start: time = time(10, 0)
+    entry_end: time = time(10, 30)
+    # After the sweep, a later 5m candle CLOSING back outside the range
+    # (beyond the swept side) means the sweep failed -> drop the setup.
+    invalidate_on_5m_close_outside: bool = True
+
+
+@dataclass
+class SetupBConfig:
+    """Setup B - 8am 1h candle is the range, 9am 1h candle sweeps it."""
+
+    enabled: bool = True
+    range_start: time = time(8, 0)    # the 8am hourly candle
+    range_end: time = time(9, 0)
+    sweep_start: time = time(9, 0)    # the 9am hourly candle
+    sweep_end: time = time(10, 0)
+    mss_start: time = time(9, 30)     # MSS only counts from 9:30 onward
+    entry_start: time = time(9, 45)
+    entry_end: time = time(10, 10)
+    # The 9am candle only closes at 10:00, but entries start at 9:45. So the
+    # bot requires the MSS candle to close back inside the 8am range, and at
+    # 10:00 it cancels any B setup that has not filled yet if the 9am candle
+    # closed outside the 8am range.
+    require_mss_close_inside_range: bool = True
+    require_hourly_close_inside: bool = True
+
+
+@dataclass
+class StrategyConfig:
+    timezone: str = "America/New_York"
+
+    # Instrument (MNQ: 0.25 tick, $0.50 per tick = $2 per point)
+    symbol: str = "MNQ"
+    tick_size: float = 0.25
+    point_value: float = 2.0
+    quantity: int = 1
+
+    # Risk / targets
+    target_points: float = 100.0
+    max_stop_points: float = 100.0
+    stop_buffer_ticks: int = 0          # extra ticks beyond the swing high/low
+
+    # Market structure
+    swing_strength: int = 2             # fractal: N bars each side define a swing
+    entry_mode: str = "edge"            # "edge" = first touch of the gap, "ce" = 50% of the gap
+    zone_priority: str = "fvg_first"    # "fvg_first" or "most_recent"
+    zone_search_bars_after_mss: int = 5 # how long to wait for an FVG/IFVG to print after MSS
+    ifvg_lookback_bars: int = 30        # how far before the sweep to look for an FVG to invert
+
+    # Trade management
+    mss_exit_enabled: bool = True       # exit at market on an opposite 1m MSS
+    exit_swing_strength: int = 2
+    mss_exit_min_favorable_points: float = 0.0
+    cancel_if_target_hit_before_entry: bool = True
+    flatten_time: time = time(11, 30)   # all positions closed
+    max_trades_per_day: int = 2
+    max_trades_per_setup: int = 1
+
+    setup_a: SetupAConfig = field(default_factory=SetupAConfig)
+    setup_b: SetupBConfig = field(default_factory=SetupBConfig)
+
+    # ------------------------------------------------------------------
+    def round_price(self, price: float) -> float:
+        ticks = round(price / self.tick_size)
+        return round(ticks * self.tick_size, 6)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "StrategyConfig":
+        data = dict(data)
+        a = _build(SetupAConfig, data.pop("setup_a", {}))
+        b = _build(SetupBConfig, data.pop("setup_b", {}))
+        cfg = _build(cls, data)
+        cfg.setup_a, cfg.setup_b = a, b
+        cfg.validate()
+        return cfg
+
+    @classmethod
+    def load(cls, path: str | Path) -> "StrategyConfig":
+        if tomllib is None:  # pragma: no cover
+            raise RuntimeError("TOML config needs Python 3.11+")
+        with open(path, "rb") as fh:
+            raw = tomllib.load(fh)
+        return cls.from_dict(raw.get("strategy", raw))
+
+    def validate(self) -> None:
+        if self.entry_mode not in ("edge", "ce"):
+            raise ValueError("entry_mode must be 'edge' or 'ce'")
+        if self.zone_priority not in ("fvg_first", "most_recent"):
+            raise ValueError("zone_priority must be 'fvg_first' or 'most_recent'")
+        if self.swing_strength < 1 or self.exit_swing_strength < 1:
+            raise ValueError("swing strengths must be >= 1")
+        if self.quantity < 1:
+            raise ValueError("quantity must be >= 1")
+
+
+def _build(klass, values: dict[str, Any]):
+    names = {f.name: f for f in dataclasses.fields(klass)}
+    kwargs = {}
+    for key, val in values.items():
+        if key not in names:
+            raise ValueError(f"unknown config key for {klass.__name__}: {key}")
+        default = names[key].default
+        if isinstance(default, time) and isinstance(val, str):
+            val = _t(val)
+        kwargs[key] = val
+    return klass(**kwargs)

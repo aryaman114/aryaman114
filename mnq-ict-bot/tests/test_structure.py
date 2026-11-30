@@ -1,0 +1,47 @@
+from datetime import timedelta
+
+from ictbot.models import Bar, Side
+from ictbot.structure import SwingTracker, find_entry_zone, find_fvgs, find_ifvgs
+from scenarios import at
+
+
+def bars_from(rows):
+    t0 = at(10, 0)
+    return [Bar(t0 + timedelta(minutes=i), o, h, l, c) for i, (o, h, l, c) in enumerate(rows)]
+
+
+def test_swing_needs_n_bars_each_side_and_confirms_late():
+    rows = [(10, 11, 9, 10), (10, 12, 8, 11), (11, 15, 10, 14), (14, 14.5, 11, 12), (12, 13, 10.5, 11)]
+    bars = bars_from(rows)
+    sw = SwingTracker(2)
+    for k in range(1, len(bars) + 1):
+        sw.update(bars[:k])
+    assert [(s.idx, s.price, s.confirmed_idx) for s in sw.highs] == [(2, 15, 4)]
+    assert sw.lows == []
+
+
+def test_bearish_fvg_and_closed_through_fvg_is_dropped():
+    rows = [(20, 21, 19, 19.5), (19.5, 19.6, 15, 15.5), (15.5, 16, 14, 14.5), (14.5, 15, 13, 14)]
+    bars = bars_from(rows)
+    (z,) = find_fvgs(bars, Side.SHORT, 0, 3)
+    assert (z.bottom, z.top, z.kind) == (16, 19, "FVG")
+    bars.append(Bar(bars[-1].end, 14, 19.5, 14, 19.25))  # body close above the gap top
+    assert find_fvgs(bars, Side.SHORT, 0, 4) == []
+
+
+def test_ifvg_short_is_bullish_gap_closed_below_after_the_sweep():
+    rows = [
+        (10, 11, 9, 10.5),    # 0 c1  high 11
+        (10.5, 14, 10.5, 13.5),
+        (13.5, 15, 12, 14.5),  # 2 c3  low 12 -> bullish FVG [11, 12]
+        (14.5, 18, 14, 17),    # 3 sweep extreme 18
+        (17, 17.5, 12.5, 13),
+        (13, 13.2, 10, 10.2),  # 5 closes below 11 -> inverted
+    ]
+    bars = bars_from(rows)
+    (z,) = find_ifvgs(bars, Side.SHORT, extreme_idx=3, upto=5, lookback=30)
+    assert (z.kind, z.bottom, z.top, z.active_idx) == ("IFVG", 11, 12, 5)
+    assert z.entry_price("edge") == 11 and z.entry_price("ce") == 11.5
+    picked = find_entry_zone(bars, Side.SHORT, 3, 5, lookback=30, priority="fvg_first", stop_price=18)
+    assert picked.kind in ("FVG", "IFVG")
+    assert find_entry_zone(bars, Side.SHORT, 3, 5, lookback=30, priority="fvg_first", stop_price=11.5) is None
