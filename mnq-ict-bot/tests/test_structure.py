@@ -42,6 +42,10 @@ def test_ifvg_short_is_bullish_gap_closed_below_after_the_sweep():
     (z,) = find_ifvgs(bars, Side.SHORT, extreme_idx=3, upto=5, lookback=30)
     assert (z.kind, z.bottom, z.top, z.active_idx) == ("IFVG", 11, 12, 5)
     assert z.entry_price("edge") == 11 and z.entry_price("ce") == 11.5
-    picked = find_entry_zone(bars, Side.SHORT, 3, 5, lookback=30, priority="fvg_first", stop_price=18)
-    assert picked.kind in ("FVG", "IFVG")
-    assert find_entry_zone(bars, Side.SHORT, 3, 5, lookback=30, priority="fvg_first", stop_price=11.5) is None
+    picked = find_entry_zone(bars, Side.SHORT, 3, 5, lookback=30, stop_price=18)
+    # bars 3-5 also leave a bearish FVG [13.2, 14]: an FVG always wins over an IFVG
+    assert (picked.kind, picked.bottom, picked.top) == ("FVG", 13.2, 14)
+    no_fvg = bars[:5] + [Bar(bars[5].ts, 13, 14.5, 10, 10.2)]  # wick fills that FVG
+    picked = find_entry_zone(no_fvg, Side.SHORT, 3, 5, lookback=30, stop_price=18)
+    assert (picked.kind, picked.bottom, picked.top) == ("IFVG", 11, 12)
+    assert find_entry_zone(bars, Side.SHORT, 3, 5, lookback=30, stop_price=11.5) is None

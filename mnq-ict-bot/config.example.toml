@@ -14,7 +14,7 @@ stop_buffer_ticks = 0        # extra ticks beyond the swing for the stop
 
 swing_strength = 2           # 1m fractal size used for MSS (bars on each side)
 entry_mode = "edge"          # "edge" = first touch of the FVG/IFVG, "ce" = 50% of it
-zone_priority = "fvg_first"  # "fvg_first" (FVG, else IFVG) or "most_recent"
+# zone rule (fixed): FVG first; if no FVG is present, the IFVG is used
 zone_search_bars_after_mss = 5
 ifvg_lookback_bars = 30
 

@@ -16,40 +16,76 @@ exact logic that trades live.
 
 ---
 
-## The strategy as coded
+## The strategy
 
-All times are **New York time (ET)**. Each setup tracks long and short independently.
+All times are **New York time (ET)**. 1 contract per trade, maximum **2 trades per day**
+(one per setup), and every position is **closed at 11:30**.
+
+**Entry zone rule (both setups, both directions):** use the **FVG** left by the MSS move.
+**If no FVG is present, use the IFVG.**
 
 ### Setup A: 7:00–10:00 range, 5-minute sweep
-1. **Range**: the high and low of all bars from 7:00 to 10:00.
-2. **Sweep (5m)**: a 5-minute candle starting at 10:00, 10:05, 10:10 or 10:15 trades
-   *above the range high* (sell setup) or *below the range low* (buy setup) and
-   **closes back inside** the range.
-3. **MSS (1m)**: a 1-minute candle **body-closes** through the last swing low (for sells)
-   or swing high (for buys) that formed before the sweep extreme. A wick through the swing
-   does not count.
-4. **Zone (1m)**: a **FVG** left by the displacement. If there is none, an **IFVG**
-   (an opposite FVG that price body-closed through).
-5. **Entry**: limit order at the zone, which waits for the retracement. The fill must
-   happen **10:00–10:30**.
+
+**🟢 Buy setup (A)**
+- Mark the **7:00–10:00 range** (high and low).
+- **5m sweep, 10:00–10:20:** a 5m candle trades **below the range low**, and its body
+  **closes back inside** the range. That's the sell-side liquidity sweep.
+- **1m MSS:** a 1m candle **body-closes above** the last swing high (a wick through it is
+  not enough).
+- **Entry zone (1m):** a bullish FVG. If there is no FVG, an IFVG: a bearish FVG that
+  price has body-closed above.
+- **Entry:** buy limit at the top of the zone, which waits for the retracement. The fill
+  must happen **10:00–10:30**.
+- **Stop loss:** the sweep swing low, or **entry − 100 points** if the swing is further.
+- **Target:** **entry + 100 points**.
+- **Early exit:** if, before the target is reached, a 1m candle closes below a swing
+  low that formed after entry (opposite MSS), **exit at market**.
+
+**🔴 Sell setup (A)**
+- Mark the **7:00–10:00 range** (high and low).
+- **5m sweep, 10:00–10:20:** a 5m candle trades **above the range high**, and its body
+  **closes back inside** the range. That's the buy-side liquidity sweep.
+- **1m MSS:** a 1m candle **body-closes below** the last swing low.
+- **Entry zone (1m):** a bearish FVG. If there is no FVG, an IFVG: a bullish FVG that
+  price has body-closed below.
+- **Entry:** sell limit at the bottom of the zone, which waits for the retracement. The
+  fill must happen **10:00–10:30**.
+- **Stop loss:** the sweep swing high, or **entry + 100 points** if the swing is further.
+- **Target:** **entry − 100 points**.
+- **Early exit:** if a 1m candle closes above a swing high that formed after entry
+  (opposite MSS), **exit at market**.
 
 ### Setup B: 8am hourly candle range, 9am hourly candle sweep
-1. **Range**: the high and low of the 8:00–9:00 hourly candle.
-2. **Sweep**: the 9am hourly candle trades beyond the 8am high or low.
-3. **MSS (1m)** at **9:30 or later**, with a body close back inside the 8am range.
-4. **Zone**: FVG, else IFVG, as in Setup A.
-5. **Entry**: limit order at the zone. The fill must happen **9:45–10:10**.
 
-### Trade management (both setups)
-| Rule | Implementation |
-|---|---|
-| Lot size | 1 contract (`quantity`) |
-| Target | **100 points** from entry (take-profit limit) |
-| Stop loss | the swing high/low = the sweep extreme. **Capped at 100 points** if the swing is further away |
-| Early exit | in a trade, an opposite **1m MSS** (a body close through a swing formed after entry) **exits at market** before the target |
-| Time exit | **all positions closed at 11:30**, and unfilled orders cancelled |
-| Max trades | **2 per day** (and at most 1 per setup) |
-| One at a time | only one order or position is open at any moment |
+**🟢 Buy setup (B)**
+- Mark the **8:00 1h candle** high and low as the range.
+- **Sweep:** the **9:00 1h candle** trades **below the 8am low** and comes back inside
+  the 8am range.
+- **1m MSS at or after 9:30:** a body close **above** the last swing high, and the close
+  is inside the 8am range.
+- **Entry zone (1m):** a bullish FVG. If there is no FVG, an IFVG.
+- **Entry:** buy limit at the zone. The fill must happen **9:45–10:10**.
+- **Stop loss:** the sweep swing low, capped at **100 points**.
+- **Target:** **+100 points**.
+- **Early exit:** on an opposite 1m MSS.
+
+**🔴 Sell setup (B)**
+- Mark the **8:00 1h candle** high and low as the range.
+- **Sweep:** the **9:00 1h candle** trades **above the 8am high** and comes back inside
+  the 8am range.
+- **1m MSS at or after 9:30:** a body close **below** the last swing low, and the close
+  is inside the 8am range.
+- **Entry zone (1m):** a bearish FVG. If there is no FVG, an IFVG.
+- **Entry:** sell limit at the zone. The fill must happen **9:45–10:10**.
+- **Stop loss:** the sweep swing high, capped at **100 points**.
+- **Target:** **−100 points**.
+- **Early exit:** on an opposite 1m MSS.
+
+### Rules for both setups
+- Only one order or position is open at a time.
+- An order that hasn't filled is cancelled when its entry window ends, when price reaches
+  the target first, or at 11:30.
+- After a setup has traded once, it is finished for the day.
 
 ### Places where I had to interpret your rules (all configurable)
 - **The 9am candle closes at 10:00, but Setup B entries start at 9:45.** The bot therefore
@@ -62,8 +98,8 @@ All times are **New York time (ET)**. Each setup tracks long and short independe
   for a more sensitive 3-bar swing.
 - **Entry price**: the first touch of the gap (`entry_mode = "edge"`). Set `"ce"` to enter
   at the 50% level of the FVG instead.
-- **Zone choice**: the newest valid FVG wins. An IFVG is used only when no FVG exists
-  (`zone_priority = "fvg_first"`).
+- **Zone choice**: if several FVGs are valid, the newest one wins. The IFVG is used only
+  when no FVG exists.
 - **Setup A failed sweep**: if a later 5m candle closes back outside the range on the
   swept side before entry, the setup is dropped.
 - If price reaches the 100-point target before the retracement fills the order, the order
@@ -73,13 +109,51 @@ All rules are fields in [`config.example.toml`](config.example.toml).
 
 ---
 
+## TradingView chart indicator
+
+[`tradingview/ict_sweep_ab.pine`](tradingview/ict_sweep_ab.pine) draws the same logic
+on your chart. It uses the bot's rules and the same fill model.
+
+**Install:** TradingView → *Pine Editor* → paste the file → *Save* → *Add to chart*. Use a
+**1-minute** MNQ or NQ chart.
+
+What it draws:
+| Mark | What it shows |
+|---|---|
+| **Range box A** | 7:00–10:00 high and low, with prices |
+| **Range box B** | 8am hourly candle high and low |
+| **Sweep** | an orange tag at the sweep high or low |
+| **MSS** | a dashed line at the swing level that was broken, from the swing to the MSS candle |
+| **FVG / IFVG** | a shaded zone box (teal = FVG, yellow = IFVG) |
+| **Entry / SL / TP** | three lines with price labels (`SELL LIMIT 20020`, `SL 20070 (−50)`, `TP 19920 (+100)`), plus red and green risk/reward shading after the fill |
+| **Exit** | a result label: `TP +100`, `SL −50`, `MSS exit +11.75` or `11:30 exit` |
+| **Stats table** | trades, win rate, net points and $, today's trade count |
+
+**Changing the drawings and rules:** open the indicator's *Settings* (gear icon).
+- **Range boxes A and B:** show or hide; fill and border colour; border width and style
+  (solid/dashed/dotted); extend the box to range end, sweep end, entry-window end or
+  11:30; label text; high/low prices; 50% line. The **range times** can also be edited.
+- **Sweep and MSS:** show or hide, colour, line style and width.
+- **FVG/IFVG zone:** show or hide, FVG and IFVG colours, label.
+- **Entry/SL/TP:** show or hide, colours for each line, width, style, risk/reward shading
+  and its transparency, price labels and size, keep or remove unfilled orders, hide setups
+  that never traded, stats table position.
+- **Trade rules:** target points, max stop, stop buffer, entry at the gap edge or 50% (CE),
+  swing strength, the early MSS exit, flatten time, max trades, and every session window.
+
+**Alerts:** *Create alert* → condition *ICT Sweep A/B* → *Any alert() function call*. You
+get a message when a limit order is placed, filled and closed.
+
+Keep the TradingView settings equal to the bot's `config.toml` so the chart shows what
+the bot trades.
+
 ## Installation
 
 ```bash
 cd mnq-ict-bot
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -e ".[live,dev]"        # live = Interactive Brokers, dev = tests
-pytest                               # 22 tests
+pytest                               # 23 tests
 ```
 
 ## Backtesting
@@ -154,5 +228,7 @@ ictbot/
   data.py        CSV loader, Yahoo download, synthetic data
   broker/ib.py   Interactive Brokers live runner
   cli.py         command line
+tradingview/
+  ict_sweep_ab.pine   chart indicator (range boxes, sweep, MSS, FVG/IFVG, entry/SL/TP)
 tests/           hand-built price paths for each rule + broker routing tests
 ```

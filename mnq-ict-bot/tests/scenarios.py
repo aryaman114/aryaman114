@@ -120,6 +120,15 @@ def a_short_time_exit() -> list[Bar]:
     return merge(a_base(), flat(at(10, 9), at(11, 45), 20015))
 
 
+def a_short_ifvg_only() -> list[Bar]:
+    """No FVG after the MSS (the 10:06 wick fills it), so the bot must fall back
+    to an IFVG: a bullish gap from the run-up that the 10:05 MSS candle closed below."""
+    bars = a_short_target()
+    override(bars, at(10, 6), high=20039)
+    override(bars, at(10, 8), high=20031)
+    return bars
+
+
 def a_short_wide_stop() -> list[Bar]:
     bars = a_short_target()
     override(bars, at(10, 2), high=20200)

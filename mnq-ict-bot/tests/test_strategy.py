@@ -3,7 +3,7 @@ import pytest
 from ictbot.backtest import run_backtest
 from ictbot.config import StrategyConfig
 from ictbot.models import Side
-from scenarios import (DAY, a_short_mss_exit, a_short_target, a_short_time_exit, a_short_wide_stop,
+from scenarios import (DAY, a_short_ifvg_only, a_short_mss_exit, a_short_target, a_short_time_exit, a_short_wide_stop,
                        at, b_mss_before_930, b_short_target, mirror)
 
 
@@ -27,6 +27,15 @@ def test_setup_a_short_hits_100pt_target():
     assert t.exit_reason == "target" and t.exit_price == 19920
     assert t.pnl_points == 100
     assert t.pnl_usd == pytest.approx(200 - 1.24)
+
+
+def test_ifvg_used_when_no_fvg_is_present():
+    t = only(run_backtest(a_short_ifvg_only(), cfg(b=False)).trades)
+    assert t.zone_kind == "IFVG"
+    # nearest inverted gap from the run-up: [20019, 20030] -> sell at 20019
+    assert t.entry_price == 20019 and t.stop_price == 20070 and t.target_price == 19919
+    t = only(run_backtest(mirror(a_short_ifvg_only(), 20025), cfg(b=False)).trades)
+    assert (t.side, t.zone_kind, t.entry_price) == (Side.LONG, "IFVG", 20031)
 
 
 def test_setup_a_long_is_mirror_of_short():

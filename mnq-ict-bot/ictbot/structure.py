@@ -153,28 +153,24 @@ def find_ifvgs(bars: Sequence[Bar], side: Side, extreme_idx: int, upto: int, loo
 
 
 def find_entry_zone(bars: Sequence[Bar], side: Side, extreme_idx: int, upto: int,
-                    *, lookback: int, priority: str, stop_price: float) -> Optional[Zone]:
-    """Pick the FVG / IFVG to enter from after an MSS.
+                    *, lookback: int, stop_price: float) -> Optional[Zone]:
+    """Pick the zone to enter from after an MSS.
 
-    ``priority='fvg_first'``: newest valid FVG, else newest valid IFVG.
-    ``priority='most_recent'``: whichever zone became active last.
-    Zones that sit beyond the stop (the sweep extreme) are ignored.
+    Rule: use the newest valid FVG. Only if NO FVG is present, use the newest
+    valid IFVG. Zones beyond the stop (the sweep extreme) are ignored. On a tie
+    the zone price reaches first on the retracement wins.
     """
     def ok(z: Zone) -> bool:
         if side is Side.SHORT:
             return z.top <= stop_price
         return z.bottom >= stop_price
 
-    fvgs = [z for z in find_fvgs(bars, side, extreme_idx, upto) if ok(z)]
-    ifvgs = [z for z in find_ifvgs(bars, side, extreme_idx, upto, lookback) if ok(z)]
-    # newest zone first; on a tie, the one price reaches first on the retracement
     def key(z: Zone):
         near = -z.bottom if side is Side.SHORT else z.top
         return (z.active_idx, near)
 
-    if priority == "fvg_first":
-        if fvgs:
-            return max(fvgs, key=key)
-        return max(ifvgs, key=key) if ifvgs else None
-    allz = fvgs + ifvgs
-    return max(allz, key=lambda z: (z.active_idx, z.kind == "FVG", key(z)[1])) if allz else None
+    fvgs = [z for z in find_fvgs(bars, side, extreme_idx, upto) if ok(z)]
+    if fvgs:
+        return max(fvgs, key=key)
+    ifvgs = [z for z in find_ifvgs(bars, side, extreme_idx, upto, lookback) if ok(z)]
+    return max(ifvgs, key=key) if ifvgs else None

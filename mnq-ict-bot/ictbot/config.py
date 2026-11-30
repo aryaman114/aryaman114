@@ -78,7 +78,6 @@ class StrategyConfig:
     # Market structure
     swing_strength: int = 2             # fractal: N bars each side define a swing
     entry_mode: str = "edge"            # "edge" = first touch of the gap, "ce" = 50% of the gap
-    zone_priority: str = "fvg_first"    # "fvg_first" or "most_recent"
     zone_search_bars_after_mss: int = 5 # how long to wait for an FVG/IFVG to print after MSS
     ifvg_lookback_bars: int = 30        # how far before the sweep to look for an FVG to invert
 
@@ -120,8 +119,6 @@ class StrategyConfig:
     def validate(self) -> None:
         if self.entry_mode not in ("edge", "ce"):
             raise ValueError("entry_mode must be 'edge' or 'ce'")
-        if self.zone_priority not in ("fvg_first", "most_recent"):
-            raise ValueError("zone_priority must be 'fvg_first' or 'most_recent'")
         if self.swing_strength < 1 or self.exit_swing_strength < 1:
             raise ValueError("swing strengths must be >= 1")
         if self.quantity < 1:

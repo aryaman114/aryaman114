@@ -1,0 +1,929 @@
+//@version=6
+// MNQ ICT Liquidity Sweep - Setup A / Setup B
+// Draws the same logic the Python bot trades: range box -> sweep -> 1m MSS ->
+// FVG (or IFVG when no FVG) -> limit entry -> SL / TP / exit.
+// Use on a 1-MINUTE chart of MNQ (or NQ). All times are New York time by default.
+indicator("MNQ ICT Liquidity Sweep A/B", shorttitle = "ICT Sweep A/B", overlay = true,
+     max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
+
+// =============================================================================
+// INPUTS - strategy
+// =============================================================================
+G_GEN = "General"
+tz         = input.string("America/New_York", "Timezone", group = G_GEN)
+daysBack   = input.int(20, "Days to draw", minval = 1, maxval = 60, group = G_GEN, tooltip = "Only the last N days are calculated and drawn.")
+
+G_A = "Setup A  (7-10 range, 5m sweep)"
+aOn         = input.bool(true, "Enable Setup A", group = G_A)
+aRangeS     = input.session("0700-1000", "Range", group = G_A)
+aSweepS     = input.session("1000-1020", "Sweep window (5m candles)", group = G_A)
+aEntryS     = input.session("1000-1030", "Entry window", group = G_A)
+aInvalidate = input.bool(true, "Drop setup if a 5m candle closes back outside", group = G_A)
+
+G_B = "Setup B  (8am range, 9am sweep)"
+bOn         = input.bool(true, "Enable Setup B", group = G_B)
+bRangeS     = input.session("0800-0900", "Range candle (1h)", group = G_B)
+bSweepS     = input.session("0900-1000", "Sweep candle (1h)", group = G_B)
+bMssS       = input.session("0930-1010", "MSS window", group = G_B)
+bEntryS     = input.session("0945-1010", "Entry window", group = G_B)
+bMssInside  = input.bool(true, "MSS candle must close inside the 8am range", group = G_B)
+bHourInside = input.bool(true, "Cancel unfilled B if 9am candle closes outside", group = G_B)
+
+G_T = "Trade rules"
+tpPts       = input.float(100, "Target (points)", minval = 1, group = G_T)
+maxSlPts    = input.float(100, "Max stop (points)", minval = 1, group = G_T)
+slBufTicks  = input.int(0, "Stop buffer beyond swing (ticks)", minval = 0, group = G_T)
+entryMode   = input.string("Gap edge", "Entry price", options = ["Gap edge", "50% (CE)"], group = G_T)
+swingN      = input.int(2, "Swing strength (bars each side)", minval = 1, maxval = 10, group = G_T)
+zoneBars    = input.int(5, "Bars to find FVG/IFVG after MSS", minval = 1, group = G_T)
+ifvgLook    = input.int(30, "IFVG lookback before sweep (bars)", minval = 1, group = G_T)
+mssExitOn   = input.bool(true, "Exit on opposite 1m MSS", group = G_T)
+exitN       = input.int(2, "Exit swing strength", minval = 1, maxval = 10, group = G_T)
+flatH       = input.int(11, "Flatten at  hour", minval = 0, maxval = 23, inline = "fl", group = G_T)
+flatM       = input.int(30, "minute", minval = 0, maxval = 59, inline = "fl", group = G_T)
+maxTrades   = input.int(2, "Max trades per day", minval = 0, group = G_T)
+maxPerSetup = input.int(1, "Max trades per setup", minval = 1, group = G_T)
+cancelOnTp  = input.bool(true, "Cancel order if target is hit before fill", group = G_T)
+
+// =============================================================================
+// INPUTS - style (modification options)
+// =============================================================================
+G_RA = "Style: range box A"
+raShow   = input.bool(true, "Show", group = G_RA)
+raFill   = input.color(color.new(color.blue, 90), "Fill", inline = "ra1", group = G_RA)
+raBorder = input.color(color.new(color.blue, 30), "Border", inline = "ra1", group = G_RA)
+raWidth  = input.int(1, "Width", minval = 0, maxval = 4, inline = "ra2", group = G_RA)
+raStyle  = input.string("Dashed", "Style", options = ["Solid", "Dashed", "Dotted"], inline = "ra2", group = G_RA)
+raExtend = input.string("Entry window end", "Extend box until", options = ["Range end", "Sweep window end", "Entry window end", "Flatten time"], group = G_RA)
+raText   = input.string("Range A 7-10", "Label", inline = "ra3", group = G_RA)
+raPrices = input.bool(true, "High/Low prices", inline = "ra3", group = G_RA)
+raMid    = input.bool(false, "Show 50% line", group = G_RA)
+
+G_RB = "Style: range box B"
+rbShow   = input.bool(true, "Show", group = G_RB)
+rbFill   = input.color(color.new(color.purple, 90), "Fill", inline = "rb1", group = G_RB)
+rbBorder = input.color(color.new(color.purple, 30), "Border", inline = "rb1", group = G_RB)
+rbWidth  = input.int(1, "Width", minval = 0, maxval = 4, inline = "rb2", group = G_RB)
+rbStyle  = input.string("Dashed", "Style", options = ["Solid", "Dashed", "Dotted"], inline = "rb2", group = G_RB)
+rbExtend = input.string("Entry window end", "Extend box until", options = ["Range end", "Sweep candle end", "Entry window end", "Flatten time"], group = G_RB)
+rbText   = input.string("Range B 8am", "Label", inline = "rb3", group = G_RB)
+rbPrices = input.bool(true, "High/Low prices", inline = "rb3", group = G_RB)
+rbMid    = input.bool(false, "Show 50% line", group = G_RB)
+
+G_M = "Style: sweep & MSS"
+showSweep = input.bool(true, "Show sweep marker", inline = "sw", group = G_M)
+sweepCol  = input.color(color.orange, "", inline = "sw", group = G_M)
+showMss   = input.bool(true, "Show MSS", inline = "ms", group = G_M)
+mssCol    = input.color(color.fuchsia, "", inline = "ms", group = G_M)
+mssStyle  = input.string("Dashed", "Line style", options = ["Solid", "Dashed", "Dotted"], inline = "ms2", group = G_M)
+mssWidth  = input.int(1, "Width", minval = 1, maxval = 4, inline = "ms2", group = G_M)
+
+G_Z = "Style: FVG / IFVG zone"
+showZone = input.bool(true, "Show entry zone", group = G_Z)
+fvgCol   = input.color(color.new(color.teal, 80), "FVG", inline = "z1", group = G_Z)
+ifvgCol  = input.color(color.new(color.yellow, 80), "IFVG", inline = "z1", group = G_Z)
+zoneText = input.bool(true, "Zone label", group = G_Z)
+
+G_O = "Style: entry / SL / TP"
+showOrder = input.bool(true, "Show entry, SL, TP lines", group = G_O)
+entryCol  = input.color(color.new(color.aqua, 0), "Entry", inline = "o1", group = G_O)
+slCol     = input.color(color.new(color.red, 0), "SL", inline = "o1", group = G_O)
+tpCol     = input.color(color.new(color.green, 0), "TP", inline = "o1", group = G_O)
+ordWidth  = input.int(2, "Width", minval = 1, maxval = 4, inline = "o2", group = G_O)
+ordStyle  = input.string("Solid", "Style", options = ["Solid", "Dashed", "Dotted"], inline = "o2", group = G_O)
+showRR    = input.bool(true, "Shade risk / reward", inline = "o3", group = G_O)
+rrTransp  = input.int(85, "Transparency", minval = 0, maxval = 100, inline = "o3", group = G_O)
+lblShow   = input.bool(true, "Price labels", inline = "o4", group = G_O)
+lblSize   = input.string("Small", "Size", options = ["Tiny", "Small", "Normal", "Large"], inline = "o4", group = G_O)
+showExit  = input.bool(true, "Show exit result", group = G_O)
+keepUnfil = input.bool(true, "Keep unfilled orders (greyed)", group = G_O)
+hideNoTrd = input.bool(false, "Hide sweep/MSS of setups that never traded", group = G_O)
+showTable = input.bool(true, "Show stats table", inline = "tb", group = G_O)
+tablePos  = input.string("Top right", "", options = ["Top right", "Top left", "Bottom right", "Bottom left"], inline = "tb", group = G_O)
+
+// =============================================================================
+// CONSTANTS
+// =============================================================================
+f_sMin(string s) => int(str.tonumber(str.substring(s, 0, 2))) * 60 + int(str.tonumber(str.substring(s, 2, 4)))
+f_eMin(string s) => int(str.tonumber(str.substring(s, 5, 7))) * 60 + int(str.tonumber(str.substring(s, 7, 9)))
+f_style(string s) => s == "Dashed" ? line.style_dashed : s == "Dotted" ? line.style_dotted : line.style_solid
+f_size(string s) => s == "Tiny" ? size.tiny : s == "Normal" ? size.normal : s == "Large" ? size.large : size.small
+f_px(float p) => str.tostring(p, format.mintick)
+f_pts(float p) => (p >= 0 ? "+" : "") + str.tostring(p, "#.##")
+
+A_RS = f_sMin(aRangeS)
+A_RE = f_eMin(aRangeS)
+A_SS = f_sMin(aSweepS)
+A_SE = f_eMin(aSweepS)
+A_ES = f_sMin(aEntryS)
+A_EE = f_eMin(aEntryS)
+B_RS = f_sMin(bRangeS)
+B_RE = f_eMin(bRangeS)
+B_SS = f_sMin(bSweepS)
+B_SE = f_eMin(bSweepS)
+B_MS = f_sMin(bMssS)
+B_ME = f_eMin(bMssS)
+B_ES = f_sMin(bEntryS)
+B_EE = f_eMin(bEntryS)
+FLAT = flatH * 60 + flatM
+TICK = syminfo.mintick
+LBL  = f_size(lblSize)
+
+// tracker states
+WS = 0  // waiting for sweep
+WM = 1  // waiting for MSS
+SZ = 2  // looking for FVG / IFVG
+RD = 3  // zone ready, waiting for the entry window
+PD = 4  // limit order working
+IT = 5  // in trade
+DN = 6  // finished for the day
+
+// =============================================================================
+// TYPES
+// =============================================================================
+type Tracker
+    string setup
+    int    side             // 1 = buy setup, -1 = sell setup
+    int    mssS
+    int    mssE
+    int    entS
+    int    entE
+    bool   filterB = false
+    int    state   = 0
+    float  ext     = na     // sweep extreme (swing high for sells, swing low for buys)
+    int    extIdx  = -1
+    int    lastIdx = -1
+    int    consumed = -1
+    int    mssIdx  = -1
+    string zKind   = ""
+    float  zTop    = na
+    float  zBot    = na
+    float  entry   = na
+    float  stop    = na
+    float  target  = na
+    int    seq     = 0
+    bool   cancelFlag = false
+    bool   traded  = false
+    label  sweepLbl = na
+    line   mssLn   = na
+    label  mssLbl  = na
+    box    zoneBx  = na
+
+type Ord
+    int    tr
+    string setup
+    int    side
+    float  entry
+    float  stop
+    float  target
+    string kind
+    bool   filled  = false
+    float  fillPx  = na
+    int    fillIdx = -1
+    float  best    = na
+    bool   done    = false
+    line   eLn = na
+    line   sLn = na
+    line   tLn = na
+    label  eLb = na
+    label  sLb = na
+    label  tLb = na
+    box    riskBx = na
+    box    rewBx  = na
+
+type Book
+    int   today  = 0
+    int   tA     = 0
+    int   tB     = 0
+    int   total  = 0
+    int   wins   = 0
+    int   losses = 0
+    float net    = 0.0
+    string last  = "-"
+
+// =============================================================================
+// DAY STATE (bars of the current day, swings)
+// =============================================================================
+var array<float> xO = array.new<float>()
+var array<float> xH = array.new<float>()
+var array<float> xL = array.new<float>()
+var array<float> xC = array.new<float>()
+var array<int>   xT = array.new<int>()
+var array<int>   xM = array.new<int>()
+// entry-structure swings
+var array<int>   shI = array.new<int>()
+var array<float> shP = array.new<float>()
+var array<int>   shC = array.new<int>()
+var array<int>   slI = array.new<int>()
+var array<float> slP = array.new<float>()
+var array<int>   slC = array.new<int>()
+// exit-structure swings
+var array<int>   ehI = array.new<int>()
+var array<float> ehP = array.new<float>()
+var array<int>   ehC = array.new<int>()
+var array<int>   elI = array.new<int>()
+var array<float> elP = array.new<float>()
+var array<int>   elC = array.new<int>()
+
+var array<Tracker> trackers = array.new<Tracker>()
+var array<int> seqCtr = array.from(0)
+var Book bk = Book.new()
+var Ord ord = na
+
+var float aHi = na
+var float aLo = na
+var float bHi = na
+var float bLo = na
+var float bLast = na
+var bool  bChecked = false
+var box   raBox = na
+var line  raMidLn = na
+var box   rbBox = na
+var line  rbMidLn = na
+// 5-minute aggregation for Setup A
+var int   c5S = -1
+var float c5H = na
+var float c5L = na
+var float c5C = na
+var int   c5HI = -1
+var int   c5LI = -1
+
+// =============================================================================
+// HELPERS
+// =============================================================================
+f_ts(int mins) => timestamp(tz, year(time, tz), month(time, tz), dayofmonth(time, tz), int(math.floor(mins / 60)), mins % 60, 0)
+
+f_updSwings(array<int> hi_i, array<float> hi_p, array<int> hi_c, array<int> lo_i, array<float> lo_p, array<int> lo_c, int n) =>
+    int i = xH.size() - 1
+    int j = i - n
+    if j - n >= 0
+        float ch = xH.get(j)
+        float cl = xL.get(j)
+        bool isH = true
+        bool isL = true
+        for q = j - n to j + n
+            if q != j
+                float hq = xH.get(q)
+                float lq = xL.get(q)
+                if q < j
+                    if not (ch > hq)
+                        isH := false
+                    if not (cl < lq)
+                        isL := false
+                else
+                    if not (ch >= hq)
+                        isH := false
+                    if not (cl <= lq)
+                        isL := false
+        if isH
+            hi_i.push(j)
+            hi_p.push(ch)
+            hi_c.push(i)
+        if isL
+            lo_i.push(j)
+            lo_p.push(cl)
+            lo_c.push(i)
+    0
+
+// newest swing with idx < beforeIdx (if >= 0), idx >= minIdx (if >= 0), confirmed by confBy
+f_latestSwing(array<int> ia, array<float> pa, array<int> ca, int beforeIdx, int minIdx, int confBy) =>
+    int ri = -1
+    float rp = na
+    int n = ia.size()
+    if n > 0
+        for q = n - 1 to 0
+            int si = ia.get(q)
+            if beforeIdx >= 0 and si >= beforeIdx
+                continue
+            if ca.get(q) > confBy
+                continue
+            if minIdx >= 0 and si < minIdx
+                break
+            ri := si
+            rp := pa.get(q)
+            break
+    [ri, rp]
+
+// Entry zone: newest valid FVG; ONLY if no FVG is present -> newest valid IFVG.
+f_findZone(int side, int extIdx, int upto, float stopPx) =>
+    string zk = ""
+    float zt = na
+    float zb = na
+    int zc1 = -1
+    int za = -1
+    float zn = na
+    int j0 = math.max(extIdx + 1, 1)
+    if j0 <= upto - 1
+        for j = j0 to upto - 1
+            float t_ = na
+            float b_ = na
+            if side == -1 and xL.get(j - 1) > xH.get(j + 1)
+                t_ := xL.get(j - 1)
+                b_ := xH.get(j + 1)
+            else if side == 1 and xH.get(j - 1) < xL.get(j + 1)
+                t_ := xL.get(j + 1)
+                b_ := xH.get(j - 1)
+            if not na(t_)
+                bool alive = side == -1 ? t_ <= stopPx : b_ >= stopPx
+                if alive and j + 2 <= upto
+                    for q = j + 2 to upto
+                        if (side == -1 and xC.get(q) > t_) or (side == 1 and xC.get(q) < b_)
+                            alive := false
+                            break
+                if alive
+                    float near = side == -1 ? -b_ : t_
+                    if za < 0 or j + 1 > za or (j + 1 == za and near > zn)
+                        zk := "FVG"
+                        zt := t_
+                        zb := b_
+                        zc1 := j - 1
+                        za := j + 1
+                        zn := near
+    if zk == ""
+        int i0 = math.max(1, extIdx - ifvgLook)
+        if i0 <= upto - 1
+            for j = i0 to upto - 1
+                float t_ = na
+                float b_ = na
+                if side == -1 and xH.get(j - 1) < xL.get(j + 1)
+                    t_ := xL.get(j + 1)
+                    b_ := xH.get(j - 1)
+                else if side == 1 and xL.get(j - 1) > xH.get(j + 1)
+                    t_ := xL.get(j - 1)
+                    b_ := xH.get(j + 1)
+                if not na(t_) and (side == -1 ? t_ <= stopPx : b_ >= stopPx)
+                    int inv = -1
+                    int k0 = math.max(j + 2, extIdx)
+                    if k0 <= upto
+                        for q = k0 to upto
+                            if (side == -1 and xC.get(q) < b_) or (side == 1 and xC.get(q) > t_)
+                                inv := q
+                                break
+                    if inv >= 0
+                        bool alive = true
+                        if inv + 1 <= upto
+                            for q = inv + 1 to upto
+                                if (side == -1 and xC.get(q) > t_) or (side == 1 and xC.get(q) < b_)
+                                    alive := false
+                                    break
+                        if alive
+                            float near = side == -1 ? -b_ : t_
+                            if za < 0 or inv > za or (inv == za and near > zn)
+                                zk := "IFVG"
+                                zt := t_
+                                zb := b_
+                                zc1 := j - 1
+                                za := inv
+                                zn := near
+    [zk, zt, zb, zc1, za]
+
+// =============================================================================
+// TRACKER METHODS (one tracker per setup per direction)
+// =============================================================================
+method clearDraw(Tracker t) =>
+    line.delete(t.mssLn)
+    label.delete(t.mssLbl)
+    box.delete(t.zoneBx)
+    t.mssLn := na
+    t.mssLbl := na
+    t.zoneBx := na
+    0
+
+method finish(Tracker t) =>
+    if hideNoTrd and not t.traded
+        t.clearDraw()
+        label.delete(t.sweepLbl)
+        t.sweepLbl := na
+    t.state := DN
+    0
+
+method beyond(Tracker t, int k) =>
+    float r = na
+    if t.side == -1
+        if xH.get(k) > t.ext
+            r := xH.get(k)
+    else
+        if xL.get(k) < t.ext
+            r := xL.get(k)
+    r
+
+method targetHit(Tracker t, int k) =>
+    bool hit = false
+    if cancelOnTp and not na(t.target)
+        hit := t.side == -1 ? xL.get(k) <= t.target : xH.get(k) >= t.target
+    hit
+
+method moveSweep(Tracker t) =>
+    if not na(t.sweepLbl)
+        label.set_xy(t.sweepLbl, xT.get(t.extIdx), t.ext)
+    0
+
+method resetToMss(Tracker t, float nx, int k) =>
+    t.state := WM
+    t.ext := nx
+    t.extIdx := k
+    t.zKind := ""
+    t.entry := na
+    t.stop := na
+    t.target := na
+    t.clearDraw()
+    t.moveSweep()
+    0
+
+method stepMss(Tracker t, int k) =>
+    float nx = t.beyond(k)
+    if not na(nx)
+        t.ext := nx
+        t.extIdx := k
+        t.moveSweep()
+    int ri = -1
+    float rp = na
+    if t.side == -1
+        [a1, a2] = f_latestSwing(slI, slP, slC, t.extIdx, -1, k)
+        ri := a1
+        rp := a2
+    else
+        [b1, b2] = f_latestSwing(shI, shP, shC, t.extIdx, -1, k)
+        ri := b1
+        rp := b2
+    float c = xC.get(k)
+    bool broke = ri >= 0 and (t.side == -1 ? c < rp : c > rp)
+    if broke and t.consumed != ri
+        int bmk = xM.get(k)
+        if bmk < t.mssS
+            t.consumed := ri          // broken before the MSS window: does not count
+        else if bmk < t.mssE and (not t.filterB or (c > bLo and c < bHi))
+            t.mssIdx := k
+            t.state := SZ
+            if showMss
+                t.mssLn := line.new(x1 = xT.get(ri), y1 = rp, x2 = xT.get(k), y2 = rp, xloc = xloc.bar_time,
+                     color = mssCol, style = f_style(mssStyle), width = mssWidth)
+                t.mssLbl := label.new(x = xT.get(k), y = rp, text = "MSS", xloc = xloc.bar_time,
+                     style = t.side == -1 ? label.style_label_up : label.style_label_down,
+                     color = color.new(color.black, 100), textcolor = mssCol, size = size.small)
+    0
+
+method seekZone(Tracker t, int k) =>
+    if k >= t.mssIdx + 1     // let the MSS candle complete its 3-candle pattern
+        float buf = slBufTicks * TICK
+        float swingStop = t.side == -1 ? t.ext + buf : t.ext - buf
+        [zk, zt, zb, zc1, za] = f_findZone(t.side, t.extIdx, k, swingStop)
+        if zk == ""
+            if k - t.mssIdx >= zoneBars
+                t.finish()
+        else
+            float raw = entryMode == "50% (CE)" ? (zt + zb) / 2 : (t.side == -1 ? zb : zt)
+            float ent = math.round_to_mintick(raw)
+            float risk = (ent - swingStop) * t.side
+            if risk > 0
+                float stp = risk > maxSlPts ? ent - t.side * maxSlPts : swingStop
+                stp := t.side == -1 ? math.ceil(stp / TICK) * TICK : math.floor(stp / TICK) * TICK
+                t.zKind := zk
+                t.zTop := zt
+                t.zBot := zb
+                t.entry := ent
+                t.stop := stp
+                t.target := math.round_to_mintick(ent + t.side * tpPts)
+                t.state := RD
+                seqCtr.set(0, seqCtr.get(0) + 1)
+                t.seq := seqCtr.get(0)
+                if showZone
+                    box.delete(t.zoneBx)
+                    t.zoneBx := box.new(left = xT.get(zc1), top = zt, right = f_ts(t.entE), bottom = zb,
+                         xloc = xloc.bar_time, bgcolor = zk == "FVG" ? fvgCol : ifvgCol,
+                         border_color = color.new(zk == "FVG" ? fvgCol : ifvgCol, 40), border_width = 1,
+                         text = zoneText ? t.setup + " " + zk : "", text_size = size.tiny,
+                         text_color = color.new(color.gray, 0), text_halign = text.align_left)
+    0
+
+method step(Tracker t, int k) =>
+    if xM.get(k) >= t.entE and t.state <= RD
+        t.finish()
+    else if t.state == WM
+        t.stepMss(k)
+    else if t.state == SZ or t.state == RD
+        float nx = t.beyond(k)
+        if not na(nx)
+            t.resetToMss(nx, k)   // new extreme: the sweep is still running
+            t.stepMss(k)
+        else if t.state == SZ
+            t.seekZone(k)
+        else if t.targetHit(k)
+            t.finish()
+        else if (t.side == -1 and xC.get(k) > t.zTop) or (t.side == 1 and xC.get(k) < t.zBot)
+            box.delete(t.zoneBx)  // zone closed through: look again
+            t.zoneBx := na
+            t.zKind := ""
+            t.state := SZ
+            t.seekZone(k)
+    else if t.state == PD
+        if t.targetHit(k)
+            t.cancelFlag := true
+    0
+
+method catchUp(Tracker t, int upto) =>
+    if t.lastIdx + 1 <= upto
+        for k = t.lastIdx + 1 to upto
+            if t.state == WS or t.state == IT or t.state == DN
+                break
+            t.step(k)
+            t.lastIdx := k
+    0
+
+method startSweep(Tracker t, float ex, int exIdx, int upto) =>
+    if t.state == WS
+        t.state := WM
+        t.ext := ex
+        t.extIdx := exIdx
+        t.lastIdx := exIdx - 1
+        if showSweep
+            t.sweepLbl := label.new(x = xT.get(exIdx), y = ex, text = t.setup + " sweep", xloc = xloc.bar_time,
+                 style = t.side == -1 ? label.style_label_down : label.style_label_up,
+                 color = sweepCol, textcolor = color.white, size = size.tiny)
+        t.catchUp(upto)
+    0
+
+f_onACandle(int cs, float ch, float cl, float cc, int hiI, int loI, int upto) =>
+    if not na(aHi)
+        if aInvalidate
+            for t in trackers
+                if t.setup == "A" and (t.state == WM or t.state == SZ or t.state == RD)
+                    if (t.side == -1 and cc > aHi) or (t.side == 1 and cc < aLo)
+                        t.finish()
+        if cs >= A_SS and cs < A_SE and cc > aLo and cc < aHi
+            for t in trackers
+                if t.setup == "A"
+                    if t.side == -1 and ch > aHi
+                        t.startSweep(ch, hiI, upto)
+                    else if t.side == 1 and cl < aLo
+                        t.startSweep(cl, loI, upto)
+    0
+
+// ----- order drawings --------------------------------------------------------
+f_lnX2(line l, int x) =>
+    if not na(l)
+        line.set_x2(l, x)
+    0
+f_lbX(label l, int x) =>
+    if not na(l)
+        label.set_x(l, x)
+    0
+f_bxR(box b, int x) =>
+    if not na(b)
+        box.set_right(b, x)
+    0
+
+f_setX2(Ord o, int x) =>
+    f_lnX2(o.eLn, x)
+    f_lnX2(o.sLn, x)
+    f_lnX2(o.tLn, x)
+    f_lbX(o.eLb, x)
+    f_lbX(o.sLb, x)
+    f_lbX(o.tLb, x)
+    f_bxR(o.riskBx, x)
+    f_bxR(o.rewBx, x)
+    0
+
+f_closeOrd(Ord o, float px, string why) =>
+    o.done := true
+    float pts = (px - o.fillPx) * o.side
+    bk.total := bk.total + 1
+    if pts > 0
+        bk.wins := bk.wins + 1
+    else
+        bk.losses := bk.losses + 1
+    bk.net := bk.net + pts
+    bk.last := o.setup + (o.side == 1 ? " buy " : " sell ") + why + " " + f_pts(pts)
+    f_setX2(o, time)
+    Tracker t = trackers.get(o.tr)
+    f_bxR(t.zoneBx, time)
+    if showExit
+        label.new(x = time, y = px, text = why + "  " + f_pts(pts) + " pts", xloc = xloc.bar_time,
+             style = o.side == 1 ? label.style_label_up : label.style_label_down,
+             color = pts > 0 ? color.new(color.green, 20) : color.new(color.red, 20), textcolor = color.white, size = LBL)
+    t.finish()
+    int done = o.setup == "A" ? bk.tA : bk.tB
+    if done >= maxPerSetup
+        for x in trackers
+            if x.setup == o.setup and x.state <= RD
+                x.finish()
+    alert("MNQ " + o.setup + (o.side == 1 ? " BUY" : " SELL") + " closed: " + why + " @ " + f_px(px) + " (" + f_pts(pts) + " pts)", alert.freq_once_per_bar_close)
+    0
+
+// =============================================================================
+// MAIN
+// =============================================================================
+bool is1m  = timeframe.isminutes and timeframe.multiplier == 1
+bool inRun = is1m and time >= timenow - daysBack * 86400000
+int  bm    = hour(time, tz) * 60 + minute(time, tz)   // bar open minute of day
+int  nowM  = bm + 1                                   // bar close minute (1m chart)
+bool newDay = na(time[1]) ? true : dayofmonth(time, tz) != dayofmonth(time[1], tz)
+
+if inRun
+    if newDay
+        xO.clear()
+        xH.clear()
+        xL.clear()
+        xC.clear()
+        xT.clear()
+        xM.clear()
+        shI.clear()
+        shP.clear()
+        shC.clear()
+        slI.clear()
+        slP.clear()
+        slC.clear()
+        ehI.clear()
+        ehP.clear()
+        ehC.clear()
+        elI.clear()
+        elP.clear()
+        elC.clear()
+        trackers.clear()
+        if aOn
+            trackers.push(Tracker.new(setup = "A", side = 1, mssS = A_SS, mssE = A_EE, entS = A_ES, entE = A_EE))
+            trackers.push(Tracker.new(setup = "A", side = -1, mssS = A_SS, mssE = A_EE, entS = A_ES, entE = A_EE))
+        if bOn
+            trackers.push(Tracker.new(setup = "B", side = 1, mssS = B_MS, mssE = B_ME, entS = B_ES, entE = B_EE, filterB = bMssInside))
+            trackers.push(Tracker.new(setup = "B", side = -1, mssS = B_MS, mssE = B_ME, entS = B_ES, entE = B_EE, filterB = bMssInside))
+        seqCtr.set(0, 0)
+        bk.today := 0
+        bk.tA := 0
+        bk.tB := 0
+        aHi := na
+        aLo := na
+        bHi := na
+        bLo := na
+        bLast := na
+        bChecked := false
+        raBox := na
+        raMidLn := na
+        rbBox := na
+        rbMidLn := na
+        c5S := -1
+        ord := na
+
+    int k = xH.size()   // index this bar gets
+
+    // ---- 1) simulate the broker on this bar (fills, SL, TP) ------------------
+    if not na(ord) and not ord.done
+        if not ord.filled
+            float fp = na
+            if ord.side == -1
+                fp := open >= ord.entry ? open : high >= ord.entry ? ord.entry : na
+            else
+                fp := open <= ord.entry ? open : low <= ord.entry ? ord.entry : na
+            if not na(fp)
+                ord.filled := true
+                ord.fillPx := fp
+                ord.fillIdx := k
+                ord.best := fp
+                Tracker t = trackers.get(ord.tr)
+                t.state := IT
+                t.traded := true
+                bk.today := bk.today + 1
+                if ord.setup == "A"
+                    bk.tA := bk.tA + 1
+                else
+                    bk.tB := bk.tB + 1
+                int xEnd = f_ts(FLAT)
+                f_setX2(ord, xEnd)
+                f_bxR(t.zoneBx, xEnd)
+                if not na(ord.eLb)
+                    label.set_text(ord.eLb, ord.setup + (ord.side == 1 ? "  LONG @ " : "  SHORT @ ") + f_px(fp) + "  (" + ord.kind + ")")
+                if showOrder and showRR
+                    ord.riskBx := box.new(left = time, top = math.max(fp, ord.stop), right = xEnd, bottom = math.min(fp, ord.stop),
+                         xloc = xloc.bar_time, bgcolor = color.new(slCol, rrTransp), border_width = 0)
+                    ord.rewBx := box.new(left = time, top = math.max(fp, ord.target), right = xEnd, bottom = math.min(fp, ord.target),
+                         xloc = xloc.bar_time, bgcolor = color.new(tpCol, rrTransp), border_width = 0)
+                alert("MNQ " + ord.setup + (ord.side == 1 ? " BUY" : " SELL") + " filled @ " + f_px(fp) + "  SL " + f_px(ord.stop) + "  TP " + f_px(ord.target), alert.freq_once_per_bar_close)
+                // on the fill bar only the stop is checked (conservative)
+                if (ord.side == -1 and high >= ord.stop) or (ord.side == 1 and low <= ord.stop)
+                    f_closeOrd(ord, ord.stop, "SL")
+        else
+            float s = ord.stop
+            float g = ord.target
+            if ord.side == 1
+                if open <= s
+                    f_closeOrd(ord, open, "SL")
+                else if open >= g
+                    f_closeOrd(ord, open, "TP")
+                else if low <= s
+                    f_closeOrd(ord, s, "SL")
+                else if high >= g
+                    f_closeOrd(ord, g, "TP")
+            else
+                if open >= s
+                    f_closeOrd(ord, open, "SL")
+                else if open <= g
+                    f_closeOrd(ord, open, "TP")
+                else if high >= s
+                    f_closeOrd(ord, s, "SL")
+                else if low <= g
+                    f_closeOrd(ord, g, "TP")
+
+    // ---- 2) store the bar, update swings --------------------------------------
+    xO.push(open)
+    xH.push(high)
+    xL.push(low)
+    xC.push(close)
+    xT.push(time)
+    xM.push(bm)
+    f_updSwings(shI, shP, shC, slI, slP, slC, swingN)
+    f_updSwings(ehI, ehP, ehC, elI, elP, elC, exitN)
+
+    // ---- 3) manage the open position: 11:30 flatten / opposite MSS ------------
+    if not na(ord) and ord.filled and not ord.done
+        ord.best := ord.side == 1 ? math.max(ord.best, high) : math.min(ord.best, low)
+        if nowM >= FLAT
+            f_closeOrd(ord, close, "11:30 exit")
+        else if mssExitOn
+            if ord.side == 1
+                [ei, ep] = f_latestSwing(elI, elP, elC, -1, ord.fillIdx, k)
+                if ei >= 0 and close < ep
+                    f_closeOrd(ord, close, "MSS exit")
+            else
+                [ei, ep] = f_latestSwing(ehI, ehP, ehC, -1, ord.fillIdx, k)
+                if ei >= 0 and close > ep
+                    f_closeOrd(ord, close, "MSS exit")
+
+    // ---- 4a) Setup A: range box + 5m sweep ------------------------------------
+    if aOn
+        if bm >= A_RS and bm < A_RE
+            aHi := na(aHi) ? high : math.max(aHi, high)
+            aLo := na(aLo) ? low : math.min(aLo, low)
+            if raShow
+                int rgt = f_ts(raExtend == "Range end" ? A_RE : raExtend == "Sweep window end" ? A_SE : raExtend == "Entry window end" ? A_EE : FLAT)
+                if na(raBox)
+                    raBox := box.new(left = time, top = aHi, right = rgt, bottom = aLo, xloc = xloc.bar_time, bgcolor = raFill,
+                         border_color = raBorder, border_width = raWidth, border_style = f_style(raStyle),
+                         text_size = size.small, text_color = raBorder, text_halign = text.align_left, text_valign = text.align_top)
+                    if raMid
+                        raMidLn := line.new(x1 = time, y1 = (aHi + aLo) / 2, x2 = rgt, y2 = (aHi + aLo) / 2, xloc = xloc.bar_time,
+                             color = raBorder, style = line.style_dotted)
+                box.set_top(raBox, aHi)
+                box.set_bottom(raBox, aLo)
+                box.set_text(raBox, raText + (raPrices ? "   H " + f_px(aHi) + "  L " + f_px(aLo) : ""))
+                if not na(raMidLn)
+                    line.set_y1(raMidLn, (aHi + aLo) / 2)
+                    line.set_y2(raMidLn, (aHi + aLo) / 2)
+        int bucket = int(math.floor(bm / 5)) * 5
+        if c5S >= 0 and c5S != bucket   // a minute was missing: close the old candle
+            if bm >= A_RE
+                f_onACandle(c5S, c5H, c5L, c5C, c5HI, c5LI, k)
+            c5S := -1
+        if c5S < 0
+            c5S := bucket
+            c5H := high
+            c5L := low
+            c5HI := k
+            c5LI := k
+        else
+            if high > c5H
+                c5H := high
+                c5HI := k
+            if low < c5L
+                c5L := low
+                c5LI := k
+        c5C := close
+        if bm + 1 >= c5S + 5
+            if bm >= A_RE
+                f_onACandle(c5S, c5H, c5L, c5C, c5HI, c5LI, k)
+            c5S := -1
+
+    // ---- 4b) Setup B: 8am range box + 9am sweep -------------------------------
+    if bOn
+        if bm >= B_RS and bm < B_RE
+            bHi := na(bHi) ? high : math.max(bHi, high)
+            bLo := na(bLo) ? low : math.min(bLo, low)
+            if rbShow
+                int rgt = f_ts(rbExtend == "Range end" ? B_RE : rbExtend == "Sweep candle end" ? B_SE : rbExtend == "Entry window end" ? B_EE : FLAT)
+                if na(rbBox)
+                    rbBox := box.new(left = time, top = bHi, right = rgt, bottom = bLo, xloc = xloc.bar_time, bgcolor = rbFill,
+                         border_color = rbBorder, border_width = rbWidth, border_style = f_style(rbStyle),
+                         text_size = size.small, text_color = rbBorder, text_halign = text.align_left, text_valign = text.align_bottom)
+                    if rbMid
+                        rbMidLn := line.new(x1 = time, y1 = (bHi + bLo) / 2, x2 = rgt, y2 = (bHi + bLo) / 2, xloc = xloc.bar_time,
+                             color = rbBorder, style = line.style_dotted)
+                box.set_top(rbBox, bHi)
+                box.set_bottom(rbBox, bLo)
+                box.set_text(rbBox, rbText + (rbPrices ? "   H " + f_px(bHi) + "  L " + f_px(bLo) : ""))
+                if not na(rbMidLn)
+                    line.set_y1(rbMidLn, (bHi + bLo) / 2)
+                    line.set_y2(rbMidLn, (bHi + bLo) / 2)
+        else if not na(bHi)
+            if bm >= B_SS and bm < B_SE
+                bLast := close
+                for t in trackers
+                    if t.setup == "B"
+                        if t.side == -1 and high > bHi
+                            t.startSweep(high, k, k)
+                        else if t.side == 1 and low < bLo
+                            t.startSweep(low, k, k)
+            if not bChecked and nowM >= B_SE
+                bChecked := true
+                bool inside = bLast > bLo and bLast < bHi
+                for t in trackers
+                    if t.setup == "B"
+                        if t.state == WS
+                            t.finish()
+                        else if not inside and bHourInside and t.state >= WM and t.state <= PD
+                            t.finish()
+
+    // ---- 5) advance every setup ------------------------------------------------
+    for t in trackers
+        if t.state >= WM and t.state <= PD
+            t.catchUp(k)
+
+    // ---- 6) cancel the working order? -------------------------------------------
+    if not na(ord) and not ord.done and not ord.filled
+        Tracker t = trackers.get(ord.tr)
+        string why = ""
+        if nowM >= FLAT
+            why := "flatten time"
+        else if t.state != PD
+            why := "setup invalidated"
+        else if nowM >= t.entE
+            why := "entry window closed"
+        else if t.cancelFlag
+            why := "target hit first"
+        if why != ""
+            ord.done := true
+            if t.state == PD
+                t.finish()
+            if keepUnfil and showOrder
+                f_setX2(ord, time)
+                line.set_color(ord.eLn, color.gray)
+                line.set_color(ord.sLn, color.new(color.gray, 50))
+                line.set_color(ord.tLn, color.new(color.gray, 50))
+                if not na(ord.eLb)
+                    label.set_text(ord.eLb, ord.setup + " no fill (" + why + ")")
+                    label.set_color(ord.eLb, color.gray)
+                label.delete(ord.sLb)
+                label.delete(ord.tLb)
+                f_bxR(t.zoneBx, time)
+            else
+                line.delete(ord.eLn)
+                line.delete(ord.sLn)
+                line.delete(ord.tLn)
+                label.delete(ord.eLb)
+                label.delete(ord.sLb)
+                label.delete(ord.tLb)
+
+    // ---- 7) place a new limit order ----------------------------------------------
+    bool flatNow = na(ord) or ord.done
+    if flatNow and bk.today < maxTrades and nowM < FLAT
+        int bestI = -1
+        int bestSeq = 0
+        for [i, t] in trackers
+            int used = t.setup == "A" ? bk.tA : bk.tB
+            if t.state == RD and nowM >= t.entS and nowM < t.entE and used < maxPerSetup
+                if bestI < 0 or t.seq < bestSeq
+                    bestI := i
+                    bestSeq := t.seq
+        if bestI >= 0
+            Tracker t = trackers.get(bestI)
+            t.state := PD
+            t.cancelFlag := false
+            ord := Ord.new(tr = bestI, setup = t.setup, side = t.side, entry = t.entry, stop = t.stop, target = t.target, kind = t.zKind)
+            if showOrder
+                int x2 = f_ts(t.entE)
+                string st = f_style(ordStyle)
+                ord.eLn := line.new(x1 = time, y1 = t.entry, x2 = x2, y2 = t.entry, xloc = xloc.bar_time, color = entryCol, width = ordWidth, style = st)
+                ord.sLn := line.new(x1 = time, y1 = t.stop, x2 = x2, y2 = t.stop, xloc = xloc.bar_time, color = slCol, width = ordWidth, style = st)
+                ord.tLn := line.new(x1 = time, y1 = t.target, x2 = x2, y2 = t.target, xloc = xloc.bar_time, color = tpCol, width = ordWidth, style = st)
+                if lblShow
+                    float riskPts = math.abs(t.entry - t.stop)
+                    ord.eLb := label.new(x = x2, y = t.entry, text = t.setup + (t.side == 1 ? "  BUY LIMIT " : "  SELL LIMIT ") + f_px(t.entry) + "  (" + t.zKind + ")",
+                         xloc = xloc.bar_time, style = label.style_label_left, color = entryCol, textcolor = color.black, size = LBL)
+                    ord.sLb := label.new(x = x2, y = t.stop, text = "SL " + f_px(t.stop) + "  (-" + str.tostring(riskPts, "#.##") + ")",
+                         xloc = xloc.bar_time, style = label.style_label_left, color = slCol, textcolor = color.white, size = LBL)
+                    ord.tLb := label.new(x = x2, y = t.target, text = "TP " + f_px(t.target) + "  (+" + str.tostring(tpPts, "#.##") + ")",
+                         xloc = xloc.bar_time, style = label.style_label_left, color = tpCol, textcolor = color.white, size = LBL)
+            alert("MNQ " + t.setup + (t.side == 1 ? " BUY LIMIT " : " SELL LIMIT ") + f_px(t.entry) + "  SL " + f_px(t.stop) + "  TP " + f_px(t.target) + "  (" + t.zKind + ")", alert.freq_once_per_bar_close)
+
+// =============================================================================
+// STATS TABLE / WARNINGS
+// =============================================================================
+var table tb = table.new(tablePos == "Top left" ? position.top_left : tablePos == "Bottom right" ? position.bottom_right : tablePos == "Bottom left" ? position.bottom_left : position.top_right,
+     2, 7, bgcolor = color.new(color.black, 20), border_width = 1, border_color = color.new(color.gray, 60))
+if barstate.islast
+    if not is1m
+        table.cell(tb, 0, 0, "ICT Sweep A/B", text_color = color.white, text_size = size.small)
+        table.cell(tb, 1, 0, "Switch to a 1-minute chart", text_color = color.orange, text_size = size.small)
+    else if showTable
+        float wr = bk.total > 0 ? 100.0 * bk.wins / bk.total : 0.0
+        table.cell(tb, 0, 0, "ICT Sweep A/B", text_color = color.white, text_size = size.small)
+        table.cell(tb, 1, 0, "last " + str.tostring(daysBack) + " days", text_color = color.gray, text_size = size.small)
+        table.cell(tb, 0, 1, "Trades", text_color = color.gray, text_size = size.small)
+        table.cell(tb, 1, 1, str.tostring(bk.total), text_color = color.white, text_size = size.small)
+        table.cell(tb, 0, 2, "Win / Loss", text_color = color.gray, text_size = size.small)
+        table.cell(tb, 1, 2, str.tostring(bk.wins) + " / " + str.tostring(bk.losses) + "  (" + str.tostring(wr, "#.#") + "%)", text_color = color.white, text_size = size.small)
+        table.cell(tb, 0, 3, "Net points", text_color = color.gray, text_size = size.small)
+        table.cell(tb, 1, 3, f_pts(bk.net), text_color = bk.net >= 0 ? color.lime : color.red, text_size = size.small)
+        table.cell(tb, 0, 4, "Net $ (1 lot)", text_color = color.gray, text_size = size.small)
+        table.cell(tb, 1, 4, f_pts(bk.net * syminfo.pointvalue), text_color = bk.net >= 0 ? color.lime : color.red, text_size = size.small)
+        table.cell(tb, 0, 5, "Today", text_color = color.gray, text_size = size.small)
+        table.cell(tb, 1, 5, str.tostring(bk.today) + " / " + str.tostring(maxTrades) + " trades", text_color = color.white, text_size = size.small)
+        table.cell(tb, 0, 6, "Last", text_color = color.gray, text_size = size.small)
+        table.cell(tb, 1, 6, bk.last, text_color = color.white, text_size = size.small)

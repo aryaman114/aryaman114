@@ -217,7 +217,7 @@ class SetupTracker:
         buf = cfg.stop_buffer_ticks * cfg.tick_size
         swing_stop = self.extreme + buf if self.side is Side.SHORT else self.extreme - buf
         zone = find_entry_zone(self.s.bars, self.side, self.extreme_idx, k,
-                               lookback=cfg.ifvg_lookback_bars, priority=cfg.zone_priority,
+                               lookback=cfg.ifvg_lookback_bars,
                                stop_price=swing_stop)
         if zone is None:
             if k - self.mss_idx >= cfg.zone_search_bars_after_mss:
