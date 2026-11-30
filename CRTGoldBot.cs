@@ -15,7 +15,8 @@
 //  TP2          : opposite side of the range (50%)
 //  Time exit    : everything flat at 12:00 PM NY
 //  Max trades   : 1 per day. If that trade closes at a net LOSS, one 2nd trade is allowed
-//                 (same rules, still inside the entry window) at 50% of the contracts (setting).
+//                 (same rules, still inside the entry window) with a FIXED 1 lot (setting),
+//                 or, with the fixed-lot option off, at 50% of the contracts (setting).
 //
 //  Orders go straight to the account selected in NinjaTrader (Tradovate / Rithmic / prop firm). No webhook needed.
 //  Stop loss and targets are real bracket orders (SetStopLoss / SetProfitTarget per entry signal).
@@ -138,6 +139,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 PastMidFullToTP2  = false;
                 SecondTradeAfterLoss = true;
                 SecondTradePercent   = 50;
+                SecondTradeFixedLots = true;
+                SecondTradeLots      = 1;
 
                 UseBias           = false;
                 BiasPriceVsOpen   = false;
@@ -554,7 +557,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             bool ok   = !double.IsNaN(e) && (bull ? sl < e : sl > e);
             bool past = bull ? e >= mid : e <= mid;
             // 2nd trade of the day (only reachable after a losing 1st trade) -> reduced size
-            int  size = tradesToday >= 1 ? Math.Max(1, (int)Math.Floor(Contracts * SecondTradePercent / 100.0)) : Contracts;
+            int  size = tradesToday < 1 ? Contracts
+                      : SecondTradeFixedLots ? SecondTradeLots                                          // fixed lots (default 1)
+                      : Math.Max(1, (int)Math.Floor(Contracts * SecondTradePercent / 100.0));          // % of contracts
             int  q1   = (int)Math.Floor(size * Tp1Percent / 100.0);
             if (ok && past)
             {
@@ -685,7 +690,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             string state = inPos ? (Position.MarketPosition == MarketPosition.Long ? "LONG" : "SHORT") + (tp1Done ? " (TP1 hit)" : "")
                          : pending ? "Waiting for retrace @ " + Px(tEntry)
                          : tradedToday ? "Done for today"
-                         : rangeLocked && inWindow ? "Hunting" + (tradesToday >= 1 ? " 2nd trade (" + SecondTradePercent + "%)" : "")
+                         : rangeLocked && inWindow ? "Hunting" + (tradesToday >= 1 ? " 2nd trade (" + (SecondTradeFixedLots ? SecondTradeLots + " lot" : SecondTradePercent + "%") + ")" : "")
                                                      + (sweptLo ? " | low swept" : "") + (sweptHi ? " | high swept" : "")
                          : inRange ? "Building range" : "Waiting";
             bool hasT = !double.IsNaN(tSL);
@@ -789,6 +794,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty, Range(1, 100)]
         [Display(Name = "2nd trade size (% of contracts)", Order = 6, GroupName = "3. Position & exits")]
         public int SecondTradePercent { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "2nd trade = fixed lots (off = % of contracts)", Order = 7, GroupName = "3. Position & exits")]
+        public bool SecondTradeFixedLots { get; set; }
+
+        [NinjaScriptProperty, Range(1, int.MaxValue)]
+        [Display(Name = "2nd trade lots", Order = 8, GroupName = "3. Position & exits")]
+        public int SecondTradeLots { get; set; }
 
         // 4. Filters
         [NinjaScriptProperty]
