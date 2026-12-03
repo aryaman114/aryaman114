@@ -51,12 +51,12 @@ using NinjaTrader.NinjaScript.DrawingTools;
 
 namespace NinjaTrader.NinjaScript.Strategies
 {
-    public enum MnqIctAryaFvgPick { Last, First }
-    public enum MnqIctAryaFvgEntry { Midpoint, Edge }
-    public enum MnqIctAryaIfvgEntry { StartingPoint, Midpoint }
-    public enum MnqIctAryaBreakerEntry { Midpoint, Edge }
+    public enum MnqIctAryaV2FvgPick { Last, First }
+    public enum MnqIctAryaV2FvgEntry { Midpoint, Edge }
+    public enum MnqIctAryaV2IfvgEntry { StartingPoint, Midpoint }
+    public enum MnqIctAryaV2BreakerEntry { Midpoint, Edge }
 
-    public class MNQICTLiquiditySweepArya : Strategy
+    public class MNQICTLiquiditySweepAryaV2 : Strategy
     {
         #region Internal types
         // setup states
@@ -243,7 +243,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 Description = "MNQ ICT liquidity sweep: Setup A (7-10 range, 5m sweep), Setup B (8am range, 9am sweep) "
                     + "and Setup C (10-12 range reversal). FVG / breaker / IFVG limit entries, all flat 11:59.";
-                Name = "MNQICTLiquiditySweepArya";
+                Name = "MNQICTLiquiditySweepAryaV2";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 10;
                 EntryHandling = EntryHandling.AllEntries;
@@ -302,11 +302,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 IfvgMaxStopPoints = 130;
                 StopBufferTicks = 0;
                 SwingStrength = 2;
-                FvgPick = MnqIctAryaFvgPick.Last;
-                FvgEntry = MnqIctAryaFvgEntry.Midpoint;
-                IfvgEntry = MnqIctAryaIfvgEntry.StartingPoint;
+                FvgPick = MnqIctAryaV2FvgPick.Last;
+                FvgEntry = MnqIctAryaV2FvgEntry.Midpoint;
+                IfvgEntry = MnqIctAryaV2IfvgEntry.StartingPoint;
                 UseBreaker = true;
-                BreakerEntry = MnqIctAryaBreakerEntry.Midpoint;
+                BreakerEntry = MnqIctAryaV2BreakerEntry.Midpoint;
                 BreakerLookback = 5;
                 ZoneSearchBars = 20;
                 IfvgLookback = 20;
@@ -335,7 +335,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 etZone = FindEasternZone();
                 barsOk = BarsPeriod.BarsPeriodType == BarsPeriodType.Minute && BarsPeriod.Value == 1;
                 if (!barsOk)
-                    Print("MNQICTLiquiditySweepArya: run this strategy on a 1-MINUTE chart. It is idle on other bar types.");
+                    Print("MNQICTLiquiditySweepAryaV2: run this strategy on a 1-MINUTE chart. It is idle on other bar types.");
                 ResetDay(DateTime.MinValue);
                 opCache = new Dictionary<Brush, Brush>();
             }
@@ -397,7 +397,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void ResetDay(DateTime d)
         {
             day = d;
-            P = "ICTA" + d.ToString("yyyyMMdd");
+            P = "ICTA2" + d.ToString("yyyyMMdd");
             bars = new List<IctBar>();
             swings = new IctSwingTracker(SwingStrength);
             tradesToday = tradesA = tradesB = tradesC = readyCounter = orderSeq = 0;
@@ -499,7 +499,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             DateTime etOpen = ToEt(Time[0]).AddMinutes(-1);
             if (etOpen.Date != day)
             {
-                if (openPositions.Count > 0) Print("MNQICTLiquiditySweepArya: new day with an open position - still managing it");
+                if (openPositions.Count > 0) Print("MNQICTLiquiditySweepAryaV2: new day with an open position - still managing it");
                 ResetDay(etOpen.Date);
             }
             IctBar bar = new IctBar();
@@ -912,9 +912,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             IctZone z = ch.Entry;
             string mode;
-            if (z.Kind == "FVG") mode = FvgEntry == MnqIctAryaFvgEntry.Midpoint ? "ce" : "edge";
-            else if (z.Kind == "IFVG") mode = IfvgEntry == MnqIctAryaIfvgEntry.Midpoint ? "ce" : "edge";
-            else mode = BreakerEntry == MnqIctAryaBreakerEntry.Midpoint ? "ce" : "edge";
+            if (z.Kind == "FVG") mode = FvgEntry == MnqIctAryaV2FvgEntry.Midpoint ? "ce" : "edge";
+            else if (z.Kind == "IFVG") mode = IfvgEntry == MnqIctAryaV2IfvgEntry.Midpoint ? "ce" : "edge";
+            else mode = BreakerEntry == MnqIctAryaV2BreakerEntry.Midpoint ? "ce" : "edge";
             double entry = RoundPx(z.EntryPrice(mode));
             int sgn = t.Side;
             double stop, target;
@@ -986,8 +986,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             foreach (IctZone z in cands)
             {
                 if (z.ActiveIdx <= t.ZoneSetIdx) continue;   // formed / inverted before the current zone
-                string mode = z.Kind == "FVG" ? (FvgEntry == MnqIctAryaFvgEntry.Midpoint ? "ce" : "edge")
-                                              : (IfvgEntry == MnqIctAryaIfvgEntry.Midpoint ? "ce" : "edge");
+                string mode = z.Kind == "FVG" ? (FvgEntry == MnqIctAryaV2FvgEntry.Midpoint ? "ce" : "edge")
+                                              : (IfvgEntry == MnqIctAryaV2IfvgEntry.Midpoint ? "ce" : "edge");
                 double e = RoundPx(z.EntryPrice(mode));
                 double dist = (e - t.Entry) * sgn;
                 if (dist <= 0) continue;   // not beyond the current entry
@@ -1114,7 +1114,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 IctChoice ch = new IctChoice();
                 ch.First = fvgs[0];
                 ch.Last = fvgs[fvgs.Count - 1];
-                IctZone fvg = FvgPick == MnqIctAryaFvgPick.Last ? ch.Last : ch.First;
+                IctZone fvg = FvgPick == MnqIctAryaV2FvgPick.Last ? ch.Last : ch.First;
                 ch.Entry = fvg;
                 if (UseBreaker)
                 {
@@ -1123,7 +1123,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     {
                         ch.Breaker = brk;
                         // breaker entry price (50% or first touch) beyond the FVG
-                        double be = brk.EntryPrice(BreakerEntry == MnqIctAryaBreakerEntry.Midpoint ? "ce" : "edge");
+                        double be = brk.EntryPrice(BreakerEntry == MnqIctAryaV2BreakerEntry.Midpoint ? "ce" : "edge");
                         bool beyond = side == 1 ? be <= fvg.Bot : be >= fvg.Top;
                         if (beyond)
                             ch.Entry = brk;
@@ -1468,10 +1468,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             if (t.Last != null)
                 DrawZoneRect(P + t.Name + "z2", t.Last, end, FvgBrush, t.Setup + (two ? " last FVG" : " FVG")
-                    + (!brk && FvgPick == MnqIctAryaFvgPick.Last ? " (entry " + t.Entry + ")" : ""), false);
+                    + (!brk && FvgPick == MnqIctAryaV2FvgPick.Last ? " (entry " + t.Entry + ")" : ""), false);
             if (two)
                 DrawZoneRect(P + t.Name + "z3", t.First, end, FvgBrush, t.Setup + " first FVG"
-                    + (!brk && FvgPick == MnqIctAryaFvgPick.First ? " (entry " + t.Entry + ")" : ""), false);
+                    + (!brk && FvgPick == MnqIctAryaV2FvgPick.First ? " (entry " + t.Entry + ")" : ""), false);
         }
 
         private void RemoveZoneDrawings(IctTracker t)
@@ -1747,15 +1747,15 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Display(Name = "Enter from FVG", Description = "FVGs between the swing and the MSS candle: Last = nearest the MSS, First = nearest the swing.", GroupName = "3. Trade rules", Order = 7)]
-        public MnqIctAryaFvgPick FvgPick { get; set; }
+        public MnqIctAryaV2FvgPick FvgPick { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "FVG entry price", GroupName = "3. Trade rules", Order = 8)]
-        public MnqIctAryaFvgEntry FvgEntry { get; set; }
+        public MnqIctAryaV2FvgEntry FvgEntry { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "IFVG entry price", Description = "Used only when there is no FVG. Starting point = the edge price reaches first.", GroupName = "3. Trade rules", Order = 9)]
-        public MnqIctAryaIfvgEntry IfvgEntry { get; set; }
+        public MnqIctAryaV2IfvgEntry IfvgEntry { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "Use breaker block", Description = "Breaker = wick to wick. Buy: its entry below the FVG -> enter at the breaker. Sell: mirror image.", GroupName = "3. Trade rules", Order = 10)]
@@ -1763,7 +1763,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Display(Name = "Breaker entry price", Description = "Midpoint = 50% of the breaker's wick-to-wick range. Edge = first touch (its high for a buy, its low for a sell).", GroupName = "3. Trade rules", Order = 11)]
-        public MnqIctAryaBreakerEntry BreakerEntry { get; set; }
+        public MnqIctAryaV2BreakerEntry BreakerEntry { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 20)]
