@@ -3,6 +3,13 @@
 `MMXMStrategy.cs` is a NinjaTrader 8 strategy that trades the ICT **Market Maker Buy Model (MMBM)** and **Market Maker Sell Model (MMSM)**.
 It runs on any instrument. You choose the higher timeframe in the inputs.
 
+## Diagrams
+
+| | |
+|---|---|
+| ![MMBM](docs/mmbm.png) | ![MMSM](docs/mmsm.png) |
+| ![Entry models](docs/entry_models.png) | ![Decision flow](docs/flow.png) |
+
 ## Install
 
 1. Copy `MMXMStrategy.cs` to `Documents\NinjaTrader 8\bin\Custom\Strategies\`.
