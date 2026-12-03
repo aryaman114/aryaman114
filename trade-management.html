@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MNQ Trade Management</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a trader's explainer, precise and calm
+   IDEA the NinjaTrader chart itself: dark chart screen, candles, the strategy's own drawing colours
+   PICTURE one full sell trade drawn as candles with range, sweep, MSS, FVG, entry, stop, target
+   COLOUR chart black-blue ground, candle teal/red, entry sky, stop red, target lime, zone teal
+   TYPE Archivo 800 titles + Inter text
+   LAYOUT title over full-width hero chart; then sections of text beside their drawing, stacked on phones */
+:root{color-scheme:dark;--bg:#0d1218;--panel:#141b23;--line:#24303c;--ink:#e9eef3;--mute:#9eabb8;--up:#26a69a;--dn:#ef5350;--entry:#00bfff;--stop:#ff4d4d;--tgt:#3ddc5a;--fvg:#1fb5b5;--ifvg:#ffd700;--brk:#ff8c00;--mss:#ff4dff;--ra:#5b7cff;--rb:#a07ee0;--rc:#3cb371}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Archivo,Inter,sans-serif;font-weight:800;letter-spacing:-.02em;line-height:1.05;text-wrap:balance;margin:0}
+h1{font-size:clamp(32px,5vw,50px)}
+h2{font-size:clamp(24px,3vw,32px);margin-bottom:12px}
+p{margin:0 0 12px;max-width:62ch}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.top{background:var(--panel);border-bottom:1px solid var(--line)}
+.lede{overflow-wrap:anywhere;color:var(--mute);font-size:17px;margin-top:12px;max-width:70ch}
+.nav{display:flex;gap:8px;overflow-x:auto;padding:14px max(5vw,16px);border-bottom:1px solid var(--line);position:relative}
+.nav a{flex:none;color:var(--ink);text-decoration:none;padding:8px 14px;border:1px solid var(--line);border-radius:20px;font-size:14px}
+.nav a:hover,.nav a:focus-visible{border-color:var(--entry);outline:none}
+@media(min-width:900px){.nav{position:sticky;top:0;background:var(--bg);z-index:2}}
+.scroll{overflow-x:auto}
+svg{display:block;width:100%;height:auto}
+svg text{fill:var(--ink);font-family:Inter,sans-serif}
+.hero svg{min-width:640px}
+.wide svg{min-width:600px}
+.sec{display:grid;gap:clamp(20px,3vw,40px);align-items:start}
+@media(min-width:900px){.sec{grid-template-columns:minmax(0,5fr) minmax(0,8fr)}}
+.sec+.sec{margin-top:0}
+section{border-top:1px solid var(--line)}
+figure{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+figcaption{color:var(--mute);font-size:14px;margin-top:10px}
+.trio{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
+.trio figure{padding:10px}
+.trio h3{font:600 15px Inter,sans-serif;margin:0 0 6px}
+.k{display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-1px;margin-right:6px}
+ul.rules{padding-left:18px;margin:0}
+ul.rules li{margin-bottom:8px}
+.note{color:var(--mute);font-size:14px}
+/* timeline */
+.tl{display:grid;grid-template-columns:minmax(150px,190px) minmax(0,1fr);gap:6px 12px;align-items:center;font-size:14px}
+.tl .lab{color:var(--ink)}
+.tl .lab b{font-weight:600}
+.tl .lab span{color:var(--mute);white-space:nowrap}
+.track{position:relative;height:24px;background:#0f161d;border-radius:4px}
+.seg{position:absolute;top:3px;bottom:3px;border-radius:3px}
+.flat{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--stop);left:99.67%}
+.axis{position:relative;height:18px;color:var(--mute);font-size:12px}
+.axis i{position:absolute;transform:translateX(-50%);font-style:normal;white-space:nowrap}
+.grp{grid-column:1/-1;margin-top:10px;font:600 14px Inter,sans-serif;color:var(--mute)}
+@media(max-width:600px){.tl{grid-template-columns:minmax(0,1fr)}.tl .lab{margin-top:6px}}
+/* cancel table */
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:500;font-size:14px}
+td:first-child{font-weight:600}
+.tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:13px;white-space:nowrap}
+.t-done{background:#3a1c1f;color:#ffb3b3}.t-again{background:#13304a;color:#9fdcff}.t-move{background:#123a2a;color:#9ff0c0}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{border:0;padding:3px 0}}
+@media(prefers-reduced-motion:no-preference){.pulse{animation:p 2.4s ease-in-out infinite}@keyframes p{50%{opacity:.35}}}
+</style>
+</head>
+<body>
+<header class="band top">
+  <div class="wrap">
+    <h1>How the strategy manages a trade</h1>
+    <p class="lede">MNQICTLiquiditySweepAryaV2: every trade goes the same way: sweep, MSS, zone, limit order, then exit at TP, SL or 11:59. These pictures show each step, using the colours the strategy draws on your chart. Prices in the pictures are examples.</p>
+    <div class="scroll hero" style="margin-top:20px">
+      <svg id="hero" viewBox="0 62 900 306" role="img" aria-label="A full Setup A sell trade: price sweeps above the 7 to 10 range high, closes back inside, breaks the last swing low (MSS), leaves an FVG; the sell limit at the FVG midpoint fills on the pullback and the trade reaches the 130 point target. Stop at the sweep high.">
+        <rect x="52" y="160" width="290" height="130" fill="var(--ra)" fill-opacity=".10" stroke="var(--ra)" stroke-opacity=".6"/>
+        <text x="58" y="150" font-size="15" style="fill:var(--ra)">Range A  7:00–10:00</text>
+        <rect x="460" y="186" width="300" height="18" fill="var(--fvg)" fill-opacity=".22" stroke="var(--fvg)" stroke-opacity=".7"/>
+        <line x1="348" y1="215" x2="520" y2="215" stroke="var(--mss)" stroke-width="2" stroke-dasharray="6 5"/>
+        <text x="420" y="236" font-size="14" text-anchor="middle" style="fill:var(--mss)">MSS</text>
+        <line x1="508" y1="195" x2="770" y2="195" stroke="var(--entry)" stroke-width="2.5"/>
+        <line x1="508" y1="95" x2="770" y2="95" stroke="var(--stop)" stroke-width="2.5"/>
+        <line x1="508" y1="325" x2="770" y2="325" stroke="var(--tgt)" stroke-width="2.5"/>
+        <g id="heroC"></g>
+        <text x="396" y="80" font-size="15" text-anchor="middle" style="fill:var(--brk)">liquidity sweep</text>
+        <circle cx="588" cy="195" r="6" fill="none" stroke="var(--entry)" stroke-width="2.5"/>
+        <text x="588" y="176" font-size="14" text-anchor="middle">filled</text>
+        <circle cx="756" cy="325" r="6" fill="none" stroke="var(--tgt)" stroke-width="2.5"/>
+        <text x="756" y="358" font-size="14" text-anchor="middle">target hit</text>
+        <text x="790" y="100" font-size="15" style="fill:var(--stop)">SL: sweep high</text>
+        <text x="790" y="190" font-size="15" style="fill:var(--entry)">Sell limit:</text>
+        <text x="790" y="208" font-size="15" style="fill:var(--entry)">FVG midpoint</text>
+        <text x="790" y="330" font-size="15" style="fill:var(--tgt)">TP: −130 pts</text>
+        <text x="790" y="150" font-size="13" style="fill:var(--mute)">risk 100 pts</text>
+        <text x="790" y="265" font-size="13" style="fill:var(--mute)">reward 130 pts</text>
+      </svg>
+    </div>
+  </div>
+</header>
+
+<nav class="nav" aria-label="Sections">
+  <a href="#clock">The day's clock</a><a href="#life">Life of a setup</a><a href="#entry">Entry price</a><a href="#stops">Stop &amp; target</a><a href="#move">Order moves</a><a href="#cancel">Cancels</a><a href="#direction">One direction</a><a href="#exits">Exits</a>
+</nav>
+
+<main>
+<section id="clock" class="band"><div class="wrap sec">
+  <div>
+    <h2>Every setup has a fixed window</h2>
+    <p>Ranges are built first, then a sweep has to happen in its own window, then the limit order may only work inside the <b style="color:var(--entry)">entry window</b>. An order that hasn't filled when its window ends is cancelled.</p>
+    <p>At <b style="color:var(--stop)">11:59</b> everything still open is closed at market and any working order is cancelled. All times are New York time.</p>
+    <p class="note"><span class="k" style="background:var(--ra)"></span>range <span class="k" style="background:var(--brk);margin-left:10px"></span>sweep window <span class="k" style="background:var(--entry);margin-left:10px"></span>entry window <span class="k" style="background:var(--stop);margin-left:10px;width:3px"></span>11:59 flat</p>
+  </div>
+  <figure>
+    <div class="tl" id="tl"></div>
+    <figcaption>7:00 to 12:00 New York time, default settings.</figcaption>
+  </figure>
+</div></section>
+
+<section id="life" class="band"><div class="wrap">
+  <h2>The life of a setup</h2>
+  <p>Each setup (A, B, C) runs once per side, buy and sell, and moves left to right along this line. It can step back if price makes a new extreme or breaks the zone, and it stops for the day once it reaches “Done”.</p>
+  <figure style="margin-top:16px">
+    <div class="scroll wide">
+      <svg viewBox="0 0 900 240" role="img" aria-label="Setup states in order: waiting for sweep, waiting for MSS, finding zone, ready, order working, in trade, done. A new extreme sends it back to waiting for MSS; a close through the zone sends it back to finding zone; a new FVG moves the working order.">
+        <defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+        <line x1="60" y1="170" x2="580" y2="170" stroke="#5c6b7a" stroke-width="8"/>
+        <line x1="580" y1="170" x2="710" y2="170" stroke="var(--entry)" stroke-width="8"/>
+        <line x1="710" y1="170" x2="840" y2="170" stroke="var(--tgt)" stroke-width="8"/>
+        <g color="var(--brk)" fill="none" stroke="var(--brk)" stroke-width="2">
+          <path d="M450 156 C450 40 190 40 190 154" marker-end="url(#ar)"/>
+          <path d="M450 156 C450 100 320 100 320 154" marker-end="url(#ar)"/>
+        </g>
+        <path d="M570 156 C545 92 615 92 592 154" fill="none" stroke="var(--tgt)" stroke-width="2" color="var(--tgt)" marker-end="url(#ar)"/>
+        <text x="320" y="52" font-size="13" text-anchor="middle" style="fill:var(--brk)">new high / low beyond the sweep: start again</text>
+        <text x="385" y="150" font-size="12" text-anchor="middle" style="fill:var(--brk)">zone broken</text>
+        <text x="580" y="84" font-size="12" text-anchor="middle" style="fill:var(--tgt)">moves to a new FVG</text>
+        <g font-size="12" text-anchor="middle" style="fill:var(--mute)">
+          <text x="125" y="160" style="fill:var(--mute)">sweep</text><text x="255" y="160" style="fill:var(--mute)">MSS</text><text x="515" y="160" style="fill:var(--mute)">window opens</text><text x="645" y="160" style="fill:var(--mute)">fill</text><text x="775" y="160" style="fill:var(--mute)">TP · SL · 11:59</text>
+        </g>
+        <g id="stations"></g>
+      </svg>
+    </div>
+    <figcaption>It can also jump straight to “Done” from any step before the trade: entry window over, target reached before the fill, no zone within 20 bars of the MSS, or price already through the stop.</figcaption>
+  </figure>
+</div></section>
+
+<section id="entry" class="band"><div class="wrap">
+  <h2>Where the limit order goes</h2>
+  <p>The zone is searched between the sweep extreme and the MSS candle. The order sits in this zone and waits for price to pull back into it. Examples below are sells; buys are the mirror image.</p>
+  <div class="trio" style="margin-top:16px">
+    <figure><h3>1. FVG: midpoint</h3>
+      <svg viewBox="0 0 300 250" role="img" aria-label="Three falling candles leave a gap; the entry is the gap's midpoint.">
+        <rect x="40" y="120" width="240" height="40" fill="var(--fvg)" fill-opacity=".22" stroke="var(--fvg)"/>
+        <g id="e1"></g>
+        <line x1="150" y1="140" x2="280" y2="140" stroke="var(--entry)" stroke-width="2.5" stroke-dasharray="7 4"/>
+        <text x="270" y="114" font-size="14" text-anchor="end" style="fill:var(--fvg)">FVG</text>
+        <text x="270" y="182" font-size="14" text-anchor="end" style="fill:var(--entry)">entry 50%</text>
+      </svg>
+      <figcaption>Default: the last FVG before the MSS, entry at its midpoint.</figcaption></figure>
+    <figure><h3>2. Breaker deeper: breaker 50%</h3>
+      <svg viewBox="0 0 300 250" role="img" aria-label="Breaker block above the FVG; its 50 percent level is beyond the FVG so the entry moves to the breaker midpoint.">
+        <rect x="40" y="50" width="240" height="60" fill="var(--brk)" fill-opacity=".18" stroke="var(--brk)"/>
+        <rect x="40" y="140" width="240" height="30" fill="var(--fvg)" fill-opacity=".22" stroke="var(--fvg)"/>
+        <line x1="40" y1="80" x2="280" y2="80" stroke="var(--entry)" stroke-width="2.5" stroke-dasharray="7 4"/>
+        <text x="48" y="42" font-size="14" style="fill:var(--brk)">breaker</text>
+        <text x="270" y="72" font-size="14" text-anchor="end" style="fill:var(--entry)">entry 50%</text>
+        <text x="272" y="192" font-size="14" text-anchor="end" style="fill:var(--fvg)">FVG (not used)</text>
+        <path d="M60 230 L120 120 L160 200" fill="none" stroke="var(--mute)" stroke-width="2"/>
+      </svg>
+      <figcaption>If the breaker's 50% is further into the pullback than the FVG, the order goes there instead.</figcaption></figure>
+    <figure><h3>3. No FVG: IFVG starting point</h3>
+      <svg viewBox="0 0 300 250" role="img" aria-label="An up gap that price closes down through becomes an IFVG; the entry is its lower edge, the side price reaches first.">
+        <rect x="40" y="120" width="240" height="45" fill="var(--ifvg)" fill-opacity=".16" stroke="var(--ifvg)"/>
+        <g id="e3"></g>
+        <line x1="200" y1="165" x2="280" y2="165" stroke="var(--entry)" stroke-width="2.5" stroke-dasharray="7 4"/>
+        <text x="270" y="112" font-size="14" text-anchor="end" style="fill:var(--ifvg)">IFVG</text>
+        <text x="272" y="232" font-size="14" text-anchor="end" style="fill:var(--entry)">entry: edge</text>
+      </svg>
+      <figcaption>An old up-gap that price closed through. Entry at the edge price meets first on the way back.</figcaption></figure>
+  </div>
+</div></section>
+
+<section id="stops" class="band"><div class="wrap">
+  <h2>Where the stop and target go</h2>
+  <p>Stop and target are sent together with the entry and <b>never move</b> after the fill. Each trade has its own pair.</p>
+  <div class="trio" style="margin-top:16px">
+    <figure><h3>Setup A / C: stop at the sweep</h3>
+      <svg viewBox="0 0 300 290" role="img" aria-label="Sell: stop at the sweep high 70 points above entry, target 130 points below.">
+        <path d="M20 200 L80 60 L140 190 L180 130 L280 262" fill="none" stroke="var(--mute)" stroke-width="2"/>
+        <line x1="20" y1="60" x2="280" y2="60" stroke="var(--stop)" stroke-width="2.5"/>
+        <line x1="20" y1="130" x2="280" y2="130" stroke="var(--entry)" stroke-width="2.5"/>
+        <line x1="20" y1="260" x2="280" y2="260" stroke="var(--tgt)" stroke-width="2.5"/>
+        <text x="276" y="52" font-size="13" text-anchor="end" style="fill:var(--stop)">SL = sweep high</text>
+        <text x="276" y="122" font-size="13" text-anchor="end" style="fill:var(--entry)">sell entry</text>
+        <text x="276" y="282" font-size="13" text-anchor="end" style="fill:var(--tgt)">TP = entry − 130</text>
+        <text x="200" y="100" font-size="12" style="fill:var(--mute)">risk 70</text>
+      </svg>
+      <figcaption>Setup C uses the range high (sell) or low (buy) as the sweep. Buffer ticks can be added beyond it.</figcaption></figure>
+    <figure><h3>Sweep too far: stop capped</h3>
+      <svg viewBox="0 0 300 300" role="img" aria-label="When the sweep high is 180 points away the stop is capped at 130 points above entry.">
+        <path d="M20 220 L70 20 L140 200 L190 180 L280 262" fill="none" stroke="var(--mute)" stroke-width="2"/>
+        <line x1="20" y1="20" x2="280" y2="20" stroke="var(--mute)" stroke-width="1.5" stroke-dasharray="5 5"/>
+        <line x1="20" y1="90" x2="280" y2="90" stroke="var(--stop)" stroke-width="2.5"/>
+        <line x1="20" y1="180" x2="280" y2="180" stroke="var(--entry)" stroke-width="2.5"/>
+        <line x1="20" y1="270" x2="280" y2="270" stroke="var(--tgt)" stroke-width="2.5"/>
+        <text x="276" y="38" font-size="12" text-anchor="end" style="fill:var(--mute)">sweep high: 180 pts away</text>
+        <text x="276" y="82" font-size="13" text-anchor="end" style="fill:var(--stop)">SL = entry + 130</text>
+        <text x="276" y="172" font-size="13" text-anchor="end" style="fill:var(--entry)">sell entry</text>
+        <text x="276" y="292" font-size="13" text-anchor="end" style="fill:var(--tgt)">TP = entry − 130</text>
+      </svg>
+      <figcaption>Risk is never more than 130 pts (separate cap settings for A FVG/breaker, A IFVG and C).</figcaption></figure>
+    <figure><h3>Setup B: stop and target from the candles</h3>
+      <svg viewBox="0 0 300 290" role="img" aria-label="Setup B sell: 8 am candle range box, 9 am candle sweeps above it; stop at the 9 am high, target at the 8 am low.">
+        <rect x="30" y="110" width="250" height="120" fill="var(--rb)" fill-opacity=".14" stroke="var(--rb)"/>
+        <text x="276" y="102" font-size="12" text-anchor="end" style="fill:var(--rb)">8 am candle range</text>
+        <line x1="105" y1="40" x2="105" y2="200" stroke="var(--dn)" stroke-width="2"/>
+        <rect x="90" y="120" width="30" height="60" fill="var(--dn)"/>
+        <text x="105" y="216" font-size="12" text-anchor="middle" style="fill:var(--mute)">9 am</text>
+        <line x1="130" y1="40" x2="280" y2="40" stroke="var(--stop)" stroke-width="2.5"/>
+        <line x1="130" y1="150" x2="280" y2="150" stroke="var(--entry)" stroke-width="2.5"/>
+        <line x1="130" y1="230" x2="280" y2="230" stroke="var(--tgt)" stroke-width="2.5"/>
+        <text x="276" y="32" font-size="13" text-anchor="end" style="fill:var(--stop)">SL = 9 am high</text>
+        <text x="276" y="142" font-size="13" text-anchor="end" style="fill:var(--entry)">sell entry</text>
+        <text x="276" y="252" font-size="13" text-anchor="end" style="fill:var(--tgt)">TP = 8 am low</text>
+      </svg>
+      <figcaption>Buy is the mirror image: SL at the 9 am low, TP at the 8 am high. If that stop is more than 130 pts from entry, the setup is skipped.</figcaption></figure>
+  </div>
+</div></section>
+
+<section id="move" class="band"><div class="wrap sec">
+  <div>
+    <h2>The order can follow price (Setups A and C)</h2>
+    <p>If price runs away without reaching the entry and leaves a <b>new FVG</b> (or IFVG) further in the trade's direction, the working order is moved to the new zone.</p>
+    <p>Stop and target are worked out again for the new entry. Here the sweep high is now more than 130 pts away, so the new stop is capped at entry + 130.</p>
+    <p>Settings: “Move entry to a new FVG / IFVG”, with optional minimum and maximum distance for the move. Setup B orders never move.</p>
+  </div>
+  <figure>
+    <div class="scroll wide">
+      <svg viewBox="0 0 700 340" role="img" aria-label="Sell order at the first FVG midpoint is not reached; price drops and leaves a second FVG; the order moves down to the second FVG midpoint, fills on the pullback and reaches the target.">
+        <defs><marker id="ar2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--entry)"/></marker></defs>
+        <rect x="96" y="90" width="172" height="20" fill="var(--fvg)" fill-opacity=".10" stroke="var(--fvg)" stroke-opacity=".4" stroke-dasharray="4 4"/>
+        <rect x="208" y="170" width="250" height="20" fill="var(--fvg)" fill-opacity=".22" stroke="var(--fvg)"/>
+        <line x1="152" y1="30" x2="268" y2="30" stroke="var(--stop)" stroke-opacity=".4" stroke-width="2" stroke-dasharray="5 4"/>
+        <line x1="152" y1="100" x2="268" y2="100" stroke="var(--entry)" stroke-opacity=".45" stroke-width="2" stroke-dasharray="5 4"/>
+        <line x1="152" y1="230" x2="268" y2="230" stroke="var(--tgt)" stroke-opacity=".4" stroke-width="2" stroke-dasharray="5 4"/>
+        <line x1="268" y1="50" x2="460" y2="50" stroke="var(--stop)" stroke-width="2.5"/>
+        <line x1="268" y1="180" x2="460" y2="180" stroke="var(--entry)" stroke-width="2.5"/>
+        <line x1="268" y1="310" x2="460" y2="310" stroke="var(--tgt)" stroke-width="2.5"/>
+        <path d="M268 104 L268 172" stroke="var(--entry)" stroke-width="2" fill="none" marker-end="url(#ar2)"/>
+        <text x="276" y="142" font-size="13" style="fill:var(--entry)">moved</text>
+        <g id="mv"></g>
+        <g font-size="13">
+          <text x="476" y="34" style="fill:var(--mute)">sweep high (first stop)</text>
+          <text x="476" y="55" style="fill:var(--stop)">new SL: entry + 130</text>
+          <text x="476" y="104" style="fill:var(--mute)">first entry: FVG 1 50%</text>
+          <text x="476" y="184" style="fill:var(--entry)">new entry: FVG 2 50%</text>
+          <text x="476" y="234" style="fill:var(--mute)">first target</text>
+          <text x="476" y="314" style="fill:var(--tgt)">new TP: entry − 130</text>
+        </g>
+      </svg>
+    </div>
+    <figcaption>Faded lines: the first order. Solid lines: the order after the move.</figcaption>
+  </figure>
+</div></section>
+
+<section id="cancel" class="band"><div class="wrap">
+  <h2>When an order is cancelled, moved or not sent</h2>
+  <p>A limit order only lives while its setup is still valid. This is everything that can stop it.</p>
+  <div class="scroll" style="margin-top:12px">
+  <table class="stack">
+    <thead><tr><th>What happens</th><th>Applies to</th><th>Result</th></tr></thead>
+    <tbody id="cx"></tbody>
+  </table>
+  </div>
+  <p class="note" style="margin-top:12px"><span class="tag t-done">setup done</span> no more trades from that setup side today · <span class="tag t-again">tries again</span> setup goes back a step · <span class="tag t-move">order moved</span> the same order at a new price</p>
+</div></section>
+
+<section id="direction" class="band"><div class="wrap sec">
+  <div>
+    <h2>One direction at a time, two trades a day</h2>
+    <ul class="rules">
+      <li>While a <b>buy</b> order is working or a long is open, <b>sell</b> setups wait, and the other way round. NinjaTrader would silently ignore an opposite order, so V2 never sends one.</li>
+      <li>Same-direction setups can add while you are in a trade.</li>
+      <li><b>Max 2 trades per day</b> across A, B and C, and <b>1 per setup</b>. Working orders count towards the limit, so a third order is never sent.</li>
+      <li>When a position fills, opposite orders are pulled and go back to “ready”; they are resent once you are flat, if their window is still open.</li>
+    </ul>
+  </div>
+  <figure>
+    <div class="scroll wide">
+      <svg viewBox="0 0 760 240" role="img" aria-label="Example from 10:00 to 11:00: A buy order works from 10:00 and fills at 10:12; the B sell setup is ready from 10:05 but waits and its window closes at 10:20; C buy order is sent at 10:25 and fills at 10:31 as trade 2 of 2.">
+        <g id="lanes"></g>
+      </svg>
+    </div>
+    <figcaption>Example morning. Hatched: order working. Solid: in a trade. Grey: setup ready but waiting.</figcaption>
+  </figure>
+</div></section>
+
+<section id="exits" class="band"><div class="wrap">
+  <h2>Three ways out</h2>
+  <p>Once filled, the trade only ends at its target, its stop or the flatten time. Nothing trails or moves.</p>
+  <div class="trio" style="margin-top:16px">
+    <figure><h3 style="color:var(--tgt)">Target hit</h3>
+      <svg viewBox="0 0 300 180" role="img" aria-label="Sell trade falls to the target line."><line x1="20" y1="40" x2="280" y2="40" stroke="var(--stop)" stroke-width="2"/><line x1="20" y1="70" x2="280" y2="70" stroke="var(--entry)" stroke-width="2"/><line x1="20" y1="150" x2="280" y2="150" stroke="var(--tgt)" stroke-width="2"/><path d="M20 90 L70 70 L130 110 L170 95 L240 150" fill="none" stroke="var(--ink)" stroke-width="2.5"/><circle cx="240" cy="150" r="6" fill="none" stroke="var(--tgt)" stroke-width="2.5"/><text x="150" y="174" font-size="13" text-anchor="middle" style="fill:var(--mute)">limit order at TP fills: +130 pts (A / C)</text></svg></figure>
+    <figure><h3 style="color:var(--stop)">Stop hit</h3>
+      <svg viewBox="0 0 300 180" role="img" aria-label="Sell trade rises to the stop line."><line x1="20" y1="40" x2="280" y2="40" stroke="var(--stop)" stroke-width="2"/><line x1="20" y1="70" x2="280" y2="70" stroke="var(--entry)" stroke-width="2"/><line x1="20" y1="150" x2="280" y2="150" stroke="var(--tgt)" stroke-width="2"/><path d="M20 90 L70 70 L120 95 L170 60 L230 40" fill="none" stroke="var(--ink)" stroke-width="2.5"/><circle cx="230" cy="40" r="6" fill="none" stroke="var(--stop)" stroke-width="2.5"/><text x="150" y="174" font-size="13" text-anchor="middle" style="fill:var(--mute)">stop order fills: loss = the planned risk</text></svg></figure>
+    <figure><h3>11:59 time exit</h3>
+      <svg viewBox="0 0 300 180" role="img" aria-label="Sell trade still open at 11:59 is closed at market."><line x1="20" y1="40" x2="280" y2="40" stroke="var(--stop)" stroke-width="2"/><line x1="20" y1="70" x2="280" y2="70" stroke="var(--entry)" stroke-width="2"/><line x1="20" y1="150" x2="280" y2="150" stroke="var(--tgt)" stroke-width="2"/><line x1="220" y1="20" x2="220" y2="160" stroke="var(--stop)" stroke-width="2" stroke-dasharray="5 4"/><text x="226" y="30" font-size="13">11:59</text><path d="M20 90 L70 70 L120 100 L170 85 L220 105" fill="none" stroke="var(--ink)" stroke-width="2.5"/><circle cx="220" cy="105" r="6" fill="none" stroke="var(--ink)" stroke-width="2.5" class="pulse"/><text x="150" y="174" font-size="13" text-anchor="middle" style="fill:var(--mute)">closed at market, whatever the result</text></svg></figure>
+  </div>
+  <p class="note" style="margin-top:16px">A position still open the next day (should never happen) is closed on the next bar. NinjaTrader's own exit on session close is also on as a last safety net.</p>
+</div></section>
+</main>
+
+<script>
+{
+const C=(id,data,x0,dx,w)=>{const g=document.getElementById(id);if(!g)return;g.innerHTML=data.map(([o,h,l,c],i)=>{const x=x0+i*dx,up=c<o,col=up?'var(--up)':'var(--dn)',t=Math.min(o,c),b=Math.max(Math.abs(o-c),2);return `<line x1="${x}" y1="${h}" x2="${x}" y2="${l}" stroke="${col}" stroke-width="2"/><rect x="${x-w/2}" y="${t}" width="${w}" height="${b}" fill="${col}"/>`}).join('')};
+// [open, high, low, close] as y-pixels: smaller y = higher price
+C('heroC',[[230,200,240,210],[210,205,232,225],[225,182,230,190],[190,175,212,205],[205,200,262,250],[250,245,285,270],[270,232,290,240],[240,208,246,215],[215,210,236,228],[228,190,232,200],[200,160,205,180],[180,168,200,195],[195,162,215,170],[170,120,178,130],[130,95,138,110],[110,100,155,150],[150,145,180,172],[172,166,186,180],[180,176,210,205],[205,204,248,240],[240,226,252,232],[232,210,238,215],[215,193,220,198],[198,194,228,222],[222,218,258,250],[250,245,280,270],[270,255,276,262],[262,258,298,290],[290,285,318,312],[312,305,334,330]],60,24,14);
+C('e1',[[60,50,120,110],[110,105,195,190],[190,160,225,215]],70,45,22);
+C('e3',[[200,165,205,170],[170,105,175,110],[110,85,120,95],[95,90,135,130],[130,125,192,185],[185,178,208,200]],60,28,16);
+C('mv',[[70,30,78,45],[45,40,82,75],[75,70,90,88],[88,86,140,135],[135,110,150,140],[140,132,160,150],[150,145,170,168],[168,165,210,205],[205,190,222,215],[215,196,226,200],[200,178,205,182],[182,180,215,210],[210,205,248,240],[240,235,278,270],[270,262,312,300]],40,28,16);
+
+const st=[['Waiting for','sweep'],['Waiting for','MSS'],['Finding','zone'],['Ready','(zone found)'],['Order','working'],['In','trade'],['Done','for the day']];
+const sg=document.getElementById('stations');
+sg.innerHTML=st.map((s,i)=>{const x=60+i*130,c=i==4?'var(--entry)':i==5?'var(--tgt)':'var(--ink)';return `<circle cx="${x}" cy="170" r="12" fill="var(--panel)" stroke="${c}" stroke-width="4"/><text x="${x}" y="204" font-size="14" font-weight="600" text-anchor="middle">${s[0]}</text><text x="${x}" y="222" font-size="13" text-anchor="middle" style="fill:var(--mute)">${s[1]}</text>`}).join('');
+
+// timeline: minutes from 7:00 over 300
+const P=m=>((m-420)/300*100).toFixed(2);
+const rows=[['Setup A'],['Range','7:00–10:00',420,600,'var(--ra)'],['Sweep candle','10:00–10:20',600,620,'var(--brk)'],['Order works','10:00–10:30',600,630,'var(--entry)'],
+['Setup B'],['8 am range','8:00–9:00',480,540,'var(--rb)'],['9 am sweep','9:00–10:00',540,600,'var(--brk)'],['MSS allowed','from 9:30',570,600,'var(--mss)'],['Order works','10:00–10:20',600,620,'var(--entry)'],
+['Setup C'],['Range (live)','10:00–12:00',600,720,'var(--rc)'],['Order works','10:20–11:00',620,660,'var(--entry)']];
+const ax=[7,8,9,10,11,12].map(h=>`<i style="left:${P(h*60)}%">${h}:00</i>`).join('');
+document.getElementById('tl').innerHTML=rows.map(r=>r.length==1?`<div class="grp">${r[0]}</div>`:`<div class="lab"><b>${r[0]}</b> <span>${r[1]}</span></div><div class="track"><div class="seg" style="left:${P(r[2])}%;width:${(P(r[3])-P(r[2])).toFixed(2)}%;background:${r[4]}"></div><div class="flat"></div></div>`).join('')+`<div></div><div class="axis">${ax}</div>`;
+
+const cx=[
+['Entry window closes before the fill','A, B, C','<span class="tag t-done">setup done</span>'],
+['Target reached before the fill','A, C','<span class="tag t-done">setup done</span>'],
+['Target reached before the fill','B','<span class="tag t-done">Setup B off for the day</span>'],
+['Price makes a new high / low beyond the sweep (before the order is sent)','A, B, C','<span class="tag t-again">tries again</span> waits for a new MSS'],
+['A candle closes through the zone (before the order is sent)','A, B, C','<span class="tag t-again">tries again</span> looks for a new zone'],
+['New FVG / IFVG further along while waiting','A, C','<span class="tag t-move">order moved</span>'],
+['Opposite position fills','A, B, C','<span class="tag t-again">tries again</span> resent when flat'],
+['2 trades already taken today','A, B, C','<span class="tag t-done">setup done</span>'],
+['11:59 flatten time','A, B, C','<span class="tag t-done">setup done</span>'],
+['Price already through the stop when the window opens','A, B, C','<span class="tag t-done">not sent</span>'],
+['9 am candle closes outside the 8 am range','B','<span class="tag t-done">setup done</span>'],
+['9 am-candle stop more than 130 pts from entry','B','<span class="tag t-done">skipped</span>']];
+document.getElementById('cx').innerHTML=cx.map(r=>`<tr><td data-l="What happens">${r[0]}</td><td data-l="Applies to">${r[1]}</td><td data-l="Result">${r[2]}</td></tr>`).join('');
+
+// lanes 10:00-11:00
+const X=m=>120+m*10;
+const bar=(y,a,b,fill,label,dash)=>`<rect x="${X(a)}" y="${y}" width="${X(b)-X(a)}" height="26" rx="4" fill="${fill}" ${dash?'stroke="var(--entry)" stroke-width="2" stroke-dasharray="6 4"':''}/><text x="${X(a)+8}" y="${y+18}" font-size="13" font-weight="600">${label}</text>`;
+let L=`<defs><pattern id="hz" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#0f2a3a"/><line x1="0" y1="0" x2="0" y2="8" stroke="var(--entry)" stroke-opacity=".45" stroke-width="3"/></pattern></defs>`;
+L+=`<text x="12" y="62" font-size="14" font-weight="600" style="fill:var(--up)">Buy side</text><text x="12" y="172" font-size="14" font-weight="600" style="fill:var(--dn)">Sell side</text>`;
+L+=`<line x1="120" y1="132" x2="720" y2="132" stroke="var(--line)"/>`;
+L+=bar(40,0,12,'url(#hz)','A buy order',1)+bar(40,12,40,'var(--up)','A buy: in trade')+bar(80,25,31,'url(#hz)','C',1)+bar(80,31,55,'var(--up)','C buy: in trade');
+L+=bar(152,5,20,'#2a333d','B sell waits');
+L+=`<text x="${X(20)+6}" y="170" font-size="13" style="fill:var(--mute)">window closes 10:20</text>`;
+L+=`<text x="${X(12)}" y="26" font-size="12" text-anchor="middle" style="fill:var(--mute)">trade 1 of 2</text><text x="${X(31)}" y="26" font-size="12" text-anchor="middle" style="fill:var(--mute)">trade 2 of 2</text>`;
+L+=[0,15,30,45,60].map(m=>`<line x1="${X(m)}" y1="196" x2="${X(m)}" y2="202" stroke="var(--mute)"/><text x="${X(m)}" y="220" font-size="13" text-anchor="middle" style="fill:var(--mute)">${m==60?'11:00':'10:'+String(m).padStart(2,'0')}</text>`).join('');
+L+=`<line x1="120" y1="196" x2="720" y2="196" stroke="var(--mute)"/>`;
+document.getElementById('lanes').innerHTML=L;
+}
+</script>
+</body>
+</html>
