@@ -78,6 +78,18 @@ On the chart, every entry gets:
 - **ENTRY**, **SL**, **TP1** and **TP2 DOL** lines, with prices;
 - an arrow on the fill bar (`BUY ICT 2022 ...`), a `cancelled` tag if the order expires, and the P&L when the trade closes.
 
+### 2nd FVG if the 1st gives no entry (input: *Use 2nd FVG if 1st gives no entry*, default on)
+
+![2nd FVG](docs/second_fvg.png)
+
+This works with the FVG-based models: **FVG**, **Model2022** and **IOFED** (also when Auto has picked one of them).
+1. The limit order sits in the **1st FVG**, the one the model picked.
+2. If price **keeps going without filling it**, the order moves **once** to the **2nd FVG**: the next FVG of the same displacement leg, at the same entry level (IOFED: near edge; FVG / 2022: *FVG entry level*). "Keeps going" means a new leg high for MMBM, or a new leg low for MMSM.
+3. The 2nd FVG gets a **fresh entry expiry**. TP2 is worked out again from the new entry price. The stop stays beyond the SMR.
+4. If the 2nd FVG fails *Min R:R* or *Max stop*, or price is already inside it, the order **stays on the 1st FVG**. With *Trace orders* on, the reason is printed.
+
+On the chart the 1st FVG stays as a faded box labelled `1st FVG: no entry`. The entry label adds `(2nd FVG)`, for example `ENTRY IOFED 1st FVG (2nd FVG)`. Turn the input off to keep the order on the 1st FVG until it expires.
+
 ### MSS options (input group *3. MSS*)
 
 | Input | Choices | What it does |
@@ -183,6 +195,7 @@ A pending entry is cancelled in any of these cases:
 | SMR | Require SMT divergence | **off** (turn it on and set *SMT instrument*, for example `ES 03-27` when trading NQ) |
 | Entry | Entry model / FVG entry level / OTE entry level / OTE zone | **Auto** (all 5 models on) / 50% / 0.705 / 0.62–0.79 |
 | Entry | Max bars raid → MSS, FVG wait bars, entry expiry | 30, 4, 12 |
+| Entry | Use 2nd FVG if 1st gives no entry | on |
 | Risk | Contracts / TP1 partial % | 2 / 50% (with 1 contract, everything runs to TP2) |
 | Risk | Stop buffer / Min R:R / breakeven offset | 2 ticks / 2.0 / 1 tick |
 

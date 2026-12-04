@@ -135,6 +135,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool SmtReady;
 
             public Fvg EntryFvg;
+            public Fvg ArmFvg;           // entry FVG when the order was placed (the "1st FVG")
+            public Fvg FirstFvg;         // set once the order moved to the 2nd FVG (for drawing)
+            public bool SecondFvgUsed;
+            public double LegAtArm;      // leg high (MMBM) / low (MMSM) when the order was placed
+            public int ExpiryFrom;       // bar the entry expiry counts from
+            public DateTime SwitchTime;
             public MMXMEntryModel UsedModel;
             public Consol OrigConsol;
             public bool HasBreaker;
@@ -302,6 +308,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MinFvgTicks = 2;
                 FvgWaitBars = 4;
                 EntryExpiryBars = 12;
+                UseSecondFvg = true;
 
                 // 5. Risk
                 Contracts = 2;
@@ -1141,6 +1148,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             s.Tp1Price = ComputeTp1(s);
             s.ArmedBar = CurrentBar;
             s.ArmedTime = Time[0];
+            s.ExpiryFrom = CurrentBar;
+            s.ArmFvg = s.EntryFvg;
+            s.FirstFvg = null;
+            s.SecondFvgUsed = false;
+            s.LegAtArm = s.LegExtreme;
             s.State = SetupState.Armed;
 
             SubmitEntries(s);
@@ -1417,7 +1429,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             int d = s.Dir;
             UpdateLeg(s);
 
-            bool expired = CurrentBar - s.ArmedBar > EntryExpiryBars;
+            bool expired = CurrentBar - s.ExpiryFrom > EntryExpiryBars;
             bool invalid = Beyond(d, s.StopPrice, ExtremePrice(d, 0));
             bool ranAway = s.UsedModel != MMXMEntryModel.OTE && d * (OppositePrice(d, 0) - s.Tp2Price) >= 0;
             if (expired || invalid || ranAway || !inWindow || !CanTakeNewTrade())
@@ -1429,6 +1441,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // Auto: an entry that formed closer to price takes over the order (price will reach it first).
             // OTE follows the displacement leg until filled; TP1 follows the leg high/low for all models.
             double oldEntry = s.EntryPrice;
+            TrySecondFvg(s);
             EntryCand better = EntryModel == MMXMEntryModel.Auto ? BestAutoCandidate(s) : null;
             if (better != null && d * (better.Entry - s.EntryPrice) > 0)
             {
@@ -1458,6 +1471,45 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
 
             if (ShowDrawings) DrawEntry(s);
+        }
+
+        private static bool IsFvgModel(MMXMEntryModel m)
+        {
+            return m == MMXMEntryModel.FVG || m == MMXMEntryModel.Model2022 || m == MMXMEntryModel.IOFED;
+        }
+
+        // 1st FVG gave no entry: price kept going (new leg high for MMBM / low for MMSM) without filling the limit.
+        // Move the order once, to the next FVG of the same leg (the 2nd FVG), at the same entry level.
+        private void TrySecondFvg(Setup s)
+        {
+            if (!UseSecondFvg || s.SecondFvgUsed || s.ArmFvg == null || !IsFvgModel(s.UsedModel)) return;
+            int d = s.Dir;
+            if (d * (s.LegExtreme - s.LegAtArm) <= 0) return;   // price has not run on yet
+
+            Fvg next = EntryFvgCandidates(s).Where(f => f.Bar > s.ArmFvg.Bar).OrderBy(f => f.Bar).FirstOrDefault();
+            if (next == null) return;
+            if (s.EntryFvg != null && s.EntryFvg.Bar >= next.Bar) { s.SecondFvgUsed = true; return; }   // Auto already moved there
+
+            double e = Instrument.MasterInstrument.RoundToTickSize(
+                FvgLevel(next, d, s.UsedModel == MMXMEntryModel.IOFED ? MMXMFvgEntryLevel.NearEdge : FvgEntryLevel));
+            if (d * (Close[0] - e) <= 0) return;                 // price is already in / through it
+            double st, tp;
+            string nm;
+            string why = CheckEntry(s, e, out st, out tp, out nm);
+            if (why != null)
+            {
+                if (TraceOrders) Print(string.Format("{0} {1} #{2} 2nd FVG not used: {3}", Time[0], s.Model, s.Id, why));
+                return;                                         // keep the order on the 1st FVG
+            }
+
+            s.FirstFvg = s.EntryFvg;
+            s.EntryFvg = next;
+            s.EntryPrice = e;
+            s.SecondFvgUsed = true;
+            s.ExpiryFrom = CurrentBar;                          // the 2nd FVG gets its own expiry
+            s.SwitchTime = Time[0];
+            s.EntryDesc += " (2nd FVG)";
+            if (TraceOrders) Print(string.Format("{0} {1} #{2} 1st FVG gave no entry, order moved to 2nd FVG @ {3}", Time[0], s.Model, s.Id, s.EntryPrice));
         }
 
         #endregion
@@ -1914,6 +1966,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (!s.HasBreaker) RemoveDrawObject("brk" + id);
             if (s.UsedModel != MMXMEntryModel.FVG && s.UsedModel != MMXMEntryModel.Model2022) RemoveDrawObject("ce" + id);
 
+            if (s.FirstFvg != null)
+            {
+                Fvg f1 = s.FirstFvg;
+                DrawBox("ez1" + id, f1.Time, f1.Top, s.SwitchTime, f1.Bottom, zb, Math.Max(5, EntryZoneOpacity / 2));
+                DrawLabel("ez1T" + id, "1st FVG: no entry", f1.Time, d > 0 ? f1.Bottom : f1.Top, zb, -d * 12);
+            }
+
             switch (s.UsedModel)
             {
                 case MMXMEntryModel.OTE:
@@ -2161,6 +2220,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(1, 500)]
         [Display(Name = "Entry order expiry (bars)", Order = 8, GroupName = "4. Entry")]
         public int EntryExpiryBars { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Use 2nd FVG if 1st gives no entry", Description = "FVG / 2022 / IOFED: if price runs on (new leg high / low) without filling the limit at the 1st FVG, move the order once to the next FVG of the leg (2nd FVG), at the same entry level, with a fresh expiry. Skipped if the 2nd FVG fails Min R:R / Max stop.", Order = 9, GroupName = "4. Entry")]
+        public bool UseSecondFvg { get; set; }
 
         // ---------- 5. Risk ----------
         [NinjaScriptProperty]
