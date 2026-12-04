@@ -115,6 +115,11 @@ Turn all drawings off with **Show drawings = false** (for example, to make optim
 ## Parameters (defaults)
 
 **1. Sessions** (HHMM, New York time)
+
+![Session times](session-times-example.png)
+
+*Default times over a whole cycle (made-up bars run through the strategy code, drawn on 5-minute candles so the night fits).*
+
 * Asia start `2000`, Asia end `0000`
 * London start `0200`, London end `0500`: the purge must happen in this window
 * MSS start `0200`: the 5m MSS candle only counts from 02:00 (the first one is the 02:00–02:05 candle)
