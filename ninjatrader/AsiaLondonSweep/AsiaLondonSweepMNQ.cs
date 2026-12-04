@@ -55,6 +55,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         ZoneDistal      // beyond the far edge of the entry zone (tighter)
     }
 
+    public enum AslPdRange
+    {
+        SweepLeg,   // sweep extreme -> furthest point of the move away from it (the displacement leg)
+        AsiaRange   // Asia high -> Asia low
+    }
+
     public class AsiaLondonSweepMNQ : Strategy
     {
         #region Private types / fields
@@ -135,6 +141,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         private bool beMoved;
 
         private ATR atr;                // ATR(14) on the 5-minute series (MSS displacement filter)
+
+        // premium / discount dealing range for the entry FVG
+        private double pdHigh = double.NaN, pdLow = double.NaN;
+        private int pdStartBar = -1;
+        private bool pdRejected;        // a zone was skipped only because it was in the wrong half
 
         // London PD-array marking (first N of each type)
         private class MarkedZone
@@ -231,6 +242,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 StopBufferTicks = 4;
                 TargetOffsetTicks = 0;
                 MinRR = 1.5;
+                UsePremiumDiscount = true;
+                PdRange = AslPdRange.SweepLeg;
                 MinStopTicks = 20;
                 MaxStopTicks = 200;
                 MaxRiskCurrency = 100;
@@ -504,7 +517,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (Rel(t) >= Rel(tsOrderCancel))
             {
-                EndCycle("No valid entry zone before order cancel time");
+                EndCycle(pdRejected
+                    ? (isShort ? "No valid FVG in PREMIUM (above 50% of the range) before order cancel time" : "No valid FVG in DISCOUNT (below 50% of the range) before order cancel time")
+                    : "No valid entry zone before order cancel time");
                 return;
             }
             if (isShort ? Low[0] <= target : High[0] >= target)
@@ -573,6 +588,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private Zone SelectZone(bool isShort, double target, out Zone riskTooHigh)
         {
             riskTooHigh = null;
+            UpdateDealingRange(isShort);
             List<Zone> candidates = ScanZones(isShort);
             foreach (Zone z in candidates)
                 z.Valid = BuildPlan(z, isShort, target);
@@ -604,6 +620,29 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return null;
             }
             return pick;
+        }
+
+        /// <summary>
+        /// Dealing range used for premium / discount.
+        /// SweepLeg (default): SELL = sweep high -> lowest low made since the sweep; BUY = sweep low -> highest
+        /// high since the sweep. It grows while price keeps running away from the sweep, and is frozen once
+        /// the order is placed. AsiaRange: Asia high -> Asia low.
+        /// </summary>
+        private void UpdateDealingRange(bool isShort)
+        {
+            if (PdRange == AslPdRange.AsiaRange)
+            {
+                pdHigh = asiaHigh;
+                pdLow = asiaLow;
+                pdStartBar = asiaStartBar;
+                return;
+            }
+            double far = isShort ? double.MaxValue : double.MinValue;
+            for (int j = sweepExtremeBar; j <= CurrentBar; j++)
+                far = isShort ? Math.Min(far, L(j)) : Math.Max(far, H(j));
+            pdHigh = isShort ? sweepExtreme : far;
+            pdLow = isShort ? far : sweepExtreme;
+            pdStartBar = sweepExtremeBar;
         }
 
         /// <summary>
@@ -714,6 +753,18 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 if (!(entry < Close[0] && stop < entry && tgt > entry && entry > sweepExtreme))
                     return false;
+            }
+
+            // premium / discount: SELL only from an FVG in premium (entry at or above 50% of the dealing range),
+            // BUY only from an FVG in discount (entry at or below 50%). Zones in the wrong half are ignored.
+            if (UsePremiumDiscount && !double.IsNaN(pdHigh))
+            {
+                double eq = RoundTick((pdHigh + pdLow) / 2.0);
+                if (isShort ? entry < eq : entry > eq)
+                {
+                    pdRejected = true;
+                    return false;
+                }
             }
 
             // zone must be unmitigated (price has not come back to the entry yet)
@@ -910,6 +961,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             sweepDir = 0;
             sweepExtreme = 0;
             sweepExtremeBar = -1;
+            pdHigh = pdLow = double.NaN;
+            pdStartBar = -1;
+            pdRejected = false;
             sweepExtreme5Bar = -1;
             refSwing5Bar = -1;
             mssDrawPending = false;
@@ -1135,6 +1189,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             Draw.Text(this, DrawTag("ahtxt"), "Asia High " + FormatPrice(asiaHigh), 0, asiaHigh + 4 * TickSize, Brushes.OrangeRed);
             Draw.Text(this, DrawTag("altxt"), "Asia Low " + FormatPrice(asiaLow), 0, asiaLow - 4 * TickSize, Brushes.DodgerBlue);
 
+            DrawPremiumDiscount();
+
             if (activeZone == null || orderBar < 0)
                 return;
 
@@ -1165,6 +1221,23 @@ namespace NinjaTrader.NinjaScript.Strategies
             Draw.Text(this, DrawTag("entrytxt"), string.Format("{0} {1} lot @ {2}", side, z.Qty, FormatPrice(z.Entry)), 0, z.Entry, Brushes.DodgerBlue);
             Draw.Text(this, DrawTag("sltxt"), string.Format("SL {0}  (-{1:0.00} pts)", FormatPrice(z.Stop), Math.Abs(z.Entry - z.Stop)), 0, z.Stop, Brushes.Red);
             Draw.Text(this, DrawTag("tptxt"), string.Format("TP {0}  (+{1:0.00} pts, RR {2:0.0})", FormatPrice(z.Target), Math.Abs(z.Target - z.Entry), z.RR), 0, z.Target, Brushes.LimeGreen);
+        }
+
+        /// <summary>Premium (red) and discount (green) halves of the dealing range, with the 50% line.</summary>
+        private void DrawPremiumDiscount()
+        {
+            if (!UsePremiumDiscount || mssBar < 0 || pdStartBar < 0 || double.IsNaN(pdHigh) || pdHigh <= pdLow)
+                return;
+            bool isShort = sweepDir < 0;
+            double eq = RoundTick((pdHigh + pdLow) / 2.0);
+            int sAgo = CurrentBar - pdStartBar;
+
+            Draw.Rectangle(this, DrawTag("prem"), false, sAgo, pdHigh, 0, eq, Brushes.Transparent, Brushes.IndianRed, isShort ? 14 : 6);
+            Draw.Rectangle(this, DrawTag("disc"), false, sAgo, eq, 0, pdLow, Brushes.Transparent, Brushes.SeaGreen, isShort ? 6 : 14);
+            Draw.Line(this, DrawTag("eq"), false, sAgo, eq, 0, eq, Brushes.Gold, DashStyleHelper.DashDot, 1);
+            Draw.Text(this, DrawTag("eqtxt"), "EQ 50% " + FormatPrice(eq), sAgo, eq + 3 * TickSize, Brushes.Gold);
+            Draw.Text(this, DrawTag("premtxt"), isShort ? "PREMIUM - sell FVG here" : "Premium", sAgo, pdHigh - 6 * TickSize, Brushes.IndianRed);
+            Draw.Text(this, DrawTag("disctxt"), isShort ? "Discount" : "DISCOUNT - buy FVG here", sAgo, pdLow + 6 * TickSize, Brushes.SeaGreen);
         }
 
         /// <summary>Writes the trade result on the bar where the position closed.</summary>
@@ -1208,6 +1281,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 sb.AppendLine(string.Format("Bias  {0}   (swept {1})", sweepDir < 0 ? "SELL - Asia High swept" : "BUY - Asia Low swept", FormatPrice(sweepExtreme)));
             if (mssBar >= 0)
                 sb.AppendLine("5m MSS " + FormatPrice(mssLevel));
+            if (UsePremiumDiscount && mssBar >= 0 && !double.IsNaN(pdHigh))
+                sb.AppendLine(string.Format("Range {0} - {1}   EQ {2}   ({3})", FormatPrice(pdHigh), FormatPrice(pdLow),
+                    FormatPrice(RoundTick((pdHigh + pdLow) / 2.0)), sweepDir < 0 ? "sell premium FVG only" : "buy discount FVG only"));
             if (activeZone != null && orderBar >= 0)
                 sb.AppendLine(string.Format("{0} {1} lot  Entry {2}  SL {3}  TP {4}  RR {5:0.0}",
                     sweepDir < 0 ? "SELL" : "BUY", activeZone.Qty, FormatPrice(activeZone.Entry), FormatPrice(activeZone.Stop),
@@ -1531,6 +1607,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(0, 30)]
         [Display(Name = "Order block lookback (1m bars)", Order = 8, GroupName = "3. Entry (1m)")]
         public int ObLookbackBars { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Premium / discount filter", Description = "SELL only from an FVG in premium (above 50% of the dealing range), BUY only from an FVG in discount (below 50%).", Order = 9, GroupName = "3. Entry (1m)")]
+        public bool UsePremiumDiscount { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Premium / discount range", Description = "SweepLeg = sweep extreme to the far end of the move away from it. AsiaRange = Asia high to Asia low.", Order = 10, GroupName = "3. Entry (1m)")]
+        public AslPdRange PdRange { get; set; }
 
         // ---------------- 4. Risk ----------------
         [NinjaScriptProperty]

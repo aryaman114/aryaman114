@@ -1,12 +1,12 @@
 # AsiaLondonSweepMNQ: NinjaTrader 8 strategy
 
-An automated ICT-style **Asia range → London sweep (1m) → MSS (5m) → FVG entry (1m)** model for **MNQ**, built for prop-firm futures accounts.
+An automated ICT-style **Asia range → London sweep (1m) → MSS (5m) → premium/discount FVG entry (1m)** model for **MNQ**, built for prop-firm futures accounts.
 
 **Timeframes:** run the strategy on a **1-minute chart**. The sweep, the entry FVG, the stop swing and all orders use **1-minute** bars. The strategy loads a **5-minute** series itself for the **MSS** and for the London FVG / IFVG / breaker marks.
 
 ![1-minute chart example](chart-1min-example.png)
 
-*1-minute example: made-up bars run through the strategy code. These are not real MNQ prices.*
+*1-minute example: made-up bars run through the strategy code. These are not real MNQ prices. The FVG at 20,017–20,018 is in discount, so it is skipped for the sell, and the strategy enters at the premium FVG above the 50% line.*
 
 ## The model
 
@@ -19,7 +19,7 @@ An automated ICT-style **Asia range → London sweep (1m) → MSS (5m) → FVG e
 | 1. Asia range | Records the high and low of the Asia session (default **20:00–00:00 New York**). |
 | 2. London sweep (1m) | During London (default **02:00–05:00 NY**) it waits for a **1-minute** candle to trade beyond **one** end of the Asia range. |
 | 3. MSS (5m) | After the sweep, a **5-minute** candle must **close** through the swing that launched the run into the purge. For a high purge that is the last swing low before the purge high; for a low purge it is the last swing high. |
-| 4. Entry (1m) | A **1-lot limit order at the 50% midpoint of the 1-minute FVG** created by the move away from the sweep (the one nearest to price). Order block, breaker and inverse FVG entries are available but off by default. |
+| 4. Entry (1m) | A **1-lot limit order at the 50% midpoint of the 1-minute FVG** created by the move away from the sweep. **Sell only from an FVG in premium, buy only from an FVG in discount** (see below). Of the FVGs that qualify, it uses the one nearest to price. Order block, breaker and inverse FVG entries are available but off by default. |
 | 5. Stop (1m) | **Buy:** just below the latest 1-minute **swing low**. **Sell:** just above the latest 1-minute **swing high**. Only swings from the sweep onward count: the sweep low/high itself, or a later higher low / lower high. |
 | 6. Target | The **opposite end of the Asia range**. |
 
@@ -29,6 +29,24 @@ You get one setup per day. The strategy cancels the setup when:
 * price reaches the target before the order fills,
 * price takes out the purge extreme after the MSS,
 * the cancel time passes without a fill.
+
+### Premium / discount (on by default)
+
+The **dealing range** runs from the sweep extreme to the far end of the move away from it:
+* **Sell:** from the sweep high down to the lowest low made since the sweep. **Premium** is the upper half and **discount** is the lower half.
+* **Buy:** from the sweep low up to the highest high made since the sweep.
+
+The 50% line (**EQ**) splits the range:
+* **Sell:** the entry (the FVG's 50%) must be **at or above EQ**, which is premium. An FVG in discount is ignored.
+* **Buy:** the entry must be **at or below EQ**, which is discount. An FVG in premium is ignored.
+
+The range grows while price keeps running away from the sweep, so a new FVG further along the move can still be in premium or discount. The range is frozen once the order is placed. If no FVG qualifies before the cancel time, the day is skipped with `No valid FVG in PREMIUM / DISCOUNT`.
+
+The filter runs before the risk check, so the risk check is judged on the premium (sell) or discount (buy) FVG that the strategy would actually trade.
+
+Settings (group **3. Entry**):
+* **Premium / discount filter**: on/off.
+* **Premium / discount range**: `SweepLeg` (default, as above) or `AsiaRange`, which uses the Asia high to Asia low with EQ at the Asia midpoint.
 
 ### How each PD array is defined (bearish case; bullish is mirrored)
 * **Order Block**: the last up-close candle at or just before the purge high, which a later candle then closes below.
@@ -50,12 +68,13 @@ A zone only counts if price has not come back to the entry level since the zone 
 | Green / red boxes `FVG 1`, `FVG 2` | The **first and second FVG** that form during London (bull = green, bear = red) |
 | Orange boxes `IFVG 1`, `IFVG 2` | The **first and second inverse FVG** in London: an FVG (formed since Asia open) closed through during London |
 | Blue boxes `Breaker 1`, `Breaker 2` | The **first and second breaker block** in London (rules below) |
+| Red / green shading + `EQ 50%` line | Premium (upper) and discount (lower) halves of the dealing range, from the sweep onward. Labels say which half to sell or buy from |
 | Purple box + dashed 50% line | The FVG used for the entry |
 | Red diamond | The swing high/low the stop is placed behind |
 | Blue / red / green lines | Entry (`SELL 1 lot @ …`), stop (`SL … (-pts)`), target (`TP … (+pts, RR)`) |
 | `TP hit +pts` / `SL hit -pts` | The result, written on the exit bar |
 | `No trade: …` | Why the day was skipped (no sweep, no MSS, target already hit, …) |
-| Panel in the top-left corner | Live status: current step, Asia H/L, bias, MSS level, order details, last result |
+| Panel in the top-left corner | Live status: current step, Asia H/L, bias, MSS level, dealing range and EQ, order details, last result |
 
 ![London marks example](london-marks-example.png)
 
@@ -121,6 +140,8 @@ Turn all drawings off with **Show drawings = false** (for example, to make optim
   * `Midpoint` (default): 50% of the FVG
   * `Proximal`: the edge of the FVG nearest to price
 * Min FVG size `2` ticks (also used for the 5m London marks), OB lookback `5` 1m bars
+* Premium / discount filter **on**: sell only from a premium FVG, buy only from a discount FVG
+* Premium / discount range `SweepLeg` (sweep extreme → far end of the move) or `AsiaRange`
 
 **4. Risk / Prop firm**
 * Contracts `1` (fixed **1 lot**). *Risk per trade $* is `0` (off), and *Max contracts* is `1`.
