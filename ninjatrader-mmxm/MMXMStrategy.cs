@@ -39,6 +39,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     public enum MMXMArrayDisplay { ChartTimeframe, HtfInput }
     public enum MMXMArraysPerSwing { FirstSecondAndLast, FirstAndLast, FirstOnly, LastOnly, All }
     public enum MMXMBoxExtension { UntilMitigated, FixedBars, ToCurrentBar, None }
+    public enum MMXMSizing { RiskBased, FixedContracts }
 
     public class MMXMStrategy : Strategy
     {
@@ -135,6 +136,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool SmtReady;
 
             public Fvg EntryFvg;
+            public int Qty, QtyA, QtyB;  // contracts for this trade: total, TP1 part, runner
             public Fvg ArmFvg;           // entry FVG when the order was placed (the "1st FVG")
             public Fvg FirstFvg;         // set once the order moved to the 2nd FVG (for drawing)
             public bool SecondFvgUsed;
@@ -311,6 +313,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 UseSecondFvg = true;
 
                 // 5. Risk
+                Sizing = MMXMSizing.RiskBased;
+                MaxRiskDollars = 500;
+                MaxContracts = 10;
                 Contracts = 2;
                 Tp1Percent = 50;
                 StopBufferTicks = 2;
@@ -1143,6 +1148,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             ApplyCandidate(s, pick);
             s.StopPrice = stop;
+            s.Qty = SizeFor(s.EntryPrice, stop);
+            s.QtyA = SplitA(s.Qty);
+            s.QtyB = s.Qty - s.QtyA;
             s.Tp2Price = tp2;
             s.Tp2Name = dolName;
             s.Tp1Price = ComputeTp1(s);
@@ -1274,6 +1282,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             double risk = d * (entry - stop);
             if (risk <= TickSize) return "invalid risk";
             if (MaxStopTicks > 0 && risk / TickSize > MaxStopTicks) return "stop too wide";
+            if (SizeFor(entry, stop) < 1)
+                return string.Format("risk {0:0} $ for 1 contract is above max {1:0} $", RiskPerContract(entry, stop), MaxRiskDollars);
             tp2 = FindDol(s, entry, risk, out dolName);
             if (double.IsNaN(tp2)) return "no DOL target";
             if (d * (tp2 - entry) / risk < MinRR - 1e-9) return "R:R below minimum";
@@ -1394,16 +1404,31 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         // TP1 partial size; at least one contract always runs to the DOL
-        private int QtyA()
+        // Contracts for an entry. RiskBased: as many as fit in Max $ risk (stop distance x point value per contract),
+        // capped at Max contracts; 0 = even one contract risks more than the maximum. FixedContracts: Contracts.
+        private int SizeFor(double entry, double stop)
         {
-            if (Contracts <= 1 || Tp1Percent <= 0) return 0;
-            return Math.Min(Contracts - 1, Math.Max(1, (int)Math.Floor(Contracts * Tp1Percent / 100.0)));
+            if (Sizing == MMXMSizing.FixedContracts) return Contracts;
+            double perContract = RiskPerContract(entry, stop);
+            if (perContract <= 0) return 0;
+            return Math.Min(MaxContracts, (int)Math.Floor(MaxRiskDollars / perContract + 1e-9));
         }
-        private int QtyB() { return Contracts - QtyA(); }
+
+        private double RiskPerContract(double entry, double stop)
+        {
+            return Math.Abs(entry - stop) * Instrument.MasterInstrument.PointValue;
+        }
+
+        // TP1 part of a position; at least one contract always runs to the DOL
+        private int SplitA(int total)
+        {
+            if (total <= 1 || Tp1Percent <= 0) return 0;
+            return Math.Min(total - 1, Math.Max(1, (int)Math.Floor(total * Tp1Percent / 100.0)));
+        }
 
         private void SubmitEntries(Setup s)
         {
-            int qa = QtyA(), qb = QtyB();
+            int qa = s.QtyA, qb = s.QtyB;
             if (qa > 0)
             {
                 SetStopLoss(s.SigA, CalculationMode.Price, s.StopPrice, false);
@@ -1457,14 +1482,24 @@ namespace NinjaTrader.NinjaScript.Strategies
                 string dn;
                 double tp2 = FindDol(s, s.EntryPrice, risk, out dn);
                 if (risk <= TickSize || double.IsNaN(tp2)) { ResetSetup(s, "invalid after OTE update"); return; }
+                // a closer entry = bigger stop distance: size again (never more contracts than first placed)
+                int q = Math.Min(s.Qty, SizeFor(s.EntryPrice, s.StopPrice));
+                if (q < 1) { ResetSetup(s, "risk $ above max after entry moved"); return; }
+                int qa = s.QtyA > 0 ? SplitA(q) : 0, qb = q - qa;
                 s.Tp2Price = tp2; s.Tp2Name = dn;
                 SetProfitTarget(s.SigB, CalculationMode.Price, s.Tp2Price);
-                if (entryOrderA != null && IsWorking(entryOrderA)) ChangeOrder(entryOrderA, entryOrderA.Quantity, s.EntryPrice, 0);
-                if (entryOrderB != null && IsWorking(entryOrderB)) ChangeOrder(entryOrderB, entryOrderB.Quantity, s.EntryPrice, 0);
+                if (entryOrderA != null && IsWorking(entryOrderA))
+                {
+                    if (qa > 0) ChangeOrder(entryOrderA, qa, s.EntryPrice, 0);
+                    else CancelOrder(entryOrderA);
+                }
+                if (entryOrderB != null && IsWorking(entryOrderB)) ChangeOrder(entryOrderB, qb, s.EntryPrice, 0);
+                if (q != s.Qty && TraceOrders) Print(string.Format("{0} {1} #{2} size {3} -> {4} contracts", Time[0], s.Model, s.Id, s.Qty, q));
+                s.Qty = q; s.QtyA = qa; s.QtyB = qb;
             }
 
             double tp1 = ComputeTp1(s);
-            if (tp1 != s.Tp1Price && QtyA() > 0)
+            if (tp1 != s.Tp1Price && s.QtyA > 0)
             {
                 s.Tp1Price = tp1;
                 SetProfitTarget(s.SigA, CalculationMode.Price, s.Tp1Price);
@@ -2007,10 +2042,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             DrawLn("en" + id, t0, s.EntryPrice, t1, s.EntryPrice, EntryBrush, DashStyleHelper.Solid, TradeLineWidth);
             DrawLn("sl" + id, t0, s.StopPrice, t1, s.StopPrice, StopBrush, DashStyleHelper.Solid, TradeLineWidth);
             DrawLn("tp2" + id, t0, s.Tp2Price, t1, s.Tp2Price, TargetBrush, DashStyleHelper.Solid, TradeLineWidth);
-            DrawLabel("enT" + id, "ENTRY " + s.EntryDesc + Px(s.EntryPrice), 0, s.EntryPrice, EntryBrush, 0);
+            string size = string.Format(" | {0} ct, risk ${1:0}", s.Qty, RiskPerContract(s.EntryPrice, s.StopPrice) * s.Qty);
+            DrawLabel("enT" + id, "ENTRY " + s.EntryDesc + Px(s.EntryPrice) + (s.State == SetupState.Armed ? size : ""), 0, s.EntryPrice, EntryBrush, 0);
             DrawLabel("slT" + id, (s.BeMoved ? "SL (BE)" : "SL") + Px(s.StopPrice), 0, s.StopPrice, StopBrush, 0);
             DrawLabel("tp2T" + id, "TP2 DOL " + s.Tp2Name + Px(s.Tp2Price), 0, s.Tp2Price, TargetBrush, 0);
-            if (QtyA() > 0)
+            if (s.QtyA > 0)
             {
                 DrawLn("tp1" + id, t0, s.Tp1Price, t1, s.Tp1Price, TargetBrush, DashStyleHelper.Dash, 1);
                 DrawLabel("tp1T" + id, "TP1" + Px(s.Tp1Price), 0, s.Tp1Price, TargetBrush, 0);
@@ -2022,11 +2058,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (!ShowStatusBox) return;
             if (State != State.Realtime && CurrentBar < BarsArray[IdxEntry].Count - 2) return;
             string bias = htfBias > 0 ? "BULLISH (MMBM)" : htfBias < 0 ? "BEARISH (MMSM)" : "undefined";
-            string txt = string.Format("MMXM | HTF {0} bias: {1} | mode: {2}\nEntry TF {11}: {3} | MSS: {4}, {5}\nLong: {6}  Short: {7} | trades today: {8}/{9}{10}",
+            string txt = string.Format("MMXM | HTF {0} bias: {1} | mode: {2}\nEntry TF {11}: {3} | MSS: {4}, {5}\nSize: {12}\nLong: {6}  Short: {7} | trades today: {8}/{9}{10}",
                 MinutesName(HtfMinutes), bias, BiasMode, EntryDescription(EntryModel), MssBreakType, MssReference,
                 longSetup.State, shortSetup.State, tradesToday, MaxTradesPerDay,
                 wonToday && StopAfterFirstWin ? " (done - won)" : "",
-                EntryMinutes > 0 ? MinutesName(EntryMinutes) : BarsPeriodName(BarsPeriod));
+                EntryMinutes > 0 ? MinutesName(EntryMinutes) : BarsPeriodName(BarsPeriod),
+                Sizing == MMXMSizing.RiskBased ? string.Format("max ${0:0} risk per trade, up to {1} contracts", MaxRiskDollars, MaxContracts) : Contracts + " contracts (fixed)");
             Draw.TextFixed(this, "mmxmStatus", txt, TextPosition.TopLeft);
         }
 
@@ -2227,51 +2264,65 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ---------- 5. Risk ----------
         [NinjaScriptProperty]
+        [Display(Name = "Position sizing", Description = "RiskBased = as many contracts as fit in Max $ risk per trade (stop distance x point value), up to Max contracts; the trade is skipped if 1 contract already risks more. FixedContracts = always Contracts.", Order = 1, GroupName = "5. Risk & targets")]
+        public MMXMSizing Sizing { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, double.MaxValue)]
+        [Display(Name = "Max $ risk per trade", Description = "RiskBased sizing: the most the whole trade may lose at the stop, in account currency (commissions and slippage not included).", Order = 2, GroupName = "5. Risk & targets")]
+        public double MaxRiskDollars { get; set; }
+
+        [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Contracts", Order = 1, GroupName = "5. Risk & targets")]
+        [Display(Name = "Max contracts", Description = "RiskBased sizing: upper limit on contracts, for very tight stops.", Order = 3, GroupName = "5. Risk & targets")]
+        public int MaxContracts { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 1000)]
+        [Display(Name = "Contracts (fixed sizing)", Description = "Used when Position sizing = FixedContracts.", Order = 4, GroupName = "5. Risk & targets")]
         public int Contracts { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 100)]
-        [Display(Name = "TP1 partial %", Description = "Share of contracts closed at TP1 (internal liquidity). With 1 contract everything runs to the DOL.", Order = 2, GroupName = "5. Risk & targets")]
+        [Display(Name = "TP1 partial %", Description = "Share of contracts closed at TP1 (internal liquidity). With 1 contract everything runs to the DOL.", Order = 5, GroupName = "5. Risk & targets")]
         public int Tp1Percent { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 1000)]
-        [Display(Name = "Stop buffer beyond SMR (ticks)", Order = 3, GroupName = "5. Risk & targets")]
+        [Display(Name = "Stop buffer beyond SMR (ticks)", Order = 6, GroupName = "5. Risk & targets")]
         public int StopBufferTicks { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 100000)]
-        [Display(Name = "Max stop (ticks, 0 = off)", Order = 4, GroupName = "5. Risk & targets")]
+        [Display(Name = "Max stop (ticks, 0 = off)", Order = 7, GroupName = "5. Risk & targets")]
         public int MaxStopTicks { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.5, 50.0)]
-        [Display(Name = "Min R:R to DOL", Order = 5, GroupName = "5. Risk & targets")]
+        [Display(Name = "Min R:R to DOL", Order = 8, GroupName = "5. Risk & targets")]
         public double MinRR { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.0, 50.0)]
-        [Display(Name = "TP1 R multiple (0 = internal liquidity)", Order = 6, GroupName = "5. Risk & targets")]
+        [Display(Name = "TP1 R multiple (0 = internal liquidity)", Order = 9, GroupName = "5. Risk & targets")]
         public double Tp1RMultiple { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.5, 50.0)]
-        [Display(Name = "TP2 fallback R (no DOL found)", Order = 7, GroupName = "5. Risk & targets")]
+        [Display(Name = "TP2 fallback R (no DOL found)", Order = 10, GroupName = "5. Risk & targets")]
         public double Tp2FallbackR { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Require liquidity DOL target", Description = "Skip the trade if no unswept HTF / previous-day level gives the minimum R:R.", Order = 8, GroupName = "5. Risk & targets")]
+        [Display(Name = "Require liquidity DOL target", Description = "Skip the trade if no unswept HTF / previous-day level gives the minimum R:R.", Order = 11, GroupName = "5. Risk & targets")]
         public bool RequireDolTarget { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "TP2 (DOL) source", Description = "OriginalConsolidation = the far side of the original consolidation (ICT). Falls back to the nearest unswept HTF / PD level if it is missing or below the minimum R:R.", Order = 10, GroupName = "5. Risk & targets")]
+        [Display(Name = "TP2 (DOL) source", Description = "OriginalConsolidation = the far side of the original consolidation (ICT). Falls back to the nearest unswept HTF / PD level if it is missing or below the minimum R:R.", Order = 13, GroupName = "5. Risk & targets")]
         public MMXMDolSource DolSource { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 1000)]
-        [Display(Name = "Breakeven offset (ticks)", Order = 9, GroupName = "5. Risk & targets")]
+        [Display(Name = "Breakeven offset (ticks)", Order = 12, GroupName = "5. Risk & targets")]
         public int BreakevenOffsetTicks { get; set; }
 
         // ---------- 6. Time & limits ----------

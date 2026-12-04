@@ -181,6 +181,21 @@ A pending entry is cancelled in any of these cases:
 - **While the limit waits:** if price trades through the stop level before the fill, the order is cancelled. Moving to the 2nd FVG does not move the stop.
 - **After the fill:** same stop for both contracts. When TP1 is touched, the runner's stop moves to breakeven + *Breakeven offset* (1 tick). No trailing stop. *Close at window end* is off by default.
 
+### Position size (input group *5. Risk & targets*)
+
+| Input | Default | What it does |
+|---|---|---|
+| **Position sizing** | `RiskBased` | `RiskBased`: contracts = *Max $ risk per trade* ÷ risk of one contract, rounded down. `FixedContracts`: always *Contracts*. |
+| **Max $ risk per trade** | 500 | The most the whole trade may lose at the stop, in account currency. Commissions and slippage are not included. **Set this to your own risk.** |
+| **Max contracts** | 10 | Upper limit, for very tight stops. |
+
+- Risk of one contract = (entry − stop) × the instrument's point value. Example, NQ (point value $20): a 20-point stop is $400 per contract, so $500 allows **1** contract. On MNQ ($2) the same stop is $40, so **10** contracts (capped by *Max contracts*).
+- If even 1 contract risks more than the maximum, **the trade is skipped** ("risk … $ for 1 contract is above max"). Auto then looks for a deeper entry (smaller stop) that fits, and the 2nd FVG is only used if it fits.
+- If the entry moves closer to price (Auto, 2nd FVG, OTE), the stop distance grows, so the size is checked again and the order is **reduced** if needed. It is never increased.
+- The TP1 / runner split uses *TP1 partial %* of the sized total. **With 1 contract there is no TP1 partial**: everything runs to TP2.
+- *Max stop (ticks)* still works as an extra hard limit.
+- The entry label shows the size and $ risk, e.g. `| 2 ct, risk $460`, and the status box shows the sizing setting.
+
 ### Take profit (input group *5. Risk & targets*)
 
 ![Take profit](docs/take_profit.png)
@@ -213,7 +228,8 @@ A pending entry is cancelled in any of these cases:
 | Entry | Entry model / FVG entry level / OTE entry level / OTE zone | **Auto** (all 5 models on) / 50% / 0.705 / 0.62–0.79 |
 | Entry | Max bars raid → MSS, FVG wait bars, entry expiry | 30, 4, 12 |
 | Entry | Use 2nd FVG if 1st gives no entry | on |
-| Risk | Contracts / TP1 partial % | 2 / 50% (with 1 contract, everything runs to TP2) |
+| Risk | Position sizing / Max $ risk per trade / Max contracts | **RiskBased** / **$500** / 10 |
+| Risk | Contracts (FixedContracts only) / TP1 partial % | 2 / 50% (with 1 contract, everything runs to TP2) |
 | Risk | Stop buffer / Min R:R / breakeven offset | 2 ticks / 2.0 / 1 tick |
 
 ## Notes
