@@ -84,6 +84,8 @@ The MSS line's colour, width, style (solid, dash, dot) and label text are set in
 
 ![FVG / OB per swing](docs/fvg_ob_per_swing.png)
 
+*Preview on a simulated 1h chart, with bullish (blue) and bearish (purple) FVGs ranked 1st / 2nd / last per swing. It is drawn with* Keep mitigated boxes *on, so boxes that price has already closed through stay visible and end at that candle. With the default (off), those disappear.*
+
 | Input | Default | What it does |
 |---|---|---|
 | **FVG / OB timeframe** | `ChartTimeframe` | Draws the FVG/OBs of the chart you opened: a 1h chart shows 1h boxes, 4h shows 4h, 30m shows 30m. `HtfInput` draws the *HTF minutes* series instead. Either way, the trade logic (*Require SMR inside HTF array*) uses *HTF minutes*. |
