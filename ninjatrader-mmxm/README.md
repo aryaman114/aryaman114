@@ -172,6 +172,15 @@ A pending entry is cancelled in any of these cases:
 - The time window ends.
 - A daily limit is hit.
 
+### Stop loss (input group *5. Risk & targets*)
+
+![Stop loss](docs/stop_loss.png)
+
+- **Where:** buy = SMR low − *Stop buffer* (2 ticks); sell = SMR high + *Stop buffer*. If the SMR makes a new extreme before the order is placed, the setup waits for a new MSS and the stop follows the new extreme.
+- **Checks before the order:** risk must be more than 1 tick, *Max stop (ticks)* (0 = off) and TP2 at least *Min R:R* (2R) away. If any check fails, there is no trade.
+- **While the limit waits:** if price trades through the stop level before the fill, the order is cancelled. Moving to the 2nd FVG does not move the stop.
+- **After the fill:** same stop for both contracts. When TP1 is touched, the runner's stop moves to breakeven + *Breakeven offset* (1 tick). No trailing stop. *Close at window end* is off by default.
+
 ### Time and daily limits (New York time)
 
 - New entries are only placed and filled from **07:00 to 12:00**, set by the *Trade start* and *Trade end* inputs in HHmm format.
