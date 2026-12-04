@@ -20,14 +20,14 @@ It runs on any instrument. You choose the higher timeframe and the **entry timef
 2. In NinjaTrader, open **New → NinjaScript Editor**, then press **F5** to compile.
 3. Open a chart (any timeframe, a 30 min chart is easiest to follow). Go to **Strategies → MMXMStrategy**, check the inputs, then enable it.
    The strategy loads the **entry timeframe** (default 30 min) itself, so the chart does not have to be 30 min.
-   Load at least **30 days** of data so the higher-timeframe swings and arrays have enough history.
+   Load at least **60 days** of data so the 4h swings and arrays have enough history.
 4. Backtest it first in the **Strategy Analyzer**, then forward-test it on a **Sim** account before trading real money.
 
 ## Timeframes (input group *1. Bias & timeframes*)
 
 | Input | Default | What it does |
 |---|---|---|
-| HTF minutes | 60 | Higher timeframe: bias, HTF swing liquidity and HTF FVG / OB arrays. Keep it **above** the entry timeframe (60 or 240 with a 30 min entry). |
+| HTF minutes | **240 (4h)** | Higher timeframe: bias, HTF swing liquidity and HTF FVG / OB arrays. Keep it **above** the entry timeframe. Change it to 60 for 1h, 1440 for daily. |
 | **Entry timeframe (minutes)** | **30** | Timeframe for everything that finds and manages a trade: the SMR raid, the MSS, the entry FVG / OTE / breaker / IOFED, session and previous-day levels, consolidation (phase) boxes, and the orders. Set 15, 5, 60 … to change it, or **0** to use the chart's own timeframe. |
 
 - The strategy adds the entry timeframe as its own data series, so it trades 30 min setups even on a 5 min or 1h chart. The entry drawings are placed by time, so they line up with the right candles on any chart.
@@ -173,7 +173,7 @@ A pending entry is cancelled in any of these cases:
 | Group | Input | Default |
 |---|---|---|
 | Bias | Bias mode | `Auto` (also `LongOnly`, `ShortOnly`, `Both`) |
-| Bias | HTF minutes | 60 |
+| Bias | HTF minutes | **240 (4h)** |
 | Bias | **Entry timeframe (minutes)** | **30** (0 = chart timeframe) |
 | Bias | HTF swing strength | 2 |
 | MSS | Break type / reference swing / swing strength / lookback | BodyClose / NearestSwing / 2 / 40 bars |

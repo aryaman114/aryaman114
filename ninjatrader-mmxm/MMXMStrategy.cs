@@ -258,7 +258,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 // 1. Bias / timeframes
                 BiasMode = MMXMBiasMode.Auto;
-                HtfMinutes = 60;
+                HtfMinutes = 240;   // 4h
                 EntryMinutes = 30;
                 HtfSwingStrength = 2;
 
