@@ -1,0 +1,1061 @@
+// =====================================================================================
+//  AsiaLondonSweepMNQ  -  NinjaTrader 8 strategy
+//
+//  Model:
+//    1. Asia session builds a range (high / low).
+//    2. After Asia closes, wait for the London session to PURGE (sweep) one end of the range.
+//    3. Wait for a 5-minute Market Structure Shift (MSS) back against the sweep.
+//    4. Enter on a pullback into whichever PD array is present in the move:
+//         Order Block, Fair Value Gap, Breaker Block or Inverse FVG.
+//    5. Target = the OPPOSITE end of the Asia range. Stop = beyond the sweep extreme.
+//
+//  Run it on a 5-MINUTE MNQ chart (the MSS and PD arrays are read from the primary series).
+//  All session times are entered as HHMM in the time zone named by "Time zone id"
+//  (default New York / Eastern). The strategy converts bar times itself, so your
+//  NinjaTrader PC time zone does not matter.
+// =====================================================================================
+
+#region Using declarations
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.Linq;
+using System.Windows.Media;
+using System.Xml.Serialization;
+using NinjaTrader.Cbi;
+using NinjaTrader.Data;
+using NinjaTrader.Gui;
+using NinjaTrader.Gui.Tools;
+using NinjaTrader.NinjaScript;
+using NinjaTrader.NinjaScript.DrawingTools;
+using NinjaTrader.NinjaScript.Indicators;
+#endregion
+
+namespace NinjaTrader.NinjaScript.Strategies
+{
+    public enum AslZoneSelection
+    {
+        Priority,   // Order Block -> FVG -> Breaker -> IFVG (first one present wins)
+        Nearest,    // zone closest to current price (highest fill probability)
+        BestRR      // zone that gives the best reward:risk
+    }
+
+    public enum AslEntryLevel
+    {
+        Proximal,   // edge of the zone closest to price (fills most often)
+        Midpoint    // 50% of the zone (consequent encroachment)
+    }
+
+    public enum AslStopMode
+    {
+        SweepExtreme,   // beyond the high/low made by the London purge
+        ZoneDistal      // beyond the far edge of the entry zone (tighter)
+    }
+
+    public class AsiaLondonSweepMNQ : Strategy
+    {
+        #region Private types / fields
+
+        private enum SetupState { Idle, BuildingAsia, WaitingSweep, WaitingMss, SeekingEntry, OrderWorking, InTrade, Done }
+        private enum ZoneType { OrderBlock = 0, FVG = 1, Breaker = 2, IFVG = 3 }
+
+        private class SwingPoint
+        {
+            public int Bar;
+            public double Price;
+            public bool IsHigh;
+        }
+
+        private class Zone
+        {
+            public ZoneType Type;
+            public double Top;
+            public double Bottom;
+            public int OriginBar;   // where the zone was created (for drawing)
+            public int ValidFrom;   // first bar from which a touch counts as mitigation
+            public double Entry;
+            public double Stop;
+            public double Target;
+            public double RR;
+            public int Qty;
+        }
+
+        private const string LongSignal  = "ASL_Long";
+        private const string ShortSignal = "ASL_Short";
+
+        private TimeZoneInfo tradeTz;
+        private TimeSpan tsAsiaStart, tsAsiaEnd, tsLondonStart, tsLondonEnd, tsMssDeadline, tsOrderCancel, tsForceExit;
+
+        private SetupState state = SetupState.Idle;
+        private bool prevInAsia;
+        private int cycleId = -1;
+
+        private double asiaHigh, asiaLow;
+        private int asiaStartBar, asiaEndBar;
+
+        private int sweepDir;           // -1 = Asia HIGH purged (look for shorts), +1 = Asia LOW purged (look for longs)
+        private int sweepBar;
+        private double sweepExtreme;
+        private int sweepExtremeBar;
+
+        private double mssLevel = double.NaN;
+        private int refSwingBar = -1;
+        private int mssBar = -1;
+
+        private readonly List<SwingPoint> swings = new List<SwingPoint>();
+
+        private Order entryOrder;
+        private bool pendingCancel;
+        private Zone activeZone;
+        private bool beMoved;
+
+        private ATR atr;
+
+        #endregion
+
+        #region OnStateChange
+
+        protected override void OnStateChange()
+        {
+            if (State == State.SetDefaults)
+            {
+                Description = "Asia range -> London purge -> 5m MSS -> OB/FVG/Breaker/IFVG entry -> opposite Asia extreme target.";
+                Name = "AsiaLondonSweepMNQ";
+                Calculate = Calculate.OnBarClose;
+                EntriesPerDirection = 1;
+                EntryHandling = EntryHandling.AllEntries;
+                IsExitOnSessionCloseStrategy = true;
+                ExitOnSessionCloseSeconds = 30;
+                IsFillLimitOnTouch = false;
+                MaximumBarsLookBack = MaximumBarsLookBack.TwoHundredFiftySix;
+                OrderFillResolution = OrderFillResolution.Standard;
+                Slippage = 0;
+                StartBehavior = StartBehavior.WaitUntilFlat;
+                TimeInForce = TimeInForce.Gtc;
+                TraceOrders = false;
+                RealtimeErrorHandling = RealtimeErrorHandling.StopCancelClose;
+                StopTargetHandling = StopTargetHandling.PerEntryExecution;
+                BarsRequiredToTrade = 20;
+                IsInstantiatedOnEachOptimizationIteration = true;
+
+                // Sessions (HHMM, in TimeZoneId)
+                TimeZoneId = "Eastern Standard Time";
+                AsiaStartTime = 2000;
+                AsiaEndTime = 0;
+                LondonStartTime = 200;
+                LondonEndTime = 500;
+                MssDeadlineTime = 500;
+                OrderCancelTime = 730;
+                UseForceExit = true;
+                ForceExitTime = 1100;
+                InvalidateIfBrokenBeforeLondon = false;
+
+                // Structure
+                SwingStrength = 2;
+                StructureLookbackBars = 36;
+                SweepMinTicks = 1;
+                MssRequireClose = true;
+                MaxBarsSweepToMss = 24;
+                DisplacementAtrMult = 0.0;
+
+                // Entry zones
+                UseOrderBlock = true;
+                UseFvg = true;
+                UseBreaker = true;
+                UseIfvg = true;
+                ZoneSelection = AslZoneSelection.Priority;
+                EntryLevel = AslEntryLevel.Proximal;
+                MinFvgTicks = 2;
+                ObLookbackBars = 5;
+
+                // Risk
+                Contracts = 1;
+                RiskPerTradeCurrency = 0;
+                MaxContracts = 5;
+                StopMode = AslStopMode.SweepExtreme;
+                StopBufferTicks = 4;
+                TargetOffsetTicks = 0;
+                MinRR = 1.5;
+                MaxStopTicks = 200;
+                BreakevenAtR = 0;
+                BreakevenOffsetTicks = 1;
+
+                // Display
+                ShowDrawings = true;
+                EnableLogging = true;
+            }
+            else if (State == State.DataLoaded)
+            {
+                try
+                {
+                    tradeTz = TimeZoneInfo.FindSystemTimeZoneById(TimeZoneId);
+                }
+                catch (Exception)
+                {
+                    tradeTz = Core.Globals.GeneralOptions.TimeZoneInfo;
+                    Print(Name + ": time zone '" + TimeZoneId + "' not found - using NinjaTrader's time zone instead.");
+                }
+
+                tsAsiaStart   = Hhmm(AsiaStartTime);
+                tsAsiaEnd     = Hhmm(AsiaEndTime);
+                tsLondonStart = Hhmm(LondonStartTime);
+                tsLondonEnd   = Hhmm(LondonEndTime);
+                tsMssDeadline = Hhmm(MssDeadlineTime);
+                tsOrderCancel = Hhmm(OrderCancelTime);
+                tsForceExit   = Hhmm(ForceExitTime);
+
+                atr = ATR(14);
+
+                if (BarsPeriod.BarsPeriodType != BarsPeriodType.Minute || BarsPeriod.Value != 5)
+                    Print(Name + ": WARNING - this strategy is designed for a 5 minute chart. Current: " + BarsPeriod);
+            }
+            else if (State == State.Realtime)
+            {
+                // hand the historical working order over to its live counterpart
+                if (entryOrder != null)
+                    entryOrder = GetRealtimeOrder(entryOrder);
+            }
+        }
+
+        #endregion
+
+        #region OnBarUpdate
+
+        protected override void OnBarUpdate()
+        {
+            if (BarsInProgress != 0)
+                return;
+            if (CurrentBar < 2 * SwingStrength + 2)
+                return;
+
+            DetectSwings();
+
+            TimeSpan t = ToTradeTz(Time[0]).TimeOfDay;
+            bool inAsia = InWindow(t, tsAsiaStart, tsAsiaEnd);
+            bool inLondon = InWindow(t, tsLondonStart, tsLondonEnd);
+
+            // ---------- new cycle at the first Asia bar ----------
+            if (inAsia && !prevInAsia)
+                StartNewCycle();
+            prevInAsia = inAsia;
+
+            ManageOpenPosition(t);
+
+            // ---------- 1. build the Asia range ----------
+            if (state == SetupState.BuildingAsia)
+            {
+                if (inAsia)
+                {
+                    asiaHigh = Math.Max(asiaHigh, High[0]);
+                    asiaLow = Math.Min(asiaLow, Low[0]);
+                    return;
+                }
+
+                asiaEndBar = CurrentBar - 1;
+                state = SetupState.WaitingSweep;
+                Msg(string.Format("Asia range locked  H={0}  L={1}  ({2} pts)", asiaHigh, asiaLow, asiaHigh - asiaLow));
+            }
+
+            // ---------- 2. wait for the London purge ----------
+            if (state == SetupState.WaitingSweep)
+            {
+                if (!inLondon)
+                {
+                    if (Rel(t) <= Rel(tsLondonStart))
+                    {
+                        // between Asia close and London open
+                        if (InvalidateIfBrokenBeforeLondon && (High[0] > asiaHigh || Low[0] < asiaLow))
+                            EndCycle("Asia range broken before London opened");
+                    }
+                    else
+                        EndCycle("No purge of the Asia range during London");
+                    DrawCycle();
+                    return;
+                }
+
+                double minSweep = SweepMinTicks * TickSize;
+                bool highPurged = High[0] >= asiaHigh + minSweep;
+                bool lowPurged = Low[0] <= asiaLow - minSweep;
+
+                if (highPurged && lowPurged)
+                {
+                    EndCycle("Both Asia extremes purged in the same bar");
+                    DrawCycle();
+                    return;
+                }
+
+                if (highPurged || lowPurged)
+                {
+                    sweepDir = highPurged ? -1 : 1;
+                    sweepBar = CurrentBar;
+                    sweepExtreme = highPurged ? High[0] : Low[0];
+                    sweepExtremeBar = CurrentBar;
+                    state = SetupState.WaitingMss;
+                    Msg(highPurged ? "Asia HIGH purged in London -> looking for bearish MSS"
+                                   : "Asia LOW purged in London -> looking for bullish MSS");
+                    if (ShowDrawings)
+                    {
+                        if (highPurged) Draw.ArrowDown(this, DrawTag("sweep"), false, 0, High[0] + 4 * TickSize, Brushes.OrangeRed);
+                        else Draw.ArrowUp(this, DrawTag("sweep"), false, 0, Low[0] - 4 * TickSize, Brushes.DodgerBlue);
+                    }
+                }
+                else
+                {
+                    DrawCycle();
+                    return;
+                }
+            }
+
+            // ---------- 3. wait for the 5m Market Structure Shift ----------
+            if (state == SetupState.WaitingMss)
+            {
+                bool isShort = sweepDir < 0;
+
+                // the other side of the range got taken -> target is gone
+                if (isShort ? Low[0] < asiaLow : High[0] > asiaHigh)
+                {
+                    EndCycle("Opposite Asia extreme taken before MSS");
+                    DrawCycle();
+                    return;
+                }
+
+                // purge keeps extending -> track the new extreme
+                if (isShort ? High[0] > sweepExtreme : Low[0] < sweepExtreme)
+                {
+                    sweepExtreme = isShort ? High[0] : Low[0];
+                    sweepExtremeBar = CurrentBar;
+                }
+
+                int rb;
+                double lvl = FindReferenceSwing(isShort, sweepExtremeBar, out rb);
+                if (!double.IsNaN(lvl))
+                {
+                    mssLevel = lvl;
+                    refSwingBar = rb;
+
+                    double px = MssRequireClose ? Close[0] : (isShort ? Low[0] : High[0]);
+                    bool broke = isShort ? px < lvl : px > lvl;
+
+                    if (broke && DisplacementOk())
+                    {
+                        mssBar = CurrentBar;
+                        state = SetupState.SeekingEntry;
+                        Msg(string.Format("{0} MSS through {1}  (purge extreme {2})", isShort ? "Bearish" : "Bullish", lvl, sweepExtreme));
+                        if (ShowDrawings)
+                        {
+                            Draw.Line(this, DrawTag("mss"), false, CurrentBar - refSwingBar, lvl, 0, lvl, Brushes.Gold, DashStyleHelper.Solid, 2);
+                            Draw.Text(this, DrawTag("msstxt"), "MSS", CurrentBar - refSwingBar, lvl + (isShort ? -1 : 1) * 6 * TickSize, Brushes.Gold);
+                        }
+                    }
+                }
+
+                if (state == SetupState.WaitingMss)
+                {
+                    if (CurrentBar - sweepBar >= MaxBarsSweepToMss)
+                        EndCycle("No MSS within " + MaxBarsSweepToMss + " bars of the purge");
+                    else if (Rel(t) > Rel(tsMssDeadline))
+                        EndCycle("No MSS before the MSS deadline");
+                    DrawCycle();
+                    return;
+                }
+            }
+
+            // ---------- 4. find a PD array and place the limit order ----------
+            if (state == SetupState.SeekingEntry)
+            {
+                TrySetupEntry(t);
+            }
+            else if (state == SetupState.OrderWorking)
+            {
+                ManageWorkingOrder(t);
+            }
+
+            DrawCycle();
+        }
+
+        #endregion
+
+        #region Entry logic
+
+        private void TrySetupEntry(TimeSpan t)
+        {
+            bool isShort = sweepDir < 0;
+            double target = isShort ? asiaLow + TargetOffsetTicks * TickSize : asiaHigh - TargetOffsetTicks * TickSize;
+
+            if (Rel(t) >= Rel(tsOrderCancel))
+            {
+                EndCycle("No valid entry zone before order cancel time");
+                return;
+            }
+            if (isShort ? Low[0] <= target : High[0] >= target)
+            {
+                EndCycle("Target reached before an entry was available");
+                return;
+            }
+            if (CurrentBar > mssBar && (isShort ? High[0] > sweepExtreme : Low[0] < sweepExtreme))
+            {
+                EndCycle("Price exceeded the purge extreme after MSS - setup invalid");
+                return;
+            }
+            if (Position.MarketPosition != MarketPosition.Flat)
+                return;
+
+            Zone z = SelectZone(isShort, target);
+            if (z == null)
+                return; // keep scanning on the next bars (new FVGs can still form)
+
+            string signal = isShort ? ShortSignal : LongSignal;
+            SetStopLoss(signal, CalculationMode.Price, z.Stop, false);
+            SetProfitTarget(signal, CalculationMode.Price, z.Target);
+
+            activeZone = z;
+            pendingCancel = false;
+            beMoved = false;
+            state = SetupState.OrderWorking;
+
+            if (isShort)
+                EnterShortLimit(0, true, z.Qty, z.Entry, ShortSignal);
+            else
+                EnterLongLimit(0, true, z.Qty, z.Entry, LongSignal);
+
+            Msg(string.Format("{0} LIMIT x{1} @ {2} | SL {3} | TP {4} | RR {5:0.00} | zone {6} [{7} - {8}]",
+                isShort ? "SELL" : "BUY", z.Qty, z.Entry, z.Stop, z.Target, z.RR, z.Type, z.Bottom, z.Top));
+
+            if (ShowDrawings)
+            {
+                Draw.Rectangle(this, DrawTag("zone"), false, CurrentBar - z.OriginBar, z.Top, 0, z.Bottom,
+                    Brushes.MediumPurple, Brushes.MediumPurple, 25);
+                Draw.Text(this, DrawTag("zonetxt"), z.Type.ToString(), CurrentBar - z.OriginBar,
+                    isShort ? z.Top + 6 * TickSize : z.Bottom - 6 * TickSize, Brushes.MediumPurple);
+            }
+        }
+
+        private void ManageWorkingOrder(TimeSpan t)
+        {
+            if (Position.MarketPosition != MarketPosition.Flat)
+            {
+                state = SetupState.InTrade;
+                return;
+            }
+            if (activeZone == null)
+                return;
+
+            bool isShort = sweepDir < 0;
+
+            if (Rel(t) >= Rel(tsOrderCancel))
+                EndCycle("Order cancel time reached - entry not filled");
+            else if (isShort ? Low[0] <= activeZone.Target : High[0] >= activeZone.Target)
+                EndCycle("Target reached without filling the entry");
+            else if (isShort ? High[0] >= activeZone.Stop : Low[0] <= activeZone.Stop)
+                EndCycle("Stop level traded before entry fill - setup invalid");
+        }
+
+        private Zone SelectZone(bool isShort, double target)
+        {
+            List<Zone> candidates = ScanZones(isShort);
+            List<Zone> valid = candidates.Where(z => BuildPlan(z, isShort, target)).ToList();
+            if (valid.Count == 0)
+                return null;
+
+            switch (ZoneSelection)
+            {
+                case AslZoneSelection.Nearest:
+                    return valid.OrderBy(z => Math.Abs(z.Entry - Close[0])).First();
+                case AslZoneSelection.BestRR:
+                    return valid.OrderByDescending(z => z.RR).First();
+                default:
+                    return valid.OrderBy(z => (int)z.Type).ThenBy(z => Math.Abs(z.Entry - Close[0])).First();
+            }
+        }
+
+        /// <summary>
+        /// Finds every OB / FVG / Breaker / IFVG that belongs to this purge + MSS leg.
+        /// For a SHORT (Asia high purged) all zones are bearish; for a LONG all are bullish.
+        /// </summary>
+        private List<Zone> ScanZones(bool isShort)
+        {
+            var zones = new List<Zone>();
+            int ext = sweepExtremeBar;
+            int minFvg = Math.Max(1, MinFvgTicks);
+
+            // ---- Order Block: last opposite-coloured candle at / just before the purge extreme,
+            //      that was then closed through by the displacement
+            if (UseOrderBlock)
+            {
+                for (int k = ext; k >= Math.Max(0, ext - ObLookbackBars); k--)
+                {
+                    bool opposite = isShort ? C(k) > O(k) : C(k) < O(k);
+                    if (!opposite)
+                        continue;
+                    int brk = FirstCloseBeyond(k + 1, isShort ? L(k) : H(k), isShort);
+                    if (brk > 0)
+                        zones.Add(new Zone { Type = ZoneType.OrderBlock, Top = H(k), Bottom = L(k), OriginBar = k, ValidFrom = brk + 1 });
+                    break;
+                }
+            }
+
+            // ---- Fair Value Gap created by the displacement away from the purge
+            if (UseFvg)
+            {
+                for (int i = ext + 2; i <= CurrentBar; i++)
+                {
+                    double top = isShort ? L(i - 2) : L(i);
+                    double bot = isShort ? H(i) : H(i - 2);
+                    if (top - bot >= minFvg * TickSize)
+                        zones.Add(new Zone { Type = ZoneType.FVG, Top = top, Bottom = bot, OriginBar = i - 2, ValidFrom = i + 1 });
+                }
+            }
+
+            // ---- Breaker: the order block that formed the swing broken by the MSS
+            if (UseBreaker && refSwingBar >= 0)
+            {
+                for (int k = refSwingBar; k >= Math.Max(0, refSwingBar - 3); k--)
+                {
+                    bool candle = isShort ? C(k) < O(k) : C(k) > O(k);
+                    if (!candle)
+                        continue;
+                    int brk = FirstCloseBeyond(ext, isShort ? L(k) : H(k), isShort);
+                    if (brk > 0)
+                        zones.Add(new Zone { Type = ZoneType.Breaker, Top = H(k), Bottom = L(k), OriginBar = k, ValidFrom = brk + 1 });
+                    break;
+                }
+            }
+
+            // ---- Inverse FVG: an FVG made on the run INTO the purge, later closed through
+            if (UseIfvg)
+            {
+                int legStart = refSwingBar >= 0 ? refSwingBar : Math.Max(0, ext - StructureLookbackBars);
+                for (int i = Math.Max(2, legStart + 2); i <= ext; i++)
+                {
+                    double top = isShort ? L(i) : L(i - 2);
+                    double bot = isShort ? H(i - 2) : H(i);
+                    if (top - bot < minFvg * TickSize)
+                        continue;
+                    int inv = FirstCloseBeyond(i + 1, isShort ? bot : top, isShort);
+                    if (inv > 0)
+                        zones.Add(new Zone { Type = ZoneType.IFVG, Top = top, Bottom = bot, OriginBar = i - 2, ValidFrom = inv + 1 });
+                }
+            }
+
+            return zones;
+        }
+
+        /// <summary>Computes entry / stop / target / size for a zone and checks that it is tradable.</summary>
+        private bool BuildPlan(Zone z, bool isShort, double target)
+        {
+            double proximal = isShort ? z.Bottom : z.Top;
+            double distal = isShort ? z.Top : z.Bottom;
+            double entry = EntryLevel == AslEntryLevel.Midpoint ? (z.Top + z.Bottom) / 2.0 : proximal;
+            entry = RoundTick(entry);
+
+            double buffer = StopBufferTicks * TickSize;
+            double stop = StopMode == AslStopMode.SweepExtreme
+                ? (isShort ? sweepExtreme + buffer : sweepExtreme - buffer)
+                : (isShort ? distal + buffer : distal - buffer);
+            stop = RoundTick(stop);
+            double tgt = RoundTick(target);
+
+            // geometry: price must still be on the right side of the entry, entry inside the purge leg
+            if (isShort)
+            {
+                if (!(entry > Close[0] && stop > entry && tgt < entry && entry < sweepExtreme))
+                    return false;
+            }
+            else
+            {
+                if (!(entry < Close[0] && stop < entry && tgt > entry && entry > sweepExtreme))
+                    return false;
+            }
+
+            // zone must be unmitigated (price has not come back to the entry yet)
+            for (int j = z.ValidFrom; j <= CurrentBar; j++)
+            {
+                if (isShort ? H(j) >= entry : L(j) <= entry)
+                    return false;
+            }
+
+            double risk = Math.Abs(entry - stop);
+            double reward = Math.Abs(tgt - entry);
+            if (risk <= 0)
+                return false;
+            double rr = reward / risk;
+            if (rr < MinRR)
+                return false;
+            if (MaxStopTicks > 0 && risk / TickSize > MaxStopTicks)
+                return false;
+
+            int qty = Contracts;
+            if (RiskPerTradeCurrency > 0)
+            {
+                double riskPerContract = risk * Instrument.MasterInstrument.PointValue;
+                qty = (int)Math.Floor(RiskPerTradeCurrency / riskPerContract);
+                qty = Math.Min(qty, MaxContracts);
+                if (qty < 1)
+                    return false;
+            }
+
+            z.Entry = entry;
+            z.Stop = stop;
+            z.Target = tgt;
+            z.RR = rr;
+            z.Qty = qty;
+            return true;
+        }
+
+        #endregion
+
+        #region Position management
+
+        private void ManageOpenPosition(TimeSpan t)
+        {
+            if (Position.MarketPosition == MarketPosition.Flat)
+                return;
+
+            if (UseForceExit && Rel(t) >= Rel(tsForceExit))
+            {
+                if (Position.MarketPosition == MarketPosition.Long)
+                    ExitLong("ASL_TimeExit", LongSignal);
+                else
+                    ExitShort("ASL_TimeExit", ShortSignal);
+                Msg("Force exit time reached - flattening");
+                return;
+            }
+
+            if (BreakevenAtR > 0 && !beMoved && activeZone != null)
+            {
+                double entry = Position.AveragePrice;
+                double risk = Math.Abs(entry - activeZone.Stop);
+                double off = BreakevenOffsetTicks * TickSize;
+
+                if (Position.MarketPosition == MarketPosition.Long
+                    && High[0] >= entry + BreakevenAtR * risk && Close[0] > entry + off)
+                {
+                    SetStopLoss(LongSignal, CalculationMode.Price, entry + off, false);
+                    beMoved = true;
+                    Msg("Stop moved to breakeven");
+                }
+                else if (Position.MarketPosition == MarketPosition.Short
+                    && Low[0] <= entry - BreakevenAtR * risk && Close[0] < entry - off)
+                {
+                    SetStopLoss(ShortSignal, CalculationMode.Price, entry - off, false);
+                    beMoved = true;
+                    Msg("Stop moved to breakeven");
+                }
+            }
+        }
+
+        protected override void OnOrderUpdate(Order order, double limitPrice, double stopPrice, int quantity, int filled,
+            double averageFillPrice, OrderState orderState, DateTime time, ErrorCode error, string nativeError)
+        {
+            if (order.Name != LongSignal && order.Name != ShortSignal)
+                return;
+
+            entryOrder = order;
+
+            if (pendingCancel && (orderState == OrderState.Working || orderState == OrderState.Accepted || orderState == OrderState.PartFilled))
+                CancelOrder(order);
+
+            if (orderState == OrderState.Filled || orderState == OrderState.PartFilled)
+            {
+                if (state != SetupState.InTrade)
+                {
+                    state = SetupState.InTrade;
+                    beMoved = false;
+                    Msg("Entry filled @ " + averageFillPrice);
+                }
+            }
+
+            if (orderState == OrderState.Filled || orderState == OrderState.Cancelled || orderState == OrderState.Rejected)
+            {
+                entryOrder = null;
+                pendingCancel = false;
+                if (orderState != OrderState.Filled && state == SetupState.OrderWorking)
+                    state = SetupState.Done;
+            }
+        }
+
+        protected override void OnPositionUpdate(Position position, double averagePrice, int quantity, MarketPosition marketPosition)
+        {
+            if (marketPosition == MarketPosition.Flat && state == SetupState.InTrade)
+            {
+                state = SetupState.Done;
+                Msg("Position closed - done for this session");
+            }
+        }
+
+        #endregion
+
+        #region Cycle helpers
+
+        private void StartNewCycle()
+        {
+            if (entryOrder != null)
+                CancelWorkingEntry();
+
+            cycleId = CurrentBar;
+            state = SetupState.BuildingAsia;
+            asiaHigh = High[0];
+            asiaLow = Low[0];
+            asiaStartBar = CurrentBar;
+            asiaEndBar = CurrentBar;
+            sweepDir = 0;
+            sweepBar = -1;
+            sweepExtreme = 0;
+            sweepExtremeBar = -1;
+            mssLevel = double.NaN;
+            refSwingBar = -1;
+            mssBar = -1;
+            activeZone = null;
+            pendingCancel = false;
+            beMoved = false;
+        }
+
+        private void EndCycle(string reason)
+        {
+            if (entryOrder != null || state == SetupState.OrderWorking)
+                CancelWorkingEntry();
+            if (state != SetupState.InTrade)
+                state = SetupState.Done;
+            Msg("Setup ended: " + reason);
+        }
+
+        private void CancelWorkingEntry()
+        {
+            pendingCancel = true; // covers the case where the order is not acknowledged yet (real-time)
+            if (entryOrder != null)
+                CancelOrder(entryOrder);
+        }
+
+        private void DrawCycle()
+        {
+            if (!ShowDrawings || cycleId < 0 || state == SetupState.Idle || state == SetupState.BuildingAsia)
+                return;
+            if (state == SetupState.Done || state == SetupState.InTrade)
+                return; // leave the last drawn version in place
+
+            int startAgo = CurrentBar - asiaStartBar;
+            Draw.Rectangle(this, DrawTag("asia"), false, startAgo, asiaHigh, CurrentBar - asiaEndBar, asiaLow,
+                Brushes.SlateGray, Brushes.SlateGray, 10);
+            Draw.Line(this, DrawTag("ah"), false, startAgo, asiaHigh, 0, asiaHigh, Brushes.OrangeRed, DashStyleHelper.Dash, 1);
+            Draw.Line(this, DrawTag("al"), false, startAgo, asiaLow, 0, asiaLow, Brushes.DodgerBlue, DashStyleHelper.Dash, 1);
+
+            if (activeZone != null && state == SetupState.OrderWorking)
+                Draw.Rectangle(this, DrawTag("zone"), false, CurrentBar - activeZone.OriginBar, activeZone.Top, 0, activeZone.Bottom,
+                    Brushes.MediumPurple, Brushes.MediumPurple, 25);
+        }
+
+        #endregion
+
+        #region Structure helpers
+
+        /// <summary>Fractal swing detection: a swing is confirmed SwingStrength bars after it prints.</summary>
+        private void DetectSwings()
+        {
+            int s = SwingStrength;
+            int c = CurrentBar - s;
+            if (c - s < 0)
+                return;
+
+            double h = H(c), l = L(c);
+            bool isHigh = true, isLow = true;
+            for (int k = 1; k <= s; k++)
+            {
+                if (!(h > H(c - k)) || !(h >= H(c + k))) isHigh = false;
+                if (!(l < L(c - k)) || !(l <= L(c + k))) isLow = false;
+            }
+            if (isHigh) swings.Add(new SwingPoint { Bar = c, Price = h, IsHigh = true });
+            if (isLow) swings.Add(new SwingPoint { Bar = c, Price = l, IsHigh = false });
+
+            if (swings.Count > 500)
+                swings.RemoveRange(0, swings.Count - 500);
+        }
+
+        /// <summary>
+        /// The structure point the MSS must break: for a short, the most recent swing LOW before the purge
+        /// extreme (the low that launched the run into the Asia high); mirrored for longs.
+        /// </summary>
+        private double FindReferenceSwing(bool isShort, int beforeBar, out int bar)
+        {
+            bar = -1;
+            for (int i = swings.Count - 1; i >= 0; i--)
+            {
+                SwingPoint sw = swings[i];
+                if (sw.Bar >= beforeBar)
+                    continue;
+                if (beforeBar - sw.Bar > StructureLookbackBars)
+                    break;
+                if (isShort ? !sw.IsHigh : sw.IsHigh)
+                {
+                    bar = sw.Bar;
+                    return sw.Price;
+                }
+            }
+
+            // fallback: extreme of the few bars right before the purge extreme
+            int from = Math.Max(0, beforeBar - (2 * SwingStrength + 1));
+            if (from >= beforeBar)
+                return double.NaN;
+            double best = isShort ? double.MaxValue : double.MinValue;
+            for (int j = from; j < beforeBar; j++)
+            {
+                if (isShort ? L(j) < best : H(j) > best)
+                {
+                    best = isShort ? L(j) : H(j);
+                    bar = j;
+                }
+            }
+            return best;
+        }
+
+        private bool DisplacementOk()
+        {
+            if (DisplacementAtrMult <= 0)
+                return true;
+            return Math.Abs(Close[0] - Open[0]) >= DisplacementAtrMult * atr[0];
+        }
+
+        /// <summary>First bar index >= from whose CLOSE is beyond level (below for shorts, above for longs).</summary>
+        private int FirstCloseBeyond(int from, double level, bool below)
+        {
+            for (int j = Math.Max(0, from); j <= CurrentBar; j++)
+            {
+                if (below ? C(j) < level : C(j) > level)
+                    return j;
+            }
+            return -1;
+        }
+
+        #endregion
+
+        #region Small utilities
+
+        private double H(int i) { return Bars.GetHigh(i); }
+        private double L(int i) { return Bars.GetLow(i); }
+        private double O(int i) { return Bars.GetOpen(i); }
+        private double C(int i) { return Bars.GetClose(i); }
+
+        private double RoundTick(double price) { return Instrument.MasterInstrument.RoundToTickSize(price); }
+
+        private string DrawTag(string what) { return "ASL_" + cycleId + "_" + what; }
+
+        private static TimeSpan Hhmm(int v)
+        {
+            int h = Math.Max(0, Math.Min(23, v / 100));
+            int m = Math.Max(0, Math.Min(59, v % 100));
+            return new TimeSpan(h, m, 0);
+        }
+
+        private DateTime ToTradeTz(DateTime barTime)
+        {
+            DateTime unspecified = DateTime.SpecifyKind(barTime, DateTimeKind.Unspecified);
+            try
+            {
+                return TimeZoneInfo.ConvertTime(unspecified, Core.Globals.GeneralOptions.TimeZoneInfo, tradeTz);
+            }
+            catch (ArgumentException)
+            {
+                return barTime; // DST edge case - fall back to platform time
+            }
+        }
+
+        /// <summary>Bar (close-time stamped) belongs to (start, end]; handles windows that cross midnight.</summary>
+        private static bool InWindow(TimeSpan t, TimeSpan start, TimeSpan end)
+        {
+            if (start < end)
+                return t > start && t <= end;
+            return t > start || t <= end;
+        }
+
+        /// <summary>Minutes elapsed since Asia open, so times after midnight compare correctly within one cycle.</summary>
+        private double Rel(TimeSpan t)
+        {
+            TimeSpan d = t - tsAsiaStart;
+            if (d <= TimeSpan.Zero)
+                d += TimeSpan.FromDays(1);
+            return d.TotalMinutes;
+        }
+
+        private void Msg(string msg)
+        {
+            if (EnableLogging)
+                Print(string.Format("{0:yyyy-MM-dd HH:mm}  [{1}]  {2}", Time[0], Name, msg));
+        }
+
+        #endregion
+
+        #region Properties
+
+        // ---------------- 1. Sessions ----------------
+        [NinjaScriptProperty]
+        [Display(Name = "Time zone id", Description = "Windows time zone the session times below are expressed in (DST handled automatically).", Order = 1, GroupName = "1. Sessions")]
+        public string TimeZoneId { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Asia start (HHMM)", Order = 2, GroupName = "1. Sessions")]
+        public int AsiaStartTime { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Asia end (HHMM)", Order = 3, GroupName = "1. Sessions")]
+        public int AsiaEndTime { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "London start (HHMM)", Order = 4, GroupName = "1. Sessions")]
+        public int LondonStartTime { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "London end (HHMM)", Description = "The purge must happen between London start and London end.", Order = 5, GroupName = "1. Sessions")]
+        public int LondonEndTime { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "MSS deadline (HHMM)", Description = "Latest time the MSS may print.", Order = 6, GroupName = "1. Sessions")]
+        public int MssDeadlineTime { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Cancel unfilled entry at (HHMM)", Order = 7, GroupName = "1. Sessions")]
+        public int OrderCancelTime { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Use force exit", Order = 8, GroupName = "1. Sessions")]
+        public bool UseForceExit { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Force exit at (HHMM)", Order = 9, GroupName = "1. Sessions")]
+        public int ForceExitTime { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Skip day if range broken before London", Order = 10, GroupName = "1. Sessions")]
+        public bool InvalidateIfBrokenBeforeLondon { get; set; }
+
+        // ---------------- 2. Structure ----------------
+        [NinjaScriptProperty]
+        [Range(1, 10)]
+        [Display(Name = "Swing strength (bars each side)", Order = 1, GroupName = "2. Structure (5m)")]
+        public int SwingStrength { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(5, 300)]
+        [Display(Name = "Structure lookback (bars)", Order = 2, GroupName = "2. Structure (5m)")]
+        public int StructureLookbackBars { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 100)]
+        [Display(Name = "Min purge beyond Asia (ticks)", Order = 3, GroupName = "2. Structure (5m)")]
+        public int SweepMinTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "MSS needs candle CLOSE beyond swing", Order = 4, GroupName = "2. Structure (5m)")]
+        public bool MssRequireClose { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 200)]
+        [Display(Name = "Max bars purge -> MSS", Order = 5, GroupName = "2. Structure (5m)")]
+        public int MaxBarsSweepToMss { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 10)]
+        [Display(Name = "MSS displacement (body x ATR, 0 = off)", Order = 6, GroupName = "2. Structure (5m)")]
+        public double DisplacementAtrMult { get; set; }
+
+        // ---------------- 3. Entry zones ----------------
+        [NinjaScriptProperty]
+        [Display(Name = "Use Order Block", Order = 1, GroupName = "3. Entry (PD arrays)")]
+        public bool UseOrderBlock { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Use FVG", Order = 2, GroupName = "3. Entry (PD arrays)")]
+        public bool UseFvg { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Use Breaker Block", Order = 3, GroupName = "3. Entry (PD arrays)")]
+        public bool UseBreaker { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Use Inverse FVG", Order = 4, GroupName = "3. Entry (PD arrays)")]
+        public bool UseIfvg { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Zone selection", Description = "Priority = OB, FVG, Breaker, IFVG (first present wins).", Order = 5, GroupName = "3. Entry (PD arrays)")]
+        public AslZoneSelection ZoneSelection { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Entry level", Order = 6, GroupName = "3. Entry (PD arrays)")]
+        public AslEntryLevel EntryLevel { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 200)]
+        [Display(Name = "Min FVG size (ticks)", Order = 7, GroupName = "3. Entry (PD arrays)")]
+        public int MinFvgTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 30)]
+        [Display(Name = "Order block lookback (bars)", Order = 8, GroupName = "3. Entry (PD arrays)")]
+        public int ObLookbackBars { get; set; }
+
+        // ---------------- 4. Risk ----------------
+        [NinjaScriptProperty]
+        [Range(1, 100)]
+        [Display(Name = "Contracts (fixed)", Order = 1, GroupName = "4. Risk / Prop firm")]
+        public int Contracts { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 100000)]
+        [Display(Name = "Risk per trade $ (0 = use fixed contracts)", Order = 2, GroupName = "4. Risk / Prop firm")]
+        public double RiskPerTradeCurrency { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 100)]
+        [Display(Name = "Max contracts", Order = 3, GroupName = "4. Risk / Prop firm")]
+        public int MaxContracts { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Stop placement", Order = 4, GroupName = "4. Risk / Prop firm")]
+        public AslStopMode StopMode { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 200)]
+        [Display(Name = "Stop buffer (ticks)", Order = 5, GroupName = "4. Risk / Prop firm")]
+        public int StopBufferTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(-200, 200)]
+        [Display(Name = "Target offset (ticks, + = before the level)", Order = 6, GroupName = "4. Risk / Prop firm")]
+        public int TargetOffsetTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 20)]
+        [Display(Name = "Min reward:risk", Order = 7, GroupName = "4. Risk / Prop firm")]
+        public double MinRR { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 5000)]
+        [Display(Name = "Max stop (ticks, 0 = off)", Order = 8, GroupName = "4. Risk / Prop firm")]
+        public int MaxStopTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 20)]
+        [Display(Name = "Breakeven at R (0 = off)", Order = 9, GroupName = "4. Risk / Prop firm")]
+        public double BreakevenAtR { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 100)]
+        [Display(Name = "Breakeven offset (ticks)", Order = 10, GroupName = "4. Risk / Prop firm")]
+        public int BreakevenOffsetTicks { get; set; }
+
+        // ---------------- 5. Display ----------------
+        [Display(Name = "Show drawings", Order = 1, GroupName = "5. Display")]
+        public bool ShowDrawings { get; set; }
+
+        [Display(Name = "Log to Output window", Order = 2, GroupName = "5. Display")]
+        public bool EnableLogging { get; set; }
+
+        #endregion
+    }
+}
