@@ -19,7 +19,7 @@ An automated ICT-style **Asia range → London sweep (1m) → MSS (5m) → premi
 | 1. Asia range | Records the high and low of the Asia session (default **20:00–00:00 New York**). |
 | 2. London sweep (1m) | During London (default **02:00–05:00 NY**) it waits for a **1-minute** candle to trade beyond **one** end of the Asia range. |
 | 3. MSS (5m) | After the sweep, a **5-minute** candle must **close** through the swing that launched the run into the purge. For a high purge that is the last swing low before the purge high; for a low purge it is the last swing high. |
-| 4. Entry (1m) | A **1-lot limit order at the 50% midpoint of the 1-minute FVG** created by the move away from the sweep. **Sell only from an FVG in premium, buy only from an FVG in discount** (see below). Of the FVGs that qualify, it uses the one nearest to price. Order block, breaker and inverse FVG entries are available but off by default. |
+| 4. Entry (1m) | A **1-lot limit order at the 50% midpoint of the 1-minute FVG** created by the move away from the sweep. **Sell only from an FVG in premium, buy only from an FVG in discount** (see below). Of the FVGs that qualify, it uses the one nearest to price. **If no FVG qualifies**, it uses the nearest **order block, breaker or IFVG** that is present in premium (sell) or discount (buy), also at its 50%. If an FVG forms later while that order is still unfilled, the order moves to the FVG. |
 | 5. Stop (1m) | **Buy:** just below the latest 1-minute **swing low**. **Sell:** just above the latest 1-minute **swing high**. Only swings from the sweep onward count: the sweep low/high itself, or a later higher low / lower high. |
 | 6. Target | The **opposite end of the Asia range**. |
 
@@ -29,6 +29,12 @@ You get one setup per day. The strategy cancels the setup when:
 * price reaches the target before the order fills,
 * price takes out the purge extreme after the MSS,
 * the cancel time passes without a fill.
+
+### Fallback: order block / breaker / IFVG
+
+![Fallback entry example](fallback-entry-example.png)
+
+*Made-up bars run through the strategy code. The drop after the sweep leaves no FVG, so the strategy sells at the 50% of the IFVG in premium. With FVG-only entries this day had no trade.*
 
 ### Premium / discount (on by default)
 
@@ -40,9 +46,9 @@ The 50% line (**EQ**) splits the range:
 * **Sell:** the entry (the FVG's 50%) must be **at or above EQ**, which is premium. An FVG in discount is ignored.
 * **Buy:** the entry must be **at or below EQ**, which is discount. An FVG in premium is ignored.
 
-The range grows while price keeps running away from the sweep, so a new FVG further along the move can still be in premium or discount. The range is frozen once the order is placed. If no FVG qualifies before the cancel time, the day is skipped with `No valid FVG in PREMIUM / DISCOUNT`.
+The range grows while price keeps running away from the sweep, so a new FVG further along the move can still be in premium or discount. The same rule applies to the fallback order block, breaker and IFVG. If no zone qualifies before the cancel time, the day is skipped with `No trade: No entry before the cancel time - …` and the reasons.
 
-The filter runs before the risk check, so the risk check is judged on the premium (sell) or discount (buy) FVG that the strategy would actually trade.
+The filter runs before the risk check, so the risk check is judged on the premium (sell) or discount (buy) zone that the strategy would actually trade.
 
 Settings (group **3. Entry**):
 * **Premium / discount filter**: on/off.
@@ -69,7 +75,7 @@ A zone only counts if price has not come back to the entry level since the zone 
 | Orange boxes `IFVG 1`, `IFVG 2` | The **first and second inverse FVG** in London: an FVG (formed since Asia open) closed through during London |
 | Blue boxes `Breaker 1`, `Breaker 2` | The **first and second breaker block** in London (rules below) |
 | Red / green shading + `EQ 50%` line | Premium (upper) and discount (lower) halves of the dealing range, from the sweep onward. Labels say which half to sell or buy from |
-| Purple box + dashed 50% line | The FVG used for the entry |
+| Purple box + dashed 50% line | The zone used for the entry (FVG, or the fallback OB / Breaker / IFVG), labelled with its type |
 | Red diamond | The swing high/low the stop is placed behind |
 | Blue / red / green lines | Entry (`SELL 1 lot @ …`), stop (`SL … (-pts)`), target (`TP … (+pts, RR)`) |
 | `TP hit +pts` / `SL hit -pts` | The result, written on the exit bar |
@@ -137,9 +143,9 @@ Turn all drawings off with **Show drawings = false** (for example, to make optim
 * MSS displacement `0` (off). For example, `1.2` requires the 5m MSS candle's body to be at least 1.2× ATR(14) on 5m.
 
 **3. Entry (1m)**
-* Toggle each type: FVG **on**; OB / Breaker / IFVG **off** (turn them on to also trade those)
+* Toggle each type: FVG, OB, Breaker and IFVG are all **on**. Turn OB / Breaker / IFVG off for FVG-only entries.
 * Zone selection:
-  * `Priority`: OB → FVG → Breaker → IFVG
+  * `Priority` (default): the nearest usable FVG; if there is none, the nearest usable OB / Breaker / IFVG
   * `Nearest`: the zone closest to price, which fills most often
   * `BestRR`
 * Entry level:
@@ -167,18 +173,18 @@ The strategy says why it did not trade in three places:
 * **Chart:** the text `No trade: …` on the bar where the setup ended.
 * **Status panel** (top left): the current step, and while it waits for an entry, a `Waiting:` line that says why no FVG can be used yet.
 * **Output window** (New → NinjaScript Output): every step and every change in the waiting reason, for example
-  `Waiting for entry - 5 FVG(s), none usable: 3 in discount (EQ 20026.75), 2 R:R too low (best 1.2, min 1.5)`.
+  `Waiting for entry - 1 OB 5 FVG 1 Breaker 4 IFVG - none usable: 7 in discount (EQ 20026.75), 4 R:R too low (best 1.2, min 1.5)`.
 
 ![Waiting reason example](waiting-reason-example.png)
 
-*Made-up bars run through the strategy code: every FVG of the drop is in discount, so the strategy waits and prints why. It places a sell when a premium FVG forms at 03:04, but price never comes back to fill it.*
+*Made-up bars run through the strategy code with FVG-only entries (OB / Breaker / IFVG off): every FVG of the drop is in discount, so the strategy waits and prints why. It places a sell when a premium FVG forms at 03:04, but price never comes back to fill it.*
 
 | Message | What it means | What you can change |
 |---|---|---|
 | Nothing at all, no Asia box | No overnight data, the strategy is not enabled, or it stopped on an error | Use the **CME US Index Futures ETH** trading hours template, tick **Enabled**, and check the **Log** tab of the Control Center for errors |
 | `No purge of the Asia range during London` | Price did not trade through the Asia high or low between 02:00 and 05:00 | Nothing: no setup that day |
 | `No 5m MSS …` / `Opposite Asia extreme taken before MSS` | The sweep happened, but no 5m candle closed through the swing in time | *MSS needs candle close* = false, or a later *MSS deadline* |
-| `in discount` / `in premium` | The FVGs are on the wrong side of the 50% line | Turn off *Premium / discount filter*, or use `AsiaRange` |
+| `in discount` / `in premium` | The zones are on the wrong side of the 50% line | Keep OB / Breaker / IFVG on, turn off *Premium / discount filter*, or use `AsiaRange` |
 | `R:R too low` | Asia target too close for the stop | Lower *Min R:R* |
 | `price past entry` / `already mitigated` | Price already traded back through the FVG's 50% | *Entry level* = `Proximal` fills earlier |
 | `Risk too high …` | The stop is wider than *Max stop* or costs more than *Max risk $* | Raise *Max risk $ per trade* / *Max stop* |

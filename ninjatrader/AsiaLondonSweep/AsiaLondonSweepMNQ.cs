@@ -37,7 +37,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 {
     public enum AslZoneSelection
     {
-        Priority,   // Order Block -> FVG -> Breaker -> IFVG (first one present wins)
+        Priority,   // FVG first; if no FVG is usable, the nearest Order Block / Breaker / IFVG that is present
         Nearest,    // zone closest to current price (highest fill probability)
         BestRR      // zone that gives the best reward:risk
     }
@@ -228,10 +228,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DisplacementAtrMult = 0.0;
 
                 // Entry zones
-                UseOrderBlock = false;
+                UseOrderBlock = true;
                 UseFvg = true;
-                UseBreaker = false;
-                UseIfvg = false;
+                UseBreaker = true;
+                UseIfvg = true;
                 ZoneSelection = AslZoneSelection.Priority;
                 EntryLevel = AslEntryLevel.Midpoint;
                 MinFvgTicks = 2;
@@ -586,9 +586,37 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EndCycle("Target reached without filling the entry");
             else if (isShort ? High[0] >= activeZone.Stop : Low[0] <= activeZone.Stop)
                 EndCycle("Stop level traded before entry fill - setup invalid");
+            else if (UseFvg && activeZone.Type != ZoneType.FVG)
+                MoveOrderToFvg(isShort);
         }
 
-        private Zone SelectZone(bool isShort, double target, out Zone riskTooHigh)
+        /// <summary>
+        /// The working order is on a fallback zone (OB / Breaker / IFVG). If a usable FVG in premium (sell) /
+        /// discount (buy) has formed since, move the unfilled limit order to that FVG's 50%.
+        /// </summary>
+        private void MoveOrderToFvg(bool isShort)
+        {
+            Zone tooRisky;
+            Zone z = SelectZone(isShort, activeZone.Target, out tooRisky, false);
+            if (z == null || z.Type != ZoneType.FVG)
+                return;
+
+            string signal = isShort ? ShortSignal : LongSignal;
+            SetStopLoss(signal, CalculationMode.Price, z.Stop, false);
+            SetProfitTarget(signal, CalculationMode.Price, z.Target);
+            // same signal name + new price = NinjaTrader changes the working limit order
+            if (isShort)
+                EnterShortLimit(0, true, z.Qty, z.Entry, ShortSignal);
+            else
+                EnterLongLimit(0, true, z.Qty, z.Entry, LongSignal);
+
+            Msg(string.Format("Order moved from {0} to FVG: {1} LIMIT x{2} @ {3} | SL {4} | TP {5} | RR {6:0.00} | zone [{7} - {8}]",
+                activeZone.Type, isShort ? "SELL" : "BUY", z.Qty, z.Entry, z.Stop, z.Target, z.RR, z.Bottom, z.Top));
+            activeZone = z;
+            orderBar = CurrentBar;
+        }
+
+        private Zone SelectZone(bool isShort, double target, out Zone riskTooHigh, bool report = true)
         {
             riskTooHigh = null;
             UpdateDealingRange(isShort);
@@ -601,9 +629,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             List<Zone> pool = candidates.Where(z => z.Valid || z.RiskTooHigh).ToList();
             if (pool.Count == 0)
             {
+                if (!report)
+                    return null;
                 if (candidates.Count == 0)
                 {
-                    SetWaitReason("no 1m FVG since the sweep yet", "");
+                    SetWaitReason("no 1m FVG / OB / breaker / IFVG since the sweep yet", "");
                     return null;
                 }
                 var groups = candidates.GroupBy(z => z.Reject).OrderByDescending(g => g.Count()).ToList();
@@ -617,7 +647,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                         part += " (EQ " + FormatPrice(RoundTick((pdHigh + pdLow) / 2.0)) + ")";
                     parts.Add(part);
                 }
-                SetWaitReason(candidates.Count + " FVG(s), none usable: " + string.Join(", ", parts),
+                string kinds = string.Join(" ", candidates.GroupBy(z => z.Type).OrderBy(g => (int)g.Key).Select(g => g.Count() + " " + ZoneName(g.Key)));
+                SetWaitReason(kinds + " - none usable: " + string.Join(", ", parts),
                     string.Join("|", groups.Select(g => g.Key).OrderBy(k => k)));
                 return null;
             }
@@ -633,7 +664,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                            ?? pool.OrderBy(z => Math.Abs(z.Entry - Close[0])).First();
                     break;
                 default:
-                    pick = pool.OrderBy(z => (int)z.Type).ThenBy(z => Math.Abs(z.Entry - Close[0])).First();
+                    // FVG first (nearest one); only if no FVG is usable, the nearest OB / Breaker / IFVG that is present
+                    pick = pool.OrderBy(z => z.Type == ZoneType.FVG ? 0 : 1).ThenBy(z => Math.Abs(z.Entry - Close[0])).First();
                     break;
             }
 
@@ -643,6 +675,17 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return null;
             }
             return pick;
+        }
+
+        private static string ZoneName(ZoneType t)
+        {
+            switch (t)
+            {
+                case ZoneType.OrderBlock: return "OB";
+                case ZoneType.Breaker: return "Breaker";
+                case ZoneType.IFVG: return "IFVG";
+                default: return "FVG";
+            }
         }
 
         /// <summary>Remembers why no entry was placed yet; printed to the Output window when it changes.</summary>
@@ -1314,7 +1357,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 case SetupState.BuildingAsia: st = "Building Asia range"; break;
                 case SetupState.WaitingSweep: st = "Waiting for London sweep"; break;
                 case SetupState.WaitingMss:   st = "1m sweep done - waiting for 5m MSS"; break;
-                case SetupState.SeekingEntry: st = "5m MSS done - waiting for 1m FVG entry"; break;
+                case SetupState.SeekingEntry: st = "5m MSS done - waiting for 1m entry"; break;
                 case SetupState.OrderWorking: st = "Limit order working"; break;
                 case SetupState.InTrade:      st = "IN TRADE"; break;
                 case SetupState.Done:         st = "Done for today"; break;
@@ -1331,7 +1374,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 sb.AppendLine("5m MSS " + FormatPrice(mssLevel));
             if (UsePremiumDiscount && mssBar >= 0 && !double.IsNaN(pdHigh))
                 sb.AppendLine(string.Format("Range {0} - {1}   EQ {2}   ({3})", FormatPrice(pdHigh), FormatPrice(pdLow),
-                    FormatPrice(RoundTick((pdHigh + pdLow) / 2.0)), sweepDir < 0 ? "sell premium FVG only" : "buy discount FVG only"));
+                    FormatPrice(RoundTick((pdHigh + pdLow) / 2.0)), sweepDir < 0 ? "sell in premium only" : "buy in discount only"));
             if (state == SetupState.SeekingEntry && waitReason.Length > 0)
                 sb.AppendLine("Waiting: " + waitReason);
             if (activeZone != null && orderBar >= 0)
@@ -1646,7 +1689,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool UseIfvg { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Zone selection", Description = "Priority = OB, FVG, Breaker, IFVG (first present wins).", Order = 5, GroupName = "3. Entry (1m)")]
+        [Display(Name = "Zone selection", Description = "Priority = FVG first; if no FVG is usable, the nearest OB / Breaker / IFVG that is present.", Order = 5, GroupName = "3. Entry (1m)")]
         public AslZoneSelection ZoneSelection { get; set; }
 
         [NinjaScriptProperty]
