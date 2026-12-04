@@ -1,20 +1,22 @@
 # AsiaLondonSweepMNQ: NinjaTrader 8 strategy
 
-An automated ICT-style **Asia range → London purge → 5m MSS → PD-array entry** model for **MNQ**, built for prop-firm futures accounts.
+An automated ICT-style **Asia range → London sweep (1m) → MSS (5m) → FVG entry (1m)** model for **MNQ**, built for prop-firm futures accounts.
+
+**Timeframes:** run the strategy on a **1-minute chart**. The sweep, the entry FVG, the stop swing and all orders use **1-minute** bars. The strategy loads a **5-minute** series itself for the **MSS** and for the London FVG / IFVG / breaker marks.
 
 ## The model
 
 ![Sell and buy setup example](setup-example.png)
 
-*Illustrative 5-minute bars run through the strategy logic. These are not real MNQ prices.*
+*Illustrative bars run through the strategy logic. These are not real MNQ prices. The example images were drawn on 5-minute candles. On the 1-minute chart the same objects appear, with the sweep, entry FVG and stop taken from 1-minute candles.*
 
 | Step | What the strategy does |
 |---|---|
 | 1. Asia range | Records the high and low of the Asia session (default **20:00–00:00 New York**). |
-| 2. London purge | During London (default **02:00–05:00 NY**) it waits for price to trade beyond **one** end of the Asia range. |
-| 3. 5m MSS | After the purge, a 5-minute candle must **close** through the swing that launched the run into the purge. For a high purge that is the last swing low before the purge high; for a low purge it is the last swing high. |
-| 4. Entry | A **1-lot limit order at the 50% midpoint of the FVG** created by the move away from the sweep. Order block, breaker and inverse FVG entries are available but off by default. |
-| 5. Stop | **Buy:** just below the latest 5m **swing low**. **Sell:** just above the latest 5m **swing high**. Only swings from the sweep onward count: the sweep low/high itself, or a later higher low / lower high. |
+| 2. London sweep (1m) | During London (default **02:00–05:00 NY**) it waits for a **1-minute** candle to trade beyond **one** end of the Asia range. |
+| 3. MSS (5m) | After the sweep, a **5-minute** candle must **close** through the swing that launched the run into the purge. For a high purge that is the last swing low before the purge high; for a low purge it is the last swing high. |
+| 4. Entry (1m) | A **1-lot limit order at the 50% midpoint of the 1-minute FVG** created by the move away from the sweep (the one nearest to price). Order block, breaker and inverse FVG entries are available but off by default. |
+| 5. Stop (1m) | **Buy:** just below the latest 1-minute **swing low**. **Sell:** just above the latest 1-minute **swing high**. Only swings from the sweep onward count: the sweep low/high itself, or a later higher low / lower high. |
 | 6. Target | The **opposite end of the Asia range**. |
 
 You get one setup per day. The strategy cancels the setup when:
@@ -82,7 +84,7 @@ Turn all drawings off with **Show drawings = false** (for example, to make optim
    `Documents\NinjaTrader 8\bin\Custom\Strategies\`
 2. In NinjaTrader, open **New → NinjaScript Editor**, open the file and press **F5** to compile.
    (Or use **Tools → Import → NinjaScript Add-On** if you package it as a zip.)
-3. Open a **5 minute MNQ chart**. Use the trading hours template **CME US Index Futures ETH**, because the Asia and London sessions need overnight data.
+3. Open a **1 minute MNQ chart** (the 5-minute series for the MSS is added automatically). Use the trading hours template **CME US Index Futures ETH**, because the Asia and London sessions need overnight data.
 4. Add the strategy, set the parameters and enable it.
 
 > The session times use the **Time zone id** parameter (default `Eastern Standard Time`, which is New York time with daylight saving handled automatically). Your PC's time zone does not matter.
@@ -97,15 +99,15 @@ Turn all drawings off with **Show drawings = false** (for example, to make optim
 * Force exit at `1100` (on/off)
 * Skip day if range broken before London: `false`
 
-**2. Structure (5m)**
-* Swing strength `2` (fractal: 2 bars each side)
-* Structure lookback `36` bars
-* Min purge beyond Asia `1` tick
-* MSS needs candle close: `true` (set `false` to accept a wick break)
-* Max bars purge → MSS `24` (2 hours)
-* MSS displacement `0` (off). For example, `1.2` requires the MSS candle's body to be at least 1.2× ATR(14).
+**2. Sweep (1m) / MSS (5m)**
+* Swing strength `2` (fractal: 2 bars each side, used on both 1m and 5m)
+* Structure lookback `36` 5m bars (3 hours)
+* Min sweep beyond Asia `1` tick (1m)
+* 5m MSS needs candle close: `true` (set `false` to accept a wick break)
+* Max minutes sweep → 5m MSS `120`
+* MSS displacement `0` (off). For example, `1.2` requires the 5m MSS candle's body to be at least 1.2× ATR(14) on 5m.
 
-**3. Entry (PD arrays)**
+**3. Entry (1m)**
 * Toggle each type: FVG **on**; OB / Breaker / IFVG **off** (turn them on to also trade those)
 * Zone selection:
   * `Priority`: OB → FVG → Breaker → IFVG
@@ -114,24 +116,24 @@ Turn all drawings off with **Show drawings = false** (for example, to make optim
 * Entry level:
   * `Midpoint` (default): 50% of the FVG
   * `Proximal`: the edge of the FVG nearest to price
-* Min FVG size `2` ticks, OB lookback `5` bars
+* Min FVG size `2` ticks (also used for the 5m London marks), OB lookback `5` 1m bars
 
 **4. Risk / Prop firm**
 * Contracts `1` (fixed **1 lot**). *Risk per trade $* is `0` (off), and *Max contracts* is `1`.
 * Stop placement `SwingPoint` (default), stop buffer `4` ticks
-  * `SwingPoint`: buy → below the most recent confirmed 5m swing low under the entry; sell → above the most recent confirmed 5m swing high over the entry. If there is no later swing, this is the sweep low/high.
+  * `SwingPoint`: buy → below the most recent confirmed 1m swing low under the entry; sell → above the most recent confirmed 1m swing high over the entry. If there is no later swing, this is the sweep low/high.
   * `SweepExtreme`: always beyond the sweep low/high
   * `ZoneDistal`: beyond the far edge of the entry zone
 * Min stop `20` ticks (5 points). A swing closer than this to the entry is skipped and an older one is used, so the stop isn't set too tight.
 * Target offset `0` ticks. A positive value exits a few ticks **before** the Asia extreme.
 * Min R:R `1.5`
-* **Risk too high → no trade for that setup.** If the stop for the entry FVG is wider than **Max stop** `200` ticks (50 pts) **or** costs more than **Max risk $ per trade** `$100` (stop pts × $2 × 1 lot), the setup is cancelled for the day. The chart shows the reason, e.g. `No trade: Risk too high - stop 61.00 pts = $122.00 for 1 lot`.
+* **Risk too high → no trade for that setup.** If the stop for the entry FVG is wider than **Max stop** `200` ticks (50 pts) **or** costs more than **Max risk $ per trade** `$100` (stop pts × $2 × 1 lot), the setup is cancelled for the day. A different, deeper FVG is **not** used instead. The chart shows the reason, e.g. `No trade: Risk too high - stop 61.00 pts = $122.00 for 1 lot`.
 * Breakeven at R `0` (off). For example, `1` moves the stop to entry + 1 tick once price has gone 1R in your favour.
 
 ## Prop-firm checklist
 
 * Test it first in **Strategy Analyzer** and **Playback**, then on **Sim101**.
-* In Strategy Analyzer, set **Order fill resolution = High (1 minute)**. Otherwise the limit, stop and target fills on 5-minute bars can be optimistic.
+* In Strategy Analyzer, use 1-minute data. For the most realistic fills, set **Order fill resolution = High** (1 tick) if you have tick data.
 * Use **Risk per trade $** so that one loss stays well inside the firm's daily loss limit, including commissions.
 * For the live account, keep `Start behavior = Wait until flat`. Do not run a second copy of the strategy on the same account.
 * Check that your firm allows automated trading and trading through news. The default cancel time of 07:30 NY avoids having an unfilled order still working into the 08:30 data releases.
@@ -139,7 +141,7 @@ Turn all drawings off with **Show drawings = false** (for example, to make optim
 
 ## Notes and limitations
 
-* All logic runs on bar close (`Calculate.OnBarClose`) of the 5-minute primary series.
+* All logic runs on bar close (`Calculate.OnBarClose`): sweep and entry on every 1-minute close, MSS and London marks on every 5-minute close. The entry limit is placed on the first 1-minute close after the 5m MSS.
 * "Swing" means a fractal pivot, so it needs `Swing strength` bars on each side to confirm. If no confirmed swing exists, the strategy falls back to the extreme of the last few bars before the purge.
 * The strategy takes one trade per Asia/London cycle. After a stop-out it does not re-enter the same day.
 * This is a starting point for backtesting, not financial advice. Validate it over several months of data, and with your firm's rules, before you run it on a funded account.
