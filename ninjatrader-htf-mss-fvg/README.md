@@ -11,10 +11,14 @@ The strategy finds a market structure shift on the 4h chart, waits for price to 
    - The **4h leg** runs from the sweep low to the highest high since then.
 3. **Discount:** price must trade at or below `Discount / premium level` (50% = equilibrium) of the 4h leg.
    - If price makes a new high above the leg first, the range is extended and the strategy waits for a new retracement.
-4. **Entry:** the first bullish FVG on the entry timeframe (30 min by default, 15 or any other) that forms after the retracement.
+4. **Entry:** the first bullish FVG on the main entry timeframe (30 min) that forms after the retracement.
+   - **15 min backup:** 15 min FVGs are used when the 30 min has not given an entry:
+     - no 30 min entry within `Backup after (main bars)` (2) 30 min bars of the discount touch, or
+     - a 30 min order expired, its swing broke before the fill, or its FVG was skipped for risk or R:R (`Backup after a failed 30 min order`).
+   - Set `Backup entry timeframe` to 0 to turn the backup off. A 15 min order expires after `Backup order expiry` (8 bars = 2 hours).
    - A limit order goes at the FVG's CE (50%). Near or far edge is selectable.
    - With `Entry FVG must be in discount` on, the limit price itself must be in discount.
-5. **Stop:** below the entry-timeframe swing low of the retracement, minus `Stop buffer` (2 ticks).
+5. **Stop:** below the swing low of the retracement on the timeframe that gave the entry (30 or 15 min), minus `Stop buffer` (2 ticks).
 6. **Targets:**
    - **TP1:** `TP1 (R multiple)` (2R) for `TP1 partial %` (50%). The runner's stop then moves to breakeven + 1 tick.
    - **TP2:** the 4h leg high. It must be at least `Min R:R` (2R) away, otherwise the FVG is skipped.

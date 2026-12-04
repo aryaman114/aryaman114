@@ -19,9 +19,11 @@ using NinjaTrader.NinjaScript.DrawingTools;
 //
 //  BUY : a 4h swing low is swept, then a 4h candle closes above the last 4h swing high
 //        (bullish MSS). The 4h leg = MSS low -> leg high. Wait for price to retrace into
-//        DISCOUNT of that leg (below 50%), then buy the first bullish 30 / 15 min FVG that
-//        forms after the retracement. Stop below the 30 / 15 min swing low. TP1 = fixed R
-//        (partial, then breakeven), TP2 = the 4h leg high.
+//        DISCOUNT of that leg (below 50%), then buy the first bullish 30 min FVG that
+//        forms after the retracement. BACKUP: if the 30 min gives no entry (none within N bars,
+//        or its order expires / its swing breaks), a 15 min FVG is used instead.
+//        Stop below the swing low of that timeframe. TP1 = fixed R (partial, then breakeven),
+//        TP2 = the 4h leg high.
 //  SELL: exact mirror (4h high swept, close below the last 4h swing low, premium, bearish FVG).
 //
 //  Install: copy this file to  Documents\NinjaTrader 8\bin\Custom\Strategies\
@@ -62,8 +64,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             public int Dir;
             public double Top, Bottom;
-            public int Bar;          // middle candle (entry series)
-            public DateTime Time;
+            public int Bar;          // middle candle (bar index on its own series)
+            public DateTime Time;    // middle candle
+            public DateTime FirstTime;   // first candle of the 3-candle pattern
             public bool Valid = true;
         }
 
@@ -79,12 +82,17 @@ namespace NinjaTrader.NinjaScript.Strategies
             public double SweepPrice;
             public DateTime SweepTime;
 
-            public int TouchBar = -1;        // entry-series bar that first reached discount / premium
+            public bool Touched;             // price has reached discount / premium
+            public DateTime TouchStart;      // FVGs / swings after this time count (time of the bar before the touch)
             public DateTime TouchTime;
+            public double TouchPrice;
+            public int MainBarsSinceTouch;   // main-entry-timeframe bars without an entry since the touch
+            public bool BackupActive;        // 15 min backup FVGs may be used
             public Fvg EntryFvg;
             public double Entry, Stop, Tp1, Tp2;
             public int Qty, QtyA, QtyB;
-            public int ArmedBar;
+            public int ArmedBar, ArmedBip;   // bar index on the series that placed the order
+            public bool ArmedBackup;
             public DateTime ArmedTime;
             public bool BeMoved, Counted, FillDrawPending;
             public double CumProfitAtEntry;
@@ -97,12 +105,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private const int IdxHtf = 1;
         private int IdxEntry;
+        private int IdxBackup = -1;           // 15 min backup entry series (-1 = off)
 
         private readonly List<Swing> htfHighs = new List<Swing>();
         private readonly List<Swing> htfLows = new List<Swing>();
         private readonly Sweep bullSweep = new Sweep();   // sell-side taken -> waiting for bullish MSS
         private readonly Sweep bearSweep = new Sweep();   // buy-side taken  -> waiting for bearish MSS
-        private readonly List<Fvg> fvgs = new List<Fvg>();
+        private readonly List<Fvg> fvgs = new List<Fvg>();         // main entry timeframe (30 min)
+        private readonly List<Fvg> fvgsBackup = new List<Fvg>();   // backup entry timeframe (15 min)
 
         private Setup setup;                // the active setup (latest 4h MSS)
         private int setupId;
@@ -142,6 +152,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // 1. Timeframes
                 HtfMinutes = 240;
                 EntryMinutes = 30;
+                BackupEntryMinutes = 15;
                 HtfSwingStrength = 2;
 
                 // 2. 4h MSS
@@ -154,6 +165,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 FvgEntryLevel = HmfFvgEntryLevel.ConsequentEncroachment;
                 MinFvgTicks = 2;
                 EntryExpiryBars = 8;
+                BackupWaitBars = 2;
+                BackupAfterCancel = true;
+                BackupExpiryBars = 8;
 
                 // 4. Risk & targets
                 Sizing = HmfSizing.RiskBased;
@@ -197,11 +211,18 @@ namespace NinjaTrader.NinjaScript.Strategies
             else if (State == State.Configure)
             {
                 AddDataSeries(BarsPeriodType.Minute, HtfMinutes);          // index 1 : 4h
+                int next = 2;
                 IdxEntry = 0;
+                IdxBackup = -1;
                 if (EntryMinutes > 0)
                 {
-                    AddDataSeries(BarsPeriodType.Minute, EntryMinutes);    // index 2 : 30 / 15 min entry
-                    IdxEntry = 2;
+                    AddDataSeries(BarsPeriodType.Minute, EntryMinutes);    // index 2 : 30 min main entry
+                    IdxEntry = next++;
+                }
+                if (BackupEntryMinutes > 0 && BackupEntryMinutes != EntryMinutes)
+                {
+                    AddDataSeries(BarsPeriodType.Minute, BackupEntryMinutes);   // index 3 : 15 min backup entry
+                    IdxBackup = next++;
                 }
             }
             else if (State == State.DataLoaded)
@@ -215,10 +236,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         protected override void OnBarUpdate()
         {
             if (BarsInProgress == IdxHtf) { ProcessHtf(); return; }
-            if (BarsInProgress != IdxEntry) return;
+            if (BarsInProgress != IdxEntry && BarsInProgress != IdxBackup) return;
 
             inEntryBar = true;
-            try { ProcessEntryBar(); }
+            try { ProcessEntryBar(BarsInProgress == IdxBackup); }
             finally { inEntryBar = false; }
         }
 
@@ -370,17 +391,18 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         #region Entry timeframe
 
-        private void ProcessEntryBar()
+        // runs on the main entry timeframe (30 min) and, if on, the backup entry timeframe (15 min)
+        private void ProcessEntryBar(bool backup)
         {
             if (CurrentBar < 5) return;
 
-            if (BarsArray[IdxEntry].IsFirstBarOfSession)
+            if (!backup && BarsArray[IdxEntry].IsFirstBarOfSession)
             {
                 tradesToday = 0;
                 wonToday = false;
             }
 
-            UpdateFvgs();
+            UpdateFvgs(backup ? fvgsBackup : fvgs);
 
             Setup s = setup;
             int hhmm = NyHhmm(Time[0]);
@@ -392,11 +414,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     case SetupState.InTrade: ManageTrade(s); break;
                     case SetupState.Done: break;
-                    default: ProcessSetup(s, inWindow); break;
+                    default: ProcessSetup(s, inWindow, backup); break;
                 }
             }
 
-            if (CloseAtWindowEnd && !inWindow && Position.MarketPosition != MarketPosition.Flat && s != null)
+            if (!backup && CloseAtWindowEnd && !inWindow && Position.MarketPosition != MarketPosition.Flat && s != null)
             {
                 if (Position.MarketPosition == MarketPosition.Long) { ExitLong("Window end A", s.SigA); ExitLong("Window end B", s.SigB); }
                 else { ExitShort("Window end A", s.SigA); ExitShort("Window end B", s.SigB); }
@@ -405,40 +427,55 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (ShowDrawings)
             {
                 if (s != null && s.State != SetupState.Done) DrawRange(s);
-                DrawStatus();
+                if (!backup) DrawStatus();
             }
         }
 
-        private void UpdateFvgs()
+        private void UpdateFvgs(List<Fvg> list)
         {
             double minGap = MinFvgTicks * TickSize;
             if (Low[0] - High[2] >= minGap)
-                fvgs.Add(new Fvg { Dir = 1, Top = Low[0], Bottom = High[2], Bar = CurrentBar - 1, Time = Time[1] });
+                list.Add(new Fvg { Dir = 1, Top = Low[0], Bottom = High[2], Bar = CurrentBar - 1, Time = Time[1], FirstTime = Time[2] });
             if (Low[2] - High[0] >= minGap)
-                fvgs.Add(new Fvg { Dir = -1, Top = Low[2], Bottom = High[0], Bar = CurrentBar - 1, Time = Time[1] });
-            foreach (Fvg f in fvgs)
+                list.Add(new Fvg { Dir = -1, Top = Low[2], Bottom = High[0], Bar = CurrentBar - 1, Time = Time[1], FirstTime = Time[2] });
+            foreach (Fvg f in list)
             {
                 if (!f.Valid || f.Bar >= CurrentBar - 1) continue;
                 if (f.Dir > 0 ? Close[0] < f.Bottom : Close[0] > f.Top) f.Valid = false;   // closed through = mitigated
             }
-            if (fvgs.Count > 400) fvgs.RemoveRange(0, 150);
+            if (list.Count > 400) list.RemoveRange(0, 150);
         }
 
-        // price where discount ends (MMBM buys at / below it) or premium starts (sells at / above it)
+        // price where discount ends (buys at / below it) or premium starts (sells at / above it)
         private double PdLimit(Setup s)
         {
             double f = PdLevelPct / 100.0;
             return s.Dir > 0 ? s.Lo + (s.Hi - s.Lo) * f : s.Hi - (s.Hi - s.Lo) * f;
         }
 
-        private void ProcessSetup(Setup s, bool inWindow)
+        private void ResetTouch(Setup s)
+        {
+            s.Touched = false;
+            s.MainBarsSinceTouch = 0;
+            s.BackupActive = false;
+            s.EntryFvg = null;
+        }
+
+        private void ActivateBackup(Setup s, string why)
+        {
+            if (IdxBackup < 0 || s.BackupActive) return;
+            s.BackupActive = true;
+            Trace(string.Format("{0} {1} -> {2} backup FVGs now allowed", Time[0], why, TfName(true)));
+        }
+
+        private void ProcessSetup(Setup s, bool inWindow, bool backup)
         {
             int d = s.Dir;
             double far = d > 0 ? High[0] : Low[0];        // in the trade direction
             double near = d > 0 ? Low[0] : High[0];       // against it
 
-            // close beyond the 4h leg low (high) on the entry timeframe: the shift failed
-            if (d > 0 ? Close[0] < s.Lo : Close[0] > s.Hi) { EndSetup("price closed beyond the 4h leg low / high"); return; }
+            // close beyond the 4h leg low (high) on the main entry timeframe: the shift failed
+            if (!backup && (d > 0 ? Close[0] < s.Lo : Close[0] > s.Hi)) { EndSetup("price closed beyond the 4h leg low / high"); return; }
 
             // a new leg high (low) before the entry: the range grows, wait for a new retracement
             if (d > 0 ? far > s.Hi : far < s.Lo)
@@ -446,7 +483,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (d > 0) s.Hi = far; else s.Lo = far;
                 if (s.State == SetupState.Armed) { CancelEntryOrders(); Trace(string.Format("{0} new leg extreme before the fill: order cancelled", Time[0])); }
                 s.State = SetupState.WaitDiscount;
-                s.TouchBar = -1;
+                ResetTouch(s);
                 return;
             }
 
@@ -457,22 +494,38 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (d > 0 ? near <= pd : near >= pd)
                 {
                     s.State = SetupState.WaitFvg;
-                    s.TouchBar = CurrentBar;
+                    s.Touched = true;
+                    s.TouchStart = Time[1];
                     s.TouchTime = Time[0];
+                    s.TouchPrice = near;
+                    s.MainBarsSinceTouch = 0;
                     Trace(string.Format("{0} price reached {1} ({2}% of the 4h leg = {3})", Time[0], d > 0 ? "DISCOUNT" : "PREMIUM", PdLevelPct, F(pd)));
+                    if (IdxBackup >= 0 && BackupWaitBars == 0) ActivateBackup(s, "backup set to start at once");
                 }
                 else return;
             }
 
             if (s.State == SetupState.Armed) { UpdateArmed(s, inWindow); return; }
 
-            // ----- WaitFvg: the newest FVG in the trade direction that formed after the retracement -----
-            if (!inWindow || !CanTakeNewTrade()) return;
-            Fvg pick = null;
-            for (int i = fvgs.Count - 1; i >= 0; i--)
+            // ----- WaitFvg -----
+            // the 15 min backup is used only when the 30 min FVG has not given an entry
+            if (!backup)
             {
-                Fvg f = fvgs[i];
-                if (f.Dir != d || !f.Valid || f.Bar < s.TouchBar) continue;
+                s.MainBarsSinceTouch++;
+                if (IdxBackup >= 0 && BackupWaitBars > 0 && s.MainBarsSinceTouch > BackupWaitBars)
+                    ActivateBackup(s, string.Format("no {0} entry {1} bars after the retracement", TfName(false), BackupWaitBars));
+            }
+            else if (!s.BackupActive) return;
+
+            if (!inWindow || !CanTakeNewTrade()) return;
+
+            // the newest FVG in the trade direction that formed after the retracement
+            List<Fvg> list = backup ? fvgsBackup : fvgs;
+            Fvg pick = null;
+            for (int i = list.Count - 1; i >= 0; i--)
+            {
+                Fvg f = list[i];
+                if (f.Dir != d || !f.Valid || f.Time <= s.TouchStart) continue;
                 double e = FvgLevel(f, d);
                 if (RequireFvgInDiscount && (d > 0 ? e > pd : e < pd)) continue;
                 if (d > 0 ? Close[0] <= e : Close[0] >= e) continue;     // price already at / through it
@@ -482,12 +535,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (pick == null) return;
 
             double entry = Instrument.MasterInstrument.RoundToTickSize(FvgLevel(pick, d));
-            // stop beyond the entry-timeframe swing: the lowest low (highest high) of the retracement,
+            // stop beyond the swing on this timeframe: the lowest low (highest high) of the retracement,
             // from the discount / premium touch (or the FVG's first candle) up to now
             double swing = d > 0 ? double.MaxValue : double.MinValue;
-            for (int b = Math.Min(s.TouchBar, pick.Bar - 1); b <= CurrentBar; b++)
+            for (int ago = 0; ago <= CurrentBar; ago++)
             {
-                int ago = CurrentBar - b;
+                if (!(Time[ago] > s.TouchStart || Time[ago] >= pick.FirstTime)) break;
                 swing = d > 0 ? Math.Min(swing, Low[ago]) : Math.Max(swing, High[ago]);
             }
             double stop = Instrument.MasterInstrument.RoundToTickSize(swing - d * StopBufferTicks * TickSize);
@@ -501,9 +554,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             else if (d * (tp2 - entry) / risk < MinRR - 1e-9) why = "R:R to the 4h leg high / low below minimum";
             if (why != null)
             {
-                if (pick != s.EntryFvg) Trace(string.Format("{0} FVG skipped: {1}", Time[0], why));
-                s.EntryFvg = pick;      // remember it, so the reason is printed once
-                lastReason = why;
+                Trace(string.Format("{0} {1} FVG skipped: {2}", Time[0], TfName(backup), why));
+                pick.Valid = false;     // checked once; the next FVG gets its turn
+                lastReason = TfName(backup) + " FVG skipped: " + why;
+                if (!backup && BackupAfterCancel) ActivateBackup(s, TfName(false) + " FVG skipped");
                 return;
             }
 
@@ -517,29 +571,35 @@ namespace NinjaTrader.NinjaScript.Strategies
             s.QtyA = SplitA(s.Qty);
             s.QtyB = s.Qty - s.QtyA;
             s.ArmedBar = CurrentBar;
+            s.ArmedBip = BarsInProgress;
+            s.ArmedBackup = backup;
             s.ArmedTime = Time[0];
             s.State = SetupState.Armed;
-            lastReason = "";
+            lastReason = backup ? TfName(true) + " backup entry" : "";
             SubmitEntries(s);
-            Trace(string.Format("{0} {1} limit {2} x{3}, SL {4}, TP1 {5}, TP2 {6}", Time[0], d > 0 ? "BUY" : "SELL", F(entry), s.Qty, F(stop), F(s.Tp1), F(s.Tp2)));
+            Trace(string.Format("{0} {1} limit {2} x{3} on {4} FVG{5}, SL {6}, TP1 {7}, TP2 {8}", Time[0], d > 0 ? "BUY" : "SELL", F(entry), s.Qty,
+                TfName(backup), backup ? " (backup)" : "", F(stop), F(s.Tp1), F(s.Tp2)));
             if (ShowDrawings) DrawEntry(s);
         }
 
         private void UpdateArmed(Setup s, bool inWindow)
         {
+            if (BarsInProgress != s.ArmedBip) return;     // managed on the timeframe that placed the order
             int d = s.Dir;
-            bool expired = CurrentBar - s.ArmedBar > EntryExpiryBars;
+            bool expired = CurrentBar - s.ArmedBar > (s.ArmedBackup ? BackupExpiryBars : EntryExpiryBars);
             bool swingBroken = d > 0 ? Low[0] <= s.Stop : High[0] >= s.Stop;
             if (expired || swingBroken || !inWindow || !CanTakeNewTrade())
             {
                 CancelEntryOrders();
                 string why = expired ? "entry expired" : swingBroken ? "swing low / high broken before the fill" : "outside window / daily limit";
-                Trace(string.Format("{0} order cancelled: {1}", Time[0], why));
-                if (ShowDrawings) DrawLabel("xT" + s.Id + "_" + s.ArmedBar, "cancelled", Time[0], s.Entry, LabelBrush, -d * 14);
+                Trace(string.Format("{0} {1} order cancelled: {2}", Time[0], TfName(s.ArmedBackup), why));
+                if (ShowDrawings) DrawLabel("xT" + s.Id + "_" + s.ArmedBip + "_" + s.ArmedBar, "cancelled", Time[0], s.Entry, LabelBrush, -d * 14);
                 s.State = SetupState.WaitFvg;
-                if (swingBroken) s.TouchBar = CurrentBar;   // only FVGs after the new swing count
+                if (swingBroken) s.TouchStart = Time[1];            // only FVGs after the new swing count
                 if (s.EntryFvg != null) s.EntryFvg.Valid = false;   // a used FVG is not taken again
                 s.EntryFvg = null;
+                if (!s.ArmedBackup && BackupAfterCancel && (expired || swingBroken))
+                    ActivateBackup(s, TfName(false) + " order did not fill");
                 return;
             }
             if (ShowDrawings) DrawEntry(s);
@@ -590,13 +650,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             SetProfitTarget(s.SigB, CalculationMode.Price, s.Tp2);
             if (s.Dir > 0)
             {
-                if (s.QtyA > 0) EnterLongLimit(IdxEntry, true, s.QtyA, s.Entry, s.SigA);
-                EnterLongLimit(IdxEntry, true, s.QtyB, s.Entry, s.SigB);
+                if (s.QtyA > 0) EnterLongLimit(s.ArmedBip, true, s.QtyA, s.Entry, s.SigA);
+                EnterLongLimit(s.ArmedBip, true, s.QtyB, s.Entry, s.SigB);
             }
             else
             {
-                if (s.QtyA > 0) EnterShortLimit(IdxEntry, true, s.QtyA, s.Entry, s.SigA);
-                EnterShortLimit(IdxEntry, true, s.QtyB, s.Entry, s.SigB);
+                if (s.QtyA > 0) EnterShortLimit(s.ArmedBip, true, s.QtyA, s.Entry, s.SigA);
+                EnterShortLimit(s.ArmedBip, true, s.QtyB, s.Entry, s.SigB);
             }
         }
 
@@ -760,26 +820,27 @@ namespace NinjaTrader.NinjaScript.Strategies
             DrawLabel("eqT" + id, "4h " + PdLevelPct.ToString("0") + "% (" + (buy ? "buy below" : "sell above") + ")" + Px(pd), s.RangeTime, pd, LabelBrush, buy ? -10 : 10);
             DrawLabel("hiT" + id, buy ? "4h leg high = TP2" : "4h leg high", s.RangeTime, s.Hi, buy ? TargetBrush : LabelBrush, 12);
             DrawLabel("loT" + id, buy ? "4h leg low" : "4h leg low = TP2", s.RangeTime, s.Lo, buy ? LabelBrush : TargetBrush, -12);
-            if (s.TouchBar >= 0 && s.State != SetupState.WaitDiscount)
-                DrawLabel("tch" + id + "_" + s.TouchBar, buy ? "in discount" : "in premium", s.TouchTime, buy ? Low[CurrentBar - s.TouchBar] : High[CurrentBar - s.TouchBar], buy ? DiscountBrush : PremiumBrush, buy ? -14 : 14);
+            if (s.Touched && s.State != SetupState.WaitDiscount)
+                DrawLabel("tch" + id + "_" + s.TouchTime.Ticks, buy ? "in discount" : "in premium", s.TouchTime, s.TouchPrice, buy ? DiscountBrush : PremiumBrush, buy ? -14 : 14);
         }
 
         private void DrawEntry(Setup s)
         {
             int d = s.Dir;
-            string id = s.Id.ToString() + "_" + s.ArmedBar;
+            string id = s.Id.ToString() + "_" + s.ArmedBip + "_" + s.ArmedBar;
+            string tf = TfName(s.ArmedBackup) + (s.ArmedBackup ? " backup" : "");
             if (ShowEntryFvgs && s.EntryFvg != null)
             {
                 Brush fb = d > 0 ? BullFvgBrush : BearFvgBrush;
                 DrawBox("fvg" + id, s.EntryFvg.Time, s.EntryFvg.Top, Time[0], s.EntryFvg.Bottom, fb, FvgOpacity);
-                DrawLabel("fvgT" + id, MinutesName() + " FVG", s.EntryFvg.Time, d > 0 ? s.EntryFvg.Top : s.EntryFvg.Bottom, fb, d > 0 ? 12 : -12);
+                DrawLabel("fvgT" + id, tf + " FVG", s.EntryFvg.Time, d > 0 ? s.EntryFvg.Top : s.EntryFvg.Bottom, fb, d > 0 ? 12 : -12);
             }
             DateTime t0 = s.ArmedTime, t1 = Time[0];
             DrawLn("en" + id, t0, s.Entry, t1, s.Entry, EntryBrush, DashStyleHelper.Solid, 2);
             DrawLn("sl" + id, t0, s.Stop, t1, s.Stop, StopBrush, DashStyleHelper.Solid, 2);
             DrawLn("tp2" + id, t0, s.Tp2, t1, s.Tp2, TargetBrush, DashStyleHelper.Solid, 2);
             string size = string.Format(" | {0} ct, risk ${1:0}", s.Qty, RiskPerContract(s.Entry, s.Stop) * s.Qty);
-            DrawLabel("enT" + id, "ENTRY " + MinutesName() + " FVG" + Px(s.Entry) + (s.State == SetupState.Armed ? size : ""), t1, s.Entry, EntryBrush, 0);
+            DrawLabel("enT" + id, "ENTRY " + tf + " FVG" + Px(s.Entry) + (s.State == SetupState.Armed ? size : ""), t1, s.Entry, EntryBrush, 0);
             DrawLabel("slT" + id, (s.BeMoved ? "SL (BE)" : "SL swing") + Px(s.Stop), t1, s.Stop, StopBrush, 0);
             DrawLabel("tp2T" + id, "TP2 4h leg" + Px(s.Tp2), t1, s.Tp2, TargetBrush, 0);
             if (s.QtyA > 0)
@@ -789,21 +850,23 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
-        private string MinutesName()
+        private string TfName(bool backup)
         {
-            if (EntryMinutes <= 0) return "chart";
-            return EntryMinutes % 60 == 0 ? (EntryMinutes / 60) + "h" : EntryMinutes + "m";
+            int m = backup ? BackupEntryMinutes : EntryMinutes;
+            if (m <= 0) return "chart";
+            return m % 60 == 0 ? (m / 60) + "h" : m + "m";
         }
 
         private void DrawStatus()
         {
             if (!ShowStatusBox) return;
-            if (State != State.Realtime && CurrentBar < BarsArray[IdxEntry].Count - 2) return;
+            if (State != State.Realtime && CurrentBars[IdxEntry] < BarsArray[IdxEntry].Count - 2) return;
             string bias = htfBias > 0 ? "BULLISH (buys)" : htfBias < 0 ? "BEARISH (sells)" : "none yet";
             string st = setup == null ? "waiting for a 4h MSS" : setup.State.ToString();
             string size = Sizing == HmfSizing.RiskBased ? string.Format("max ${0:0} risk, up to {1} ct", MaxRiskDollars, MaxContracts) : Contracts + " ct (fixed)";
+            string tfs = TfName(false) + (IdxBackup >= 0 ? " (backup " + TfName(true) + (setup != null && setup.BackupActive && setup.State != SetupState.Done ? " ON" : "") + ")" : "");
             string txt = string.Format("4h MSS + {0} FVG | 4h bias: {1}\nSetup: {2}{3}\nSize: {4} | trades today: {5}/{6}{7}",
-                MinutesName(), bias, st, string.IsNullOrEmpty(lastReason) ? "" : " (" + lastReason + ")",
+                tfs, bias, st, string.IsNullOrEmpty(lastReason) ? "" : " (" + lastReason + ")",
                 size, tradesToday, MaxTradesPerDay, wonToday && StopAfterFirstWin ? " (done - won)" : "");
             Draw.TextFixed(this, "hmfStatus", txt, TextPosition.TopLeft);
         }
@@ -824,8 +887,13 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int EntryMinutes { get; set; }
 
         [NinjaScriptProperty]
+        [Range(0, 240)]
+        [Display(Name = "Backup entry timeframe (minutes)", Description = "Used only when the main entry timeframe gives no entry (see the Backup settings in 3. Entry). 15 = 15 min. 0 = no backup.", Order = 3, GroupName = "1. Timeframes")]
+        public int BackupEntryMinutes { get; set; }
+
+        [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "HTF swing strength", Description = "4h bars on each side that confirm a swing high / low.", Order = 3, GroupName = "1. Timeframes")]
+        [Display(Name = "HTF swing strength", Description = "4h bars on each side that confirm a swing high / low.", Order = 4, GroupName = "1. Timeframes")]
         public int HtfSwingStrength { get; set; }
 
         // ---------- 2. 4h MSS ----------
@@ -862,6 +930,20 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(1, 500)]
         [Display(Name = "Entry order expiry (bars)", Description = "Entry-timeframe bars a limit order waits before it is cancelled (8 x 30 min = 4 hours). The setup then looks for the next FVG.", Order = 5, GroupName = "3. Entry")]
         public int EntryExpiryBars { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 500)]
+        [Display(Name = "Backup after (main bars)", Description = "If no main-timeframe (30 min) FVG has given an entry this many 30 min bars after price reached discount / premium, 15 min FVGs are also used. 0 = 15 min FVGs count at once (30 min still preferred on the same bar).", Order = 6, GroupName = "3. Entry")]
+        public int BackupWaitBars { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Backup after a failed 30 min order", Description = "Also switch to 15 min FVGs when a 30 min entry order expires, its swing breaks before the fill, or its FVG is skipped (risk / R:R).", Order = 7, GroupName = "3. Entry")]
+        public bool BackupAfterCancel { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 500)]
+        [Display(Name = "Backup order expiry (bars)", Description = "Backup-timeframe bars a 15 min limit order waits before it is cancelled (8 x 15 min = 2 hours).", Order = 8, GroupName = "3. Entry")]
+        public int BackupExpiryBars { get; set; }
 
         // ---------- 4. Risk & targets ----------
         [NinjaScriptProperty]
