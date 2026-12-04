@@ -240,7 +240,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MaxContracts = 1;
                 StopMode = AslStopMode.SweepExtreme;
                 StopBufferTicks = 4;
-                TargetOffsetTicks = 0;
                 MinRR = 1.5;
                 UsePremiumDiscount = true;
                 FollowNearerFvg = true;
@@ -482,7 +481,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void TrySetupEntry(TimeSpan t)
         {
             bool isShort = sweepDir < 0;
-            double target = isShort ? asiaLow + TargetOffsetTicks * TickSize : asiaHigh - TargetOffsetTicks * TickSize;
+            // target = the Asia session LOW for a sell, the Asia session HIGH for a buy (no other target)
+            double target = isShort ? asiaLow : asiaHigh;
 
             if (Rel(t) >= Rel(tsOrderCancel))
             {
@@ -1693,11 +1693,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(0, 200)]
         [Display(Name = "Stop buffer (ticks)", Order = 5, GroupName = "4. Risk / Prop firm")]
         public int StopBufferTicks { get; set; }
-
-        [NinjaScriptProperty]
-        [Range(-200, 200)]
-        [Display(Name = "Target offset (ticks, + = before the level)", Order = 6, GroupName = "4. Risk / Prop firm")]
-        public int TargetOffsetTicks { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 20)]

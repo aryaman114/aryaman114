@@ -151,7 +151,7 @@ Turn all drawings off with **Show drawings = false** (for example, to make optim
   * `SwingPoint`: buy → below the most recent confirmed 1m swing low under the entry; sell → above the most recent confirmed 1m swing high over the entry (a later higher low / lower high can make the stop tighter)
   * `ZoneDistal`: beyond the far edge of the entry zone
 * Min stop `20` ticks (5 points). A zone whose stop would be closer than this is not used (with `SwingPoint`, a swing that close is skipped and an older one is used).
-* Target offset `0` ticks. A positive value exits a few ticks **before** the Asia extreme.
+* Target: always exactly the **Asia session high** (buy) / **Asia session low** (sell). There is no other target setting.
 * Min R:R `1.5`
 * **Risk too high → no trade for that setup.** If the stop for the entry FVG is wider than **Max stop** `200` ticks (50 pts) **or** costs more than **Max risk $ per trade** `$100` (stop pts × $2 × 1 lot), the setup is cancelled for the day. A different, deeper FVG is **not** used instead. The chart shows the reason, e.g. `No trade: Risk too high - stop 61.00 pts = $122.00 for 1 lot`.
 * Breakeven at R `0` (off). For example, `1` moves the stop to entry + 1 tick once price has gone 1R in your favour.
