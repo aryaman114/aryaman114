@@ -195,7 +195,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         #region Fields
 
-        private const int IdxHtf = 1, IdxSmt = 2;
+        private const int IdxHtf = 1;
+        private int IdxEntry, IdxSmt;   // entry series (0 = the chart itself) and SMT series, set in State.Configure
         private bool smtEnabled;
 
         private readonly List<Level> levels = new List<Level>();
@@ -204,7 +205,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private readonly List<Swing> ltfHighs = new List<Swing>();
         private readonly List<Swing> ltfLows = new List<Swing>();
         private int objId;
-        private bool inPrimaryBar;      // drawing is only done while processing the chart series
+        private bool inPrimaryBar;      // true while the entry-timeframe series is being processed (trade logic + its drawings)
 
         private Swing htfLastHigh, htfLastLow;
         private bool htfLastHighBroken, htfLastLowBroken;
@@ -258,6 +259,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // 1. Bias / timeframes
                 BiasMode = MMXMBiasMode.Auto;
                 HtfMinutes = 60;
+                EntryMinutes = 30;
                 HtfSwingStrength = 2;
 
                 // 2. SMR liquidity
@@ -390,13 +392,27 @@ namespace NinjaTrader.NinjaScript.Strategies
             else if (State == State.Configure)
             {
                 AddDataSeries(BarsPeriodType.Minute, HtfMinutes);   // index 1 : HTF
+                int next = 2;
+                IdxEntry = 0;
+                if (EntryMinutes > 0)
+                {
+                    AddDataSeries(BarsPeriodType.Minute, EntryMinutes);   // index 2 : entry timeframe (sweep, MSS, entry, orders)
+                    IdxEntry = next++;
+                }
                 smtEnabled = RequireSmt && !string.IsNullOrWhiteSpace(SmtInstrument);
+                IdxSmt = -1;
                 if (smtEnabled)
-                    AddDataSeries(SmtInstrument.Trim());           // index 2 : SMT instrument, same TF as chart
+                {
+                    if (EntryMinutes > 0)
+                        AddDataSeries(SmtInstrument.Trim(), BarsPeriodType.Minute, EntryMinutes);   // SMT instrument on the entry timeframe
+                    else
+                        AddDataSeries(SmtInstrument.Trim());                                        // SMT instrument on the chart timeframe
+                    IdxSmt = next++;
+                }
             }
             else if (State == State.DataLoaded)
             {
-                atr = ATR(BarsArray[0], 14);
+                atr = ATR(BarsArray[IdxEntry], 14);
                 try { nyTz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time"); }
                 catch { nyTz = TimeZoneInfo.Local; }
 
@@ -413,8 +429,21 @@ namespace NinjaTrader.NinjaScript.Strategies
         protected override void OnBarUpdate()
         {
             if (BarsInProgress == IdxHtf) { ProcessHtf(); return; }
-            if (BarsInProgress != 0) return;   // SMT series is only read, never processed
 
+            // chart series: only the chart-timeframe FVG / OB boxes
+            if (BarsInProgress == 0 && ShowDrawings && ShowHtfArrays)
+            {
+                if (ArrayDisplay == MMXMArrayDisplay.ChartTimeframe)
+                {
+                    UpdateChartArrays();
+                    DrawArraySet(chartSet);
+                }
+                else if (IdxEntry != 0) DrawArraySet(htfSet);
+            }
+
+            if (BarsInProgress != IdxEntry) return;   // SMT series is only read, never processed
+
+            // entry timeframe series: everything that finds and manages trades
             inPrimaryBar = true;
             try { OnPrimaryBar(); }
             finally { inPrimaryBar = false; }
@@ -424,7 +453,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (CurrentBar < Math.Max(5, MssSwingStrength * 2 + 2)) return;
 
-            if (Bars.IsFirstBarOfSession)
+            if (BarsArray[IdxEntry].IsFirstBarOfSession)
             {
                 tradesToday = 0;
                 wonToday = false;
@@ -449,8 +478,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             UpdateLtfSwings();
             UpdateLtfFvgs();
-            if (ShowDrawings && ShowHtfArrays && ArrayDisplay == MMXMArrayDisplay.ChartTimeframe)
-                UpdateChartArrays();
             UpdateSessionLevels(hhmm);
             UpdateConsolidations();
 
@@ -482,8 +509,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (ShowDrawings)
             {
-                if (ShowHtfArrays)
-                    DrawArraySet(ArrayDisplay == MMXMArrayDisplay.ChartTimeframe ? chartSet : htfSet);
+                if (ShowHtfArrays && IdxEntry == 0 && ArrayDisplay == MMXMArrayDisplay.HtfInput)
+                    DrawArraySet(htfSet);
                 DrawLtfFvgs();
                 DrawLiquidity();
                 DrawStatus();
@@ -1375,13 +1402,13 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (s.Dir > 0)
             {
-                if (qa > 0) EnterLongLimit(0, true, qa, s.EntryPrice, s.SigA);
-                EnterLongLimit(0, true, qb, s.EntryPrice, s.SigB);
+                if (qa > 0) EnterLongLimit(IdxEntry, true, qa, s.EntryPrice, s.SigA);
+                EnterLongLimit(IdxEntry, true, qb, s.EntryPrice, s.SigB);
             }
             else
             {
-                if (qa > 0) EnterShortLimit(0, true, qa, s.EntryPrice, s.SigA);
-                EnterShortLimit(0, true, qb, s.EntryPrice, s.SigB);
+                if (qa > 0) EnterShortLimit(IdxEntry, true, qa, s.EntryPrice, s.SigA);
+                EnterShortLimit(IdxEntry, true, qb, s.EntryPrice, s.SigB);
             }
         }
 
@@ -1448,8 +1475,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     string txt = (d > 0 ? "BUY " : "SELL ") + s.EntryDesc;
                     DrawingTool a = d > 0
-                        ? (DrawingTool)Draw.ArrowUp(this, "fill" + s.Id, false, 0, Low[0] - 4 * TickSize, EntryBrush)
-                        : (DrawingTool)Draw.ArrowDown(this, "fill" + s.Id, false, 0, High[0] + 4 * TickSize, EntryBrush);
+                        ? (DrawingTool)Draw.ArrowUp(this, "fill" + s.Id, false, Time[0], Low[0] - 4 * TickSize, EntryBrush)
+                        : (DrawingTool)Draw.ArrowDown(this, "fill" + s.Id, false, Time[0], High[0] + 4 * TickSize, EntryBrush);
                     Unlock(a);
                     DrawLabel("fillT" + s.Id, txt, 0, d > 0 ? Low[0] - 4 * TickSize : High[0] + 4 * TickSize, EntryBrush, -d * 22);
                 }
@@ -1597,10 +1624,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             Unlock(Draw.Line(this, tag, false, t0, y0, t1, y1, brush, dash, width));
         }
 
+        // barsAgo is counted on the series being processed (the entry timeframe) and anchored by time,
+        // so labels land on the right candle whatever the chart timeframe is.
         private void DrawLabel(string tag, string text, int barsAgo, double y, Brush brush, int yPixelOffset)
         {
-            Unlock(Draw.Text(this, tag, false, text, barsAgo, y, yPixelOffset, brush, LabelFont,
-                System.Windows.TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0));
+            DrawLabel(tag, text, Time[Math.Max(0, Math.Min(barsAgo, CurrentBar))], y, brush, yPixelOffset);
         }
 
         private void DrawLabel(string tag, string text, DateTime time, double y, Brush brush, int yPixelOffset)
@@ -1614,6 +1642,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         // Chart-timeframe FVGs, order blocks and swings (only used for drawing)
         private void UpdateChartArrays()
         {
+            if (CurrentBar < 6) return;   // needs a few bars for FVGs / OBs
             double minGap = MinFvgTicks * TickSize;
             if (Low[0] - High[2] >= minGap)
             {
@@ -1932,12 +1961,13 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void DrawStatus()
         {
             if (!ShowStatusBox) return;
-            if (State != State.Realtime && CurrentBar < Count - 2) return;
+            if (State != State.Realtime && CurrentBar < BarsArray[IdxEntry].Count - 2) return;
             string bias = htfBias > 0 ? "BULLISH (MMBM)" : htfBias < 0 ? "BEARISH (MMSM)" : "undefined";
-            string txt = string.Format("MMXM | HTF {0}m bias: {1} | mode: {2}\nEntry: {3} | MSS: {4}, {5}\nLong: {6}  Short: {7} | trades today: {8}/{9}{10}",
-                HtfMinutes, bias, BiasMode, EntryDescription(EntryModel), MssBreakType, MssReference,
+            string txt = string.Format("MMXM | HTF {0} bias: {1} | mode: {2}\nEntry TF {11}: {3} | MSS: {4}, {5}\nLong: {6}  Short: {7} | trades today: {8}/{9}{10}",
+                MinutesName(HtfMinutes), bias, BiasMode, EntryDescription(EntryModel), MssBreakType, MssReference,
                 longSetup.State, shortSetup.State, tradesToday, MaxTradesPerDay,
-                wonToday && StopAfterFirstWin ? " (done - won)" : "");
+                wonToday && StopAfterFirstWin ? " (done - won)" : "",
+                EntryMinutes > 0 ? MinutesName(EntryMinutes) : BarsPeriodName(BarsPeriod));
             Draw.TextFixed(this, "mmxmStatus", txt, TextPosition.TopLeft);
         }
 
@@ -1956,8 +1986,13 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int HtfMinutes { get; set; }
 
         [NinjaScriptProperty]
+        [Range(0, 1440)]
+        [Display(Name = "Entry timeframe (minutes)", Description = "Timeframe for the sweep (SMR), MSS, entry FVG / OTE / breaker, consolidations and orders. 30 = 30 min, 15 = 15 min, 5 = 5 min. 0 = use the chart's own timeframe.", Order = 3, GroupName = "1. Bias & timeframes")]
+        public int EntryMinutes { get; set; }
+
+        [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "HTF swing strength", Description = "Bars each side to confirm an HTF swing high/low.", Order = 3, GroupName = "1. Bias & timeframes")]
+        [Display(Name = "HTF swing strength", Description = "Bars each side to confirm an HTF swing high/low.", Order = 4, GroupName = "1. Bias & timeframes")]
         public int HtfSwingStrength { get; set; }
 
         // ---------- 2. Smart Money Reversal ----------

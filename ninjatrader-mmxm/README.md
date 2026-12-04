@@ -1,7 +1,7 @@
 # ICT MMXM strategy for NinjaTrader 8
 
 `MMXMStrategy.cs` is a NinjaTrader 8 strategy that trades the ICT **Market Maker Buy Model (MMBM)** and **Market Maker Sell Model (MMSM)**.
-It runs on any instrument. You choose the higher timeframe in the inputs.
+It runs on any instrument. You choose the higher timeframe and the **entry timeframe (default 30 min)** in the inputs.
 
 ## Diagrams
 
@@ -18,9 +18,22 @@ It runs on any instrument. You choose the higher timeframe in the inputs.
 
 1. Copy `MMXMStrategy.cs` to `Documents\NinjaTrader 8\bin\Custom\Strategies\`.
 2. In NinjaTrader, open **New → NinjaScript Editor**, then press **F5** to compile.
-3. Open a chart on your **entry timeframe** (for example 5 min). Go to **Strategies → MMXMStrategy**, check the inputs, then enable it.
+3. Open a chart (any timeframe, a 30 min chart is easiest to follow). Go to **Strategies → MMXMStrategy**, check the inputs, then enable it.
+   The strategy loads the **entry timeframe** (default 30 min) itself, so the chart does not have to be 30 min.
    Load at least **30 days** of data so the higher-timeframe swings and arrays have enough history.
 4. Backtest it first in the **Strategy Analyzer**, then forward-test it on a **Sim** account before trading real money.
+
+## Timeframes (input group *1. Bias & timeframes*)
+
+| Input | Default | What it does |
+|---|---|---|
+| HTF minutes | 60 | Higher timeframe: bias, HTF swing liquidity and HTF FVG / OB arrays. Keep it **above** the entry timeframe (60 or 240 with a 30 min entry). |
+| **Entry timeframe (minutes)** | **30** | Timeframe for everything that finds and manages a trade: the SMR raid, the MSS, the entry FVG / OTE / breaker / IOFED, session and previous-day levels, consolidation (phase) boxes, and the orders. Set 15, 5, 60 … to change it, or **0** to use the chart's own timeframe. |
+
+- The strategy adds the entry timeframe as its own data series, so it trades 30 min setups even on a 5 min or 1h chart. The entry drawings are placed by time, so they line up with the right candles on any chart.
+- The chart-timeframe FVG boxes (*FVG / OB timeframe* = `ChartTimeframe`) still follow the chart you opened.
+- Inputs counted in **bars** (MSS lookback, max bars raid → MSS, FVG wait bars, entry expiry, consolidation bars, SMT lookback) count **entry-timeframe bars**. With 30 min bars, 12 bars of entry expiry is 6 hours.
+- If *Require SMT divergence* is on, the SMT instrument is loaded on the entry timeframe too.
 
 ## The rules the code follows
 
@@ -99,7 +112,7 @@ The MSS line's colour, width, style (solid, dash, dot) and label text are set in
 
 ### MMXM phase boxes (input group *10. MMXM phases*)
 
-The strategy finds price **consolidations** on the chart timeframe: at least *Consolidation min bars* bars (default 8) whose total height fits inside *Consolidation max height* × ATR(14) (default 2.0).
+The strategy finds price **consolidations** on the entry timeframe: at least *Consolidation min bars* bars (default 8) whose total height fits inside *Consolidation max height* × ATR(14) (default 2.0).
 A consolidation ends when a candle **closes** outside it, and the direction of that close is its break direction.
 When an MSS confirms, the strategy labels the ranges around it:
 
@@ -161,6 +174,7 @@ A pending entry is cancelled in any of these cases:
 |---|---|---|
 | Bias | Bias mode | `Auto` (also `LongOnly`, `ShortOnly`, `Both`) |
 | Bias | HTF minutes | 60 |
+| Bias | **Entry timeframe (minutes)** | **30** (0 = chart timeframe) |
 | Bias | HTF swing strength | 2 |
 | MSS | Break type / reference swing / swing strength / lookback | BodyClose / NearestSwing / 2 / 40 bars |
 | SMR | Raid: HTF swing, previous day, Asia/London | all on |
