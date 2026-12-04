@@ -13,7 +13,7 @@ An automated ICT-style **Asia range → London purge → 5m MSS → PD-array ent
 | 1. Asia range | Records the high and low of the Asia session (default **20:00–00:00 New York**). |
 | 2. London purge | During London (default **02:00–05:00 NY**) it waits for price to trade beyond **one** end of the Asia range. |
 | 3. 5m MSS | After the purge, a 5-minute candle must **close** through the swing that launched the run into the purge. For a high purge that is the last swing low before the purge high; for a low purge it is the last swing high. |
-| 4. Entry | It places a **limit order** at the first PD array present in the purge/MSS leg: **Order Block → FVG → Breaker Block → Inverse FVG** (you can change the order). |
+| 4. Entry | A **1-lot limit order at the 50% midpoint of the FVG** created by the move away from the sweep. Order block, breaker and inverse FVG entries are available but off by default. |
 | 5. Stop | **Buy:** just below the latest 5m **swing low**. **Sell:** just above the latest 5m **swing high**. Only swings from the sweep onward count: the sweep low/high itself, or a later higher low / lower high. |
 | 6. Target | The **opposite end of the Asia range**. |
 
@@ -31,6 +31,25 @@ You get one setup per day. The strategy cancels the setup when:
 * **Inverse FVG**: a bullish FVG from the run up into the purge that a later candle has closed through.
 
 A zone only counts if price has not come back to the entry level since the zone became valid (it is still "unmitigated"). It also has to pass the **Min R:R**, **Min stop** and **Max stop** filters.
+
+## What is drawn on the chart
+
+| Object | Meaning |
+|---|---|
+| Grey box + `ASIA H … L … (pts)` | The Asia range, drawn live while it builds |
+| Dashed orange / blue lines | Asia high / low, extended right with price labels |
+| Dotted vertical lines | London open and London close |
+| Arrow + `Asia High swept` / `Asia Low swept` | The London sweep |
+| Gold line + dot + `MSS price` | The swing that was broken, from the swing point to the MSS candle |
+| Faint grey boxes | Every FVG (or other enabled zone) found in the setup leg |
+| Purple box + dashed 50% line | The FVG used for the entry |
+| Red diamond | The swing high/low the stop is placed behind |
+| Blue / red / green lines | Entry (`SELL 1 lot @ …`), stop (`SL … (-pts)`), target (`TP … (+pts, RR)`) |
+| `TP hit +pts` / `SL hit -pts` | The result, written on the exit bar |
+| `No trade: …` | Why the day was skipped (no sweep, no MSS, target already hit, …) |
+| Panel in the top-left corner | Live status: current step, Asia H/L, bias, MSS level, order details, last result |
+
+Turn all drawings off with **Show drawings = false** (for example, to make optimisation faster).
 
 ## Install
 
@@ -62,18 +81,18 @@ A zone only counts if price has not come back to the entry level since the zone 
 * MSS displacement `0` (off). For example, `1.2` requires the MSS candle's body to be at least 1.2× ATR(14).
 
 **3. Entry (PD arrays)**
-* Toggle each type: OB / FVG / Breaker / IFVG
+* Toggle each type: FVG **on**; OB / Breaker / IFVG **off** (turn them on to also trade those)
 * Zone selection:
   * `Priority`: OB → FVG → Breaker → IFVG
   * `Nearest`: the zone closest to price, which fills most often
   * `BestRR`
 * Entry level:
-  * `Proximal`: the zone edge
-  * `Midpoint`: 50% of the zone
+  * `Midpoint` (default): 50% of the FVG
+  * `Proximal`: the edge of the FVG nearest to price
 * Min FVG size `2` ticks, OB lookback `5` bars
 
 **4. Risk / Prop firm**
-* Contracts `1` (fixed), **or** set *Risk per trade $*. The strategy then sizes contracts from the stop distance (MNQ = $2/point) and caps the size at *Max contracts*.
+* Contracts `1` (fixed **1 lot**). *Risk per trade $* is `0` (off), and *Max contracts* is `1`.
 * Stop placement `SwingPoint` (default), stop buffer `4` ticks
   * `SwingPoint`: buy → below the most recent confirmed 5m swing low under the entry; sell → above the most recent confirmed 5m swing high over the entry. If there is no later swing, this is the sweep low/high.
   * `SweepExtreme`: always beyond the sweep low/high

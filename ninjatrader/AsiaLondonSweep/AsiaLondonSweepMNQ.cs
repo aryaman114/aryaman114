@@ -80,6 +80,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public double Target;
             public double RR;
             public int Qty;
+            public int StopBar = -1; // bar of the swing used for the stop
         }
 
         private const string LongSignal  = "ASL_Long";
@@ -112,6 +113,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         private bool beMoved;
 
         private ATR atr;
+
+        // drawing / status
+        private bool prevInLondon;
+        private int orderBar = -1;
+        private bool finalDrawn;
+        private string lastOutcome = "-";
+        private double entryFillPrice, exitPrice;
+        private string exitName = "";
+        private bool exitPending;
 
         #endregion
 
@@ -161,19 +171,19 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DisplacementAtrMult = 0.0;
 
                 // Entry zones
-                UseOrderBlock = true;
+                UseOrderBlock = false;
                 UseFvg = true;
-                UseBreaker = true;
-                UseIfvg = true;
+                UseBreaker = false;
+                UseIfvg = false;
                 ZoneSelection = AslZoneSelection.Priority;
-                EntryLevel = AslEntryLevel.Proximal;
+                EntryLevel = AslEntryLevel.Midpoint;
                 MinFvgTicks = 2;
                 ObLookbackBars = 5;
 
                 // Risk
                 Contracts = 1;
                 RiskPerTradeCurrency = 0;
-                MaxContracts = 5;
+                MaxContracts = 1;
                 StopMode = AslStopMode.SwingPoint;
                 StopBufferTicks = 4;
                 TargetOffsetTicks = 0;
@@ -244,6 +254,21 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             ManageOpenPosition(t);
 
+            ProcessSetup(t, inAsia, inLondon);
+
+            if (ShowDrawings)
+            {
+                DrawSessionMarkers(inLondon);
+                DrawCycle();
+                DrawExitLabel();
+                DrawStatus();
+            }
+            prevInLondon = inLondon;
+        }
+
+        /// <summary>The setup state machine: Asia range -> London purge -> MSS -> entry.</summary>
+        private void ProcessSetup(TimeSpan t, bool inAsia, bool inLondon)
+        {
             // ---------- 1. build the Asia range ----------
             if (state == SetupState.BuildingAsia)
             {
@@ -272,7 +297,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                     }
                     else
                         EndCycle("No purge of the Asia range during London");
-                    DrawCycle();
                     return;
                 }
 
@@ -283,7 +307,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (highPurged && lowPurged)
                 {
                     EndCycle("Both Asia extremes purged in the same bar");
-                    DrawCycle();
                     return;
                 }
 
@@ -298,13 +321,20 @@ namespace NinjaTrader.NinjaScript.Strategies
                                    : "Asia LOW purged in London -> looking for bullish MSS");
                     if (ShowDrawings)
                     {
-                        if (highPurged) Draw.ArrowDown(this, DrawTag("sweep"), false, 0, High[0] + 4 * TickSize, Brushes.OrangeRed);
-                        else Draw.ArrowUp(this, DrawTag("sweep"), false, 0, Low[0] - 4 * TickSize, Brushes.DodgerBlue);
+                        if (highPurged)
+                        {
+                            Draw.ArrowDown(this, DrawTag("sweep"), false, 0, High[0] + 4 * TickSize, Brushes.OrangeRed);
+                            Draw.Text(this, DrawTag("sweeptxt"), "Asia High swept", 0, High[0] + 14 * TickSize, Brushes.OrangeRed);
+                        }
+                        else
+                        {
+                            Draw.ArrowUp(this, DrawTag("sweep"), false, 0, Low[0] - 4 * TickSize, Brushes.DodgerBlue);
+                            Draw.Text(this, DrawTag("sweeptxt"), "Asia Low swept", 0, Low[0] - 14 * TickSize, Brushes.DodgerBlue);
+                        }
                     }
                 }
                 else
                 {
-                    DrawCycle();
                     return;
                 }
             }
@@ -318,7 +348,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (isShort ? Low[0] < asiaLow : High[0] > asiaHigh)
                 {
                     EndCycle("Opposite Asia extreme taken before MSS");
-                    DrawCycle();
                     return;
                 }
 
@@ -347,7 +376,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                         if (ShowDrawings)
                         {
                             Draw.Line(this, DrawTag("mss"), false, CurrentBar - refSwingBar, lvl, 0, lvl, Brushes.Gold, DashStyleHelper.Solid, 2);
-                            Draw.Text(this, DrawTag("msstxt"), "MSS", CurrentBar - refSwingBar, lvl + (isShort ? -1 : 1) * 6 * TickSize, Brushes.Gold);
+                            Draw.Text(this, DrawTag("msstxt"), "MSS " + FormatPrice(lvl), CurrentBar - refSwingBar, lvl + (isShort ? -1 : 1) * 6 * TickSize, Brushes.Gold);
+                            Draw.Dot(this, DrawTag("mssswing"), false, CurrentBar - refSwingBar, lvl, Brushes.Gold);
                         }
                     }
                 }
@@ -358,7 +388,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                         EndCycle("No MSS within " + MaxBarsSweepToMss + " bars of the purge");
                     else if (Rel(t) > Rel(tsMssDeadline))
                         EndCycle("No MSS before the MSS deadline");
-                    DrawCycle();
                     return;
                 }
             }
@@ -372,8 +401,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 ManageWorkingOrder(t);
             }
-
-            DrawCycle();
         }
 
         #endregion
@@ -424,13 +451,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             Msg(string.Format("{0} LIMIT x{1} @ {2} | SL {3} | TP {4} | RR {5:0.00} | zone {6} [{7} - {8}]",
                 isShort ? "SELL" : "BUY", z.Qty, z.Entry, z.Stop, z.Target, z.RR, z.Type, z.Bottom, z.Top));
 
-            if (ShowDrawings)
-            {
-                Draw.Rectangle(this, DrawTag("zone"), false, CurrentBar - z.OriginBar, z.Top, 0, z.Bottom,
-                    Brushes.MediumPurple, Brushes.MediumPurple, 25);
-                Draw.Text(this, DrawTag("zonetxt"), z.Type.ToString(), CurrentBar - z.OriginBar,
-                    isShort ? z.Top + 6 * TickSize : z.Bottom - 6 * TickSize, Brushes.MediumPurple);
-            }
+            orderBar = CurrentBar;
         }
 
         private void ManageWorkingOrder(TimeSpan t)
@@ -456,6 +477,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         private Zone SelectZone(bool isShort, double target)
         {
             List<Zone> candidates = ScanZones(isShort);
+            if (ShowDrawings)
+                foreach (Zone c in candidates)
+                    Draw.Rectangle(this, DrawTag("cand" + c.Type + c.OriginBar), false, CurrentBar - c.OriginBar, c.Top, 0, c.Bottom,
+                        Brushes.Gray, Brushes.Gray, 10);
             List<Zone> valid = candidates.Where(z => BuildPlan(z, isShort, target)).ToList();
             if (valid.Count == 0)
                 return null;
@@ -553,12 +578,16 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             double buffer = StopBufferTicks * TickSize;
             double stop;
+            int stopBar = sweepExtremeBar;
             if (StopMode == AslStopMode.SwingPoint)
-                stop = SwingStop(isShort, entry, buffer);
+                stop = SwingStop(isShort, entry, buffer, out stopBar);
             else if (StopMode == AslStopMode.SweepExtreme)
                 stop = isShort ? sweepExtreme + buffer : sweepExtreme - buffer;
             else
+            {
                 stop = isShort ? distal + buffer : distal - buffer;
+                stopBar = z.OriginBar;
+            }
             stop = RoundTick(stop);
             double tgt = RoundTick(target);
 
@@ -608,6 +637,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             z.Target = tgt;
             z.RR = rr;
             z.Qty = qty;
+            z.StopBar = stopBar;
             return true;
         }
 
@@ -618,8 +648,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         /// lower high). A swing closer than MinStopTicks is skipped in favour of an older one, and if
         /// none qualifies the purge extreme is used.
         /// </summary>
-        private double SwingStop(bool isShort, double entry, double buffer)
+        private double SwingStop(bool isShort, double entry, double buffer, out int bar)
         {
+            bar = sweepExtremeBar;
             for (int i = swings.Count - 1; i >= 0; i--)
             {
                 SwingPoint sw = swings[i];
@@ -633,6 +664,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     continue;
                 if (Math.Abs(st - entry) < MinStopTicks * TickSize)
                     continue;
+                bar = sw.Bar;
                 return st;
             }
             return isShort ? sweepExtreme + buffer : sweepExtreme - buffer;
@@ -710,11 +742,27 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
+        protected override void OnExecutionUpdate(Execution execution, string executionId, double price, int quantity,
+            MarketPosition marketPosition, string orderId, DateTime time)
+        {
+            if (execution.Order == null)
+                return;
+            string n = execution.Order.Name;
+            if (n == LongSignal || n == ShortSignal)
+                entryFillPrice = price;
+            else
+            {
+                exitPrice = price;
+                exitName = n;
+            }
+        }
+
         protected override void OnPositionUpdate(Position position, double averagePrice, int quantity, MarketPosition marketPosition)
         {
             if (marketPosition == MarketPosition.Flat && state == SetupState.InTrade)
             {
                 state = SetupState.Done;
+                exitPending = true;
                 Msg("Position closed - done for this session");
             }
         }
@@ -744,15 +792,26 @@ namespace NinjaTrader.NinjaScript.Strategies
             activeZone = null;
             pendingCancel = false;
             beMoved = false;
+            orderBar = -1;
+            finalDrawn = false;
+            exitPending = false;
+            lastOutcome = "-";
         }
 
         private void EndCycle(string reason)
         {
             if (entryOrder != null || state == SetupState.OrderWorking)
                 CancelWorkingEntry();
-            if (state != SetupState.InTrade)
+            bool wasInTrade = state == SetupState.InTrade;
+            if (!wasInTrade)
                 state = SetupState.Done;
             Msg("Setup ended: " + reason);
+            if (!wasInTrade)
+            {
+                lastOutcome = "No trade: " + reason;
+                if (ShowDrawings)
+                    Draw.Text(this, DrawTag("end"), "No trade: " + reason, 0, Math.Max(High[0], asiaHigh) + 20 * TickSize, Brushes.Gray);
+            }
         }
 
         private void CancelWorkingEntry()
@@ -762,22 +821,133 @@ namespace NinjaTrader.NinjaScript.Strategies
                 CancelOrder(entryOrder);
         }
 
+        private void DrawSessionMarkers(bool inLondon)
+        {
+            if (CurrentBar < 1 || cycleId < 0)
+                return;
+            double y = Math.Max(High[1], asiaHigh) + 30 * TickSize;
+            if (inLondon && !prevInLondon)
+            {
+                Draw.VerticalLine(this, DrawTag("lonopen"), 1, Brushes.SteelBlue, DashStyleHelper.Dot, 1);
+                Draw.Text(this, DrawTag("lonopentxt"), "London open", 1, y, Brushes.SteelBlue);
+            }
+            else if (!inLondon && prevInLondon)
+            {
+                Draw.VerticalLine(this, DrawTag("lonclose"), 1, Brushes.SteelBlue, DashStyleHelper.Dot, 1);
+                Draw.Text(this, DrawTag("lonclosetxt"), "London close", 1, y, Brushes.SteelBlue);
+            }
+        }
+
+        /// <summary>Redraws the cycle's objects so they extend to the current bar; frozen once the cycle is done.</summary>
         private void DrawCycle()
         {
-            if (!ShowDrawings || cycleId < 0 || state == SetupState.Idle || state == SetupState.BuildingAsia)
+            if (cycleId < 0 || state == SetupState.Idle)
                 return;
-            if (state == SetupState.Done || state == SetupState.InTrade)
-                return; // leave the last drawn version in place
+            if (state == SetupState.Done)
+            {
+                if (finalDrawn)
+                    return;
+                finalDrawn = true; // one last extension on the bar the cycle ended
+            }
 
             int startAgo = CurrentBar - asiaStartBar;
-            Draw.Rectangle(this, DrawTag("asia"), false, startAgo, asiaHigh, CurrentBar - asiaEndBar, asiaLow,
-                Brushes.SlateGray, Brushes.SlateGray, 10);
+            bool building = state == SetupState.BuildingAsia;
+            int endAgo = building ? 0 : CurrentBar - asiaEndBar;
+
+            // Asia range box + label
+            Draw.Rectangle(this, DrawTag("asia"), false, startAgo, asiaHigh, endAgo, asiaLow, Brushes.SlateGray, Brushes.SlateGray, 12);
+            Draw.Text(this, DrawTag("asiatxt"),
+                string.Format("ASIA  H {0}  L {1}  ({2:0.00} pts)", FormatPrice(asiaHigh), FormatPrice(asiaLow), asiaHigh - asiaLow),
+                startAgo, asiaHigh + 10 * TickSize, Brushes.SlateGray);
+            if (building)
+                return;
+
+            // Asia high / low extended to the right
             Draw.Line(this, DrawTag("ah"), false, startAgo, asiaHigh, 0, asiaHigh, Brushes.OrangeRed, DashStyleHelper.Dash, 1);
             Draw.Line(this, DrawTag("al"), false, startAgo, asiaLow, 0, asiaLow, Brushes.DodgerBlue, DashStyleHelper.Dash, 1);
+            Draw.Text(this, DrawTag("ahtxt"), "Asia High " + FormatPrice(asiaHigh), 0, asiaHigh + 4 * TickSize, Brushes.OrangeRed);
+            Draw.Text(this, DrawTag("altxt"), "Asia Low " + FormatPrice(asiaLow), 0, asiaLow - 4 * TickSize, Brushes.DodgerBlue);
 
-            if (activeZone != null && state == SetupState.OrderWorking)
-                Draw.Rectangle(this, DrawTag("zone"), false, CurrentBar - activeZone.OriginBar, activeZone.Top, 0, activeZone.Bottom,
-                    Brushes.MediumPurple, Brushes.MediumPurple, 25);
+            if (activeZone == null || orderBar < 0)
+                return;
+
+            Zone z = activeZone;
+            bool isShort = sweepDir < 0;
+            int zAgo = CurrentBar - z.OriginBar;
+            int oAgo = CurrentBar - orderBar;
+
+            // entry zone + its 50% line
+            Draw.Rectangle(this, DrawTag("zone"), false, zAgo, z.Top, 0, z.Bottom, Brushes.MediumPurple, Brushes.MediumPurple, 30);
+            double mid = (z.Top + z.Bottom) / 2.0;
+            Draw.Line(this, DrawTag("zonemid"), false, zAgo, mid, 0, mid, Brushes.MediumPurple, DashStyleHelper.Dash, 1);
+            Draw.Text(this, DrawTag("zonetxt"), z.Type + (EntryLevel == AslEntryLevel.Midpoint ? " (entry 50%)" : " (entry edge)"),
+                zAgo, isShort ? z.Top + 6 * TickSize : z.Bottom - 6 * TickSize, Brushes.MediumPurple);
+
+            // swing used for the stop
+            if (z.StopBar >= 0)
+            {
+                double swingPx = isShort ? H(z.StopBar) : L(z.StopBar);
+                Draw.Diamond(this, DrawTag("stopswing"), false, CurrentBar - z.StopBar, swingPx, Brushes.Red);
+            }
+
+            // entry / stop / target lines with labels at the right edge
+            string side = isShort ? "SELL" : "BUY";
+            Draw.Line(this, DrawTag("entry"), false, oAgo, z.Entry, 0, z.Entry, Brushes.DodgerBlue, DashStyleHelper.Solid, 2);
+            Draw.Line(this, DrawTag("sl"), false, oAgo, z.Stop, 0, z.Stop, Brushes.Red, DashStyleHelper.Solid, 2);
+            Draw.Line(this, DrawTag("tp"), false, oAgo, z.Target, 0, z.Target, Brushes.LimeGreen, DashStyleHelper.Solid, 2);
+            Draw.Text(this, DrawTag("entrytxt"), string.Format("{0} {1} lot @ {2}", side, z.Qty, FormatPrice(z.Entry)), 0, z.Entry, Brushes.DodgerBlue);
+            Draw.Text(this, DrawTag("sltxt"), string.Format("SL {0}  (-{1:0.00} pts)", FormatPrice(z.Stop), Math.Abs(z.Entry - z.Stop)), 0, z.Stop, Brushes.Red);
+            Draw.Text(this, DrawTag("tptxt"), string.Format("TP {0}  (+{1:0.00} pts, RR {2:0.0})", FormatPrice(z.Target), Math.Abs(z.Target - z.Entry), z.RR), 0, z.Target, Brushes.LimeGreen);
+        }
+
+        /// <summary>Writes the trade result on the bar where the position closed.</summary>
+        private void DrawExitLabel()
+        {
+            if (!exitPending || activeZone == null)
+                return;
+            exitPending = false;
+
+            bool isShort = sweepDir < 0;
+            double pts = isShort ? entryFillPrice - exitPrice : exitPrice - entryFillPrice;
+            string kind = exitName.IndexOf("Profit", StringComparison.OrdinalIgnoreCase) >= 0 ? "TP hit"
+                        : exitName.IndexOf("Stop", StringComparison.OrdinalIgnoreCase) >= 0 ? "SL hit"
+                        : exitName;
+            lastOutcome = string.Format("{0}  {1}{2:0.00} pts", kind, pts >= 0 ? "+" : "", pts);
+            double y = isShort ? Low[0] - 16 * TickSize : High[0] + 16 * TickSize;
+            Draw.Text(this, DrawTag("result"), lastOutcome, 0, y, pts >= 0 ? Brushes.LimeGreen : Brushes.Red);
+        }
+
+        /// <summary>Status panel in the top-left corner of the chart.</summary>
+        private void DrawStatus()
+        {
+            string st;
+            switch (state)
+            {
+                case SetupState.BuildingAsia: st = "Building Asia range"; break;
+                case SetupState.WaitingSweep: st = "Waiting for London sweep"; break;
+                case SetupState.WaitingMss:   st = "Sweep done - waiting for 5m MSS"; break;
+                case SetupState.SeekingEntry: st = "MSS done - waiting for FVG / entry zone"; break;
+                case SetupState.OrderWorking: st = "Limit order working"; break;
+                case SetupState.InTrade:      st = "IN TRADE"; break;
+                case SetupState.Done:         st = "Done for today"; break;
+                default:                      st = "Waiting for Asia session"; break;
+            }
+
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("AsiaLondonSweep  |  " + st);
+            if (cycleId >= 0 && state != SetupState.Idle)
+                sb.AppendLine(string.Format("Asia  H {0}   L {1}   ({2:0.00} pts)", FormatPrice(asiaHigh), FormatPrice(asiaLow), asiaHigh - asiaLow));
+            if (sweepDir != 0)
+                sb.AppendLine(string.Format("Bias  {0}   (swept {1})", sweepDir < 0 ? "SELL - Asia High swept" : "BUY - Asia Low swept", FormatPrice(sweepExtreme)));
+            if (mssBar >= 0)
+                sb.AppendLine("MSS   " + FormatPrice(mssLevel));
+            if (activeZone != null && orderBar >= 0)
+                sb.AppendLine(string.Format("{0} {1} lot  Entry {2}  SL {3}  TP {4}  RR {5:0.0}",
+                    sweepDir < 0 ? "SELL" : "BUY", activeZone.Qty, FormatPrice(activeZone.Entry), FormatPrice(activeZone.Stop),
+                    FormatPrice(activeZone.Target), activeZone.RR));
+            sb.Append("Last  " + lastOutcome);
+
+            Draw.TextFixed(this, "ASL_status", sb.ToString(), TextPosition.TopLeft);
         }
 
         #endregion
@@ -873,6 +1043,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double RoundTick(double price) { return Instrument.MasterInstrument.RoundToTickSize(price); }
 
         private string DrawTag(string what) { return "ASL_" + cycleId + "_" + what; }
+
+        private string FormatPrice(double p) { return Instrument.MasterInstrument.FormatPrice(p); }
 
         private static TimeSpan Hhmm(int v)
         {
