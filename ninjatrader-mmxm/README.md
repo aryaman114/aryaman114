@@ -87,10 +87,10 @@ The MSS line's colour, width, style (solid, dash, dot) and label text are set in
 | Input | Default | What it does |
 |---|---|---|
 | **FVG / OB timeframe** | `ChartTimeframe` | Draws the FVG/OBs of the chart you opened: a 1h chart shows 1h boxes, 4h shows 4h, 30m shows 30m. `HtfInput` draws the *HTF minutes* series instead. Either way, the trade logic (*Require SMR inside HTF array*) uses *HTF minutes*. |
-| **FVG / OB per swing** | `FirstAndLast` | For each swing high, it looks at the move **down** from it (bearish FVG/OBs). For each swing low, the move **up** (bullish ones). It shows only the **first** box of that move, usually the OB that made the swing, and the **last** one before the next swing. Other choices: `FirstOnly`, `LastOnly`, `All`. |
+| **FVG / OB per swing** | `FirstSecondAndLast` | For each swing high, it looks at the move **down** from it (bearish FVGs). For each swing low, the move **up** (bullish ones). It marks the **1st**, **2nd** and **last** FVG of that move, and each box is labelled with its rank, e.g. `1h +FVG 1st`, `1h +FVG 2nd`, `1h +FVG last`. If a move has only two FVGs, the second is labelled `2nd/last`. Other choices: `FirstAndLast`, `FirstOnly`, `LastOnly`, `All` (numbered 1st, 2nd, 3rd …). |
 | FVG / OB swing strength | 3 | How many bars on each side confirm a swing high or low for this filter. |
 | FVG / OB recent swings | 6 | How many of the latest swings get boxes. |
-| Show FVGs / Show order blocks | on / on | Shows or hides each kind. |
+| Show FVGs / Show order blocks | on / **off** | By default only **FVGs** are drawn. If you turn order blocks on, they are ranked 1st / 2nd / last on their own, separately from the FVGs. |
 | **FVG / OB extension** | `UntilMitigated` | `UntilMitigated` extends a box to the right until a candle closes through it. `FixedBars` draws a fixed length (*FVG / OB extension bars*, 20). `ToCurrentBar` always extends to the latest bar, even after mitigation. `None` covers only the candles that formed it. |
 | Keep mitigated boxes | off | When off, a box disappears once price closes through it. When on, it stays. |
 | Colours | blue / purple FVG, teal / orange OB | Bullish and bearish colours for FVGs and for OBs, plus opacity. |

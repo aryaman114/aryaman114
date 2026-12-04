@@ -37,7 +37,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     public enum MMXMMssReference { NearestSwing, StrongestSwing }
     public enum MMXMDolSource { OriginalConsolidation, NearestLiquidity }
     public enum MMXMArrayDisplay { ChartTimeframe, HtfInput }
-    public enum MMXMArraysPerSwing { FirstAndLast, FirstOnly, LastOnly, All }
+    public enum MMXMArraysPerSwing { FirstSecondAndLast, FirstAndLast, FirstOnly, LastOnly, All }
     public enum MMXMBoxExtension { UntilMitigated, FixedBars, ToCurrentBar, None }
 
     public class MMXMStrategy : Strategy
@@ -71,6 +71,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public string Kind;          // "FVG" or "OB"
             public bool Valid = true;
             public DateTime DrawnEnd;    // last right edge drawn (avoids redrawing static boxes)
+            public string Rank;          // "1st", "2nd", "last" ... within its swing (label text)
         }
 
         private class Pivot             // alternating swing high / swing low
@@ -330,11 +331,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // 8. Visuals - boxes
                 ShowHtfArrays = true;
                 ArrayDisplay = MMXMArrayDisplay.ChartTimeframe;
-                ArraysPerSwing = MMXMArraysPerSwing.FirstAndLast;
+                ArraysPerSwing = MMXMArraysPerSwing.FirstSecondAndLast;
                 ArraySwingStrength = 3;
                 ArrayMaxSwings = 6;
                 ShowArrayFvgs = true;
-                ShowArrayObs = true;
+                ShowArrayObs = false;
                 ArrayExtension = MMXMBoxExtension.UntilMitigated;
                 ArrayExtendBars = 20;
                 ObBullBrush = Brushes.Teal;
@@ -1684,9 +1685,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // For each of the last ArrayMaxSwings swings: the leg away from the swing (down from a swing high,
         // up from a swing low) and its FVG / OBs in that direction. Keep the first and/or last of them.
-        private HashSet<int> SelectArrays(ArraySet set)
+        // For each of the last ArrayMaxSwings swings: the leg away from the swing (down from a swing high,
+        // up from a swing low) and its FVGs / OBs in that direction. FVGs and OBs are ranked separately
+        // (1st, 2nd, ... last) and only the ranks chosen in "FVG / OB per swing" are kept. Returns id -> rank.
+        private Dictionary<int, string> SelectArrays(ArraySet set)
         {
-            HashSet<int> sel = new HashSet<int>();
+            Dictionary<int, string> sel = new Dictionary<int, string>();
             List<Pivot> pv = set.Pivots;
             int cur = CurrentBars[set.Bip];
             for (int i = Math.Max(0, pv.Count - ArrayMaxSwings); i < pv.Count; i++)
@@ -1695,39 +1699,59 @@ namespace NinjaTrader.NinjaScript.Strategies
                 int from = a.Bar - 2;                                   // the OB that made the swing sits at / just before it
                 int to = i + 1 < pv.Count ? pv[i + 1].Bar : cur;
                 int legDir = a.IsHigh ? -1 : 1;
-                List<Zone> leg = new List<Zone>();
-                foreach (Zone z in set.Zones)
+                foreach (string kind in new[] { "FVG", "OB" })
                 {
-                    if (z.Dir != legDir || z.HtfBar < from || z.HtfBar > to) continue;
-                    if (z.Kind == "FVG" && !ShowArrayFvgs) continue;
-                    if (z.Kind == "OB" && !ShowArrayObs) continue;
-                    leg.Add(z);
+                    if (kind == "FVG" && !ShowArrayFvgs) continue;
+                    if (kind == "OB" && !ShowArrayObs) continue;
+                    List<Zone> leg = set.Zones.Where(z => z.Kind == kind && z.Dir == legDir && z.HtfBar >= from && z.HtfBar <= to)
+                                              .OrderBy(z => z.HtfBar).ToList();
+                    int n = leg.Count;
+                    for (int k = 0; k < n; k++)
+                    {
+                        bool first = k == 0, second = k == 1, last = k == n - 1;
+                        bool keep;
+                        switch (ArraysPerSwing)
+                        {
+                            case MMXMArraysPerSwing.FirstOnly: keep = first; break;
+                            case MMXMArraysPerSwing.LastOnly: keep = last; break;
+                            case MMXMArraysPerSwing.FirstAndLast: keep = first || last; break;
+                            case MMXMArraysPerSwing.All: keep = true; break;
+                            default: keep = first || second || last; break;
+                        }
+                        if (!keep) continue;
+                        Zone z = leg[k];
+                        if (!(z.Valid || KeepMitigatedBoxes || ArrayExtension == MMXMBoxExtension.ToCurrentBar)) continue;
+                        string rank = Ordinal(k + 1);
+                        if (last && n > 1 && ArraysPerSwing != MMXMArraysPerSwing.All) rank = (second ? "2nd/" : "") + "last";
+                        sel[z.Id] = rank;
+                    }
                 }
-                if (leg.Count == 0) continue;
-                leg.Sort((x, y) => x.HtfBar != y.HtfBar ? x.HtfBar.CompareTo(y.HtfBar) : (x.Kind == "OB" ? -1 : 1));
-                List<Zone> keep = new List<Zone>();
-                switch (ArraysPerSwing)
-                {
-                    case MMXMArraysPerSwing.FirstOnly: keep.Add(leg[0]); break;
-                    case MMXMArraysPerSwing.LastOnly: keep.Add(leg[leg.Count - 1]); break;
-                    case MMXMArraysPerSwing.All: keep.AddRange(leg); break;
-                    default: keep.Add(leg[0]); keep.Add(leg[leg.Count - 1]); break;
-                }
-                foreach (Zone z in keep)
-                    if (z.Valid || KeepMitigatedBoxes || ArrayExtension == MMXMBoxExtension.ToCurrentBar) sel.Add(z.Id);
             }
             return sel;
+        }
+
+        private static string Ordinal(int n)
+        {
+            if (n % 100 >= 11 && n % 100 <= 13) return n + "th";
+            switch (n % 10)
+            {
+                case 1: return n + "st";
+                case 2: return n + "nd";
+                case 3: return n + "rd";
+                default: return n + "th";
+            }
         }
 
         private void DrawArraySet(ArraySet set)
         {
             if (set == null || CurrentBars[set.Bip] < 3) return;
-            HashSet<int> sel = SelectArrays(set);
+            Dictionary<int, string> sel = SelectArrays(set);
             int cur = CurrentBars[set.Bip];
 
             foreach (Zone z in set.Zones)
             {
-                if (!sel.Contains(z.Id))
+                string rank;
+                if (!sel.TryGetValue(z.Id, out rank))
                 {
                     if (set.Shown.Contains(z.Id)) HideZone(set, z);
                     continue;
@@ -1742,15 +1766,18 @@ namespace NinjaTrader.NinjaScript.Strategies
                     default: endBar = z.Valid || z.EndBar < 0 ? cur : z.EndBar; break;
                 }
                 DateTime endTime = Times[set.Bip][Math.Max(0, cur - endBar)];
-                if (set.Shown.Contains(z.Id) && z.DrawnEnd == endTime) continue;   // nothing changed
+                bool shown = set.Shown.Contains(z.Id);
+                if (shown && z.DrawnEnd == endTime && z.Rank == rank) continue;   // nothing changed
 
                 bool fvg = z.Kind == "FVG";
                 Brush b = z.Dir > 0 ? (fvg ? HtfBullBrush : ObBullBrush) : (fvg ? HtfBearBrush : ObBearBrush);
                 string tag = "az" + z.Id;
                 DrawBox(tag, z.Time, z.Top, endTime, z.Bottom, b, HtfArrayOpacity);
-                if (!set.Shown.Contains(z.Id))
-                    DrawLabel(tag + "T", set.TfName + " " + (z.Dir > 0 ? "+" : "-") + z.Kind, z.Time, z.Dir > 0 ? z.Bottom : z.Top, b, z.Dir > 0 ? -12 : 12);
+                if (!shown || z.Rank != rank)
+                    DrawLabel(tag + "T", set.TfName + " " + (z.Dir > 0 ? "+" : "-") + z.Kind + " " + rank,
+                        z.Time, z.Dir > 0 ? z.Bottom : z.Top, b, z.Dir > 0 ? -12 : 12);
                 z.DrawnEnd = endTime;
+                z.Rank = rank;
                 set.Shown.Add(z.Id);
             }
         }
@@ -2202,7 +2229,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "FVG / OB timeframe", Description = "ChartTimeframe = the chart you opened (1h chart -> 1h FVG/OB, 4h -> 4h, 30m -> 30m). HtfInput = the 'HTF minutes' series. Trade logic always uses 'HTF minutes'.", Order = 2, GroupName = "8. Visuals - boxes")]
         public MMXMArrayDisplay ArrayDisplay { get; set; }
 
-        [Display(Name = "FVG / OB per swing", Description = "For each swing high / low: show the first and last FVG/OB of the move away from it (or only first / only last / all).", Order = 3, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "FVG / OB per swing", Description = "For each swing high / low, the FVGs (and OBs, ranked separately) of the move away from it: FirstSecondAndLast = 1st, 2nd and last. Also FirstAndLast / FirstOnly / LastOnly / All.", Order = 3, GroupName = "8. Visuals - boxes")]
         public MMXMArraysPerSwing ArraysPerSwing { get; set; }
 
         [Range(1, 20)]
@@ -2216,7 +2243,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Show FVGs", Order = 6, GroupName = "8. Visuals - boxes")]
         public bool ShowArrayFvgs { get; set; }
 
-        [Display(Name = "Show order blocks", Order = 7, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "Show order blocks (off = FVG only)", Order = 7, GroupName = "8. Visuals - boxes")]
         public bool ShowArrayObs { get; set; }
 
         [Display(Name = "FVG / OB extension", Description = "UntilMitigated = extend right until a candle closes through. FixedBars = fixed length. ToCurrentBar = always to the latest bar. None = only the candles that formed it.", Order = 8, GroupName = "8. Visuals - boxes")]
