@@ -117,9 +117,10 @@ Turn all drawings off with **Show drawings = false** (for example, to make optim
 **1. Sessions** (HHMM, New York time)
 * Asia start `2000`, Asia end `0000`
 * London start `0200`, London end `0500`: the purge must happen in this window
+* MSS start `0200`: the 5m MSS candle only counts from 02:00 (the first one is the 02:00–02:05 candle)
 * MSS deadline `0500`
-* Cancel unfilled entry at `0730`
-* Force exit at `1100` (on/off)
+* Cancel unfilled entry at `0500`
+* Force exit at `0700` (on/off): an open trade is closed at market at 07:00
 * Skip day if range broken before London: `false`
 
 **2. Sweep (1m) / MSS (5m)**
@@ -161,7 +162,7 @@ Turn all drawings off with **Show drawings = false** (for example, to make optim
 * In Strategy Analyzer, use 1-minute data. For the most realistic fills, set **Order fill resolution = High** (1 tick) if you have tick data.
 * Use **Risk per trade $** so that one loss stays well inside the firm's daily loss limit, including commissions.
 * For the live account, keep `Start behavior = Wait until flat`. Do not run a second copy of the strategy on the same account.
-* Check that your firm allows automated trading and trading through news. The default cancel time of 07:30 NY avoids having an unfilled order still working into the 08:30 data releases.
+* Check that your firm allows automated trading and trading through news. With the defaults, an unfilled order is cancelled at 05:00 and any open trade is closed at 07:00 NY, so nothing is still working into the 08:30 data releases.
 * Leave **Log to Output window** on. Every decision (range locked, purge, MSS, zone chosen, why a day was skipped) is printed to the Output window, so you can audit each trade.
 
 ## Notes and limitations

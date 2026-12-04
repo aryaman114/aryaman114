@@ -110,7 +110,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private const string ShortSignal = "ASL_Short";
 
         private TimeZoneInfo tradeTz;
-        private TimeSpan tsAsiaStart, tsAsiaEnd, tsLondonStart, tsLondonEnd, tsMssDeadline, tsOrderCancel, tsForceExit;
+        private TimeSpan tsAsiaStart, tsAsiaEnd, tsLondonStart, tsLondonEnd, tsMssStart, tsMssDeadline, tsOrderCancel, tsForceExit;
 
         private SetupState state = SetupState.Idle;
         private bool prevInAsia;
@@ -210,10 +210,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AsiaEndTime = 0;
                 LondonStartTime = 200;
                 LondonEndTime = 500;
+                MssStartTime = 200;
                 MssDeadlineTime = 500;
-                OrderCancelTime = 730;
+                OrderCancelTime = 500;
                 UseForceExit = true;
-                ForceExitTime = 1100;
+                ForceExitTime = 700;
                 InvalidateIfBrokenBeforeLondon = false;
 
                 // Structure
@@ -277,6 +278,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 tsAsiaEnd     = Hhmm(AsiaEndTime);
                 tsLondonStart = Hhmm(LondonStartTime);
                 tsLondonEnd   = Hhmm(LondonEndTime);
+                tsMssStart    = Hhmm(MssStartTime);
                 tsMssDeadline = Hhmm(MssDeadlineTime);
                 tsOrderCancel = Hhmm(OrderCancelTime);
                 tsForceExit   = Hhmm(ForceExitTime);
@@ -348,7 +350,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             TimeSpan t5 = ToTradeTz(Times[1][0]).TimeOfDay;
             bool inLondon5 = InWindow(t5, tsLondonStart, tsLondonEnd);
 
-            if (state == SetupState.WaitingMss)
+            // the 5m MSS candle must close after the MSS start time (bar close-time stamped: 02:00-02:05 closes 02:05)
+            if (state == SetupState.WaitingMss && Rel(t5) > Rel(tsMssStart))
                 CheckMss();
             if (MarkLondonPdArrays && cycleId >= 0)
                 UpdateLondonMarks(inLondon5);
@@ -1522,25 +1525,30 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "MSS deadline (HHMM)", Description = "Latest time the MSS may print.", Order = 6, GroupName = "1. Sessions")]
+        [Display(Name = "MSS start (HHMM)", Description = "The 5m MSS only counts from this time on.", Order = 6, GroupName = "1. Sessions")]
+        public int MssStartTime { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "MSS deadline (HHMM)", Description = "Latest time the MSS may print.", Order = 7, GroupName = "1. Sessions")]
         public int MssDeadlineTime { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Cancel unfilled entry at (HHMM)", Order = 7, GroupName = "1. Sessions")]
+        [Display(Name = "Cancel unfilled entry at (HHMM)", Order = 8, GroupName = "1. Sessions")]
         public int OrderCancelTime { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Use force exit", Order = 8, GroupName = "1. Sessions")]
+        [Display(Name = "Use force exit", Order = 9, GroupName = "1. Sessions")]
         public bool UseForceExit { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Force exit at (HHMM)", Order = 9, GroupName = "1. Sessions")]
+        [Display(Name = "Force exit at (HHMM)", Order = 10, GroupName = "1. Sessions")]
         public int ForceExitTime { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Skip day if range broken before London", Order = 10, GroupName = "1. Sessions")]
+        [Display(Name = "Skip day if range broken before London", Order = 11, GroupName = "1. Sessions")]
         public bool InvalidateIfBrokenBeforeLondon { get; set; }
 
         // ---------------- 2. Structure ----------------
