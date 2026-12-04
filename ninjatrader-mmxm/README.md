@@ -97,7 +97,7 @@ The MSS line's colour, width, style (solid, dash, dot) and label text are set in
 
 ![FVG / OB per swing](docs/fvg_ob_per_swing.png)
 
-*Preview on a simulated 30 min chart, with bullish (blue) and bearish (purple) FVGs ranked 1st / 2nd / last per swing. It is drawn with* Keep mitigated boxes *on, so boxes that price has already closed through stay visible and end at that candle. With the default (off), those disappear.*
+*Preview on a simulated 30 min chart. FVGs (blue / purple) and order blocks (teal / orange) are each ranked 1st / 2nd / last per swing. A 2nd OB appears when the move pulls back and then displaces again (labelled `2nd/last` when it is also the last). It is drawn with* Keep mitigated boxes *on, so boxes that price has already closed through stay visible and end at that candle. With the default (off), those disappear.*
 
 | Input | Default | What it does |
 |---|---|---|
@@ -105,7 +105,7 @@ The MSS line's colour, width, style (solid, dash, dot) and label text are set in
 | **FVG / OB per swing** | `FirstSecondAndLast` | For each swing high, it looks at the move **down** from it (bearish FVGs). For each swing low, the move **up** (bullish ones). It marks the **1st**, **2nd** and **last** FVG of that move, and each box is labelled with its rank, e.g. `1h +FVG 1st`, `1h +FVG 2nd`, `1h +FVG last`. If a move has only two FVGs, the second is labelled `2nd/last`. Other choices: `FirstAndLast`, `FirstOnly`, `LastOnly`, `All` (numbered 1st, 2nd, 3rd …). |
 | FVG / OB swing strength | 3 | How many bars on each side confirm a swing high or low for this filter. |
 | FVG / OB recent swings | 6 | How many of the latest swings get boxes. |
-| Show FVGs / Show order blocks | on / **off** | By default only **FVGs** are drawn. If you turn order blocks on, they are ranked 1st / 2nd / last on their own, separately from the FVGs. |
+| Show FVGs / Show order blocks | on / on | Both are marked. Order blocks are ranked 1st / 2nd / last on their own, separately from the FVGs, e.g. `30m +OB 1st`, `30m +OB 2nd`, `30m +OB last`. Turn *Show order blocks* off for FVGs only. |
 | **FVG / OB extension** | `UntilMitigated` | `UntilMitigated` extends a box to the right until a candle closes through it. `FixedBars` draws a fixed length (*FVG / OB extension bars*, 20). `ToCurrentBar` always extends to the latest bar, even after mitigation. `None` covers only the candles that formed it. |
 | Keep mitigated boxes | off | When off, a box disappears once price closes through it. When on, it stays. |
 | Colours | blue / purple FVG, teal / orange OB | Bullish and bearish colours for FVGs and for OBs, plus opacity. |

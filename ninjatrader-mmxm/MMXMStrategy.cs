@@ -337,7 +337,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ArraySwingStrength = 3;
                 ArrayMaxSwings = 6;
                 ShowArrayFvgs = true;
-                ShowArrayObs = false;
+                ShowArrayObs = true;
                 ArrayExtension = MMXMBoxExtension.UntilMitigated;
                 ArrayExtendBars = 20;
                 ObBullBrush = Brushes.Teal;
@@ -2278,7 +2278,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Show FVGs", Order = 6, GroupName = "8. Visuals - boxes")]
         public bool ShowArrayFvgs { get; set; }
 
-        [Display(Name = "Show order blocks (off = FVG only)", Order = 7, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "Show order blocks", Description = "Mark the 1st, 2nd and last order block of each swing (ranked separately from the FVGs). Off = FVGs only.", Order = 7, GroupName = "8. Visuals - boxes")]
         public bool ShowArrayObs { get; set; }
 
         [Display(Name = "FVG / OB extension", Description = "UntilMitigated = extend right until a candle closes through. FixedBars = fixed length. ToCurrentBar = always to the latest bar. None = only the candles that formed it.", Order = 8, GroupName = "8. Visuals - boxes")]
