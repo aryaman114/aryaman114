@@ -314,7 +314,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 // 5. Risk
                 Sizing = MMXMSizing.RiskBased;
-                MaxRiskDollars = 500;
+                MaxRiskDollars = 250;
                 MaxContracts = 10;
                 Contracts = 2;
                 Tp1Percent = 50;
