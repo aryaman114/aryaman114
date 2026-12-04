@@ -181,6 +181,14 @@ A pending entry is cancelled in any of these cases:
 - **While the limit waits:** if price trades through the stop level before the fill, the order is cancelled. Moving to the 2nd FVG does not move the stop.
 - **After the fill:** same stop for both contracts. When TP1 is touched, the runner's stop moves to breakeven + *Breakeven offset* (1 tick). No trailing stop. *Close at window end* is off by default.
 
+### Take profit (input group *5. Risk & targets*)
+
+![Take profit](docs/take_profit.png)
+
+- **TP1 (partial, internal liquidity):** the displacement high (MMBM) / low (MMSM) of the reversal leg. It follows new leg highs/lows while the order waits. It is at least 1R away, and if it would be past TP2 it goes halfway to TP2. *TP1 R multiple* > 0 uses a fixed R instead. *TP1 partial %* (50%) of *Contracts* (2) closes here, and the runner's stop then moves to breakeven + 1 tick. With 1 contract there is no TP1.
+- **TP2 (runner, draw on liquidity):** the first of these that is at least *Min R:R* (2R) away: (a) the far side of the **original consolidation** (its high for MMBM, low for MMSM); (b) the nearest unswept 4h swing high/low or previous-day high/low (Asia/London levels are not used); (c) otherwise *TP2 fallback R* (3R), or no trade if *Require liquidity DOL target* is on.
+- **Before the fill:** if price reaches TP2 first, the order is cancelled. When the entry moves (Auto, 2nd FVG, OTE), TP2 is worked out again from the new entry.
+
 ### Time and daily limits (New York time)
 
 - New entries are only placed and filled from **07:00 to 12:00**, set by the *Trade start* and *Trade end* inputs in HHmm format.
