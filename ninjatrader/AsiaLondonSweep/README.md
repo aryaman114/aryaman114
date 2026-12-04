@@ -60,18 +60,19 @@ A zone only counts if price has not come back to the entry level since the zone 
   3. Price runs **above** that swing high (the sweep).
   4. A candle **closes below** the swing low.
 
-  The breaker is the **last down-close candle at that swing low**, the bullish order block that failed. Expect resistance when price comes back up into it.
+  The breaker is the **run of back-to-back down-close candles into that swing low**, the bullish order block that failed. Expect resistance when price comes back up into it.
 * **Bullish breaker:**
   1. A swing low forms.
   2. A swing high forms.
   3. Price runs **below** that swing low.
   4. A candle **closes above** the swing high.
 
-  The breaker is the **last up-close candle at that swing high**. Expect support when price comes back down into it.
+  The breaker is the **run of back-to-back up-close candles into that swing high**. Expect support when price comes back down into it.
+* **Continuation candles:** the zone covers every consecutive candle of the same colour, with no interruption, from the highest high to the lowest low of the run (up to 10 candles). A candle of the other colour or a doji (open = close) ends the run. The same zone is used if you turn on breaker entries.
 * The broken swing must be recent: no more than *Structure lookback* bars (default 36 = 3 hours) before the break. A break of an old Asia swing during the London sweep is not counted.
 * The break must be a candle **close**, and it must happen in London.
 
-An FVG box stops at the bar that closes through it, and the IFVG box starts on that bar. A breaker box sits on the breaker candle itself. IFVG and breaker boxes extend to the right until London closes. Change how many are kept with **London marks per type** (default `2` = first and second), or turn them off with **Mark FVG / IFVG / Breaker in London**. They are chart marks only. The trade itself still enters at the 50% midpoint of the FVG that forms after the MSS.
+An FVG box stops at the bar that closes through it, and the IFVG box starts on that bar. A breaker box sits on its candles, starting at the first candle of the run. IFVG and breaker boxes extend to the right until London closes. Change how many are kept with **London marks per type** (default `2` = first and second), or turn them off with **Mark FVG / IFVG / Breaker in London**. They are chart marks only. The trade itself still enters at the 50% midpoint of the FVG that forms after the MSS.
 
 Turn all drawings off with **Show drawings = false** (for example, to make optimisation faster).
 

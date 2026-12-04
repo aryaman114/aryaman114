@@ -571,7 +571,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
             }
 
-            // ---- Breaker: the order block that formed the swing broken by the MSS
+            // ---- Breaker: the order block (run of continuation candles) that formed the swing broken by the MSS
             if (UseBreaker && refSwingBar >= 0)
             {
                 for (int k = refSwingBar; k >= Math.Max(0, refSwingBar - 3); k--)
@@ -579,9 +579,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                     bool candle = isShort ? C(k) < O(k) : C(k) > O(k);
                     if (!candle)
                         continue;
-                    int brk = FirstCloseBeyond(ext, isShort ? L(k) : H(k), isShort);
+                    int start; double top, bottom;
+                    CandleRun(k, isShort, out start, out top, out bottom);
+                    int brk = FirstCloseBeyond(ext, isShort ? bottom : top, isShort);
                     if (brk > 0)
-                        zones.Add(new Zone { Type = ZoneType.Breaker, Top = H(k), Bottom = L(k), OriginBar = k, ValidFrom = brk + 1 });
+                        zones.Add(new Zone { Type = ZoneType.Breaker, Top = top, Bottom = bottom, OriginBar = start, ValidFrom = brk + 1 });
                     break;
                 }
             }
@@ -975,15 +977,17 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (!swept)
                     continue;
 
-                // breaker candle at the broken swing
+                // breaker = the uninterrupted run of continuation candles into the broken swing
                 for (int k = sw.Bar; k >= Math.Max(0, sw.Bar - 3); k--)
                 {
                     bool candle = sw.IsHigh ? C(k) > O(k) : C(k) < O(k);
                     if (!candle)
                         continue;
+                    int start; double top, bottom;
+                    CandleRun(k, !sw.IsHigh, out start, out top, out bottom);
                     breakerMarks++;
                     londonMarks.Add(new MarkedZone { Name = string.Format("Breaker {0} ({1})", breakerMarks, sw.IsHigh ? "bull" : "bear"),
-                        Top = H(k), Bottom = L(k), StartBar = k, Brush = Brushes.DeepSkyBlue });
+                        Top = top, Bottom = bottom, StartBar = start, Brush = Brushes.DeepSkyBlue });
                     break;
                 }
             }
@@ -1189,6 +1193,28 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (DisplacementAtrMult <= 0)
                 return true;
             return Math.Abs(Close[0] - Open[0]) >= DisplacementAtrMult * atr[0];
+        }
+
+        /// <summary>
+        /// Breaker zone = the run of consecutive same-colour (continuation) candles ending at bar k:
+        /// down-close candles for a bearish breaker, up-close candles for a bullish one. The run stops at
+        /// the first candle that is not the same colour (an opposite candle or a doji interrupts it).
+        /// Zone = highest high to lowest low of the run.
+        /// </summary>
+        private void CandleRun(int k, bool downClose, out int start, out double top, out double bottom)
+        {
+            start = k;
+            top = H(k);
+            bottom = L(k);
+            for (int j = k - 1; j >= Math.Max(0, k - 9); j--) // at most 10 candles
+            {
+                bool same = downClose ? C(j) < O(j) : C(j) > O(j);
+                if (!same)
+                    break;
+                start = j;
+                top = Math.Max(top, H(j));
+                bottom = Math.Min(bottom, L(j));
+            }
         }
 
         /// <summary>First bar index >= from whose CLOSE is beyond level (below for shorts, above for longs).</summary>
