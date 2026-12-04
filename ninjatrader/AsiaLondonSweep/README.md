@@ -4,6 +4,10 @@ An automated ICT-style **Asia range → London sweep (1m) → MSS (5m) → premi
 
 **Timeframes:** run the strategy on a **1-minute chart**. The sweep, the entry FVG, the stop swing and all orders use **1-minute** bars. The strategy loads a **5-minute** series itself for the **MSS** and for the London FVG / IFVG / breaker marks.
 
+![Final setup](final-setup-example.png)
+
+*Final setup with default settings: made-up 1-minute bars run through the strategy code. These are not real MNQ prices.*
+
 ![1-minute chart example](chart-1min-example.png)
 
 *1-minute example: made-up bars run through the strategy code. These are not real MNQ prices. The FVG at 20,017–20,018 is in discount, so it is skipped for the sell, and the strategy enters at the premium FVG above the 50% line.*
