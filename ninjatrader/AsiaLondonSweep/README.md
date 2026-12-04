@@ -4,6 +4,10 @@ An automated ICT-style **Asia range → London sweep (1m) → MSS (5m) → FVG e
 
 **Timeframes:** run the strategy on a **1-minute chart**. The sweep, the entry FVG, the stop swing and all orders use **1-minute** bars. The strategy loads a **5-minute** series itself for the **MSS** and for the London FVG / IFVG / breaker marks.
 
+![1-minute chart example](chart-1min-example.png)
+
+*1-minute example: made-up bars run through the strategy code. These are not real MNQ prices.*
+
 ## The model
 
 ![Sell and buy setup example](setup-example.png)
