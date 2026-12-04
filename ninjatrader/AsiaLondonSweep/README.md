@@ -43,7 +43,7 @@ A zone only counts if price has not come back to the entry level since the zone 
 | Gold line + dot + `MSS price` | The swing that was broken, from the swing point to the MSS candle |
 | Green / red boxes `FVG 1`, `FVG 2` | The **first and second FVG** that form during London (bull = green, bear = red) |
 | Orange boxes `IFVG 1`, `IFVG 2` | The **first and second inverse FVG** in London: an FVG (formed since Asia open) closed through during London |
-| Blue boxes `Breaker 1`, `Breaker 2` | The **first and second breaker** in London: a swing that ran the previous opposite swing, then was closed through |
+| Blue boxes `Breaker 1`, `Breaker 2` | The **first and second breaker block** in London (rules below) |
 | Purple box + dashed 50% line | The FVG used for the entry |
 | Red diamond | The swing high/low the stop is placed behind |
 | Blue / red / green lines | Entry (`SELL 1 lot @ …`), stop (`SL … (-pts)`), target (`TP … (+pts, RR)`) |
@@ -53,7 +53,25 @@ A zone only counts if price has not come back to the entry level since the zone 
 
 ![London marks example](london-marks-example.png)
 
-An FVG box stops at the bar that closes through it, and the IFVG box starts on that bar. A breaker box starts on the bar that breaks the swing. IFVG and breaker boxes extend to the right until London closes. Change how many are kept with **London marks per type** (default `2` = first and second), or turn them off with **Mark FVG / IFVG / Breaker in London**. They are chart marks only. The trade itself still enters at the 50% midpoint of the FVG that forms after the MSS.
+**Breaker block rules** (ICT: an order block that failed after a liquidity sweep)
+* **Bearish breaker:**
+  1. A swing high forms.
+  2. A swing low forms.
+  3. Price runs **above** that swing high (the sweep).
+  4. A candle **closes below** the swing low.
+
+  The breaker is the **last down-close candle at that swing low**, the bullish order block that failed. Expect resistance when price comes back up into it.
+* **Bullish breaker:**
+  1. A swing low forms.
+  2. A swing high forms.
+  3. Price runs **below** that swing low.
+  4. A candle **closes above** the swing high.
+
+  The breaker is the **last up-close candle at that swing high**. Expect support when price comes back down into it.
+* The broken swing must be recent: no more than *Structure lookback* bars (default 36 = 3 hours) before the break. A break of an old Asia swing during the London sweep is not counted.
+* The break must be a candle **close**, and it must happen in London.
+
+An FVG box stops at the bar that closes through it, and the IFVG box starts on that bar. A breaker box sits on the breaker candle itself. IFVG and breaker boxes extend to the right until London closes. Change how many are kept with **London marks per type** (default `2` = first and second), or turn them off with **Mark FVG / IFVG / Breaker in London**. They are chart marks only. The trade itself still enters at the 50% midpoint of the FVG that forms after the MSS.
 
 Turn all drawings off with **Show drawings = false** (for example, to make optimisation faster).
 

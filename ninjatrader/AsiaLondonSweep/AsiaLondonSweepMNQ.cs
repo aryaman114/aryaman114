@@ -122,7 +122,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             public string Name;
             public double Top, Bottom;
-            public int StartBar;      // first bar of the box (FVG: candle 1, IFVG: inversion bar, Breaker: break bar)
+            public int StartBar;      // first bar of the box (FVG: candle 1, IFVG: inversion bar, Breaker: the breaker candle)
             public int EndBar = -1;   // -1 = still extending to the right
             public Brush Brush;
         }
@@ -940,29 +940,42 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
             }
 
-            // --- breaker: a swing that took out the previous swing, then was itself closed through
+            // --- breaker block (ICT): a failed order block after a liquidity sweep
+            //   BEARISH: swing high -> swing LOW -> price runs ABOVE that swing high (sweep)
+            //            -> a candle CLOSES BELOW the swing low.
+            //            Breaker = last DOWN-close candle at that swing low (the bullish OB that failed).
+            //   BULLISH: swing low -> swing HIGH -> price runs BELOW that swing low (sweep)
+            //            -> a candle CLOSES ABOVE the swing high.
+            //            Breaker = last UP-close candle at that swing high (the bearish OB that failed).
             foreach (SwingPoint sw in swings)
             {
                 if (sw.Bar < asiaStartBar || sw.Bar >= i || brokenSwingBars.Contains(sw.Bar))
                     continue;
-                bool broken = sw.IsHigh ? Close[0] > sw.Price : Close[0] < sw.Price;
-                if (!broken)
+
+                // first close through the swing (swings confirm a few bars late, so scan from the swing)
+                int brk = -1;
+                for (int j = sw.Bar + 1; j <= i && brk < 0; j++)
+                    if (sw.IsHigh ? C(j) > sw.Price : C(j) < sw.Price)
+                        brk = j;
+                if (brk < 0)
                     continue;
                 brokenSwingBars.Add(sw.Bar);
                 if (!inLondon || breakerMarks >= n)
                     continue;
+                if (brk - sw.Bar > StructureLookbackBars)
+                    continue; // stale swing - not part of the current structure
 
-                // the move away from this swing must have run the previous opposite swing (liquidity sweep)
+                // the opposite swing before it must have been swept BEFORE the break
                 SwingPoint prior = swings.LastOrDefault(p => p.IsHigh != sw.IsHigh && p.Bar < sw.Bar);
                 if (prior == null)
                     continue;
                 bool swept = false;
-                for (int j = sw.Bar + 1; j < i && !swept; j++)
+                for (int j = sw.Bar + 1; j < brk && !swept; j++)
                     swept = sw.IsHigh ? L(j) < prior.Price : H(j) > prior.Price;
                 if (!swept)
                     continue;
 
-                // breaker candle: swing low -> last down-close candle; swing high -> last up-close candle
+                // breaker candle at the broken swing
                 for (int k = sw.Bar; k >= Math.Max(0, sw.Bar - 3); k--)
                 {
                     bool candle = sw.IsHigh ? C(k) > O(k) : C(k) < O(k);
@@ -970,7 +983,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         continue;
                     breakerMarks++;
                     londonMarks.Add(new MarkedZone { Name = string.Format("Breaker {0} ({1})", breakerMarks, sw.IsHigh ? "bull" : "bear"),
-                        Top = H(k), Bottom = L(k), StartBar = i, Brush = Brushes.DeepSkyBlue });
+                        Top = H(k), Bottom = L(k), StartBar = k, Brush = Brushes.DeepSkyBlue });
                     break;
                 }
             }
