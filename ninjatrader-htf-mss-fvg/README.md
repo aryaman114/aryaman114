@@ -25,6 +25,10 @@ The strategy finds a market structure shift on the 4h chart, waits for price to 
 
 ![15 min backup entry](docs/backup-15m.png)
 
+### Stop loss and take profit
+
+![SL and TP criteria](docs/sl-tp.png)
+
 ## Order handling
 
 - **Order cancelled:**
