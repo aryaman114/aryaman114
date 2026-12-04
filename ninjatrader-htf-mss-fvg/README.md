@@ -23,6 +23,8 @@ The strategy finds a market structure shift on the 4h chart, waits for price to 
    - **TP1:** `TP1 (R multiple)` (2R) for `TP1 partial %` (50%). The runner's stop then moves to breakeven + 1 tick.
    - **TP2:** the 4h leg high. It must be at least `Min R:R` (2R) away, otherwise the FVG is skipped.
 
+![15 min backup entry](docs/backup-15m.png)
+
 ## Order handling
 
 - **Order cancelled:**
