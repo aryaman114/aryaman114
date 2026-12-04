@@ -51,7 +51,9 @@ A zone only counts if price has not come back to the entry level since the zone 
 | `No trade: …` | Why the day was skipped (no sweep, no MSS, target already hit, …) |
 | Panel in the top-left corner | Live status: current step, Asia H/L, bias, MSS level, order details, last result |
 
-London marks extend to the right until London closes. Change how many are kept with **London marks per type** (default `2` = first and second), or turn them off with **Mark FVG / IFVG / Breaker in London**. They are chart marks only. The trade itself still enters at the 50% midpoint of the FVG that forms after the MSS.
+![London marks example](london-marks-example.png)
+
+An FVG box stops at the bar that closes through it, and the IFVG box starts on that bar. A breaker box starts on the bar that breaks the swing. IFVG and breaker boxes extend to the right until London closes. Change how many are kept with **London marks per type** (default `2` = first and second), or turn them off with **Mark FVG / IFVG / Breaker in London**. They are chart marks only. The trade itself still enters at the 50% midpoint of the FVG that forms after the MSS.
 
 Turn all drawings off with **Show drawings = false** (for example, to make optimisation faster).
 

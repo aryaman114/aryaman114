@@ -122,7 +122,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             public string Name;
             public double Top, Bottom;
-            public int OriginBar;
+            public int StartBar;      // first bar of the box (FVG: candle 1, IFVG: inversion bar, Breaker: break bar)
+            public int EndBar = -1;   // -1 = still extending to the right
             public Brush Brush;
         }
         private class OpenFvg
@@ -130,6 +131,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool Bull;
             public double Top, Bottom;
             public int OriginBar;
+            public MarkedZone Mark;   // set if this FVG was one of the marked ones
         }
         private readonly List<MarkedZone> londonMarks = new List<MarkedZone>();
         private readonly List<OpenFvg> openFvgs = new List<OpenFvg>();
@@ -907,11 +909,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (!inverted)
                     continue;
                 openFvgs.RemoveAt(k);
+                if (f.Mark != null)
+                    f.Mark.EndBar = i; // the FVG box stops where it was closed through
                 if (inLondon && ifvgMarks < n)
                 {
                     ifvgMarks++;
                     londonMarks.Add(new MarkedZone { Name = string.Format("IFVG {0} ({1})", ifvgMarks, f.Bull ? "bear" : "bull"),
-                        Top = f.Top, Bottom = f.Bottom, OriginBar = f.OriginBar, Brush = Brushes.Orange });
+                        Top = f.Top, Bottom = f.Bottom, StartBar = i, Brush = Brushes.Orange });
                 }
             }
 
@@ -929,8 +933,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                     if (inLondon && fvgMarks < n)
                     {
                         fvgMarks++;
-                        londonMarks.Add(new MarkedZone { Name = string.Format("FVG {0} ({1})", fvgMarks, f.Bull ? "bull" : "bear"),
-                            Top = f.Top, Bottom = f.Bottom, OriginBar = f.OriginBar, Brush = f.Bull ? Brushes.LimeGreen : Brushes.Red });
+                        f.Mark = new MarkedZone { Name = string.Format("FVG {0} ({1})", fvgMarks, f.Bull ? "bull" : "bear"),
+                            Top = f.Top, Bottom = f.Bottom, StartBar = f.OriginBar, Brush = f.Bull ? Brushes.LimeGreen : Brushes.Red };
+                        londonMarks.Add(f.Mark);
                     }
                 }
             }
@@ -965,7 +970,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         continue;
                     breakerMarks++;
                     londonMarks.Add(new MarkedZone { Name = string.Format("Breaker {0} ({1})", breakerMarks, sw.IsHigh ? "bull" : "bear"),
-                        Top = H(k), Bottom = L(k), OriginBar = k, Brush = Brushes.DeepSkyBlue });
+                        Top = H(k), Bottom = L(k), StartBar = i, Brush = Brushes.DeepSkyBlue });
                     break;
                 }
             }
@@ -984,8 +989,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             foreach (MarkedZone m in londonMarks)
             {
                 string tag = DrawTag("lm_" + m.Name);
-                int ago = CurrentBar - m.OriginBar;
-                Draw.Rectangle(this, tag, false, ago, m.Top, 0, m.Bottom, m.Brush, m.Brush, 15);
+                int ago = CurrentBar - m.StartBar;
+                int endAgo = m.EndBar >= 0 ? CurrentBar - m.EndBar : 0;
+                Draw.Rectangle(this, tag, false, ago, m.Top, endAgo, m.Bottom, m.Brush, m.Brush, 15);
                 Draw.Text(this, tag + "_t", m.Name, ago, m.Top + 3 * TickSize, m.Brush);
             }
         }
