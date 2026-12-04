@@ -102,6 +102,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public int StopBar = -1; // bar of the swing used for the stop
             public double RiskPoints;
             public double RiskCurrency;
+            public string Reject = "";  // why the zone cannot be traded (for the log / status panel)
             public bool RiskTooHigh;
             public bool Valid;
         }
@@ -145,7 +146,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         // premium / discount dealing range for the entry FVG
         private double pdHigh = double.NaN, pdLow = double.NaN;
         private int pdStartBar = -1;
-        private bool pdRejected;        // a zone was skipped only because it was in the wrong half
+        private string waitReason = ""; // why no entry has been placed yet (shown in the log and status panel)
+        private string waitKey;         // reasons last printed, so the log only repeats when they change
 
         // London PD-array marking (first N of each type)
         private class MarkedZone
@@ -193,7 +195,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 IsExitOnSessionCloseStrategy = true;
                 ExitOnSessionCloseSeconds = 30;
                 IsFillLimitOnTouch = false;
-                MaximumBarsLookBack = MaximumBarsLookBack.TwoHundredFiftySix;
+                MaximumBarsLookBack = MaximumBarsLookBack.Infinite;
                 OrderFillResolution = OrderFillResolution.Standard;
                 Slippage = 0;
                 StartBehavior = StartBehavior.WaitUntilFlat;
@@ -520,14 +522,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (Rel(t) >= Rel(tsOrderCancel))
             {
-                EndCycle(pdRejected
-                    ? (isShort ? "No valid FVG in PREMIUM (above 50% of the range) before order cancel time" : "No valid FVG in DISCOUNT (below 50% of the range) before order cancel time")
-                    : "No valid entry zone before order cancel time");
+                EndCycle("No entry before the cancel time" + (waitReason.Length > 0 ? " - " + waitReason : ""));
                 return;
             }
             if (isShort ? Low[0] <= target : High[0] >= target)
             {
-                EndCycle("Target reached before an entry was available");
+                EndCycle("Target reached before an entry was available" + (waitReason.Length > 0 ? " - " + waitReason : ""));
                 return;
             }
             if (CurrentBar > mssBar && (isShort ? High[0] > sweepExtreme : Low[0] < sweepExtreme))
@@ -600,7 +600,27 @@ namespace NinjaTrader.NinjaScript.Strategies
             // if the preferred zone is too risky the setup is skipped - a deeper zone is NOT used instead
             List<Zone> pool = candidates.Where(z => z.Valid || z.RiskTooHigh).ToList();
             if (pool.Count == 0)
+            {
+                if (candidates.Count == 0)
+                {
+                    SetWaitReason("no 1m FVG since the sweep yet", "");
+                    return null;
+                }
+                var groups = candidates.GroupBy(z => z.Reject).OrderByDescending(g => g.Count()).ToList();
+                var parts = new List<string>();
+                foreach (var g in groups)
+                {
+                    string part = g.Count() + " " + g.Key;
+                    if (g.Key == "R:R too low")
+                        part += string.Format(" (best {0:0.0}, min {1:0.0})", g.Max(z => z.RR), MinRR);
+                    else if (g.Key == "in discount" || g.Key == "in premium")
+                        part += " (EQ " + FormatPrice(RoundTick((pdHigh + pdLow) / 2.0)) + ")";
+                    parts.Add(part);
+                }
+                SetWaitReason(candidates.Count + " FVG(s), none usable: " + string.Join(", ", parts),
+                    string.Join("|", groups.Select(g => g.Key).OrderBy(k => k)));
                 return null;
+            }
 
             Zone pick;
             switch (ZoneSelection)
@@ -623,6 +643,16 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return null;
             }
             return pick;
+        }
+
+        /// <summary>Remembers why no entry was placed yet; printed to the Output window when it changes.</summary>
+        private void SetWaitReason(string r, string key)
+        {
+            waitReason = r;
+            if (key == waitKey && waitKey != null)
+                return;
+            waitKey = key;
+            Msg("Waiting for entry - " + r);
         }
 
         /// <summary>
@@ -749,13 +779,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             // geometry: price must still be on the right side of the entry, entry inside the purge leg
             if (isShort)
             {
-                if (!(entry > Close[0] && stop > entry && tgt < entry && entry < sweepExtreme))
-                    return false;
+                if (!(entry > Close[0])) { z.Reject = "price past entry"; return false; }
+                if (!(stop > entry && tgt < entry && entry < sweepExtreme)) { z.Reject = "bad geometry"; return false; }
             }
             else
             {
-                if (!(entry < Close[0] && stop < entry && tgt > entry && entry > sweepExtreme))
-                    return false;
+                if (!(entry < Close[0])) { z.Reject = "price past entry"; return false; }
+                if (!(stop < entry && tgt > entry && entry > sweepExtreme)) { z.Reject = "bad geometry"; return false; }
             }
 
             // premium / discount: SELL only from an FVG in premium (entry at or above 50% of the dealing range),
@@ -765,7 +795,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 double eq = RoundTick((pdHigh + pdLow) / 2.0);
                 if (isShort ? entry < eq : entry > eq)
                 {
-                    pdRejected = true;
+                    z.Reject = isShort ? "in discount" : "in premium";
                     return false;
                 }
             }
@@ -774,13 +804,19 @@ namespace NinjaTrader.NinjaScript.Strategies
             for (int j = z.ValidFrom; j <= CurrentBar; j++)
             {
                 if (isShort ? H(j) >= entry : L(j) <= entry)
+                {
+                    z.Reject = "already mitigated";
                     return false;
+                }
             }
 
             double risk = Math.Abs(entry - stop);
             double reward = Math.Abs(tgt - entry);
             if (risk <= 0)
+            {
+                z.Reject = "no risk";
                 return false;
+            }
             double riskPerContract = risk * Instrument.MasterInstrument.PointValue;
 
             int qty = Contracts;
@@ -792,9 +828,16 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             double rr = reward / risk;
             if (rr < MinRR)
+            {
+                z.Reject = "R:R too low";
+                z.RR = rr;
                 return false;
+            }
             if (MinStopTicks > 0 && risk / TickSize < MinStopTicks)
+            {
+                z.Reject = "stop < min stop";
                 return false;
+            }
 
             // a zone that passes everything else but whose stop is too far: the whole setup is skipped
             z.Entry = entry;
@@ -807,6 +850,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 || (RiskPerTradeCurrency > 0 && riskPerContract > RiskPerTradeCurrency))
             {
                 z.RiskTooHigh = true;
+                z.Reject = "risk too high";
                 return false;
             }
 
@@ -966,7 +1010,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             sweepExtremeBar = -1;
             pdHigh = pdLow = double.NaN;
             pdStartBar = -1;
-            pdRejected = false;
+            waitReason = "";
+            waitKey = null;
             sweepExtreme5Bar = -1;
             refSwing5Bar = -1;
             mssDrawPending = false;
@@ -1287,6 +1332,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (UsePremiumDiscount && mssBar >= 0 && !double.IsNaN(pdHigh))
                 sb.AppendLine(string.Format("Range {0} - {1}   EQ {2}   ({3})", FormatPrice(pdHigh), FormatPrice(pdLow),
                     FormatPrice(RoundTick((pdHigh + pdLow) / 2.0)), sweepDir < 0 ? "sell premium FVG only" : "buy discount FVG only"));
+            if (state == SetupState.SeekingEntry && waitReason.Length > 0)
+                sb.AppendLine("Waiting: " + waitReason);
             if (activeZone != null && orderBar >= 0)
                 sb.AppendLine(string.Format("{0} {1} lot  Entry {2}  SL {3}  TP {4}  RR {5:0.0}",
                     sweepDir < 0 ? "SELL" : "BUY", activeZone.Qty, FormatPrice(activeZone.Entry), FormatPrice(activeZone.Stop),

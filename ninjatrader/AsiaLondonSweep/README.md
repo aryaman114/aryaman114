@@ -161,6 +161,28 @@ Turn all drawings off with **Show drawings = false** (for example, to make optim
 * **Risk too high → no trade for that setup.** If the stop for the entry FVG is wider than **Max stop** `200` ticks (50 pts) **or** costs more than **Max risk $ per trade** `$100` (stop pts × $2 × 1 lot), the setup is cancelled for the day. A different, deeper FVG is **not** used instead. The chart shows the reason, e.g. `No trade: Risk too high - stop 61.00 pts = $122.00 for 1 lot`.
 * Breakeven at R `0` (off). For example, `1` moves the stop to entry + 1 tick once price has gone 1R in your favour.
 
+## Troubleshooting: no entry
+
+The strategy says why it did not trade in three places:
+* **Chart:** the text `No trade: …` on the bar where the setup ended.
+* **Status panel** (top left): the current step, and while it waits for an entry, a `Waiting:` line that says why no FVG can be used yet.
+* **Output window** (New → NinjaScript Output): every step and every change in the waiting reason, for example
+  `Waiting for entry - 5 FVG(s), none usable: 3 in discount (EQ 20026.75), 2 R:R too low (best 1.2, min 1.5)`.
+
+| Message | What it means | What you can change |
+|---|---|---|
+| Nothing at all, no Asia box | No overnight data, the strategy is not enabled, or it stopped on an error | Use the **CME US Index Futures ETH** trading hours template, tick **Enabled**, and check the **Log** tab of the Control Center for errors |
+| `No purge of the Asia range during London` | Price did not trade through the Asia high or low between 02:00 and 05:00 | Nothing: no setup that day |
+| `No 5m MSS …` / `Opposite Asia extreme taken before MSS` | The sweep happened, but no 5m candle closed through the swing in time | *MSS needs candle close* = false, or a later *MSS deadline* |
+| `in discount` / `in premium` | The FVGs are on the wrong side of the 50% line | Turn off *Premium / discount filter*, or use `AsiaRange` |
+| `R:R too low` | Asia target too close for the stop | Lower *Min R:R* |
+| `price past entry` / `already mitigated` | Price already traded back through the FVG's 50% | *Entry level* = `Proximal` fills earlier |
+| `Risk too high …` | The stop is wider than *Max stop* or costs more than *Max risk $* | Raise *Max risk $ per trade* / *Max stop* |
+| `Order cancel time reached` | The limit order was placed but price never came back to it before 05:00 | A later *Cancel unfilled entry* time |
+| `Target reached before an entry …` | Price ran to the Asia target without a usable FVG or a fill | Nothing: missed move |
+
+A strategy that shows **yellow** in the Strategies tab is waiting to be flat (`Start behavior = Wait until flat`) and will not place orders until then.
+
 ## Prop-firm checklist
 
 * Test it first in **Strategy Analyzer** and **Playback**, then on **Sim101**.
