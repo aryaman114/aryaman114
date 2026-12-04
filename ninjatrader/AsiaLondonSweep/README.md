@@ -169,6 +169,10 @@ The strategy says why it did not trade in three places:
 * **Output window** (New → NinjaScript Output): every step and every change in the waiting reason, for example
   `Waiting for entry - 5 FVG(s), none usable: 3 in discount (EQ 20026.75), 2 R:R too low (best 1.2, min 1.5)`.
 
+![Waiting reason example](waiting-reason-example.png)
+
+*Made-up bars run through the strategy code: every FVG of the drop is in discount, so the strategy waits and prints why. It places a sell when a premium FVG forms at 03:04, but price never comes back to fill it.*
+
 | Message | What it means | What you can change |
 |---|---|---|
 | Nothing at all, no Asia box | No overnight data, the strategy is not enabled, or it stopped on an error | Use the **CME US Index Futures ETH** trading hours template, tick **Enabled**, and check the **Log** tab of the Control Center for errors |
