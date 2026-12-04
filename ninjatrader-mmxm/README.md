@@ -82,6 +82,8 @@ On the chart, every entry gets:
 
 ![Premium / discount](docs/premium_discount.png)
 
+![Premium / discount entry, buy and sell](docs/premium_discount_entry.png)
+
 MMBM **buys only in discount** and MMSM **sells only in premium**.
 
 | Setting | Range used |
