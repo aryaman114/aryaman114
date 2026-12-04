@@ -78,6 +78,24 @@ On the chart, every entry gets:
 - **ENTRY**, **SL**, **TP1** and **TP2 DOL** lines, with prices;
 - an arrow on the fill bar (`BUY ICT 2022 ...`), a `cancelled` tag if the order expires, and the P&L when the trade closes.
 
+### Premium / discount filter (inputs: *Premium / discount filter*, *Premium / discount level (%)*)
+
+![Premium / discount](docs/premium_discount.png)
+
+MMBM **buys only in discount** and MMSM **sells only in premium**.
+
+| Setting | Range used |
+|---|---|
+| `EntryLeg` (default) | The reversal leg: SMR low → displacement high (MMBM), SMR high → displacement low (MMSM). |
+| `HtfRange` | The 4h dealing range: last 4h swing low → swing high (stretched to the SMR and the leg). |
+| `Both` | The entry must be in discount (premium) of both. |
+| `Off` | No filter. |
+
+- **Level:** 50% = equilibrium (default). A buy must be at or below it, a sell at or above it. Set e.g. 38 to allow only deeper discount / premium.
+- **Entry on the wrong side:** a fixed model **waits**. As the leg extends, the 50% moves and the entry may come into discount. If it doesn't within *FVG wait bars*, the setup is dropped ("entry never came into discount / premium"). **Auto** skips that entry and takes the nearest one that is in discount (often FVG #1 or OTE; OTE is always in discount). The **2nd FVG** isn't used if it is in premium.
+- **On the chart:** a dotted line `EQ 50% leg (buy below)` (and a dashed `4h EQ 50%` with `HtfRange`).
+- This filter removes trades where the entry sits high in the leg (shallow FVGs), so expect fewer trades.
+
 ### 2nd FVG if the 1st gives no entry (input: *Use 2nd FVG if 1st gives no entry*, default on)
 
 ![2nd FVG](docs/second_fvg.png)
@@ -228,6 +246,7 @@ A pending entry is cancelled in any of these cases:
 | Entry | Entry model / FVG entry level / OTE entry level / OTE zone | **Auto** (all 5 models on) / 50% / 0.705 / 0.62–0.79 |
 | Entry | Max bars raid → MSS, FVG wait bars, entry expiry | 30, 4, 12 |
 | Entry | Use 2nd FVG if 1st gives no entry | on |
+| Entry | Premium / discount filter / level | `EntryLeg` / 50% |
 | Risk | Position sizing / Max $ risk per trade / Max contracts | **RiskBased** / **$250** / 10 |
 | Risk | Contracts (FixedContracts only) / TP1 partial % | 2 / 50% (with 1 contract, everything runs to TP2) |
 | Risk | Stop buffer / Min R:R / breakeven offset | 2 ticks / 2.0 / 1 tick |

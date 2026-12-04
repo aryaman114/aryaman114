@@ -40,6 +40,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     public enum MMXMArraysPerSwing { FirstSecondAndLast, FirstAndLast, FirstOnly, LastOnly, All }
     public enum MMXMBoxExtension { UntilMitigated, FixedBars, ToCurrentBar, None }
     public enum MMXMSizing { RiskBased, FixedContracts }
+    public enum MMXMPdFilter { Off, EntryLeg, HtfRange, Both }
 
     public class MMXMStrategy : Strategy
     {
@@ -137,6 +138,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             public Fvg EntryFvg;
             public int Qty, QtyA, QtyB;  // contracts for this trade: total, TP1 part, runner
+            public int PdNoteBar = -1;
             public Fvg ArmFvg;           // entry FVG when the order was placed (the "1st FVG")
             public Fvg FirstFvg;         // set once the order moved to the 2nd FVG (for drawing)
             public bool SecondFvgUsed;
@@ -311,6 +313,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 FvgWaitBars = 4;
                 EntryExpiryBars = 12;
                 UseSecondFvg = true;
+                PdFilter = MMXMPdFilter.EntryLeg;
+                PdLevelPct = 50;
 
                 // 5. Risk
                 Sizing = MMXMSizing.RiskBased;
@@ -782,7 +786,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         break;
                     }
                     UpdateLeg(s);
-                    if (CurrentBar - s.MssBar > FvgWaitBars + 1) { ResetSetup(s, "no entry FVG"); break; }
+                    if (CurrentBar - s.MssBar > FvgWaitBars + 1) { ResetSetup(s, s.PdNoteBar >= s.MssBar ? "entry never came into discount / premium" : "no entry FVG"); break; }
                     if (inWindow && CanTakeNewTrade() && other.State != SetupState.Armed)
                         TryArm(s);
                     break;
@@ -1141,6 +1145,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
             }
 
+            string pd = PdReason(s, pick.Entry);
+            if (pd != null)
+            {
+                // wait: as the leg extends the equilibrium moves and the entry can come into discount / premium
+                if (TraceOrders && s.PdNoteBar != CurrentBar) Print(string.Format("{0} {1} #{2} waiting: {3}", Time[0], s.Model, s.Id, pd));
+                s.PdNoteBar = CurrentBar;
+                return;
+            }
+
             double stop, tp2;
             string dolName;
             string why = CheckEntry(s, pick.Entry, out stop, out tp2, out dolName);
@@ -1264,6 +1277,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EntryCand c = BuildCandidate(s, m, cands, waited, out fatal);
                 if (c == null) continue;
                 if (d * (Close[0] - c.Entry) <= 0) continue;   // price is already at / through it
+                if (PdReason(s, c.Entry) != null) continue;   // buy only in discount / sell only in premium
                 double st, tp;
                 string nm;
                 if (CheckEntry(s, c.Entry, out st, out tp, out nm) != null) continue;
@@ -1508,6 +1522,46 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (ShowDrawings) DrawEntry(s);
         }
 
+        // Premium / discount. MMBM buys only in DISCOUNT: entry at or below PdLevelPct of the range (50 = equilibrium).
+        // MMSM sells only in PREMIUM: entry at or above it. Ranges: the reversal leg (SMR extreme to displacement
+        // high / low) and / or the HTF dealing range (last HTF swing high and low, stretched to the SMR and the leg).
+        private bool PdRange(Setup s, bool htf, out double lo, out double hi)
+        {
+            int d = s.Dir;
+            double a = s.Extreme, b = s.LegExtreme;
+            if (htf)
+            {
+                if (htfLastHigh == null || htfLastLow == null) { lo = hi = double.NaN; return false; }
+                a = d > 0 ? Math.Min(htfLastLow.Price, s.Extreme) : Math.Max(htfLastHigh.Price, s.Extreme);
+                b = d > 0 ? Math.Max(htfLastHigh.Price, s.LegExtreme) : Math.Min(htfLastLow.Price, s.LegExtreme);
+            }
+            lo = Math.Min(a, b);
+            hi = Math.Max(a, b);
+            return hi - lo > TickSize;
+        }
+
+        // the price an entry must be at or beyond (below for MMBM, above for MMSM)
+        private double PdLimit(Setup s, double lo, double hi)
+        {
+            double f = PdLevelPct / 100.0;
+            return s.Dir > 0 ? lo + (hi - lo) * f : hi - (hi - lo) * f;
+        }
+
+        private string PdReason(Setup s, double entry)
+        {
+            if (PdFilter == MMXMPdFilter.Off) return null;
+            int d = s.Dir;
+            string side = d > 0 ? "premium" : "discount";
+            double lo, hi;
+            if ((PdFilter == MMXMPdFilter.EntryLeg || PdFilter == MMXMPdFilter.Both) && PdRange(s, false, out lo, out hi)
+                && d * (entry - PdLimit(s, lo, hi)) > TickSize * 0.5)
+                return "entry in " + side + " of the leg (" + PdLevelPct.ToString("0") + "% = " + Instrument.MasterInstrument.FormatPrice(PdLimit(s, lo, hi)) + ")";
+            if ((PdFilter == MMXMPdFilter.HtfRange || PdFilter == MMXMPdFilter.Both) && PdRange(s, true, out lo, out hi)
+                && d * (entry - PdLimit(s, lo, hi)) > TickSize * 0.5)
+                return "entry in " + side + " of the " + MinutesName(HtfMinutes) + " range";
+            return null;
+        }
+
         private static bool IsFvgModel(MMXMEntryModel m)
         {
             return m == MMXMEntryModel.FVG || m == MMXMEntryModel.Model2022 || m == MMXMEntryModel.IOFED;
@@ -1528,6 +1582,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             double e = Instrument.MasterInstrument.RoundToTickSize(
                 FvgLevel(next, d, s.UsedModel == MMXMEntryModel.IOFED ? MMXMFvgEntryLevel.NearEdge : FvgEntryLevel));
             if (d * (Close[0] - e) <= 0) return;                 // price is already in / through it
+            if (PdReason(s, e) != null) return;                  // 2nd FVG in premium (MMBM) / discount (MMSM): keep the 1st
             double st, tp;
             string nm;
             string why = CheckEntry(s, e, out st, out tp, out nm);
@@ -2001,6 +2056,23 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (!s.HasBreaker) RemoveDrawObject("brk" + id);
             if (s.UsedModel != MMXMEntryModel.FVG && s.UsedModel != MMXMEntryModel.Model2022) RemoveDrawObject("ce" + id);
 
+            if (PdFilter != MMXMPdFilter.Off && s.State == SetupState.Armed)
+            {
+                double lo, hi;
+                if ((PdFilter == MMXMPdFilter.EntryLeg || PdFilter == MMXMPdFilter.Both) && PdRange(s, false, out lo, out hi))
+                {
+                    double eq = PdLimit(s, lo, hi);
+                    DrawLn("eq" + id, s.ExtremeTime, eq, Time[0], eq, LabelBrush, DashStyleHelper.Dot, 1);
+                    DrawLabel("eqT" + id, "EQ " + PdLevelPct.ToString("0") + "% leg (" + (d > 0 ? "buy below" : "sell above") + ")", s.ExtremeTime, eq, LabelBrush, -d * 10);
+                }
+                if ((PdFilter == MMXMPdFilter.HtfRange || PdFilter == MMXMPdFilter.Both) && PdRange(s, true, out lo, out hi))
+                {
+                    double eq = PdLimit(s, lo, hi);
+                    DrawLn("eqH" + id, s.ExtremeTime, eq, Time[0], eq, LabelBrush, DashStyleHelper.Dash, 1);
+                    DrawLabel("eqHT" + id, MinutesName(HtfMinutes) + " EQ " + PdLevelPct.ToString("0") + "%", s.ExtremeTime, eq, LabelBrush, -d * 10);
+                }
+            }
+
             if (s.FirstFvg != null)
             {
                 Fvg f1 = s.FirstFvg;
@@ -2207,23 +2279,23 @@ namespace NinjaTrader.NinjaScript.Strategies
         public MMXMEntryModel EntryModel { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Auto: use FVG", Order = 11, GroupName = "4. Entry")]
+        [Display(Name = "Auto: use FVG", Order = 21, GroupName = "4. Entry")]
         public bool AutoUseFvg { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Auto: use ICT 2022", Order = 12, GroupName = "4. Entry")]
+        [Display(Name = "Auto: use ICT 2022", Order = 22, GroupName = "4. Entry")]
         public bool AutoUse2022 { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Auto: use IOFED", Order = 13, GroupName = "4. Entry")]
+        [Display(Name = "Auto: use IOFED", Order = 23, GroupName = "4. Entry")]
         public bool AutoUseIofed { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Auto: use Breaker + FVG", Order = 14, GroupName = "4. Entry")]
+        [Display(Name = "Auto: use Breaker + FVG", Order = 24, GroupName = "4. Entry")]
         public bool AutoUseBreaker { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Auto: use OTE", Order = 15, GroupName = "4. Entry")]
+        [Display(Name = "Auto: use OTE", Order = 25, GroupName = "4. Entry")]
         public bool AutoUseOte { get; set; }
 
         [NinjaScriptProperty]
@@ -2261,6 +2333,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Use 2nd FVG if 1st gives no entry", Description = "FVG / 2022 / IOFED: if price runs on (new leg high / low) without filling the limit at the 1st FVG, move the order once to the next FVG of the leg (2nd FVG), at the same entry level, with a fresh expiry. Skipped if the 2nd FVG fails Min R:R / Max stop.", Order = 9, GroupName = "4. Entry")]
         public bool UseSecondFvg { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Premium / discount filter", Description = "MMBM buys only in DISCOUNT, MMSM sells only in PREMIUM. EntryLeg = the reversal leg (SMR extreme to displacement high / low). HtfRange = the HTF dealing range (last HTF swing high and low). Both = both must agree. Off = no filter. An entry on the wrong side is not used: the strategy waits, Auto takes a deeper entry, the 2nd FVG is skipped.", Order = 10, GroupName = "4. Entry")]
+        public MMXMPdFilter PdFilter { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 100)]
+        [Display(Name = "Premium / discount level (%)", Description = "50 = equilibrium: buys must be at or below 50% of the range, sells at or above it. Lower = deeper discount / premium only (e.g. 38).", Order = 11, GroupName = "4. Entry")]
+        public double PdLevelPct { get; set; }
 
         // ---------- 5. Risk ----------
         [NinjaScriptProperty]
