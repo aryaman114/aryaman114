@@ -10,6 +10,10 @@ It runs on any instrument. You choose the higher timeframe in the inputs.
 | ![MMBM](docs/mmbm.png) | ![MMSM](docs/mmsm.png) |
 | ![Entry models](docs/entry_models.png) | ![Decision flow](docs/flow.png) |
 
+**Chart preview** (simulated data) of the phase boxes the strategy draws:
+
+![Phase boxes preview](docs/phases_preview.png)
+
 ## Install
 
 1. Copy `MMXMStrategy.cs` to `Documents\NinjaTrader 8\bin\Custom\Strategies\`.
@@ -30,9 +34,11 @@ It runs on any instrument. You choose the higher timeframe in the inputs.
 | **6. Entry** | A buy limit order, placed by the entry model you chose (see below). | A sell limit order, placed by the entry model you chose. |
 | **Stop** | Below the SMR low, minus the stop buffer. | Above the SMR high, plus the stop buffer. |
 | **TP1** | The displacement high (internal liquidity). The runner's stop then moves to **breakeven**. | The displacement low. The runner's stop then moves to breakeven. |
-| **TP2 (DOL)** | The nearest **unswept** higher-timeframe swing high or previous day's high that is at least *Min R:R* away. | The nearest unswept higher-timeframe swing low or previous day's low that is at least *Min R:R* away. |
+| **TP2 (DOL)** | The **high of the original consolidation** (the buy-side liquidity resting above it). | The **low of the original consolidation** (the sell-side liquidity resting below it). |
 
-If no draw-on-liquidity level qualifies, TP2 falls back to **TP2 fallback R**. To skip the trade instead, turn on **Require liquidity DOL target**.
+If there is no original consolidation, or it is closer than *Min R:R*, TP2 uses the nearest **unswept** higher-timeframe swing or previous-day level that is at least *Min R:R* away.
+To always use that nearest level, set **TP2 (DOL) source** to `NearestLiquidity`.
+If neither qualifies, TP2 falls back to **TP2 fallback R**. To skip the trade instead, turn on **Require liquidity DOL target**.
 
 ### Entry models (input: *Entry model*)
 
@@ -65,6 +71,29 @@ On the chart, every entry gets:
 
 The MSS line's colour, width, style (solid, dash, dot) and label text are set in *9. Visuals*.
 
+### MMXM phase boxes (input group *10. MMXM phases*)
+
+The strategy finds price **consolidations** on the chart timeframe: at least *Consolidation min bars* bars (default 8) whose total height fits inside *Consolidation max height* × ATR(14) (default 2.0).
+A consolidation ends when a candle **closes** outside it, and the direction of that close is its break direction.
+When an MSS confirms, the strategy labels the ranges around it:
+
+| Box | MMBM (buy model) | MMSM (sell model) | Default colour |
+|---|---|---|---|
+| **Original consolidation** | The earliest range (within *Original consolidation lookback*, 200 bars) that broke **down** and was never traded back above before the SMR | The same, but broke **up** and never traded back below | yellow-green |
+| Curve **into** the raid | Ranges that broke down after it: **Distribution**, then **Re-distribution** | Ranges that broke up: **Accumulation**, then **Re-accumulation** | pink / blue |
+| Curve **after** the MSS | Ranges that break up: **Accumulation**, then **Re-accumulation** | Ranges that break down: **Distribution**, then **Re-distribution** | blue / pink |
+| **DOL line** | Dashed line at the original consolidation's **high** (BSL), marked *(taken)* when hit | Dashed line at its **low** (SSL) | yellow-green |
+
+Labelling after the MSS stops when the DOL is taken, or after *Curve max bars after MSS* (300).
+
+Settings:
+- *Show phase boxes* and *Show distribution / re-distribution* turn the boxes on and off.
+- *Show DOL line* turns the dashed DOL line on and off.
+- *Show every consolidation (grey)* draws every detected range, which helps when tuning the detector.
+- Each phase has its own colour input, and *Phase box opacity* sets how see-through they are.
+
+If the boxes come out too small or too many, raise *Consolidation min bars* or lower *Consolidation max height*. If ranges you can see aren't boxed, do the opposite.
+
 ### Drawings and boxes you can modify
 
 Every box and line has its own on/off switch, colour and opacity in the input groups *7. Visuals - general*, *8. Visuals - boxes* and *9. Visuals - MSS, liquidity & trade*:
@@ -73,7 +102,8 @@ Every box and line has its own on/off switch, colour and opacity in the input gr
 |---|---|---|
 | Higher-timeframe FVG / OB boxes (labelled, for example, `60m FVG`) | on | bullish colour, bearish colour, opacity |
 | Chart-timeframe FVG boxes | off | bullish colour, bearish colour, opacity |
-| Asia / London range boxes | on | colour for each, opacity |
+| Asia / London range boxes | **off** | colour for each, opacity |
+| Original consolidation / accumulation / re-accumulation / distribution boxes | on | colour for each, opacity (group 10) |
 | Entry zone (FVG, breaker, OTE) | on | opacity, OTE colour, breaker colour, OTE zone start and end |
 | Liquidity lines (PDH/PDL, HTF swings, sessions): dotted while untouched, dashed once raided | on | colour |
 | MSS line | on | bullish and bearish colour, width, style, label text |

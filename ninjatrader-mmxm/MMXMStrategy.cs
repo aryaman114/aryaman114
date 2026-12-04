@@ -35,6 +35,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     public enum MMXMFvgEntryLevel { NearEdge, ConsequentEncroachment, FarEdge }
     public enum MMXMMssBreak { BodyClose, WickBreak }
     public enum MMXMMssReference { NearestSwing, StrongestSwing }
+    public enum MMXMDolSource { OriginalConsolidation, NearestLiquidity }
 
     public class MMXMStrategy : Strategy
     {
@@ -112,6 +113,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool SmtReady;
 
             public Fvg EntryFvg;
+            public Consol OrigConsol;
             public bool HasBreaker;
             public double BreakerTop, BreakerBottom;
             public DateTime BreakerTime;
@@ -129,6 +131,21 @@ namespace NinjaTrader.NinjaScript.Strategies
             public string SigA { get { return Dir > 0 ? "MMBM_A" : "MMSM_A"; } }
             public string SigB { get { return Dir > 0 ? "MMBM_B" : "MMSM_B"; } }
             public string Model { get { return Dir > 0 ? "MMBM" : "MMSM"; } }
+        }
+
+        private class Consol            // price consolidation (range) on the chart timeframe
+        {
+            public int Id, StartBar, EndBar, BreakDir;   // BreakDir: +1 broke up, -1 broke down, 0 timed out
+            public DateTime StartTime, EndTime;
+            public double Hi, Lo;
+            public string Role;
+        }
+
+        private class Curve             // the curve of the current MMXM after its MSS
+        {
+            public int Dir, ExtremeBar, MssBar, Count;
+            public Consol Orig;
+            public bool Active;
         }
 
         private class SessionTracker
@@ -170,6 +187,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         private bool wonToday;
 
         private SessionTracker asia, london;
+        private readonly List<Consol> consols = new List<Consol>();
+        private Consol activeConsol;
+        private int lastConsolEnd = -1;
+        private Curve curve;
         private double dayHigh, dayLow;
         private bool dayStarted;
         private TimeZoneInfo nyTz;
@@ -250,6 +271,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Tp1RMultiple = 0.0;
                 Tp2FallbackR = 3.0;
                 RequireDolTarget = false;
+                DolSource = MMXMDolSource.OriginalConsolidation;
                 BreakevenOffsetTicks = 1;
 
                 // 6. Time / daily limits (New York time)
@@ -277,7 +299,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 LtfBearFvgBrush = Brushes.Crimson;
                 LtfFvgOpacity = 20;
                 KeepMitigatedBoxes = false;
-                ShowSessionBoxes = true;
+                ShowSessionBoxes = false;
                 AsiaBrush = Brushes.SlateGray;
                 LondonBrush = Brushes.Goldenrod;
                 SessionOpacity = 8;
@@ -299,6 +321,22 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TargetBrush = Brushes.LimeGreen;
                 TradeLineWidth = 2;
                 ShowEntryArrows = true;
+
+                // 10. MMXM phases (consolidation boxes)
+                ConsolMinBars = 8;
+                ConsolMaxRangeAtr = 2.0;
+                ConsolMaxBars = 60;
+                OrigConsolLookbackBars = 200;
+                CurveMaxBars = 300;
+                ShowPhaseBoxes = true;
+                ShowDistributionBoxes = true;
+                ShowAllConsolidations = false;
+                ShowDolLine = true;
+                OriginalConsolBrush = Brushes.YellowGreen;
+                AccumulationBrush = Brushes.DeepSkyBlue;
+                DistributionBrush = Brushes.HotPink;
+                ConsolBrush = Brushes.Gray;
+                PhaseBoxOpacity = 25;
             }
             else if (State == State.Configure)
             {
@@ -361,6 +399,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             UpdateLtfSwings();
             UpdateLtfFvgs();
             UpdateSessionLevels(hhmm);
+            UpdateConsolidations();
 
             bool htfReady = CurrentBars[IdxHtf] > HtfSwingStrength * 2 + 2;
             if (htfReady)
@@ -386,6 +425,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
 
             MarkSweptLevels();
+            UpdateCurve();
 
             if (ShowDrawings)
             {
@@ -741,6 +781,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             s.MssBar = CurrentBar;
 
             if (ShowDrawings) DrawMss(s);
+            MarkCurveAtMss(s);
 
             // the entry may already be available on the MSS bar
             if (InWindow(TradeStart, TradeEnd, NyHhmm(Time[0])) && CanTakeNewTrade())
@@ -802,6 +843,142 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             return false;
         }
+
+        #region MMXM phases: original consolidation, accumulation, distribution
+
+        // A consolidation = at least ConsolMinBars bars whose total range is within ConsolMaxRangeAtr x ATR(14).
+        // It lasts until a candle CLOSES outside it (that close gives the break direction).
+        private void UpdateConsolidations()
+        {
+            if (CurrentBar < Math.Max(ConsolMinBars, 14) + 1) return;
+
+            if (activeConsol != null)
+            {
+                Consol c = activeConsol;
+                int brk = Close[0] > c.Hi ? 1 : Close[0] < c.Lo ? -1 : 0;
+                if (brk != 0 || CurrentBar - c.StartBar + 1 > ConsolMaxBars)
+                {
+                    c.EndBar = CurrentBar - 1;
+                    c.EndTime = Time[1];
+                    c.BreakDir = brk;
+                    activeConsol = null;
+                    lastConsolEnd = c.EndBar;
+                    consols.Add(c);
+                    if (consols.Count > 300) consols.RemoveRange(0, 100);
+                    OnConsolidationDone(c);
+                }
+                else if (ShowDrawings && ShowAllConsolidations)
+                    DrawBox("cs" + c.Id, c.StartTime, c.Hi, Time[0], c.Lo, ConsolBrush, PhaseBoxOpacity);
+                return;
+            }
+
+            int n = ConsolMinBars;
+            if (CurrentBar - n + 1 <= lastConsolEnd) return;   // no overlap with the previous range
+            double hh = double.MinValue, ll = double.MaxValue;
+            for (int i = 0; i < n; i++) { hh = Math.Max(hh, High[i]); ll = Math.Min(ll, Low[i]); }
+            if (hh - ll <= ConsolMaxRangeAtr * atr[0])
+                activeConsol = new Consol { Id = ++objId, StartBar = CurrentBar - n + 1, StartTime = Time[n - 1], Hi = hh, Lo = ll };
+        }
+
+        private void OnConsolidationDone(Consol c)
+        {
+            if (ShowDrawings && ShowAllConsolidations)
+                DrawBox("cs" + c.Id, c.StartTime, c.Hi, c.EndTime, c.Lo, ConsolBrush, PhaseBoxOpacity);
+
+            // after the MSS: ranges that break WITH the new curve are accumulation / re-accumulation (MMBM)
+            // or distribution / re-distribution (MMSM)
+            if (curve == null || !curve.Active) return;
+            if (c.StartBar < curve.ExtremeBar || c.BreakDir != curve.Dir) return;
+            curve.Count++;
+            MarkPhase(c, PhaseName(curve.Dir, true, curve.Count));
+        }
+
+        // Called when an MSS confirms: label the curve that led INTO the SMR and start tracking the new curve.
+        private void MarkCurveAtMss(Setup s)
+        {
+            int d = s.Dir;
+            double tol = 2 * TickSize;
+
+            // Original consolidation = the earliest range (within the lookback) that broke in the direction of
+            // the curve into the raid (down for MMBM) and was never traded back above (below for MMSM) before the SMR.
+            Consol orig = null;
+            foreach (Consol c in consols)
+            {
+                if (c.EndBar >= s.ExtremeBar || s.ExtremeBar - c.StartBar > OrigConsolLookbackBars || c.BreakDir != -d) continue;
+                bool untouched = d > 0 ? MaxHighBetween(c.EndBar + 1, s.ExtremeBar) <= c.Hi + tol
+                                       : MinLowBetween(c.EndBar + 1, s.ExtremeBar) >= c.Lo - tol;
+                if (untouched) { orig = c; break; }
+            }
+            s.OrigConsol = orig;
+            curve = new Curve { Dir = d, ExtremeBar = s.ExtremeBar, MssBar = CurrentBar, Orig = orig, Active = true };
+
+            if (orig != null)
+            {
+                MarkPhase(orig, "Original consolidation");
+                int k = 0;
+                foreach (Consol c in consols)
+                    if (c.StartBar > orig.EndBar && c.EndBar < s.ExtremeBar && c.BreakDir == -d)
+                        MarkPhase(c, PhaseName(d, false, ++k));
+            }
+            // ranges that already formed between the SMR and the MSS and broke with the new curve
+            foreach (Consol c in consols)
+                if (c.StartBar >= s.ExtremeBar && c.BreakDir == d)
+                    MarkPhase(c, PhaseName(d, true, ++curve.Count));
+        }
+
+        // The curve ends when its draw on liquidity (the original consolidation's far side) is taken, or it gets too old.
+        private void UpdateCurve()
+        {
+            if (curve == null || !curve.Active) return;
+            Consol o = curve.Orig;
+            bool dolHit = o != null && (curve.Dir > 0 ? High[0] >= o.Hi : Low[0] <= o.Lo);
+            bool tooOld = CurrentBar - curve.MssBar > CurveMaxBars;
+            if (o != null && ShowDrawings && ShowPhaseBoxes && ShowDolLine)
+            {
+                double y = curve.Dir > 0 ? o.Hi : o.Lo;
+                Brush b = OriginalConsolBrush;
+                DrawLn("dol" + o.Id, o.StartTime, y, Time[0], y, b, DashStyleHelper.Dash, 2);
+                string txt = (curve.Dir > 0 ? "BSL" : "SSL") + " of original consolidation = DOL" + (dolHit ? "  (taken)" : "");
+                DrawLabel("dolT" + o.Id, txt, 0, y, b, curve.Dir * 12);
+            }
+            if (dolHit || tooOld) curve.Active = false;
+        }
+
+        // MMBM: before the raid = distribution, after the MSS = accumulation. MMSM: the opposite.
+        private static string PhaseName(int dir, bool afterMss, int count)
+        {
+            bool accumulation = afterMss ? dir > 0 : dir < 0;
+            if (accumulation) return count <= 1 ? "Accumulation" : "Re-accumulation";
+            return count <= 1 ? "Distribution" : "Re-distribution";
+        }
+
+        private void MarkPhase(Consol c, string role)
+        {
+            c.Role = role;
+            if (!ShowDrawings || !ShowPhaseBoxes) return;
+            bool isOrig = role.StartsWith("Original");
+            bool isAccum = role.ToLower().Contains("accumulation");
+            if (!isOrig && !isAccum && !ShowDistributionBoxes) return;
+            Brush b = isOrig ? OriginalConsolBrush : isAccum ? AccumulationBrush : DistributionBrush;
+            DrawBox("ph" + c.Id, c.StartTime, c.Hi, c.EndTime, c.Lo, b, PhaseBoxOpacity);
+            DrawLabel("phT" + c.Id, role, c.StartTime, c.Hi, b, 12);
+        }
+
+        private double MaxHighBetween(int fromBar, int toBar)
+        {
+            double m = double.MinValue;
+            for (int b = Math.Max(fromBar, 0); b <= toBar && b <= CurrentBar; b++) m = Math.Max(m, High[CurrentBar - b]);
+            return m;
+        }
+
+        private double MinLowBetween(int fromBar, int toBar)
+        {
+            double m = double.MaxValue;
+            for (int b = Math.Max(fromBar, 0); b <= toBar && b <= CurrentBar; b++) m = Math.Min(m, Low[CurrentBar - b]);
+            return m;
+        }
+
+        #endregion
 
         #region SMT divergence
 
@@ -1003,6 +1180,18 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             int d = s.Dir;
             name = "";
+
+            // ICT: the runner targets the liquidity resting beyond the ORIGINAL CONSOLIDATION
+            if (DolSource == MMXMDolSource.OriginalConsolidation && s.OrigConsol != null)
+            {
+                double oc = d > 0 ? s.OrigConsol.Hi : s.OrigConsol.Lo;
+                if (d * (oc - entry) >= MinRR * risk)
+                {
+                    name = "orig. consolidation";
+                    return oc;
+                }
+            }
+
             Level best = null;
             foreach (Level l in levels)
             {
@@ -1635,6 +1824,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool RequireDolTarget { get; set; }
 
         [NinjaScriptProperty]
+        [Display(Name = "TP2 (DOL) source", Description = "OriginalConsolidation = the far side of the original consolidation (ICT). Falls back to the nearest unswept HTF / PD level if it is missing or below the minimum R:R.", Order = 10, GroupName = "5. Risk & targets")]
+        public MMXMDolSource DolSource { get; set; }
+
+        [NinjaScriptProperty]
         [Range(0, 1000)]
         [Display(Name = "Breakeven offset (ticks)", Order = 9, GroupName = "5. Risk & targets")]
         public int BreakevenOffsetTicks { get; set; }
@@ -1821,6 +2014,72 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [Display(Name = "Show entry arrows", Order = 13, GroupName = "9. Visuals - MSS, liquidity & trade")]
         public bool ShowEntryArrows { get; set; }
+
+        // ---------- 10. MMXM phases ----------
+        [NinjaScriptProperty]
+        [Range(3, 200)]
+        [Display(Name = "Consolidation min bars", Description = "A range needs at least this many bars.", Order = 1, GroupName = "10. MMXM phases (consolidation boxes)")]
+        public int ConsolMinBars { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0.2, 20.0)]
+        [Display(Name = "Consolidation max height (x ATR)", Description = "Total height of the range must be within this many ATR(14). Smaller = tighter ranges only.", Order = 2, GroupName = "10. MMXM phases (consolidation boxes)")]
+        public double ConsolMaxRangeAtr { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(5, 1000)]
+        [Display(Name = "Consolidation max bars", Order = 3, GroupName = "10. MMXM phases (consolidation boxes)")]
+        public int ConsolMaxBars { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(10, 5000)]
+        [Display(Name = "Original consolidation lookback (bars)", Description = "How far back before the SMR to look for the original consolidation.", Order = 4, GroupName = "10. MMXM phases (consolidation boxes)")]
+        public int OrigConsolLookbackBars { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(10, 5000)]
+        [Display(Name = "Curve max bars after MSS", Description = "Stop labelling accumulation / re-accumulation after this many bars.", Order = 5, GroupName = "10. MMXM phases (consolidation boxes)")]
+        public int CurveMaxBars { get; set; }
+
+        [Display(Name = "Show phase boxes", Description = "Original consolidation, accumulation, re-accumulation (and distribution for the curve into the raid / MMSM).", Order = 6, GroupName = "10. MMXM phases (consolidation boxes)")]
+        public bool ShowPhaseBoxes { get; set; }
+
+        [Display(Name = "Show distribution / re-distribution", Order = 7, GroupName = "10. MMXM phases (consolidation boxes)")]
+        public bool ShowDistributionBoxes { get; set; }
+
+        [Display(Name = "Show DOL line (orig. consolidation)", Order = 8, GroupName = "10. MMXM phases (consolidation boxes)")]
+        public bool ShowDolLine { get; set; }
+
+        [Display(Name = "Show every consolidation (grey)", Description = "Debug view: every detected range, even if it is not part of an MMXM.", Order = 9, GroupName = "10. MMXM phases (consolidation boxes)")]
+        public bool ShowAllConsolidations { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Original consolidation color", Order = 10, GroupName = "10. MMXM phases (consolidation boxes)")]
+        public Brush OriginalConsolBrush { get; set; }
+        [Browsable(false)]
+        public string OriginalConsolBrushSerializable { get { return Serialize.BrushToString(OriginalConsolBrush); } set { OriginalConsolBrush = Serialize.StringToBrush(value); } }
+
+        [XmlIgnore]
+        [Display(Name = "Accumulation color", Order = 11, GroupName = "10. MMXM phases (consolidation boxes)")]
+        public Brush AccumulationBrush { get; set; }
+        [Browsable(false)]
+        public string AccumulationBrushSerializable { get { return Serialize.BrushToString(AccumulationBrush); } set { AccumulationBrush = Serialize.StringToBrush(value); } }
+
+        [XmlIgnore]
+        [Display(Name = "Distribution color", Order = 12, GroupName = "10. MMXM phases (consolidation boxes)")]
+        public Brush DistributionBrush { get; set; }
+        [Browsable(false)]
+        public string DistributionBrushSerializable { get { return Serialize.BrushToString(DistributionBrush); } set { DistributionBrush = Serialize.StringToBrush(value); } }
+
+        [XmlIgnore]
+        [Display(Name = "Plain consolidation color", Order = 13, GroupName = "10. MMXM phases (consolidation boxes)")]
+        public Brush ConsolBrush { get; set; }
+        [Browsable(false)]
+        public string ConsolBrushSerializable { get { return Serialize.BrushToString(ConsolBrush); } set { ConsolBrush = Serialize.StringToBrush(value); } }
+
+        [Range(0, 100)]
+        [Display(Name = "Phase box opacity %", Order = 14, GroupName = "10. MMXM phases (consolidation boxes)")]
+        public int PhaseBoxOpacity { get; set; }
 
         #endregion
     }
