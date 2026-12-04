@@ -238,7 +238,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Contracts = 1;
                 RiskPerTradeCurrency = 0;
                 MaxContracts = 1;
-                StopMode = AslStopMode.SwingPoint;
+                StopMode = AslStopMode.SweepExtreme;
                 StopBufferTicks = 4;
                 TargetOffsetTicks = 0;
                 MinRR = 1.5;
@@ -1276,6 +1276,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 double swingPx = isShort ? H(z.StopBar) : L(z.StopBar);
                 Draw.Diamond(this, DrawTag("stopswing"), false, CurrentBar - z.StopBar, swingPx, Brushes.Red);
+                if (StopMode == AslStopMode.SweepExtreme)
+                    Draw.Text(this, DrawTag("stopswingtxt"), isShort ? "Sweep high - SL above" : "Sweep low - SL below",
+                        CurrentBar - z.StopBar, isShort ? swingPx + 10 * TickSize : swingPx - 10 * TickSize, Brushes.Red);
             }
 
             // entry / stop / target lines with labels at the right edge
@@ -1683,7 +1686,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int MaxContracts { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Stop placement", Description = "SwingPoint = below last swing low (buy) / above last swing high (sell).", Order = 4, GroupName = "4. Risk / Prop firm")]
+        [Display(Name = "Stop placement", Description = "SweepExtreme = below the liquidity sweep low (buy) / above the sweep high (sell). SwingPoint = latest swing low / high.", Order = 4, GroupName = "4. Risk / Prop firm")]
         public AslStopMode StopMode { get; set; }
 
         [NinjaScriptProperty]

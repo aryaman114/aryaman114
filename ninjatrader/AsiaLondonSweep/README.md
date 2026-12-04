@@ -16,7 +16,7 @@ An automated ICT-style **Asia range → London sweep → MSS → premium/discoun
 | 2. London sweep (1m) | During London (default **02:00–05:00 NY**) it waits for a **1-minute** candle to trade beyond **one** end of the Asia range. |
 | 3. MSS (1m) | After the sweep, a **1-minute** candle must **close** through the swing that launched the run into the purge. For a high purge that is the last swing low before the purge high; for a low purge it is the last swing high. |
 | 4. Entry (1m) | A **1-lot limit order at the 50% midpoint of the 1-minute FVG** created by the move away from the sweep. **Sell only from an FVG in premium, buy only from an FVG in discount** (see below). Of the FVGs that qualify, it uses the one nearest to price. **If no FVG qualifies**, it uses the nearest **order block, breaker or IFVG** that is present in premium (sell) or discount (buy), also at its 50%. While the order is unfilled it moves to a usable FVG that forms later or is nearer to price (the premium/discount range grows with the move); turn this off with *Move unfilled order to a nearer FVG*. |
-| 5. Stop (1m) | **Buy:** just below the latest 1-minute **swing low**. **Sell:** just above the latest 1-minute **swing high**. Only swings from the sweep onward count: the sweep low/high itself, or a later higher low / lower high. |
+| 5. Stop | **Buy:** just below the **liquidity sweep low** (the lowest price of the sweep below the Asia low). **Sell:** just above the **liquidity sweep high**. Buffer `4` ticks. |
 | 6. Target | The **opposite end of the Asia range**. |
 
 You get one setup per day. The strategy cancels the setup when:
@@ -70,7 +70,7 @@ A zone only counts if price has not come back to the entry level since the zone 
 | Blue boxes `Breaker 1`, `Breaker 2` | The **first and second breaker block** in London (rules below) |
 | Red / green shading + `EQ 50%` line | Premium (upper) and discount (lower) halves of the dealing range, from the sweep onward. Labels say which half to sell or buy from |
 | Purple box + dashed 50% line | The zone used for the entry (FVG, or the fallback OB / Breaker / IFVG), labelled with its type |
-| Red diamond | The swing high/low the stop is placed behind |
+| Red diamond + `Sweep low - SL below` / `Sweep high - SL above` | The liquidity sweep low/high the stop is placed behind |
 | Blue / red / green lines | Entry (`SELL 1 lot @ …`), stop (`SL … (-pts)`), target (`TP … (+pts, RR)`) |
 | `TP hit +pts` / `SL hit -pts` | The result, written on the exit bar |
 | `No trade: …` | Why the day was skipped (no sweep, no MSS, target already hit, …) |
@@ -146,11 +146,11 @@ Turn all drawings off with **Show drawings = false** (for example, to make optim
 
 **4. Risk / Prop firm**
 * Contracts `1` (fixed **1 lot**). *Risk per trade $* is `0` (off), and *Max contracts* is `1`.
-* Stop placement `SwingPoint` (default), stop buffer `4` ticks
-  * `SwingPoint`: buy → below the most recent confirmed 1m swing low under the entry; sell → above the most recent confirmed 1m swing high over the entry. If there is no later swing, this is the sweep low/high.
-  * `SweepExtreme`: always beyond the sweep low/high
+* Stop placement `SweepExtreme` (default), stop buffer `4` ticks
+  * `SweepExtreme`: buy → below the liquidity sweep low; sell → above the liquidity sweep high
+  * `SwingPoint`: buy → below the most recent confirmed 1m swing low under the entry; sell → above the most recent confirmed 1m swing high over the entry (a later higher low / lower high can make the stop tighter)
   * `ZoneDistal`: beyond the far edge of the entry zone
-* Min stop `20` ticks (5 points). A swing closer than this to the entry is skipped and an older one is used, so the stop isn't set too tight.
+* Min stop `20` ticks (5 points). A zone whose stop would be closer than this is not used (with `SwingPoint`, a swing that close is skipped and an older one is used).
 * Target offset `0` ticks. A positive value exits a few ticks **before** the Asia extreme.
 * Min R:R `1.5`
 * **Risk too high → no trade for that setup.** If the stop for the entry FVG is wider than **Max stop** `200` ticks (50 pts) **or** costs more than **Max risk $ per trade** `$100` (stop pts × $2 × 1 lot), the setup is cancelled for the day. A different, deeper FVG is **not** used instead. The chart shows the reason, e.g. `No trade: Risk too high - stop 61.00 pts = $122.00 for 1 lot`.
