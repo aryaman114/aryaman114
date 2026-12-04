@@ -41,13 +41,17 @@ A zone only counts if price has not come back to the entry level since the zone 
 | Dotted vertical lines | London open and London close |
 | Arrow + `Asia High swept` / `Asia Low swept` | The London sweep |
 | Gold line + dot + `MSS price` | The swing that was broken, from the swing point to the MSS candle |
-| Faint grey boxes | Every FVG (or other enabled zone) found in the setup leg |
+| Green / red boxes `FVG 1`, `FVG 2` | The **first and second FVG** that form during London (bull = green, bear = red) |
+| Orange boxes `IFVG 1`, `IFVG 2` | The **first and second inverse FVG** in London: an FVG (formed since Asia open) closed through during London |
+| Blue boxes `Breaker 1`, `Breaker 2` | The **first and second breaker** in London: a swing that ran the previous opposite swing, then was closed through |
 | Purple box + dashed 50% line | The FVG used for the entry |
 | Red diamond | The swing high/low the stop is placed behind |
 | Blue / red / green lines | Entry (`SELL 1 lot @ …`), stop (`SL … (-pts)`), target (`TP … (+pts, RR)`) |
 | `TP hit +pts` / `SL hit -pts` | The result, written on the exit bar |
 | `No trade: …` | Why the day was skipped (no sweep, no MSS, target already hit, …) |
 | Panel in the top-left corner | Live status: current step, Asia H/L, bias, MSS level, order details, last result |
+
+London marks extend to the right until London closes. Change how many are kept with **London marks per type** (default `2` = first and second), or turn them off with **Mark FVG / IFVG / Breaker in London**. They are chart marks only. The trade itself still enters at the 50% midpoint of the FVG that forms after the MSS.
 
 Turn all drawings off with **Show drawings = false** (for example, to make optimisation faster).
 
@@ -100,7 +104,7 @@ Turn all drawings off with **Show drawings = false** (for example, to make optim
 * Min stop `20` ticks (5 points). A swing closer than this to the entry is skipped and an older one is used, so the stop isn't set too tight.
 * Target offset `0` ticks. A positive value exits a few ticks **before** the Asia extreme.
 * Min R:R `1.5`
-* Max stop `200` ticks (50 points). Setups with a wider stop are skipped.
+* **Risk too high → no trade for that setup.** If the stop for the entry FVG is wider than **Max stop** `200` ticks (50 pts) **or** costs more than **Max risk $ per trade** `$100` (stop pts × $2 × 1 lot), the setup is cancelled for the day. The chart shows the reason, e.g. `No trade: Risk too high - stop 61.00 pts = $122.00 for 1 lot`.
 * Breakeven at R `0` (off). For example, `1` moves the stop to entry + 1 tick once price has gone 1R in your favour.
 
 ## Prop-firm checklist

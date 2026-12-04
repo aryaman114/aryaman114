@@ -81,6 +81,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             public double RR;
             public int Qty;
             public int StopBar = -1; // bar of the swing used for the stop
+            public double RiskPoints;
+            public double RiskCurrency;
+            public bool RiskTooHigh;
         }
 
         private const string LongSignal  = "ASL_Long";
@@ -113,6 +116,25 @@ namespace NinjaTrader.NinjaScript.Strategies
         private bool beMoved;
 
         private ATR atr;
+
+        // London PD-array marking (first N of each type)
+        private class MarkedZone
+        {
+            public string Name;
+            public double Top, Bottom;
+            public int OriginBar;
+            public Brush Brush;
+        }
+        private class OpenFvg
+        {
+            public bool Bull;
+            public double Top, Bottom;
+            public int OriginBar;
+        }
+        private readonly List<MarkedZone> londonMarks = new List<MarkedZone>();
+        private readonly List<OpenFvg> openFvgs = new List<OpenFvg>();
+        private readonly HashSet<int> brokenSwingBars = new HashSet<int>();
+        private int fvgMarks, ifvgMarks, breakerMarks;
 
         // drawing / status
         private bool prevInLondon;
@@ -190,11 +212,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MinRR = 1.5;
                 MinStopTicks = 20;
                 MaxStopTicks = 200;
+                MaxRiskCurrency = 100;
                 BreakevenAtR = 0;
                 BreakevenOffsetTicks = 1;
 
                 // Display
                 ShowDrawings = true;
+                MarkLondonPdArrays = true;
+                LondonMarksPerType = 2;
                 EnableLogging = true;
             }
             else if (State == State.DataLoaded)
@@ -255,10 +280,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             ManageOpenPosition(t);
 
             ProcessSetup(t, inAsia, inLondon);
+            if (MarkLondonPdArrays && cycleId >= 0)
+                UpdateLondonMarks(inLondon);
 
             if (ShowDrawings)
             {
                 DrawSessionMarkers(inLondon);
+                DrawLondonMarks(inLondon);
                 DrawCycle();
                 DrawExitLabel();
                 DrawStatus();
@@ -430,9 +458,15 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (Position.MarketPosition != MarketPosition.Flat)
                 return;
 
-            Zone z = SelectZone(isShort, target);
+            Zone tooRisky;
+            Zone z = SelectZone(isShort, target, out tooRisky);
             if (z == null)
-                return; // keep scanning on the next bars (new FVGs can still form)
+            {
+                if (tooRisky != null)
+                    EndCycle(string.Format("Risk too high - stop {0:0.00} pts = ${1:0.00} for {2} lot (max {3})",
+                        tooRisky.RiskPoints, tooRisky.RiskCurrency, tooRisky.Qty, RiskLimitText()));
+                return; // otherwise keep scanning on the next bars (new FVGs can still form)
+            }
 
             string signal = isShort ? ShortSignal : LongSignal;
             SetStopLoss(signal, CalculationMode.Price, z.Stop, false);
@@ -474,16 +508,17 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EndCycle("Stop level traded before entry fill - setup invalid");
         }
 
-        private Zone SelectZone(bool isShort, double target)
+        private Zone SelectZone(bool isShort, double target, out Zone riskTooHigh)
         {
+            riskTooHigh = null;
             List<Zone> candidates = ScanZones(isShort);
-            if (ShowDrawings)
-                foreach (Zone c in candidates)
-                    Draw.Rectangle(this, DrawTag("cand" + c.Type + c.OriginBar), false, CurrentBar - c.OriginBar, c.Top, 0, c.Bottom,
-                        Brushes.Gray, Brushes.Gray, 10);
             List<Zone> valid = candidates.Where(z => BuildPlan(z, isShort, target)).ToList();
             if (valid.Count == 0)
+            {
+                // a tradable zone exists but its stop is too far -> report it so the setup is skipped
+                riskTooHigh = candidates.Where(z => z.RiskTooHigh).OrderBy(z => z.RiskPoints).FirstOrDefault();
                 return null;
+            }
 
             switch (ZoneSelection)
             {
@@ -571,6 +606,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         /// <summary>Computes entry / stop / target / size for a zone and checks that it is tradable.</summary>
         private bool BuildPlan(Zone z, bool isShort, double target)
         {
+            z.RiskTooHigh = false;
             double proximal = isShort ? z.Bottom : z.Top;
             double distal = isShort ? z.Top : z.Bottom;
             double entry = EntryLevel == AslEntryLevel.Midpoint ? (z.Top + z.Bottom) / 2.0 : proximal;
@@ -614,23 +650,34 @@ namespace NinjaTrader.NinjaScript.Strategies
             double reward = Math.Abs(tgt - entry);
             if (risk <= 0)
                 return false;
-            double rr = reward / risk;
-            if (rr < MinRR)
-                return false;
-            if (MaxStopTicks > 0 && risk / TickSize > MaxStopTicks)
-                return false;
-            if (MinStopTicks > 0 && risk / TickSize < MinStopTicks)
-                return false;
+            double riskPerContract = risk * Instrument.MasterInstrument.PointValue;
 
             int qty = Contracts;
             if (RiskPerTradeCurrency > 0)
             {
-                double riskPerContract = risk * Instrument.MasterInstrument.PointValue;
-                qty = (int)Math.Floor(RiskPerTradeCurrency / riskPerContract);
-                qty = Math.Min(qty, MaxContracts);
-                if (qty < 1)
-                    return false;
+                qty = Math.Min((int)Math.Floor(RiskPerTradeCurrency / riskPerContract), MaxContracts);
+                qty = Math.Max(qty, 1); // the risk check below rejects the trade if even 1 lot is too much
             }
+
+            // risk too high -> the whole setup is skipped (see TrySetupEntry)
+            z.Entry = entry;
+            z.Stop = stop;
+            z.Qty = qty;
+            z.RiskPoints = risk;
+            z.RiskCurrency = riskPerContract * qty;
+            if ((MaxStopTicks > 0 && risk / TickSize > MaxStopTicks)
+                || (MaxRiskCurrency > 0 && z.RiskCurrency > MaxRiskCurrency)
+                || (RiskPerTradeCurrency > 0 && riskPerContract > RiskPerTradeCurrency))
+            {
+                z.RiskTooHigh = true;
+                return false;
+            }
+
+            double rr = reward / risk;
+            if (rr < MinRR)
+                return false;
+            if (MinStopTicks > 0 && risk / TickSize < MinStopTicks)
+                return false;
 
             z.Entry = entry;
             z.Stop = stop;
@@ -794,6 +841,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             beMoved = false;
             orderBar = -1;
             finalDrawn = false;
+            londonMarks.Clear();
+            openFvgs.Clear();
+            brokenSwingBars.Clear();
+            fvgMarks = ifvgMarks = breakerMarks = 0;
             exitPending = false;
             lastOutcome = "-";
         }
@@ -835,6 +886,107 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 Draw.VerticalLine(this, DrawTag("lonclose"), 1, Brushes.SteelBlue, DashStyleHelper.Dot, 1);
                 Draw.Text(this, DrawTag("lonclosetxt"), "London close", 1, y, Brushes.SteelBlue);
+            }
+        }
+
+        /// <summary>
+        /// Finds FVGs, inverse FVGs and breaker blocks that form during London (any direction) and
+        /// keeps only the first N of each type (default 2) for drawing.
+        /// </summary>
+        private void UpdateLondonMarks(bool inLondon)
+        {
+            int i = CurrentBar;
+            double minGap = Math.Max(1, MinFvgTicks) * TickSize;
+            int n = LondonMarksPerType;
+
+            // --- inverse FVG: an open FVG (formed since Asia open) closed through during London
+            for (int k = openFvgs.Count - 1; k >= 0; k--)
+            {
+                OpenFvg f = openFvgs[k];
+                bool inverted = f.Bull ? Close[0] < f.Bottom : Close[0] > f.Top;
+                if (!inverted)
+                    continue;
+                openFvgs.RemoveAt(k);
+                if (inLondon && ifvgMarks < n)
+                {
+                    ifvgMarks++;
+                    londonMarks.Add(new MarkedZone { Name = string.Format("IFVG {0} ({1})", ifvgMarks, f.Bull ? "bear" : "bull"),
+                        Top = f.Top, Bottom = f.Bottom, OriginBar = f.OriginBar, Brush = Brushes.Orange });
+                }
+            }
+
+            // --- FVG made by the last three candles
+            if (i >= 2)
+            {
+                OpenFvg f = null;
+                if (L(i) - H(i - 2) >= minGap)
+                    f = new OpenFvg { Bull = true, Top = L(i), Bottom = H(i - 2), OriginBar = i - 2 };
+                else if (L(i - 2) - H(i) >= minGap)
+                    f = new OpenFvg { Bull = false, Top = L(i - 2), Bottom = H(i), OriginBar = i - 2 };
+                if (f != null)
+                {
+                    openFvgs.Add(f);
+                    if (inLondon && fvgMarks < n)
+                    {
+                        fvgMarks++;
+                        londonMarks.Add(new MarkedZone { Name = string.Format("FVG {0} ({1})", fvgMarks, f.Bull ? "bull" : "bear"),
+                            Top = f.Top, Bottom = f.Bottom, OriginBar = f.OriginBar, Brush = f.Bull ? Brushes.LimeGreen : Brushes.Red });
+                    }
+                }
+            }
+
+            // --- breaker: a swing that took out the previous swing, then was itself closed through
+            foreach (SwingPoint sw in swings)
+            {
+                if (sw.Bar < asiaStartBar || sw.Bar >= i || brokenSwingBars.Contains(sw.Bar))
+                    continue;
+                bool broken = sw.IsHigh ? Close[0] > sw.Price : Close[0] < sw.Price;
+                if (!broken)
+                    continue;
+                brokenSwingBars.Add(sw.Bar);
+                if (!inLondon || breakerMarks >= n)
+                    continue;
+
+                // the move away from this swing must have run the previous opposite swing (liquidity sweep)
+                SwingPoint prior = swings.LastOrDefault(p => p.IsHigh != sw.IsHigh && p.Bar < sw.Bar);
+                if (prior == null)
+                    continue;
+                bool swept = false;
+                for (int j = sw.Bar + 1; j < i && !swept; j++)
+                    swept = sw.IsHigh ? L(j) < prior.Price : H(j) > prior.Price;
+                if (!swept)
+                    continue;
+
+                // breaker candle: swing low -> last down-close candle; swing high -> last up-close candle
+                for (int k = sw.Bar; k >= Math.Max(0, sw.Bar - 3); k--)
+                {
+                    bool candle = sw.IsHigh ? C(k) > O(k) : C(k) < O(k);
+                    if (!candle)
+                        continue;
+                    breakerMarks++;
+                    londonMarks.Add(new MarkedZone { Name = string.Format("Breaker {0} ({1})", breakerMarks, sw.IsHigh ? "bull" : "bear"),
+                        Top = H(k), Bottom = L(k), OriginBar = k, Brush = Brushes.DeepSkyBlue });
+                    break;
+                }
+            }
+
+            if (openFvgs.Count > 300)
+                openFvgs.RemoveRange(0, openFvgs.Count - 300);
+        }
+
+        /// <summary>Draws the marked London zones, extending them to the right until London closes.</summary>
+        private void DrawLondonMarks(bool inLondon)
+        {
+            if (!MarkLondonPdArrays || londonMarks.Count == 0)
+                return;
+            if (!inLondon && !prevInLondon)
+                return; // frozen after London close
+            foreach (MarkedZone m in londonMarks)
+            {
+                string tag = DrawTag("lm_" + m.Name);
+                int ago = CurrentBar - m.OriginBar;
+                Draw.Rectangle(this, tag, false, ago, m.Top, 0, m.Bottom, m.Brush, m.Brush, 15);
+                Draw.Text(this, tag + "_t", m.Name, ago, m.Top + 3 * TickSize, m.Brush);
             }
         }
 
@@ -1046,6 +1198,15 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private string FormatPrice(double p) { return Instrument.MasterInstrument.FormatPrice(p); }
 
+        private string RiskLimitText()
+        {
+            var parts = new List<string>();
+            if (MaxStopTicks > 0) parts.Add(string.Format("{0:0.00} pts", MaxStopTicks * TickSize));
+            if (MaxRiskCurrency > 0) parts.Add(string.Format("${0:0.00}", MaxRiskCurrency));
+            if (RiskPerTradeCurrency > 0) parts.Add(string.Format("${0:0.00} per lot", RiskPerTradeCurrency));
+            return parts.Count == 0 ? "none" : string.Join(" / ", parts);
+        }
+
         private static TimeSpan Hhmm(int v)
         {
             int h = Math.Max(0, Math.Min(23, v / 100));
@@ -1248,8 +1409,13 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(0, 5000)]
-        [Display(Name = "Max stop (ticks, 0 = off)", Order = 9, GroupName = "4. Risk / Prop firm")]
+        [Display(Name = "Max stop (ticks, 0 = off)", Description = "If the stop is further than this, the setup is skipped for the day.", Order = 9, GroupName = "4. Risk / Prop firm")]
         public int MaxStopTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 100000)]
+        [Display(Name = "Max risk $ per trade (0 = off)", Description = "If stop distance x lots x $/point is above this, the setup is skipped for the day.", Order = 9, GroupName = "4. Risk / Prop firm")]
+        public double MaxRiskCurrency { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 20)]
@@ -1262,6 +1428,13 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int BreakevenOffsetTicks { get; set; }
 
         // ---------------- 5. Display ----------------
+        [Display(Name = "Mark FVG / IFVG / Breaker in London", Order = 3, GroupName = "5. Display")]
+        public bool MarkLondonPdArrays { get; set; }
+
+        [Range(1, 10)]
+        [Display(Name = "London marks per type", Description = "Only the first N of each type are drawn (2 = first and second).", Order = 4, GroupName = "5. Display")]
+        public int LondonMarksPerType { get; set; }
+
         [Display(Name = "Show drawings", Order = 1, GroupName = "5. Display")]
         public bool ShowDrawings { get; set; }
 
