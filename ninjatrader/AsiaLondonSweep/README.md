@@ -1,29 +1,21 @@
 # AsiaLondonSweepMNQ: NinjaTrader 8 strategy
 
-An automated ICT-style **Asia range → London sweep (1m) → MSS (5m) → premium/discount FVG entry (1m)** model for **MNQ**, built for prop-firm futures accounts.
+An automated ICT-style **Asia range → London sweep → MSS → premium/discount FVG entry, all on 1-minute bars** model for **MNQ**, built for prop-firm futures accounts.
 
-**Timeframes:** run the strategy on a **1-minute chart**. The sweep, the entry FVG, the stop swing and all orders use **1-minute** bars. The strategy loads a **5-minute** series itself for the **MSS** and for the London FVG / IFVG / breaker marks.
+**Timeframe:** run the strategy on a **1-minute chart**. Everything uses the chart's **1-minute** bars: the sweep, the MSS, the entry zone, the stop swing, the London FVG / IFVG / breaker marks and all orders. No other timeframe is loaded.
 
 ![Final setup](final-setup-example.png)
 
 *Final setup with default settings: made-up 1-minute bars run through the strategy code. These are not real MNQ prices.*
 
-![1-minute chart example](chart-1min-example.png)
-
-*1-minute example: made-up bars run through the strategy code. These are not real MNQ prices. The FVG at 20,017–20,018 is in discount, so it is skipped for the sell, and the strategy enters at the premium FVG above the 50% line.*
-
 ## The model
-
-![Sell and buy setup example](setup-example.png)
-
-*Illustrative bars run through the strategy logic. These are not real MNQ prices. The example images were drawn on 5-minute candles. On the 1-minute chart the same objects appear, with the sweep, entry FVG and stop taken from 1-minute candles.*
 
 | Step | What the strategy does |
 |---|---|
 | 1. Asia range | Records the high and low of the Asia session (default **20:00–00:00 New York**). |
 | 2. London sweep (1m) | During London (default **02:00–05:00 NY**) it waits for a **1-minute** candle to trade beyond **one** end of the Asia range. |
-| 3. MSS (5m) | After the sweep, a **5-minute** candle must **close** through the swing that launched the run into the purge. For a high purge that is the last swing low before the purge high; for a low purge it is the last swing high. |
-| 4. Entry (1m) | A **1-lot limit order at the 50% midpoint of the 1-minute FVG** created by the move away from the sweep. **Sell only from an FVG in premium, buy only from an FVG in discount** (see below). Of the FVGs that qualify, it uses the one nearest to price. **If no FVG qualifies**, it uses the nearest **order block, breaker or IFVG** that is present in premium (sell) or discount (buy), also at its 50%. If an FVG forms later while that order is still unfilled, the order moves to the FVG. |
+| 3. MSS (1m) | After the sweep, a **1-minute** candle must **close** through the swing that launched the run into the purge. For a high purge that is the last swing low before the purge high; for a low purge it is the last swing high. |
+| 4. Entry (1m) | A **1-lot limit order at the 50% midpoint of the 1-minute FVG** created by the move away from the sweep. **Sell only from an FVG in premium, buy only from an FVG in discount** (see below). Of the FVGs that qualify, it uses the one nearest to price. **If no FVG qualifies**, it uses the nearest **order block, breaker or IFVG** that is present in premium (sell) or discount (buy), also at its 50%. While the order is unfilled it moves to a usable FVG that forms later or is nearer to price (the premium/discount range grows with the move); turn this off with *Move unfilled order to a nearer FVG*. |
 | 5. Stop (1m) | **Buy:** just below the latest 1-minute **swing low**. **Sell:** just above the latest 1-minute **swing high**. Only swings from the sweep onward count: the sweep low/high itself, or a later higher low / lower high. |
 | 6. Target | The **opposite end of the Asia range**. |
 
@@ -36,9 +28,7 @@ You get one setup per day. The strategy cancels the setup when:
 
 ### Fallback: order block / breaker / IFVG
 
-![Fallback entry example](fallback-entry-example.png)
-
-*Made-up bars run through the strategy code. The drop after the sweep leaves no FVG, so the strategy sells at the 50% of the IFVG in premium. With FVG-only entries this day had no trade.*
+The FVG is the first choice. If no FVG is usable in premium (sell) or discount (buy), the strategy enters at the 50% of the nearest **order block, breaker or IFVG** that is present there. The same R:R, stop and risk checks apply. If a usable FVG forms later while that order is unfilled, the order moves to the FVG.
 
 ### Premium / discount (on by default)
 
@@ -86,8 +76,6 @@ A zone only counts if price has not come back to the entry level since the zone 
 | `No trade: …` | Why the day was skipped (no sweep, no MSS, target already hit, …) |
 | Panel in the top-left corner | Live status: current step, Asia H/L, bias, MSS level, dealing range and EQ, order details, last result |
 
-![London marks example](london-marks-example.png)
-
 **Breaker block rules** (ICT: an order block that failed after a liquidity sweep)
 * **Bearish breaker:**
   1. A swing high forms.
@@ -104,7 +92,7 @@ A zone only counts if price has not come back to the entry level since the zone 
 
   The breaker is the **run of back-to-back up-close candles into that swing high**. Expect support when price comes back down into it.
 * **Continuation candles:** the zone covers every consecutive candle of the same colour, with no interruption, from the highest high to the lowest low of the run (up to 10 candles). A candle of the other colour or a doji (open = close) ends the run. The same zone is used if you turn on breaker entries.
-* The broken swing must be recent: no more than *Structure lookback* bars (default 36 = 3 hours) before the break. A break of an old Asia swing during the London sweep is not counted.
+* The broken swing must be recent: no more than *Structure lookback* bars (default 180 = 3 hours) before the break. A break of an old Asia swing during the London sweep is not counted.
 * The break must be a candle **close**, and it must happen in London.
 
 An FVG box stops at the bar that closes through it, and the IFVG box starts on that bar. A breaker box sits on its candles, starting at the first candle of the run. IFVG and breaker boxes extend to the right until London closes. Change how many are kept with **London marks per type** (default `2` = first and second), or turn them off with **Mark FVG / IFVG / Breaker in London**. They are chart marks only. The trade itself still enters at the 50% midpoint of the FVG that forms after the MSS.
@@ -117,7 +105,7 @@ Turn all drawings off with **Show drawings = false** (for example, to make optim
    `Documents\NinjaTrader 8\bin\Custom\Strategies\`
 2. In NinjaTrader, open **New → NinjaScript Editor**, open the file and press **F5** to compile.
    (Or use **Tools → Import → NinjaScript Add-On** if you package it as a zip.)
-3. Open a **1 minute MNQ chart** (the 5-minute series for the MSS is added automatically). Use the trading hours template **CME US Index Futures ETH**, because the Asia and London sessions need overnight data.
+3. Open a **1 minute MNQ chart**. Use the trading hours template **CME US Index Futures ETH**, because the Asia and London sessions need overnight data.
 4. Add the strategy, set the parameters and enable it.
 
 > The session times use the **Time zone id** parameter (default `Eastern Standard Time`, which is New York time with daylight saving handled automatically). Your PC's time zone does not matter.
@@ -126,25 +114,21 @@ Turn all drawings off with **Show drawings = false** (for example, to make optim
 
 **1. Sessions** (HHMM, New York time)
 
-![Session times](session-times-example.png)
-
-*Default times over a whole cycle (made-up bars run through the strategy code, drawn on 5-minute candles so the night fits).*
-
 * Asia start `2000`, Asia end `0000`
 * London start `0200`, London end `0500`: the purge must happen in this window
-* MSS start `0200`: the 5m MSS candle only counts from 02:00 (the first one is the 02:00–02:05 candle)
+* MSS start `0200`: the MSS candle only counts from 02:00 (the first one is the 02:00–02:01 candle)
 * MSS deadline `0500`
 * Cancel unfilled entry at `0500`
 * Force exit at `0700` (on/off): an open trade is closed at market at 07:00
 * Skip day if range broken before London: `false`
 
-**2. Sweep (1m) / MSS (5m)**
-* Swing strength `2` (fractal: 2 bars each side, used on both 1m and 5m)
-* Structure lookback `36` 5m bars (3 hours)
+**2. Sweep / MSS (1m)**
+* Swing strength `2` (fractal: 2 bars each side)
+* Structure lookback `180` 1m bars (3 hours)
 * Min sweep beyond Asia `1` tick (1m)
-* 5m MSS needs candle close: `true` (set `false` to accept a wick break)
-* Max minutes sweep → 5m MSS `120`
-* MSS displacement `0` (off). For example, `1.2` requires the 5m MSS candle's body to be at least 1.2× ATR(14) on 5m.
+* MSS needs candle close: `true` (set `false` to accept a wick break)
+* Max minutes sweep → MSS `120`
+* MSS displacement `0` (off). For example, `1.2` requires the MSS candle's body to be at least 1.2× ATR(14).
 
 **3. Entry (1m)**
 * Toggle each type: FVG, OB, Breaker and IFVG are all **on**. Turn OB / Breaker / IFVG off for FVG-only entries.
@@ -155,9 +139,10 @@ Turn all drawings off with **Show drawings = false** (for example, to make optim
 * Entry level:
   * `Midpoint` (default): 50% of the FVG
   * `Proximal`: the edge of the FVG nearest to price
-* Min FVG size `2` ticks (also used for the 5m London marks), OB lookback `5` 1m bars
+* Min FVG size `2` ticks (also used for the London marks), OB lookback `5` 1m bars
 * Premium / discount filter **on**: sell only from a premium FVG, buy only from a discount FVG
 * Premium / discount range `SweepLeg` (sweep extreme → far end of the move) or `AsiaRange`
+* Move unfilled order to a nearer FVG **on**: while the limit order is unfilled, it moves to a usable FVG nearer to price (or from a fallback OB / breaker / IFVG to an FVG)
 
 **4. Risk / Prop firm**
 * Contracts `1` (fixed **1 lot**). *Risk per trade $* is `0` (off), and *Max contracts* is `1`.
@@ -179,15 +164,11 @@ The strategy says why it did not trade in three places:
 * **Output window** (New → NinjaScript Output): every step and every change in the waiting reason, for example
   `Waiting for entry - 1 OB 5 FVG 1 Breaker 4 IFVG - none usable: 7 in discount (EQ 20026.75), 4 R:R too low (best 1.2, min 1.5)`.
 
-![Waiting reason example](waiting-reason-example.png)
-
-*Made-up bars run through the strategy code with FVG-only entries (OB / Breaker / IFVG off): every FVG of the drop is in discount, so the strategy waits and prints why. It places a sell when a premium FVG forms at 03:04, but price never comes back to fill it.*
-
 | Message | What it means | What you can change |
 |---|---|---|
 | Nothing at all, no Asia box | No overnight data, the strategy is not enabled, or it stopped on an error | Use the **CME US Index Futures ETH** trading hours template, tick **Enabled**, and check the **Log** tab of the Control Center for errors |
 | `No purge of the Asia range during London` | Price did not trade through the Asia high or low between 02:00 and 05:00 | Nothing: no setup that day |
-| `No 5m MSS …` / `Opposite Asia extreme taken before MSS` | The sweep happened, but no 5m candle closed through the swing in time | *MSS needs candle close* = false, or a later *MSS deadline* |
+| `No 1m MSS …` / `Opposite Asia extreme taken before MSS` | The sweep happened, but no 1m candle closed through the swing in time | *MSS needs candle close* = false, or a later *MSS deadline* |
 | `in discount` / `in premium` | The zones are on the wrong side of the 50% line | Keep OB / Breaker / IFVG on, turn off *Premium / discount filter*, or use `AsiaRange` |
 | `R:R too low` | Asia target too close for the stop | Lower *Min R:R* |
 | `price past entry` / `already mitigated` | Price already traded back through the FVG's 50% | *Entry level* = `Proximal` fills earlier |
@@ -208,7 +189,7 @@ A strategy that shows **yellow** in the Strategies tab is waiting to be flat (`S
 
 ## Notes and limitations
 
-* All logic runs on bar close (`Calculate.OnBarClose`): sweep and entry on every 1-minute close, MSS and London marks on every 5-minute close. The entry limit is placed on the first 1-minute close after the 5m MSS.
+* All logic runs on bar close (`Calculate.OnBarClose`): every step runs on each 1-minute close. The entry limit is placed on the close of the MSS candle.
 * "Swing" means a fractal pivot, so it needs `Swing strength` bars on each side to confirm. If no confirmed swing exists, the strategy falls back to the extreme of the last few bars before the purge.
 * The strategy takes one trade per Asia/London cycle. After a stop-out it does not re-enter the same day.
 * This is a starting point for backtesting, not financial advice. Validate it over several months of data, and with your firm's rules, before you run it on a funded account.

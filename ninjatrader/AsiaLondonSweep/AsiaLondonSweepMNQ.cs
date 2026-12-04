@@ -3,14 +3,14 @@
 //
 //  Model:
 //    1. Asia session builds a range (high / low).
-//    2. After Asia closes, wait for the London session to PURGE (sweep) one end of the range  [1-minute].
-//    3. Wait for a 5-minute Market Structure Shift (MSS) back against the sweep               [5-minute].
-//    4. Enter on a pullback into the FVG (50%) made by the move away from the sweep           [1-minute].
-//       (Order Block, Breaker and Inverse FVG entries can be switched on.)
+//    2. After Asia closes, wait for the London session to PURGE (sweep) one end of the range.
+//    3. Wait for a 1-minute Market Structure Shift (MSS) back against the sweep.
+//    4. Enter at the 50% of an FVG in premium (sell) / discount (buy); if none is usable,
+//       at the nearest Order Block / Breaker / Inverse FVG there.
 //    5. Target = the OPPOSITE end of the Asia range. Stop = beyond the latest 1-minute swing.
 //
-//  Run it on a 1-MINUTE MNQ chart. The strategy adds a 5-minute series itself for the MSS
-//  and for the London FVG / IFVG / Breaker marks.
+//  Run it on a 1-MINUTE MNQ chart. Everything (sweep, MSS, entry, stop, London marks) uses
+//  the chart's 1-minute bars - no other timeframe is loaded.
 //  All session times are entered as HHMM in the time zone named by "Time zone id"
 //  (default New York / Eastern). The strategy converts bar times itself, so your
 //  NinjaTrader PC time zone does not matter.
@@ -50,7 +50,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
     public enum AslStopMode
     {
-        SwingPoint,     // beyond the latest 5m swing LOW (buy) / swing HIGH (sell) of the setup leg
+        SwingPoint,     // beyond the latest 1m swing LOW (buy) / swing HIGH (sell) of the setup leg
         SweepExtreme,   // beyond the high/low made by the London purge
         ZoneDistal      // beyond the far edge of the entry zone (tighter)
     }
@@ -124,24 +124,20 @@ namespace NinjaTrader.NinjaScript.Strategies
         private DateTime sweepTime;
         private double sweepExtreme;
         private int sweepExtremeBar;    // 1m bar of the purge extreme
-        private int sweepExtreme5Bar = -1; // 5m bar that contains the purge extreme
 
         private double mssLevel = double.NaN;
-        private int refSwing5Bar = -1;  // 5m swing broken by the MSS
-        private int refSwingBar = -1;   // 1m swing that launched the run into the sweep (for OB/Breaker/IFVG entries)
-        private int mssBar = -1;        // 1m bar index when the 5m MSS closed
+        private int refSwingBar = -1;   // 1m swing broken by the MSS (it launched the run into the sweep)
+        private int mssBar = -1;        // 1m bar index of the MSS close
         private bool mssDrawPending;
 
-        private Tf tf1;                 // primary series: 1 minute (sweep, entry, stop)
-        private Tf tf5;                 // added series:   5 minute (MSS, London marks)
-        private int asiaStart5Bar;
+        private Tf tf1;                 // the chart's 1-minute bars (everything runs on them)
 
         private Order entryOrder;
         private bool pendingCancel;
         private Zone activeZone;
         private bool beMoved;
 
-        private ATR atr;                // ATR(14) on the 5-minute series (MSS displacement filter)
+        private ATR atr;                // ATR(14) on 1 minute (MSS displacement filter)
 
         // premium / discount dealing range for the entry FVG
         private double pdHigh = double.NaN, pdLow = double.NaN;
@@ -154,8 +150,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             public string Name;
             public double Top, Bottom;
-            public int StartBar;      // 5m bar where the box starts (FVG: candle 1, IFVG: inversion bar, Breaker: first candle of the run)
-            public int EndBar = -1;   // 5m bar where it stops; -1 = still extending to the right
+            public int StartBar;      // bar where the box starts (FVG: candle 1, IFVG: inversion bar, Breaker: first candle of the run)
+            public int EndBar = -1;   // bar where it stops; -1 = still extending to the right
             public Brush Brush;
         }
         private class OpenFvg
@@ -168,6 +164,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private readonly List<MarkedZone> londonMarks = new List<MarkedZone>();
         private readonly List<OpenFvg> openFvgs = new List<OpenFvg>();
         private readonly HashSet<int> brokenSwingBars = new HashSet<int>();
+        private readonly Dictionary<int, int> swingCheckedTo = new Dictionary<int, int>(); // swing bar -> last bar checked for a break
         private int fvgMarks, ifvgMarks, breakerMarks;
 
         // drawing / status
@@ -187,7 +184,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "Asia range -> London purge -> 5m MSS -> OB/FVG/Breaker/IFVG entry -> opposite Asia extreme target.";
+                Description = "Asia range -> London purge -> 1m MSS -> FVG (or OB/Breaker/IFVG) entry in premium/discount -> opposite Asia extreme target. 1-minute chart only.";
                 Name = "AsiaLondonSweepMNQ";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -221,7 +218,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 // Structure
                 SwingStrength = 2;
-                StructureLookbackBars = 36;
+                StructureLookbackBars = 180;
                 SweepMinTicks = 1;
                 MssRequireClose = true;
                 MaxMinutesSweepToMss = 120;
@@ -246,6 +243,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TargetOffsetTicks = 0;
                 MinRR = 1.5;
                 UsePremiumDiscount = true;
+                FollowNearerFvg = true;
                 PdRange = AslPdRange.SweepLeg;
                 MinStopTicks = 20;
                 MaxStopTicks = 200;
@@ -258,11 +256,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MarkLondonPdArrays = true;
                 LondonMarksPerType = 2;
                 EnableLogging = true;
-            }
-            else if (State == State.Configure)
-            {
-                // 5-minute series for the MSS and the London marks (BarsInProgress = 1)
-                AddDataSeries(BarsPeriodType.Minute, 5);
             }
             else if (State == State.DataLoaded)
             {
@@ -286,11 +279,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 tsForceExit   = Hhmm(ForceExitTime);
 
                 tf1 = new Tf { Index = 0, B = BarsArray[0] };
-                tf5 = new Tf { Index = 1, B = BarsArray[1] };
-                atr = ATR(BarsArray[1], 14);
+                atr = ATR(14);
 
                 if (BarsPeriod.BarsPeriodType != BarsPeriodType.Minute || BarsPeriod.Value != 1)
-                    Print(Name + ": WARNING - this strategy is designed for a 1 minute chart (sweep + entry on 1m, MSS on 5m). Current: " + BarsPeriod);
+                    Print(Name + ": WARNING - this strategy is designed for a 1 minute chart (sweep, MSS and entry all on 1m). Current: " + BarsPeriod);
             }
             else if (State == State.Realtime)
             {
@@ -306,18 +298,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         protected override void OnBarUpdate()
         {
-            if (CurrentBars[0] < 2 * SwingStrength + 2 || CurrentBars[1] < 2 * SwingStrength + 2)
+            if (CurrentBar < 2 * SwingStrength + 2)
                 return;
 
-            if (BarsInProgress == 1)
-            {
-                OnFiveMinuteBar();
-                return;
-            }
-            if (BarsInProgress != 0)
-                return;
-
-            // ===================== 1-minute bar =====================
             DetectSwings(tf1);
 
             TimeSpan t = ToTradeTz(Time[0]).TimeOfDay;
@@ -333,6 +316,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             ProcessSetup(t, inAsia, inLondon);
 
+            if (MarkLondonPdArrays && cycleId >= 0)
+                UpdateLondonMarks(inLondon);
+
             if (ShowDrawings)
             {
                 DrawMss();
@@ -345,58 +331,33 @@ namespace NinjaTrader.NinjaScript.Strategies
             prevInLondon = inLondon;
         }
 
-        /// <summary>5-minute bar: swings, the MSS check and the London marks.</summary>
-        private void OnFiveMinuteBar()
-        {
-            DetectSwings(tf5);
-            TimeSpan t5 = ToTradeTz(Times[1][0]).TimeOfDay;
-            bool inLondon5 = InWindow(t5, tsLondonStart, tsLondonEnd);
-
-            // the 5m MSS candle must close after the MSS start time (bar close-time stamped: 02:00-02:05 closes 02:05)
-            if (state == SetupState.WaitingMss && Rel(t5) > Rel(tsMssStart))
-                CheckMss();
-            if (MarkLondonPdArrays && cycleId >= 0)
-                UpdateLondonMarks(inLondon5);
-        }
-
         /// <summary>
-        /// 5-minute Market Structure Shift: a 5m candle closes through the 5m swing that launched the run
+        /// 1-minute Market Structure Shift: a candle closes through the 1m swing that launched the run
         /// into the sweep (short: the last swing LOW before the purge high; long: the last swing HIGH).
         /// </summary>
-        private void CheckMss()
+        private bool CheckMss()
         {
-            int i5 = CurrentBars[1];
             bool isShort = sweepDir < 0;
 
-            // the 5m bar that holds the purge extreme (its high/low equals the 1m extreme tracked so far)
-            if (isShort ? tf5.H(i5) >= sweepExtreme : tf5.L(i5) <= sweepExtreme)
-                sweepExtreme5Bar = i5;
-            if (sweepExtreme5Bar < 0)
-                return;
-
             int rb;
-            double lvl = FindReferenceSwing(tf5, isShort, sweepExtreme5Bar, StructureLookbackBars, out rb);
+            double lvl = FindReferenceSwing(tf1, isShort, sweepExtremeBar, StructureLookbackBars, out rb);
             if (double.IsNaN(lvl))
-                return;
+                return false;
 
-            double px = MssRequireClose ? tf5.C(i5) : (isShort ? tf5.L(i5) : tf5.H(i5));
+            double px = MssRequireClose ? Close[0] : (isShort ? Low[0] : High[0]);
             bool broke = isShort ? px < lvl : px > lvl;
-            if (!broke || !DisplacementOk(i5))
-                return;
+            if (!broke || !DisplacementOk())
+                return false;
 
             mssLevel = lvl;
-            refSwing5Bar = rb;
-            mssBar = CurrentBars[0];
+            refSwingBar = rb;
+            mssBar = CurrentBar;
             mssDrawPending = true;
             state = SetupState.SeekingEntry;
 
-            // 1m swing that launched the run into the sweep (used by the optional OB / Breaker / IFVG entries)
-            int rb1;
-            FindReferenceSwing(tf1, isShort, sweepExtremeBar, StructureLookbackBars * 5, out rb1);
-            refSwingBar = rb1;
-
-            Msg(string.Format("{0} 5m MSS through {1}  (purge extreme {2}) -> looking for 1m entry",
+            Msg(string.Format("{0} 1m MSS through {1}  (purge extreme {2}) -> looking for 1m entry",
                 isShort ? "Bearish" : "Bullish", lvl, sweepExtreme));
+            return true;
         }
 
         /// <summary>The setup state machine: Asia range -> London purge -> MSS -> entry.</summary>
@@ -449,10 +410,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                     sweepTime = Time[0];
                     sweepExtreme = highPurged ? High[0] : Low[0];
                     sweepExtremeBar = CurrentBar;
-                    sweepExtreme5Bar = -1;
                     state = SetupState.WaitingMss;
-                    Msg(highPurged ? "Asia HIGH purged in London (1m) -> looking for bearish 5m MSS"
-                                   : "Asia LOW purged in London (1m) -> looking for bullish 5m MSS");
+                    Msg(highPurged ? "Asia HIGH purged in London -> looking for bearish 1m MSS"
+                                   : "Asia LOW purged in London -> looking for bullish 1m MSS");
                     if (ShowDrawings)
                     {
                         if (highPurged)
@@ -473,7 +433,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
             }
 
-            // ---------- 3. waiting for the 5m Market Structure Shift: keep tracking on 1m ----------
+            // ---------- 3. waiting for the 1m Market Structure Shift ----------
             if (state == SetupState.WaitingMss)
             {
                 bool isShort = sweepDir < 0;
@@ -492,12 +452,16 @@ namespace NinjaTrader.NinjaScript.Strategies
                     sweepExtremeBar = CurrentBar;
                 }
 
-                // the MSS itself is checked on every 5-minute close (CheckMss)
-                if ((Time[0] - sweepTime).TotalMinutes > MaxMinutesSweepToMss)
-                    EndCycle("No 5m MSS within " + MaxMinutesSweepToMss + " minutes of the sweep");
-                else if (Rel(t) > Rel(tsMssDeadline))
-                    EndCycle("No 5m MSS before the MSS deadline");
-                return;
+                // the MSS candle must close after the MSS start time
+                bool mss = Rel(t) > Rel(tsMssStart) && Rel(t) <= Rel(tsMssDeadline) && CheckMss();
+                if (!mss)
+                {
+                    if ((Time[0] - sweepTime).TotalMinutes > MaxMinutesSweepToMss)
+                        EndCycle("No 1m MSS within " + MaxMinutesSweepToMss + " minutes of the sweep");
+                    else if (Rel(t) > Rel(tsMssDeadline))
+                        EndCycle("No 1m MSS before the MSS deadline");
+                    return;
+                }
             }
 
             // ---------- 4. find a PD array and place the limit order ----------
@@ -586,19 +550,24 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EndCycle("Target reached without filling the entry");
             else if (isShort ? High[0] >= activeZone.Stop : Low[0] <= activeZone.Stop)
                 EndCycle("Stop level traded before entry fill - setup invalid");
-            else if (UseFvg && activeZone.Type != ZoneType.FVG)
-                MoveOrderToFvg(isShort);
+            else if (UseFvg)
+                UpdateWorkingOrder(isShort);
         }
 
         /// <summary>
-        /// The working order is on a fallback zone (OB / Breaker / IFVG). If a usable FVG in premium (sell) /
-        /// discount (buy) has formed since, move the unfilled limit order to that FVG's 50%.
+        /// While the limit order is unfilled the dealing range keeps growing with the move, so a better FVG
+        /// can qualify later. Move the order to a usable FVG in premium (sell) / discount (buy) when
+        ///  - the order is on a fallback zone (OB / Breaker / IFVG), or
+        ///  - the new FVG is nearer to price than the current one (more likely to fill).
         /// </summary>
-        private void MoveOrderToFvg(bool isShort)
+        private void UpdateWorkingOrder(bool isShort)
         {
             Zone tooRisky;
             Zone z = SelectZone(isShort, activeZone.Target, out tooRisky, false);
-            if (z == null || z.Type != ZoneType.FVG)
+            if (z == null || z.Type != ZoneType.FVG || z.Entry == activeZone.Entry)
+                return;
+            if (activeZone.Type == ZoneType.FVG
+                && (!FollowNearerFvg || Math.Abs(z.Entry - Close[0]) >= Math.Abs(activeZone.Entry - Close[0])))
                 return;
 
             string signal = isShort ? ShortSignal : LongSignal;
@@ -610,7 +579,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             else
                 EnterLongLimit(0, true, z.Qty, z.Entry, LongSignal);
 
-            Msg(string.Format("Order moved from {0} to FVG: {1} LIMIT x{2} @ {3} | SL {4} | TP {5} | RR {6:0.00} | zone [{7} - {8}]",
+            Msg(string.Format("Order moved from {0} to a nearer FVG: {1} LIMIT x{2} @ {3} | SL {4} | TP {5} | RR {6:0.00} | zone [{7} - {8}]",
                 activeZone.Type, isShort ? "SELL" : "BUY", z.Qty, z.Entry, z.Stop, z.Target, z.RR, z.Bottom, z.Top));
             activeZone = z;
             orderBar = CurrentBar;
@@ -779,7 +748,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // ---- Inverse FVG: an FVG made on the run INTO the purge, later closed through
             if (UseIfvg)
             {
-                int legStart = refSwingBar >= 0 ? refSwingBar : Math.Max(0, ext - StructureLookbackBars * 5);
+                int legStart = refSwingBar >= 0 ? refSwingBar : Math.Max(0, ext - StructureLookbackBars);
                 for (int i = Math.Max(2, legStart + 2); i <= ext; i++)
                 {
                     double top = isShort ? L(i) : L(i - 2);
@@ -907,7 +876,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         /// <summary>
-        /// Stop for StopMode.SwingPoint. BUY: just below the most recent confirmed 5m swing LOW
+        /// Stop for StopMode.SwingPoint. BUY: just below the most recent confirmed 1m swing LOW
         /// that sits below the entry. SELL: just above the most recent confirmed swing HIGH above the entry.
         /// Only swings from the purge onward count (the purge low/high itself, or a later higher low /
         /// lower high). A swing closer than MinStopTicks is skipped in favour of an older one, and if
@@ -1046,7 +1015,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             asiaHigh = High[0];
             asiaLow = Low[0];
             asiaStartBar = CurrentBar;
-            asiaStart5Bar = CurrentBars[1] + 1;   // first 5m bar of the cycle
             asiaEndBar = CurrentBar;
             sweepDir = 0;
             sweepExtreme = 0;
@@ -1055,8 +1023,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             pdStartBar = -1;
             waitReason = "";
             waitKey = null;
-            sweepExtreme5Bar = -1;
-            refSwing5Bar = -1;
             mssDrawPending = false;
             mssLevel = double.NaN;
             refSwingBar = -1;
@@ -1069,6 +1035,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             londonMarks.Clear();
             openFvgs.Clear();
             brokenSwingBars.Clear();
+            swingCheckedTo.Clear();
             fvgMarks = ifvgMarks = breakerMarks = 0;
             exitPending = false;
             lastOutcome = "-";
@@ -1120,8 +1087,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         /// </summary>
         private void UpdateLondonMarks(bool inLondon)
         {
-            Tf t = tf5;
-            int i = CurrentBars[1];
+            Tf t = tf1;
+            int i = CurrentBar;
             double minGap = Math.Max(1, MinFvgTicks) * TickSize;
             int n = LondonMarksPerType;
 
@@ -1171,16 +1138,24 @@ namespace NinjaTrader.NinjaScript.Strategies
             //   BULLISH: swing low -> swing HIGH -> price runs BELOW that swing low (sweep)
             //            -> a candle CLOSES ABOVE the swing high.
             //            Breaker = last UP-close candle at that swing high (the bearish OB that failed).
-            foreach (SwingPoint sw in t.Swings)
+            for (int si = t.Swings.Count - 1; si >= 0; si--)
             {
-                if (sw.Bar < asiaStart5Bar || sw.Bar >= i || brokenSwingBars.Contains(sw.Bar))
+                SwingPoint sw = t.Swings[si];
+                if (sw.Bar < asiaStartBar)
+                    break;
+                if (sw.Bar >= i || brokenSwingBars.Contains(sw.Bar))
                     continue;
 
-                // first close through the swing (swings confirm a few bars late, so scan from the swing)
+                // first close through the swing (swings confirm a few bars late, so the first check scans
+                // from the swing; after that only the new bars are checked)
+                int from;
+                if (!swingCheckedTo.TryGetValue(sw.Bar, out from))
+                    from = sw.Bar;
                 int brk = -1;
-                for (int j = sw.Bar + 1; j <= i && brk < 0; j++)
+                for (int j = from + 1; j <= i && brk < 0; j++)
                     if (sw.IsHigh ? t.C(j) > sw.Price : t.C(j) < sw.Price)
                         brk = j;
+                swingCheckedTo[sw.Bar] = i;
                 if (brk < 0)
                     continue;
                 brokenSwingBars.Add(sw.Bar);
@@ -1228,25 +1203,24 @@ namespace NinjaTrader.NinjaScript.Strategies
             foreach (MarkedZone m in londonMarks)
             {
                 string tag = DrawTag("lm_" + m.Name);
-                int ago = CurrentBar - FirstMinuteOf5(m.StartBar);
-                int endAgo = m.EndBar >= 0 ? Math.Max(0, CurrentBar - LastMinuteOf5(m.EndBar)) : 0;
+                int ago = CurrentBar - m.StartBar;
+                int endAgo = m.EndBar >= 0 ? Math.Max(0, CurrentBar - m.EndBar) : 0;
                 Draw.Rectangle(this, tag, false, ago, m.Top, endAgo, m.Bottom, m.Brush, m.Brush, 15);
                 Draw.Text(this, tag + "_t", m.Name, ago, m.Top + 3 * TickSize, m.Brush);
             }
         }
 
-        /// <summary>Draws the 5m MSS level on the 1m chart (from the broken 5m swing to the MSS close).</summary>
+        /// <summary>Draws the MSS level (from the broken swing to the MSS close).</summary>
         private void DrawMss()
         {
-            if (!mssDrawPending || refSwing5Bar < 0)
+            if (!mssDrawPending || refSwingBar < 0)
                 return;
             mssDrawPending = false;
             bool isShort = sweepDir < 0;
-            int from = MinuteOfPrice(refSwing5Bar, mssLevel, !isShort);
-            int startAgo = CurrentBar - from;
+            int startAgo = CurrentBar - refSwingBar;
             int endAgo = Math.Max(0, CurrentBar - mssBar);
             Draw.Line(this, DrawTag("mss"), false, startAgo, mssLevel, endAgo, mssLevel, Brushes.Gold, DashStyleHelper.Solid, 2);
-            Draw.Text(this, DrawTag("msstxt"), "5m MSS " + FormatPrice(mssLevel), startAgo, mssLevel + (isShort ? -1 : 1) * 6 * TickSize, Brushes.Gold);
+            Draw.Text(this, DrawTag("msstxt"), "MSS " + FormatPrice(mssLevel), startAgo, mssLevel + (isShort ? -1 : 1) * 6 * TickSize, Brushes.Gold);
             Draw.Dot(this, DrawTag("mssswing"), false, startAgo, mssLevel, Brushes.Gold);
         }
 
@@ -1356,8 +1330,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 case SetupState.BuildingAsia: st = "Building Asia range"; break;
                 case SetupState.WaitingSweep: st = "Waiting for London sweep"; break;
-                case SetupState.WaitingMss:   st = "1m sweep done - waiting for 5m MSS"; break;
-                case SetupState.SeekingEntry: st = "5m MSS done - waiting for 1m entry"; break;
+                case SetupState.WaitingMss:   st = "Sweep done - waiting for 1m MSS"; break;
+                case SetupState.SeekingEntry: st = "MSS done - waiting for 1m entry"; break;
                 case SetupState.OrderWorking: st = "Limit order working"; break;
                 case SetupState.InTrade:      st = "IN TRADE"; break;
                 case SetupState.Done:         st = "Done for today"; break;
@@ -1371,7 +1345,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (sweepDir != 0)
                 sb.AppendLine(string.Format("Bias  {0}   (swept {1})", sweepDir < 0 ? "SELL - Asia High swept" : "BUY - Asia Low swept", FormatPrice(sweepExtreme)));
             if (mssBar >= 0)
-                sb.AppendLine("5m MSS " + FormatPrice(mssLevel));
+                sb.AppendLine("MSS " + FormatPrice(mssLevel));
             if (UsePremiumDiscount && mssBar >= 0 && !double.IsNaN(pdHigh))
                 sb.AppendLine(string.Format("Range {0} - {1}   EQ {2}   ({3})", FormatPrice(pdHigh), FormatPrice(pdLow),
                     FormatPrice(RoundTick((pdHigh + pdLow) / 2.0)), sweepDir < 0 ? "sell in premium only" : "buy in discount only"));
@@ -1449,38 +1423,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             return best;
         }
 
-        /// <summary>Optional: the 5m MSS candle's body must be at least DisplacementAtrMult x ATR(14, 5m).</summary>
-        private bool DisplacementOk(int i5)
+        /// <summary>Optional: the MSS candle's body must be at least DisplacementAtrMult x ATR(14).</summary>
+        private bool DisplacementOk()
         {
             if (DisplacementAtrMult <= 0)
                 return true;
-            return Math.Abs(tf5.C(i5) - tf5.O(i5)) >= DisplacementAtrMult * atr[0];
-        }
-
-        // ---- mapping 5-minute bars onto the 1-minute chart ----
-        private int PrimaryMinutes { get { return BarsPeriod.BarsPeriodType == BarsPeriodType.Minute ? Math.Max(1, BarsPeriod.Value) : 1; } }
-
-        /// <summary>1m bar index of the first minute inside 5m bar i5.</summary>
-        private int FirstMinuteOf5(int i5)
-        {
-            DateTime close5 = tf5.B.GetTime(i5);
-            return Math.Min(CurrentBars[0], BarsArray[0].GetBar(close5.AddMinutes(-(5 - PrimaryMinutes))));
-        }
-
-        /// <summary>1m bar index of the last minute inside 5m bar i5 (closes at the same time).</summary>
-        private int LastMinuteOf5(int i5)
-        {
-            return Math.Min(CurrentBars[0], BarsArray[0].GetBar(tf5.B.GetTime(i5)));
-        }
-
-        /// <summary>1m bar inside 5m bar i5 whose high (or low) equals price - where a 5m swing actually printed.</summary>
-        private int MinuteOfPrice(int i5, double price, bool high)
-        {
-            int a = FirstMinuteOf5(i5), b = LastMinuteOf5(i5);
-            for (int j = a; j <= b; j++)
-                if (high ? H(j) >= price : L(j) <= price)
-                    return j;
-            return a;
+            return Math.Abs(Close[0] - Open[0]) >= DisplacementAtrMult * atr[0];
         }
 
         /// <summary>
@@ -1615,7 +1563,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "MSS start (HHMM)", Description = "The 5m MSS only counts from this time on.", Order = 6, GroupName = "1. Sessions")]
+        [Display(Name = "MSS start (HHMM)", Description = "The MSS only counts from this time on.", Order = 6, GroupName = "1. Sessions")]
         public int MssStartTime { get; set; }
 
         [NinjaScriptProperty]
@@ -1644,31 +1592,31 @@ namespace NinjaTrader.NinjaScript.Strategies
         // ---------------- 2. Structure ----------------
         [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "Swing strength (bars each side, 1m and 5m)", Order = 1, GroupName = "2. Sweep (1m) / MSS (5m)")]
+        [Display(Name = "Swing strength (bars each side)", Order = 1, GroupName = "2. Sweep / MSS (1m)")]
         public int SwingStrength { get; set; }
 
         [NinjaScriptProperty]
         [Range(5, 300)]
-        [Display(Name = "Structure lookback (5m bars)", Order = 2, GroupName = "2. Sweep (1m) / MSS (5m)")]
+        [Display(Name = "Structure lookback (1m bars)", Order = 2, GroupName = "2. Sweep / MSS (1m)")]
         public int StructureLookbackBars { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 100)]
-        [Display(Name = "Min sweep beyond Asia (ticks, 1m)", Order = 3, GroupName = "2. Sweep (1m) / MSS (5m)")]
+        [Display(Name = "Min sweep beyond Asia (ticks, 1m)", Order = 3, GroupName = "2. Sweep / MSS (1m)")]
         public int SweepMinTicks { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "5m MSS needs candle CLOSE beyond swing", Order = 4, GroupName = "2. Sweep (1m) / MSS (5m)")]
+        [Display(Name = "MSS needs candle CLOSE beyond swing", Order = 4, GroupName = "2. Sweep / MSS (1m)")]
         public bool MssRequireClose { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 600)]
-        [Display(Name = "Max minutes sweep -> 5m MSS", Order = 5, GroupName = "2. Sweep (1m) / MSS (5m)")]
+        [Display(Name = "Max minutes sweep -> MSS", Order = 5, GroupName = "2. Sweep / MSS (1m)")]
         public int MaxMinutesSweepToMss { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 10)]
-        [Display(Name = "MSS displacement (body x ATR, 0 = off)", Order = 6, GroupName = "2. Sweep (1m) / MSS (5m)")]
+        [Display(Name = "MSS displacement (body x ATR, 0 = off)", Order = 6, GroupName = "2. Sweep / MSS (1m)")]
         public double DisplacementAtrMult { get; set; }
 
         // ---------------- 3. Entry zones ----------------
@@ -1713,6 +1661,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Premium / discount range", Description = "SweepLeg = sweep extreme to the far end of the move away from it. AsiaRange = Asia high to Asia low.", Order = 10, GroupName = "3. Entry (1m)")]
         public AslPdRange PdRange { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Move unfilled order to a nearer FVG", Description = "While the order is unfilled, move it to a usable FVG that is nearer to price (the premium / discount range grows with the move).", Order = 11, GroupName = "3. Entry (1m)")]
+        public bool FollowNearerFvg { get; set; }
 
         // ---------------- 4. Risk ----------------
         [NinjaScriptProperty]
