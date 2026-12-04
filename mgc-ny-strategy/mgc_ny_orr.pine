@@ -1,0 +1,230 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────────
+// MGC New York Opening-Range Retest — prop-firm intraday strategy
+//
+// Chart:   MGC1! (or GC1!), 1- to 5-minute (5-minute recommended)
+// Session: OR 08:20–08:50 ET, entries 08:50–11:30 ET, flat by 11:45 ET
+// Logic:   5-min close beyond the OR -> limit order at the OR edge (retest)
+//          stop at OR mid, half off at 1R + stop to breakeven, runner to 2R
+// Filters: OR width vs daily ATR, VWAP side, 15-min EMA slope
+// Risk:    fixed $ risk per trade, max trades/day, daily loss stop, profit cap
+//
+// Commission and slippage below are placeholders: set them to your firm's
+// actual costs in the strategy's Properties tab.
+// Educational use only. Not financial advice.
+// ─────────────────────────────────────────────────────────────────────────────
+strategy("MGC NY Open-Range Retest (Prop)", shorttitle = "MGC NY ORR", overlay = true,
+     initial_capital = 50000, default_qty_type = strategy.fixed, default_qty_value = 1,
+     commission_type = strategy.commission.cash_per_contract, commission_value = 0.75,
+     slippage = 1, pyramiding = 0, process_orders_on_close = false)
+
+const string TZ    = "America/New_York"
+const string GRP_S = "Sessions (New York time)"
+const string GRP_R = "Risk (prop firm)"
+const string GRP_E = "Setup"
+const string GRP_F = "Filters"
+
+// ───── Inputs ────────────────────────────────────────────────────────────────
+orSess       = input.session("0820-0850:23456", "Opening range",           group = GRP_S)
+entrySess    = input.session("0850-1130:23456", "Entry window",            group = GRP_S)
+flatSess     = input.session("1145-1700:23456", "Force flat",              group = GRP_S)
+
+riskUsd      = input.float(200, "Risk per trade ($)", minval = 10,         group = GRP_R)
+maxQty       = input.int(10, "Max contracts", minval = 1,                  group = GRP_R)
+maxTrades    = input.int(2, "Max trades per day", minval = 1,              group = GRP_R)
+dailyLoss    = input.float(400, "Daily loss stop ($, 0 = off)", minval = 0, group = GRP_R)
+dailyTarget  = input.float(600, "Daily profit cap ($, 0 = off)", minval = 0, group = GRP_R)
+stopAfterWin = input.bool(true, "Stop for the day after a winning trade",  group = GRP_R)
+
+breakTicks   = input.int(2, "Breakout close beyond OR (ticks)", minval = 0, group = GRP_E)
+retestTicks  = input.int(1, "Retest entry offset from OR edge (ticks)", minval = 0, group = GRP_E)
+retestBars   = input.int(6, "Bars allowed for the retest", minval = 1,     group = GRP_E)
+stopMode     = input.string("OR midpoint", "Stop placement", options = ["OR midpoint", "Opposite OR edge"], group = GRP_E)
+stopTicks    = input.int(2, "Stop buffer (ticks)", minval = 0,             group = GRP_E)
+tp1R         = input.float(1.0, "TP1 (R): half off, stop to breakeven", minval = 0.25, step = 0.25, group = GRP_E)
+tp2R         = input.float(2.0, "TP2 (R): runner", minval = 0.5, step = 0.25, group = GRP_E)
+
+useVwap      = input.bool(true, "Trade only on the VWAP side",             group = GRP_F)
+useEma       = input.bool(true, "15-min EMA slope must agree",             group = GRP_F)
+emaLen       = input.int(50, "15-min EMA length", minval = 5,              group = GRP_F)
+atrLen       = input.int(14, "Daily ATR length", minval = 2,               group = GRP_F)
+minWidth     = input.float(0.10, "Min OR width (x daily ATR)", step = 0.01, group = GRP_F)
+maxWidth     = input.float(0.35, "Max OR width (x daily ATR)", step = 0.01, group = GRP_F)
+
+if barstate.isfirst and timeframe.in_seconds() > 300
+    runtime.error("Use a 1- to 5-minute chart for this strategy.")
+
+// ───── Data (no repainting: completed higher-timeframe values only) ─────────
+dAtr = request.security(syminfo.tickerid, "D", ta.atr(atrLen)[1], lookahead = barmerge.lookahead_on)
+[emaNow, emaPrev] = request.security(syminfo.tickerid, "15", [ta.ema(close, emaLen)[1], ta.ema(close, emaLen)[2]], lookahead = barmerge.lookahead_on)
+vwapVal = ta.vwap(hlc3)
+tick    = syminfo.mintick
+
+// ───── Session flags ────────────────────────────────────────────────────────
+inOR    = not na(time(timeframe.period, orSess, TZ))
+inEntry = not na(time(timeframe.period, entrySess, TZ))
+inFlat  = not na(time(timeframe.period, flatSess, TZ))
+orStart = inOR and not inOR[1]
+orEnd   = inOR[1] and not inOR
+
+// ───── State ────────────────────────────────────────────────────────────────
+var float orHigh      = na
+var float orLow       = na
+var bool  orReady     = false
+var int   tradesToday = 0
+var float dayStartNet = 0.0
+var bool  dayLocked   = false
+var bool  longArmed   = false
+var bool  shortArmed  = false
+var int   armedBar    = 0
+var float netAtEntry  = 0.0
+var float tTp2        = na
+var int   tQty        = 0
+
+// New trading day starts at the opening-range open
+if orStart
+    orHigh      := high
+    orLow       := low
+    orReady     := false
+    tradesToday := 0
+    dayStartNet := strategy.netprofit
+    dayLocked   := false
+    longArmed   := false
+    shortArmed  := false
+else if inOR
+    orHigh := math.max(orHigh, high)
+    orLow  := math.min(orLow, low)
+if orEnd
+    orReady := true
+
+orMid   = (orHigh + orLow) / 2
+orWidth = orHigh - orLow
+widthOk = not na(dAtr) and orWidth >= minWidth * dAtr and orWidth <= maxWidth * dAtr
+
+// ───── Fill bookkeeping ─────────────────────────────────────────────────────
+posNow  = strategy.position_size
+opened  = posNow != 0 and posNow[1] == 0
+closed  = posNow == 0 and posNow[1] != 0
+sameBar = posNow == 0 and posNow[1] == 0 and strategy.closedtrades > strategy.closedtrades[1]
+
+if opened or sameBar
+    tradesToday += 1
+    longArmed   := false
+    shortArmed  := false
+if opened
+    netAtEntry := strategy.netprofit
+if sameBar
+    netAtEntry := strategy.netprofit[1]
+if (closed or sameBar) and stopAfterWin and strategy.netprofit - netAtEntry > 0
+    dayLocked := true
+
+// ───── Daily risk limits ────────────────────────────────────────────────────
+dayPnl = strategy.netprofit - dayStartNet
+if (dailyTarget > 0 and dayPnl >= dailyTarget) or (dailyLoss > 0 and dayPnl <= -dailyLoss) or tradesToday >= maxTrades
+    dayLocked := true
+if posNow != 0 and dailyLoss > 0 and dayPnl + strategy.openprofit <= -dailyLoss
+    strategy.close_all(comment = "Daily loss stop")
+    dayLocked := true
+
+// ───── Breakout detection (arms a retest order) ─────────────────────────────
+canArm    = orReady and inEntry and not dayLocked and posNow == 0 and widthOk
+longBias  = (not useVwap or close > vwapVal) and (not useEma or emaNow > emaPrev)
+shortBias = (not useVwap or close < vwapVal) and (not useEma or emaNow < emaPrev)
+longBreak  = canArm and not longArmed  and close > orHigh + breakTicks * tick and longBias
+shortBreak = canArm and not shortArmed and close < orLow  - breakTicks * tick and shortBias
+
+if longBreak
+    longArmed  := true
+    shortArmed := false
+    armedBar   := bar_index
+    strategy.cancel("S")
+if shortBreak
+    shortArmed := true
+    longArmed  := false
+    armedBar   := bar_index
+    strategy.cancel("L")
+
+// Retest window expired, session over, or day locked -> cancel the pending order
+expired = bar_index - armedBar > retestBars or not inEntry or dayLocked
+if longArmed and posNow == 0 and expired
+    longArmed := false
+    strategy.cancel("L")
+if shortArmed and posNow == 0 and expired
+    shortArmed := false
+    strategy.cancel("S")
+
+// ───── Orders ───────────────────────────────────────────────────────────────
+if longArmed and posNow == 0
+    entryPx = math.round_to_mintick(orHigh + retestTicks * tick)
+    stopPx  = math.round_to_mintick((stopMode == "OR midpoint" ? orMid : orLow) - stopTicks * tick)
+    riskPts = entryPx - stopPx
+    qty     = riskPts > 0 ? math.min(maxQty, math.floor(riskUsd / (riskPts * syminfo.pointvalue))) : 0
+    if qty >= 1
+        q1  = math.floor(qty / 2)
+        tp1 = math.round_to_mintick(entryPx + tp1R * riskPts)
+        tp2 = math.round_to_mintick(entryPx + tp2R * riskPts)
+        strategy.entry("L", strategy.long, qty = qty, limit = entryPx)
+        if q1 > 0
+            strategy.exit("L-TP1", "L", qty = q1, limit = tp1, stop = stopPx, comment_profit = "TP1", comment_loss = "SL")
+        strategy.exit("L-TP2", "L", qty = qty - q1, limit = tp2, stop = stopPx, comment_profit = "TP2", comment_loss = "SL")
+        tTp2 := tp2
+        tQty := qty
+    else
+        longArmed := false   // stop too wide for the risk budget: skip
+        strategy.cancel("L")
+
+if shortArmed and posNow == 0
+    entryPx = math.round_to_mintick(orLow - retestTicks * tick)
+    stopPx  = math.round_to_mintick((stopMode == "OR midpoint" ? orMid : orHigh) + stopTicks * tick)
+    riskPts = stopPx - entryPx
+    qty     = riskPts > 0 ? math.min(maxQty, math.floor(riskUsd / (riskPts * syminfo.pointvalue))) : 0
+    if qty >= 1
+        q1  = math.floor(qty / 2)
+        tp1 = math.round_to_mintick(entryPx - tp1R * riskPts)
+        tp2 = math.round_to_mintick(entryPx - tp2R * riskPts)
+        strategy.entry("S", strategy.short, qty = qty, limit = entryPx)
+        if q1 > 0
+            strategy.exit("S-TP1", "S", qty = q1, limit = tp1, stop = stopPx, comment_profit = "TP1", comment_loss = "SL")
+        strategy.exit("S-TP2", "S", qty = qty - q1, limit = tp2, stop = stopPx, comment_profit = "TP2", comment_loss = "SL")
+        tTp2 := tp2
+        tQty := qty
+    else
+        shortArmed := false
+        strategy.cancel("S")
+
+// After TP1 fills, move the runner's stop to breakeven
+if posNow > 0 and posNow < tQty
+    strategy.exit("L-TP2", "L", qty = posNow, limit = tTp2, stop = strategy.position_avg_price, comment_profit = "TP2", comment_loss = "BE")
+if posNow < 0 and -posNow < tQty
+    strategy.exit("S-TP2", "S", qty = -posNow, limit = tTp2, stop = strategy.position_avg_price, comment_profit = "TP2", comment_loss = "BE")
+
+// ───── Time exit ────────────────────────────────────────────────────────────
+if inFlat
+    strategy.cancel_all()
+    longArmed  := false
+    shortArmed := false
+    orReady    := false
+    if posNow != 0
+        strategy.close_all(comment = "Time exit")
+
+// ───── Visuals ──────────────────────────────────────────────────────────────
+showOR = orReady or inOR
+plot(showOR ? orHigh : na, "OR high", color.new(color.green, 0), 2, plot.style_linebr)
+plot(showOR ? orLow  : na, "OR low",  color.new(color.red, 0),   2, plot.style_linebr)
+plot(showOR ? orMid  : na, "OR mid",  color.new(color.gray, 30), 1, plot.style_linebr)
+plot(vwapVal, "VWAP", color.new(color.orange, 0), 1)
+bgcolor(inOR ? color.new(color.blue, 90) : na, title = "Opening range")
+bgcolor(orReady and not widthOk ? color.new(color.gray, 92) : na, title = "OR width filter: no trade")
+plotshape(longBreak,  "Long armed",  shape.triangleup,   location.belowbar, color.green, size = size.tiny)
+plotshape(shortBreak, "Short armed", shape.triangledown, location.abovebar, color.red,   size = size.tiny)
+
+var table info = table.new(position.top_right, 2, 4, bgcolor = color.new(color.black, 80), border_width = 1)
+if barstate.islast
+    table.cell(info, 0, 0, "Day P&L",    text_color = color.white)
+    table.cell(info, 1, 0, str.tostring(dayPnl + strategy.openprofit, "#.##"), text_color = dayPnl + strategy.openprofit >= 0 ? color.lime : color.red)
+    table.cell(info, 0, 1, "Trades",     text_color = color.white)
+    table.cell(info, 1, 1, str.tostring(tradesToday) + " / " + str.tostring(maxTrades), text_color = color.white)
+    table.cell(info, 0, 2, "OR / ATR",   text_color = color.white)
+    table.cell(info, 1, 2, na(dAtr) or na(orWidth) ? "-" : str.tostring(orWidth / dAtr, "#.##"), text_color = widthOk ? color.lime : color.orange)
+    table.cell(info, 0, 3, "Status",     text_color = color.white)
+    table.cell(info, 1, 3, dayLocked ? "LOCKED" : longArmed ? "Long armed" : shortArmed ? "Short armed" : "Waiting", text_color = color.white)
