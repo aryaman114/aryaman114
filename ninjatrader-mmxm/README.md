@@ -97,7 +97,7 @@ The MSS line's colour, width, style (solid, dash, dot) and label text are set in
 
 ![FVG / OB per swing](docs/fvg_ob_per_swing.png)
 
-*Preview on a simulated 1h chart, with bullish (blue) and bearish (purple) FVGs ranked 1st / 2nd / last per swing. It is drawn with* Keep mitigated boxes *on, so boxes that price has already closed through stay visible and end at that candle. With the default (off), those disappear.*
+*Preview on a simulated 30 min chart, with bullish (blue) and bearish (purple) FVGs ranked 1st / 2nd / last per swing. It is drawn with* Keep mitigated boxes *on, so boxes that price has already closed through stay visible and end at that candle. With the default (off), those disappear.*
 
 | Input | Default | What it does |
 |---|---|---|
