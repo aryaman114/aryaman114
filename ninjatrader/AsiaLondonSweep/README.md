@@ -14,7 +14,7 @@ An automated ICT-style **Asia range → London purge → 5m MSS → PD-array ent
 | 2. London purge | During London (default **02:00–05:00 NY**) it waits for price to trade beyond **one** end of the Asia range. |
 | 3. 5m MSS | After the purge, a 5-minute candle must **close** through the swing that launched the run into the purge. For a high purge that is the last swing low before the purge high; for a low purge it is the last swing high. |
 | 4. Entry | It places a **limit order** at the first PD array present in the purge/MSS leg: **Order Block → FVG → Breaker Block → Inverse FVG** (you can change the order). |
-| 5. Stop | Beyond the purge extreme plus a buffer, or optionally beyond the far edge of the zone. |
+| 5. Stop | **Buy:** just below the latest 5m **swing low**. **Sell:** just above the latest 5m **swing high**. Only swings from the sweep onward count: the sweep low/high itself, or a later higher low / lower high. |
 | 6. Target | The **opposite end of the Asia range**. |
 
 You get one setup per day. The strategy cancels the setup when:
@@ -30,7 +30,7 @@ You get one setup per day. The strategy cancels the setup when:
 * **Breaker**: the down-close candle that formed the swing low broken by the MSS. After the break it becomes resistance.
 * **Inverse FVG**: a bullish FVG from the run up into the purge that a later candle has closed through.
 
-A zone only counts if price has not come back to the entry level since the zone became valid (it is still "unmitigated"). It also has to pass the **Min R:R** and **Max stop** filters.
+A zone only counts if price has not come back to the entry level since the zone became valid (it is still "unmitigated"). It also has to pass the **Min R:R**, **Min stop** and **Max stop** filters.
 
 ## Install
 
@@ -74,7 +74,11 @@ A zone only counts if price has not come back to the entry level since the zone 
 
 **4. Risk / Prop firm**
 * Contracts `1` (fixed), **or** set *Risk per trade $*. The strategy then sizes contracts from the stop distance (MNQ = $2/point) and caps the size at *Max contracts*.
-* Stop placement `SweepExtreme` (or `ZoneDistal`), stop buffer `4` ticks
+* Stop placement `SwingPoint` (default), stop buffer `4` ticks
+  * `SwingPoint`: buy → below the most recent confirmed 5m swing low under the entry; sell → above the most recent confirmed 5m swing high over the entry. If there is no later swing, this is the sweep low/high.
+  * `SweepExtreme`: always beyond the sweep low/high
+  * `ZoneDistal`: beyond the far edge of the entry zone
+* Min stop `20` ticks (5 points). A swing closer than this to the entry is skipped and an older one is used, so the stop isn't set too tight.
 * Target offset `0` ticks. A positive value exits a few ticks **before** the Asia extreme.
 * Min R:R `1.5`
 * Max stop `200` ticks (50 points). Setups with a wider stop are skipped.

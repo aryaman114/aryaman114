@@ -49,6 +49,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
     public enum AslStopMode
     {
+        SwingPoint,     // beyond the latest 5m swing LOW (buy) / swing HIGH (sell) of the setup leg
         SweepExtreme,   // beyond the high/low made by the London purge
         ZoneDistal      // beyond the far edge of the entry zone (tighter)
     }
@@ -173,10 +174,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Contracts = 1;
                 RiskPerTradeCurrency = 0;
                 MaxContracts = 5;
-                StopMode = AslStopMode.SweepExtreme;
+                StopMode = AslStopMode.SwingPoint;
                 StopBufferTicks = 4;
                 TargetOffsetTicks = 0;
                 MinRR = 1.5;
+                MinStopTicks = 20;
                 MaxStopTicks = 200;
                 BreakevenAtR = 0;
                 BreakevenOffsetTicks = 1;
@@ -550,9 +552,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             entry = RoundTick(entry);
 
             double buffer = StopBufferTicks * TickSize;
-            double stop = StopMode == AslStopMode.SweepExtreme
-                ? (isShort ? sweepExtreme + buffer : sweepExtreme - buffer)
-                : (isShort ? distal + buffer : distal - buffer);
+            double stop;
+            if (StopMode == AslStopMode.SwingPoint)
+                stop = SwingStop(isShort, entry, buffer);
+            else if (StopMode == AslStopMode.SweepExtreme)
+                stop = isShort ? sweepExtreme + buffer : sweepExtreme - buffer;
+            else
+                stop = isShort ? distal + buffer : distal - buffer;
             stop = RoundTick(stop);
             double tgt = RoundTick(target);
 
@@ -584,6 +590,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return false;
             if (MaxStopTicks > 0 && risk / TickSize > MaxStopTicks)
                 return false;
+            if (MinStopTicks > 0 && risk / TickSize < MinStopTicks)
+                return false;
 
             int qty = Contracts;
             if (RiskPerTradeCurrency > 0)
@@ -601,6 +609,33 @@ namespace NinjaTrader.NinjaScript.Strategies
             z.RR = rr;
             z.Qty = qty;
             return true;
+        }
+
+        /// <summary>
+        /// Stop for StopMode.SwingPoint. BUY: just below the most recent confirmed 5m swing LOW
+        /// that sits below the entry. SELL: just above the most recent confirmed swing HIGH above the entry.
+        /// Only swings from the purge onward count (the purge low/high itself, or a later higher low /
+        /// lower high). A swing closer than MinStopTicks is skipped in favour of an older one, and if
+        /// none qualifies the purge extreme is used.
+        /// </summary>
+        private double SwingStop(bool isShort, double entry, double buffer)
+        {
+            for (int i = swings.Count - 1; i >= 0; i--)
+            {
+                SwingPoint sw = swings[i];
+                if (sw.Bar < sweepExtremeBar)
+                    break;
+                if (sw.IsHigh != isShort)
+                    continue; // sells use swing highs, buys use swing lows
+
+                double st = isShort ? sw.Price + buffer : sw.Price - buffer;
+                if (isShort ? st <= entry : st >= entry)
+                    continue;
+                if (Math.Abs(st - entry) < MinStopTicks * TickSize)
+                    continue;
+                return st;
+            }
+            return isShort ? sweepExtreme + buffer : sweepExtreme - buffer;
         }
 
         #endregion
@@ -1016,7 +1051,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int MaxContracts { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Stop placement", Order = 4, GroupName = "4. Risk / Prop firm")]
+        [Display(Name = "Stop placement", Description = "SwingPoint = below last swing low (buy) / above last swing high (sell).", Order = 4, GroupName = "4. Risk / Prop firm")]
         public AslStopMode StopMode { get; set; }
 
         [NinjaScriptProperty]
@@ -1036,17 +1071,22 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(0, 5000)]
-        [Display(Name = "Max stop (ticks, 0 = off)", Order = 8, GroupName = "4. Risk / Prop firm")]
+        [Display(Name = "Min stop (ticks, 0 = off)", Description = "Swings closer than this to the entry are ignored for the stop.", Order = 8, GroupName = "4. Risk / Prop firm")]
+        public int MinStopTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 5000)]
+        [Display(Name = "Max stop (ticks, 0 = off)", Order = 9, GroupName = "4. Risk / Prop firm")]
         public int MaxStopTicks { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 20)]
-        [Display(Name = "Breakeven at R (0 = off)", Order = 9, GroupName = "4. Risk / Prop firm")]
+        [Display(Name = "Breakeven at R (0 = off)", Order = 10, GroupName = "4. Risk / Prop firm")]
         public double BreakevenAtR { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 100)]
-        [Display(Name = "Breakeven offset (ticks)", Order = 10, GroupName = "4. Risk / Prop firm")]
+        [Display(Name = "Breakeven offset (ticks)", Order = 11, GroupName = "4. Risk / Prop firm")]
         public int BreakevenOffsetTicks { get; set; }
 
         // ---------------- 5. Display ----------------
