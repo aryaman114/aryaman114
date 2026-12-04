@@ -4,6 +4,10 @@ An automated ICT-style **Asia range → London purge → 5m MSS → PD-array ent
 
 ## The model
 
+![Sell and buy setup example](setup-example.png)
+
+*Illustrative 5-minute bars run through the strategy logic. These are not real MNQ prices.*
+
 | Step | What the strategy does |
 |---|---|
 | 1. Asia range | Records the high and low of the Asia session (default **20:00–00:00 New York**). |
