@@ -31,7 +31,7 @@ using NinjaTrader.NinjaScript.Indicators;
 namespace NinjaTrader.NinjaScript.Strategies
 {
     public enum MMXMBiasMode { Auto, LongOnly, ShortOnly, Both }
-    public enum MMXMEntryModel { FVG, Model2022, IOFED, BreakerFVG, OTE }
+    public enum MMXMEntryModel { FVG, Model2022, IOFED, BreakerFVG, OTE, Auto }
     public enum MMXMFvgEntryLevel { NearEdge, ConsequentEncroachment, FarEdge }
     public enum MMXMMssBreak { BodyClose, WickBreak }
     public enum MMXMMssReference { NearestSwing, StrongestSwing }
@@ -134,6 +134,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool SmtReady;
 
             public Fvg EntryFvg;
+            public MMXMEntryModel UsedModel;
             public Consol OrigConsol;
             public bool HasBreaker;
             public double BreakerTop, BreakerBottom;
@@ -167,6 +168,16 @@ namespace NinjaTrader.NinjaScript.Strategies
             public int Dir, ExtremeBar, MssBar, Count;
             public Consol Orig;
             public bool Active;
+        }
+
+        private class EntryCand         // one entry model's limit price for a setup
+        {
+            public MMXMEntryModel Model;
+            public double Entry;
+            public Fvg Fvg;
+            public bool HasBreaker;
+            public double BreakerTop, BreakerBottom;
+            public DateTime BreakerTime;
         }
 
         private class SessionTracker
@@ -275,7 +286,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RequireDisplacementFvg = true;
 
                 // 4. Entry
-                EntryModel = MMXMEntryModel.Model2022;
+                EntryModel = MMXMEntryModel.Auto;
+                AutoUseFvg = true;
+                AutoUse2022 = true;
+                AutoUseIofed = true;
+                AutoUseBreaker = true;
+                AutoUseOte = true;
                 FvgEntryLevel = MMXMFvgEntryLevel.ConsequentEncroachment;
                 OteLevel = 0.705;
                 OteZoneStart = 0.62;
@@ -1068,85 +1084,29 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void TryArm(Setup s)
         {
-            int d = s.Dir;
-            List<Fvg> cands = ltfFvgs.Where(f => f.Dir == d && f.Valid && f.Bar > s.ExtremeBar
-                                                 && (d > 0 ? f.Bottom > s.Extreme : f.Top < s.Extreme)).ToList();
-            bool fvgOptional = EntryModel == MMXMEntryModel.OTE && !RequireDisplacementFvg;
-            if (cands.Count == 0 && !fvgOptional) return;   // no displacement FVG yet
-
-            bool waitedEnough = CurrentBar - s.MssBar >= FvgWaitBars;
-            Fvg fvg = null;
-            double entry = double.NaN;
-            s.HasBreaker = false;
-
-            switch (EntryModel)
+            EntryCand pick;
+            if (EntryModel == MMXMEntryModel.Auto)
             {
-                case MMXMEntryModel.FVG:
+                pick = BestAutoCandidate(s);
+                if (pick == null) return;   // nothing has formed yet: keep waiting (FVG wait bars)
+            }
+            else
+            {
+                bool fatal;
+                pick = BuildCandidate(s, EntryModel, EntryFvgCandidates(s), CurrentBar - s.MssBar >= FvgWaitBars, out fatal);
+                if (pick == null)
                 {
-                    // the displacement FVG closest to price (most recent), at the chosen level
-                    fvg = cands.OrderByDescending(f => f.Bar).First();
-                    entry = FvgLevel(fvg, d, FvgEntryLevel);
-                    break;
-                }
-                case MMXMEntryModel.Model2022:
-                {
-                    // the FVG created by the displacement that broke structure
-                    fvg = cands.Where(f => f.Bar >= s.MssBar - 1).OrderBy(f => f.Bar).FirstOrDefault();
-                    if (fvg == null && waitedEnough) fvg = cands.OrderByDescending(f => f.Bar).First();
-                    if (fvg == null) return;
-                    entry = FvgLevel(fvg, d, FvgEntryLevel);
-                    break;
-                }
-                case MMXMEntryModel.IOFED:
-                {
-                    // first FVG of the displacement leg, entry on first touch (near edge)
-                    fvg = cands.OrderBy(f => f.Bar).First();
-                    entry = FvgLevel(fvg, d, MMXMFvgEntryLevel.NearEdge);
-                    break;
-                }
-                case MMXMEntryModel.BreakerFVG:
-                {
-                    double bTop, bBot;
-                    DateTime bTime;
-                    if (!FindBreaker(s, out bTop, out bBot, out bTime)) { ResetSetup(s, "no breaker candle"); return; }
-                    foreach (Fvg f in cands.OrderByDescending(f => f.Bar))
-                    {
-                        double oTop = Math.Min(f.Top, bTop), oBot = Math.Max(f.Bottom, bBot);
-                        if (oTop >= oBot) { fvg = f; entry = d > 0 ? oTop : oBot; break; }
-                    }
-                    if (fvg == null)
-                    {
-                        if (waitedEnough) ResetSetup(s, "breaker and FVG do not overlap");
-                        return;
-                    }
-                    s.HasBreaker = true;
-                    s.BreakerTop = bTop;
-                    s.BreakerBottom = bBot;
-                    s.BreakerTime = bTime;
-                    break;
-                }
-                case MMXMEntryModel.OTE:
-                {
-                    fvg = cands.OrderBy(f => f.Bar).FirstOrDefault();   // displacement evidence only
-                    entry = OteFib(s, OteLevel);
-                    break;
+                    if (fatal) ResetSetup(s, EntryModel == MMXMEntryModel.BreakerFVG ? "no breaker / breaker and FVG do not overlap" : "entry did not form");
+                    return;
                 }
             }
 
-            entry = Instrument.MasterInstrument.RoundToTickSize(entry);
-            double stop = Instrument.MasterInstrument.RoundToTickSize(s.Extreme - d * StopBufferTicks * TickSize);
-            double risk = d * (entry - stop);
-            if (risk <= TickSize) { ResetSetup(s, "invalid risk"); return; }
-            if (MaxStopTicks > 0 && risk / TickSize > MaxStopTicks) { ResetSetup(s, "stop too wide"); return; }
-
+            double stop, tp2;
             string dolName;
-            double tp2 = FindDol(s, entry, risk, out dolName);
-            if (double.IsNaN(tp2)) { ResetSetup(s, "no DOL target"); return; }
-            if (d * (tp2 - entry) / risk < MinRR - 1e-9) { ResetSetup(s, "R:R below minimum"); return; }
+            string why = CheckEntry(s, pick.Entry, out stop, out tp2, out dolName);
+            if (why != null) { ResetSetup(s, why); return; }
 
-            s.EntryFvg = fvg;
-            s.EntryDesc = EntryDescription();
-            s.EntryPrice = entry;
+            ApplyCandidate(s, pick);
             s.StopPrice = stop;
             s.Tp2Price = tp2;
             s.Tp2Name = dolName;
@@ -1158,6 +1118,138 @@ namespace NinjaTrader.NinjaScript.Strategies
             SubmitEntries(s);
 
             if (ShowDrawings) DrawEntry(s);
+        }
+
+        // displacement FVGs of the reversal leg (formed after the SMR extreme, in the new direction)
+        private List<Fvg> EntryFvgCandidates(Setup s)
+        {
+            int d = s.Dir;
+            return ltfFvgs.Where(f => f.Dir == d && f.Valid && f.Bar > s.ExtremeBar
+                                      && (d > 0 ? f.Bottom > s.Extreme : f.Top < s.Extreme)).ToList();
+        }
+
+        // One entry model's limit price, or null if it has not formed (yet). fatal = it can no longer form.
+        private EntryCand BuildCandidate(Setup s, MMXMEntryModel m, List<Fvg> cands, bool waitedEnough, out bool fatal)
+        {
+            int d = s.Dir;
+            fatal = false;
+            EntryCand c = new EntryCand { Model = m };
+            switch (m)
+            {
+                case MMXMEntryModel.FVG:
+                    // the displacement FVG closest to price (most recent), at the chosen level
+                    if (cands.Count == 0) return null;
+                    c.Fvg = cands.OrderByDescending(f => f.Bar).First();
+                    c.Entry = FvgLevel(c.Fvg, d, FvgEntryLevel);
+                    break;
+
+                case MMXMEntryModel.Model2022:
+                    // the FVG created by the displacement that broke structure
+                    if (cands.Count == 0) return null;
+                    c.Fvg = cands.Where(f => f.Bar >= s.MssBar - 1).OrderBy(f => f.Bar).FirstOrDefault();
+                    if (c.Fvg == null && waitedEnough) c.Fvg = cands.OrderByDescending(f => f.Bar).First();
+                    if (c.Fvg == null) return null;
+                    c.Entry = FvgLevel(c.Fvg, d, FvgEntryLevel);
+                    break;
+
+                case MMXMEntryModel.IOFED:
+                    // first FVG of the displacement leg, entry on first touch (near edge)
+                    if (cands.Count == 0) return null;
+                    c.Fvg = cands.OrderBy(f => f.Bar).First();
+                    c.Entry = FvgLevel(c.Fvg, d, MMXMFvgEntryLevel.NearEdge);
+                    break;
+
+                case MMXMEntryModel.BreakerFVG:
+                {
+                    double bTop, bBot;
+                    DateTime bTime;
+                    if (!FindBreaker(s, out bTop, out bBot, out bTime)) { fatal = true; return null; }
+                    foreach (Fvg f in cands.OrderByDescending(f => f.Bar))
+                    {
+                        double oTop = Math.Min(f.Top, bTop), oBot = Math.Max(f.Bottom, bBot);
+                        if (oTop >= oBot) { c.Fvg = f; c.Entry = d > 0 ? oTop : oBot; break; }
+                    }
+                    if (c.Fvg == null) { fatal = waitedEnough; return null; }
+                    c.HasBreaker = true;
+                    c.BreakerTop = bTop;
+                    c.BreakerBottom = bBot;
+                    c.BreakerTime = bTime;
+                    break;
+                }
+
+                default:   // OTE
+                    if (cands.Count == 0 && RequireDisplacementFvg) return null;
+                    c.Fvg = cands.OrderBy(f => f.Bar).FirstOrDefault();   // displacement evidence only
+                    c.Entry = OteFib(s, OteLevel);
+                    break;
+            }
+            c.Entry = Instrument.MasterInstrument.RoundToTickSize(c.Entry);
+            return c;
+        }
+
+        private bool AutoUses(MMXMEntryModel m)
+        {
+            switch (m)
+            {
+                case MMXMEntryModel.FVG: return AutoUseFvg;
+                case MMXMEntryModel.Model2022: return AutoUse2022;
+                case MMXMEntryModel.IOFED: return AutoUseIofed;
+                case MMXMEntryModel.BreakerFVG: return AutoUseBreaker;
+                case MMXMEntryModel.OTE: return AutoUseOte;
+                default: return false;
+            }
+        }
+
+        // Auto: of all enabled models that have FORMED, are not yet traded into and pass the risk checks,
+        // take the one price will reach first on the retracement (the nearest to price).
+        private EntryCand BestAutoCandidate(Setup s)
+        {
+            int d = s.Dir;
+            List<Fvg> cands = EntryFvgCandidates(s);
+            bool waited = CurrentBar - s.MssBar >= FvgWaitBars;
+            MMXMEntryModel[] order = { MMXMEntryModel.Model2022, MMXMEntryModel.IOFED, MMXMEntryModel.FVG, MMXMEntryModel.BreakerFVG, MMXMEntryModel.OTE };
+            EntryCand best = null;
+            foreach (MMXMEntryModel m in order)
+            {
+                if (!AutoUses(m)) continue;
+                bool fatal;
+                EntryCand c = BuildCandidate(s, m, cands, waited, out fatal);
+                if (c == null) continue;
+                if (d * (Close[0] - c.Entry) <= 0) continue;   // price is already at / through it
+                double st, tp;
+                string nm;
+                if (CheckEntry(s, c.Entry, out st, out tp, out nm) != null) continue;
+                if (best == null || d * (c.Entry - best.Entry) > 0) best = c;   // ties keep the earlier model in 'order'
+            }
+            return best;
+        }
+
+        // Stop / risk / DOL checks for an entry price. Returns the reason it cannot be used, or null.
+        private string CheckEntry(Setup s, double entry, out double stop, out double tp2, out string dolName)
+        {
+            int d = s.Dir;
+            stop = Instrument.MasterInstrument.RoundToTickSize(s.Extreme - d * StopBufferTicks * TickSize);
+            tp2 = double.NaN;
+            dolName = "";
+            double risk = d * (entry - stop);
+            if (risk <= TickSize) return "invalid risk";
+            if (MaxStopTicks > 0 && risk / TickSize > MaxStopTicks) return "stop too wide";
+            tp2 = FindDol(s, entry, risk, out dolName);
+            if (double.IsNaN(tp2)) return "no DOL target";
+            if (d * (tp2 - entry) / risk < MinRR - 1e-9) return "R:R below minimum";
+            return null;
+        }
+
+        private void ApplyCandidate(Setup s, EntryCand c)
+        {
+            s.UsedModel = c.Model;
+            s.EntryFvg = c.Fvg;
+            s.HasBreaker = c.HasBreaker;
+            s.BreakerTop = c.BreakerTop;
+            s.BreakerBottom = c.BreakerBottom;
+            s.BreakerTime = c.BreakerTime;
+            s.EntryPrice = c.Entry;
+            s.EntryDesc = (EntryModel == MMXMEntryModel.Auto ? "AUTO: " : "") + EntryDescription(c.Model);
         }
 
         private static double FvgLevel(Fvg f, int dir, MMXMFvgEntryLevel lvl)
@@ -1205,10 +1297,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
-        private string EntryDescription()
+        private string EntryDescription(MMXMEntryModel m)
         {
-            switch (EntryModel)
+            switch (m)
             {
+                case MMXMEntryModel.Auto: return "AUTO (first formed / nearest)";
                 case MMXMEntryModel.FVG: return "FVG " + LevelName(FvgEntryLevel);
                 case MMXMEntryModel.Model2022: return "ICT 2022 FVG " + LevelName(FvgEntryLevel);
                 case MMXMEntryModel.IOFED: return "IOFED 1st FVG";
@@ -1298,18 +1391,27 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             bool expired = CurrentBar - s.ArmedBar > EntryExpiryBars;
             bool invalid = Beyond(d, s.StopPrice, ExtremePrice(d, 0));
-            bool ranAway = EntryModel != MMXMEntryModel.OTE && d * (OppositePrice(d, 0) - s.Tp2Price) >= 0;
+            bool ranAway = s.UsedModel != MMXMEntryModel.OTE && d * (OppositePrice(d, 0) - s.Tp2Price) >= 0;
             if (expired || invalid || ranAway || !inWindow || !CanTakeNewTrade())
             {
                 ResetSetup(s, expired ? "entry expired" : invalid ? "SMR invalidated" : ranAway ? "price reached target without fill" : "outside window / daily limit");
                 return;
             }
 
-            // OTE follows the displacement leg until filled; TP1 follows the leg high/low for all models
-            double newEntry = EntryModel == MMXMEntryModel.OTE ? Instrument.MasterInstrument.RoundToTickSize(OteFib(s, OteLevel)) : s.EntryPrice;
-            if (newEntry != s.EntryPrice)
+            // Auto: an entry that formed closer to price takes over the order (price will reach it first).
+            // OTE follows the displacement leg until filled; TP1 follows the leg high/low for all models.
+            double oldEntry = s.EntryPrice;
+            EntryCand better = EntryModel == MMXMEntryModel.Auto ? BestAutoCandidate(s) : null;
+            if (better != null && d * (better.Entry - s.EntryPrice) > 0)
             {
-                s.EntryPrice = newEntry;
+                ApplyCandidate(s, better);
+                if (TraceOrders) Print(string.Format("{0} {1} #{2} entry moved to {3} @ {4}", Time[0], s.Model, s.Id, s.EntryDesc, s.EntryPrice));
+            }
+            else if (s.UsedModel == MMXMEntryModel.OTE)
+                s.EntryPrice = Instrument.MasterInstrument.RoundToTickSize(OteFib(s, OteLevel));
+
+            if (s.EntryPrice != oldEntry)
+            {
                 double risk = d * (s.EntryPrice - s.StopPrice);
                 string dn;
                 double tp2 = FindDol(s, s.EntryPrice, risk, out dn);
@@ -1751,7 +1853,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             Brush zb = d > 0 ? LtfBullFvgBrush : LtfBearFvgBrush;
             double labelY = s.EntryPrice;
 
-            switch (EntryModel)
+            // clear pieces of a model the order moved away from (Auto)
+            if (s.UsedModel != MMXMEntryModel.OTE) { RemoveDrawObject("fib" + id); RemoveDrawObject("fibA" + id); RemoveDrawObject("fibB" + id); }
+            if (!s.HasBreaker) RemoveDrawObject("brk" + id);
+            if (s.UsedModel != MMXMEntryModel.FVG && s.UsedModel != MMXMEntryModel.Model2022) RemoveDrawObject("ce" + id);
+
+            switch (s.UsedModel)
             {
                 case MMXMEntryModel.OTE:
                 {
@@ -1768,7 +1875,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     Fvg f = s.EntryFvg;
                     if (f == null) break;
                     DrawBox("ez" + id, f.Time, f.Top, Time[0], f.Bottom, zb, EntryZoneOpacity);
-                    if (EntryModel == MMXMEntryModel.FVG || EntryModel == MMXMEntryModel.Model2022)
+                    if (s.UsedModel == MMXMEntryModel.FVG || s.UsedModel == MMXMEntryModel.Model2022)
                     {
                         double ce = (f.Top + f.Bottom) / 2.0;
                         DrawLn("ce" + id, f.Time, ce, Time[0], ce, zb, DashStyleHelper.Dash, 1);
@@ -1801,7 +1908,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (State != State.Realtime && CurrentBar < Count - 2) return;
             string bias = htfBias > 0 ? "BULLISH (MMBM)" : htfBias < 0 ? "BEARISH (MMSM)" : "undefined";
             string txt = string.Format("MMXM | HTF {0}m bias: {1} | mode: {2}\nEntry: {3} | MSS: {4}, {5}\nLong: {6}  Short: {7} | trades today: {8}/{9}{10}",
-                HtfMinutes, bias, BiasMode, EntryDescription(), MssBreakType, MssReference,
+                HtfMinutes, bias, BiasMode, EntryDescription(EntryModel), MssBreakType, MssReference,
                 longSetup.State, shortSetup.State, tradesToday, MaxTradesPerDay,
                 wonToday && StopAfterFirstWin ? " (done - won)" : "");
             Draw.TextFixed(this, "mmxmStatus", txt, TextPosition.TopLeft);
@@ -1938,8 +2045,28 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ---------- 4. Entry ----------
         [NinjaScriptProperty]
-        [Display(Name = "Entry model", Description = "FVG = latest displacement FVG. Model2022 = FVG of the leg that broke structure. IOFED = first FVG, first touch. BreakerFVG = breaker overlapping FVG. OTE = fib retracement.", Order = 1, GroupName = "4. Entry")]
+        [Display(Name = "Entry model", Description = "Auto = whichever entry forms: every enabled model is checked after the MSS and the limit goes on the one price reaches first (moves to a closer one if it forms before the fill). FVG = latest displacement FVG. Model2022 = FVG of the leg that broke structure. IOFED = first FVG, first touch. BreakerFVG = breaker overlapping FVG. OTE = fib retracement.", Order = 1, GroupName = "4. Entry")]
         public MMXMEntryModel EntryModel { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Auto: use FVG", Order = 11, GroupName = "4. Entry")]
+        public bool AutoUseFvg { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Auto: use ICT 2022", Order = 12, GroupName = "4. Entry")]
+        public bool AutoUse2022 { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Auto: use IOFED", Order = 13, GroupName = "4. Entry")]
+        public bool AutoUseIofed { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Auto: use Breaker + FVG", Order = 14, GroupName = "4. Entry")]
+        public bool AutoUseBreaker { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Auto: use OTE", Order = 15, GroupName = "4. Entry")]
+        public bool AutoUseOte { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "FVG entry level (FVG / 2022)", Description = "Where in the FVG the FVG and ICT 2022 models enter.", Order = 2, GroupName = "4. Entry")]

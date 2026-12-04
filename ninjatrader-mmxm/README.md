@@ -42,6 +42,15 @@ If neither qualifies, TP2 falls back to **TP2 fallback R**. To skip the trade in
 
 ### Entry models (input: *Entry model*)
 
+**`Auto` (default): takes the entry that forms first.** After the MSS, the strategy works out every model switched on with the *Auto: use ...* inputs. A model only counts once it has **formed**: its FVG exists, its breaker overlaps an FVG, and so on. It is skipped if price has already traded through it or if it fails *Min R:R* or *Max stop*.
+
+From the rest, the buy or sell limit goes on the one **closest to price**, which is the one the pullback reaches first. Ties go in this order: ICT 2022, IOFED, FVG, Breaker, OTE. This is re-checked on every bar until the order fills. If a closer entry forms, the order moves to it.
+
+The chart label and the fill arrow show which model was used, for example `AUTO: IOFED 1st FVG`. To always use one model, choose it in *Entry model*.
+
+![Auto entry](docs/auto_entry.png)
+
+
 | Model | Where the limit order goes | Chart label |
 |---|---|---|
 | **FVG** | The **latest** displacement FVG. The *FVG entry level* input picks near edge, 50% or far edge. | `FVG CE 50%` |
@@ -156,7 +165,7 @@ A pending entry is cancelled in any of these cases:
 | SMR | Asia window / London window | 20:00–00:00 / 02:00–05:00 |
 | SMR | Require SMR inside HTF array | on |
 | SMR | Require SMT divergence | **off** (turn it on and set *SMT instrument*, for example `ES 03-27` when trading NQ) |
-| Entry | Entry model / FVG entry level / OTE entry level / OTE zone | Model2022 / 50% / 0.705 / 0.62–0.79 |
+| Entry | Entry model / FVG entry level / OTE entry level / OTE zone | **Auto** (all 5 models on) / 50% / 0.705 / 0.62–0.79 |
 | Entry | Max bars raid → MSS, FVG wait bars, entry expiry | 30, 4, 12 |
 | Risk | Contracts / TP1 partial % | 2 / 50% (with 1 contract, everything runs to TP2) |
 | Risk | Stop buffer / Min R:R / breakeven offset | 2 ticks / 2.0 / 1 tick |
