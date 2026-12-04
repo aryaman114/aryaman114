@@ -26,7 +26,7 @@ It runs on any instrument. You choose the higher timeframe in the inputs.
 | **2. SMR raid** | Price takes out **sell-side liquidity**: a higher-timeframe swing low, the previous day's low, or the Asia or London low. | Price takes out **buy-side liquidity**: a higher-timeframe swing high, the previous day's high, or the Asia or London high. |
 | **3. HTF PD array** *(optional)* | The raid low trades into a valid higher-timeframe **bullish FVG or order block** (discount array). | The raid high trades into a valid higher-timeframe **bearish FVG or order block** (premium array). |
 | **4. SMT** *(optional)* | Price makes a lower low while the correlated instrument does not. | Price makes a higher high while the correlated instrument does not. |
-| **5. MSS** | A candle **closes above** the short-term swing high that came before the raid low. A bullish FVG must form in that leg. | A candle **closes below** the short-term swing low that came before the raid high. A bearish FVG must form in that leg. |
+| **5. MSS** | Price breaks **above** the reference swing high from before the raid low, by a body close or a wick (see *MSS options*). A bullish FVG must form in that leg. | Price breaks **below** the reference swing low from before the raid high. A bearish FVG must form in that leg. |
 | **6. Entry** | A buy limit order, placed by the entry model you chose (see below). | A sell limit order, placed by the entry model you chose. |
 | **Stop** | Below the SMR low, minus the stop buffer. | Above the SMR high, plus the stop buffer. |
 | **TP1** | The displacement high (internal liquidity). The runner's stop then moves to **breakeven**. | The displacement low. The runner's stop then moves to breakeven. |
@@ -36,12 +36,53 @@ If no draw-on-liquidity level qualifies, TP2 falls back to **TP2 fallback R**. T
 
 ### Entry models (input: *Entry model*)
 
-| Model | Where the limit order goes |
-|---|---|
-| **Model2022** | Inside the FVG left by the displacement that broke structure. The *2022 model FVG level* input picks the edge or the 50% level (default 50%). |
-| **IOFED** | At the first touch of the **first** FVG in the displacement leg. |
-| **BreakerFVG** | Where the breaker candle (the last up-close candle at the swing high before the raid, mirrored for sells) overlaps an FVG. If they don't overlap, there's no trade. |
-| **OTE** | The 70.5% retracement of the displacement leg (set by the *OTE level* input). It follows the leg until filled. |
+| Model | Where the limit order goes | Chart label |
+|---|---|---|
+| **FVG** | The **latest** displacement FVG. The *FVG entry level* input picks near edge, 50% or far edge. | `FVG CE 50%` |
+| **Model2022** | The FVG left by the candle that **broke structure** (ICT 2022 model), at the *FVG entry level*. | `ICT 2022 FVG CE 50%` |
+| **IOFED** | At the first touch of the **first** FVG in the displacement leg. | `IOFED 1st FVG` |
+| **BreakerFVG** | Where the breaker candle (the last up-close candle at the swing high before the raid, mirrored for sells) overlaps an FVG. If they don't overlap, there's no trade. | `Breaker + FVG` |
+| **OTE** | The 70.5% retracement of the displacement leg (set by the *OTE entry level* input). The orange box shows the 62–79% zone. It follows the leg until filled. | `OTE 70.5%` |
+
+On the chart, every entry gets:
+- an **entry-zone box**: the FVG (with a dashed 50% line), the breaker plus the FVG, or the OTE zone with the fib leg;
+- a label such as `MMBM | ICT 2022 FVG CE 50%`;
+- **ENTRY**, **SL**, **TP1** and **TP2 DOL** lines, with prices;
+- an arrow on the fill bar (`BUY ICT 2022 ...`), a `cancelled` tag if the order expires, and the P&L when the trade closes.
+
+### MSS options (input group *3. MSS*)
+
+| Input | Choices | What it does |
+|---|---|---|
+| **MSS break type** | `BodyClose` (default) / `WickBreak` | With BodyClose a candle must **close** beyond the swing. With WickBreak any trade beyond it counts, which is faster but gives more false shifts. |
+| **MSS reference swing** | `NearestSwing` (default) / `StrongestSwing` | Nearest uses the short-term high (or low) just before the raid, the classic ICT MSS. Strongest uses the highest high (or lowest low) inside the lookback, which is stricter. |
+| **MSS swing strength** | 1–10 (default 2) | How many bars on each side confirm the swing. 1 is very short-term; 3 or more is more significant. |
+| **MSS lookback** | bars (default 40) | How far back before the raid to look for that swing. |
+| **MSS min break** | ticks (default 0) | How many extra ticks past the level price must go. |
+| **Max bars raid → MSS** | bars (default 30) | The MSS must happen within this many bars of the raid. |
+| **Min displacement** | × ATR (default 0 = off) | Requires a strong candle body in the reversal leg. |
+| **Require displacement FVG (OTE)** | on/off | Makes the OTE model also require an FVG. The other models always do. |
+
+The MSS line's colour, width, style (solid, dash, dot) and label text are set in *9. Visuals*.
+
+### Drawings and boxes you can modify
+
+Every box and line has its own on/off switch, colour and opacity in the input groups *7. Visuals - general*, *8. Visuals - boxes* and *9. Visuals - MSS, liquidity & trade*:
+
+| Drawing | Default | Settings |
+|---|---|---|
+| Higher-timeframe FVG / OB boxes (labelled, for example, `60m FVG`) | on | bullish colour, bearish colour, opacity |
+| Chart-timeframe FVG boxes | off | bullish colour, bearish colour, opacity |
+| Asia / London range boxes | on | colour for each, opacity |
+| Entry zone (FVG, breaker, OTE) | on | opacity, OTE colour, breaker colour, OTE zone start and end |
+| Liquidity lines (PDH/PDL, HTF swings, sessions): dotted while untouched, dashed once raided | on | colour |
+| MSS line | on | bullish and bearish colour, width, style, label text |
+| Entry / SL / TP lines | on | colour for each, line width, prices in labels |
+| Status box (top left) | on | on/off |
+
+- **Keep mitigated boxes:** when off, boxes disappear once price closes through them. When on, they stay and end at the bar that mitigated them.
+- **Allow editing drawings** (on by default): unlocks every box, line and label, so you can click, drag, resize or recolour them on the chart.
+  A box that is still being extended to the right is redrawn on each new bar, which undoes hand edits. Finished boxes keep your changes.
 
 A pending entry is cancelled in any of these cases:
 - It expires (*Entry order expiry* bars).
@@ -64,12 +105,13 @@ A pending entry is cancelled in any of these cases:
 |---|---|---|
 | Bias | Bias mode | `Auto` (also `LongOnly`, `ShortOnly`, `Both`) |
 | Bias | HTF minutes | 60 |
-| Bias | HTF swing strength / LTF swing strength | 2 / 2 |
+| Bias | HTF swing strength | 2 |
+| MSS | Break type / reference swing / swing strength / lookback | BodyClose / NearestSwing / 2 / 40 bars |
 | SMR | Raid: HTF swing, previous day, Asia/London | all on |
 | SMR | Asia window / London window | 20:00–00:00 / 02:00–05:00 |
 | SMR | Require SMR inside HTF array | on |
 | SMR | Require SMT divergence | **off** (turn it on and set *SMT instrument*, for example `ES 03-27` when trading NQ) |
-| Entry | Entry model / 2022 model FVG level / OTE level | Model2022 / 50% / 0.705 |
+| Entry | Entry model / FVG entry level / OTE entry level / OTE zone | Model2022 / 50% / 0.705 / 0.62–0.79 |
 | Entry | Max bars raid → MSS, FVG wait bars, entry expiry | 30, 4, 12 |
 | Risk | Contracts / TP1 partial % | 2 / 50% (with 1 contract, everything runs to TP2) |
 | Risk | Stop buffer / Min R:R / breakeven offset | 2 ticks / 2.0 / 1 tick |
@@ -77,6 +119,5 @@ A pending entry is cancelled in any of these cases:
 ## Notes
 
 - Set **Trace orders = true** to see in the NinjaScript Output window why each setup was dropped (for example "SMR not in HTF array" or "R:R below minimum").
-- The chart shows the raided level ($$$), the SMR, the MSS line, the higher-timeframe array, the entry FVG, the entry, stop, TP1 and DOL lines, and a status box at the top left.
 - The SMT instrument must be a valid NinjaTrader instrument name, and its data must be available.
 - This is a mechanical reading of a discretionary concept. Backtest and forward-test it before risking money.

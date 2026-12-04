@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Windows.Media;
+using System.Xml.Serialization;
 using NinjaTrader.Cbi;
 using NinjaTrader.Data;
 using NinjaTrader.Gui;
@@ -30,8 +31,10 @@ using NinjaTrader.NinjaScript.Indicators;
 namespace NinjaTrader.NinjaScript.Strategies
 {
     public enum MMXMBiasMode { Auto, LongOnly, ShortOnly, Both }
-    public enum MMXMEntryModel { Model2022, IOFED, BreakerFVG, OTE }
+    public enum MMXMEntryModel { FVG, Model2022, IOFED, BreakerFVG, OTE }
     public enum MMXMFvgEntryLevel { NearEdge, ConsequentEncroachment, FarEdge }
+    public enum MMXMMssBreak { BodyClose, WickBreak }
+    public enum MMXMMssReference { NearestSwing, StrongestSwing }
 
     public class MMXMStrategy : Strategy
     {
@@ -42,32 +45,39 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private class Level
         {
+            public int Id;
             public double Price;
             public bool IsHigh;          // true = buy-side liquidity, false = sell-side liquidity
             public LevelSource Source;
             public string Name;
             public DateTime Time;
             public bool Swept;
+            public DateTime SweptTime;
+            public bool Labeled, Finalized;
         }
 
         private class Zone              // HTF FVG or order block (PD array)
         {
+            public int Id;
             public int Dir;              // +1 bullish (discount array), -1 bearish (premium array)
             public double Top, Bottom;
-            public DateTime Time;
+            public DateTime Time, EndTime;
             public int HtfBar;
             public string Kind;          // "FVG" or "OB"
             public bool Valid = true;
+            public bool Drawn, Finalized;
         }
 
         private class Fvg               // LTF fair value gap
         {
+            public int Id;
             public int Dir;
             public double Top, Bottom;
             public int Bar;              // middle candle bar index
             public int CreatedBar;       // bar on which the gap was confirmed
-            public DateTime Time;
+            public DateTime Time, EndTime;
             public bool Valid = true;
+            public bool Finalized;
         }
 
         private class Swing
@@ -95,18 +105,25 @@ namespace NinjaTrader.NinjaScript.Strategies
             public int MssBar = -1;
 
             public double LegExtreme;    // displacement high (MMBM) / low (MMSM) since the SMR
+            public DateTime LegExtremeTime;
             public Zone ArrayHit;
 
             public double PrimRef, SmtRef, SmtExtreme;
             public bool SmtReady;
 
             public Fvg EntryFvg;
+            public bool HasBreaker;
+            public double BreakerTop, BreakerBottom;
+            public DateTime BreakerTime;
+            public string EntryDesc;
             public double EntryPrice, StopPrice, Tp1Price, Tp2Price;
             public string Tp2Name;
             public int ArmedBar;
             public DateTime ArmedTime;
             public bool BeMoved;
             public bool Counted;
+            public bool FillDrawPending;
+            public double FillPrice;
             public double CumProfitAtEntry;
 
             public string SigA { get { return Dir > 0 ? "MMBM_A" : "MMSM_A"; } }
@@ -121,6 +138,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool Active;
             public double High, Low;
             public DateTime StartTime;
+            public int Count;
         }
 
         #endregion
@@ -135,6 +153,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         private readonly List<Fvg> ltfFvgs = new List<Fvg>();
         private readonly List<Swing> ltfHighs = new List<Swing>();
         private readonly List<Swing> ltfLows = new List<Swing>();
+        private int objId;
+        private bool htfDirty;
+        private bool inPrimaryBar;      // drawing is only done while processing the chart series
 
         private Swing htfLastHigh, htfLastLow;
         private bool htfLastHighBroken, htfLastLowBroken;
@@ -160,7 +181,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "ICT Market Maker Buy/Sell Model (MMXM): HTF bias, SMR liquidity raid into an HTF PD array, MSS with displacement, then a 2022 / IOFED / Breaker+FVG / OTE entry. Partial at internal liquidity, runner to the draw on liquidity.";
+                Description = "ICT Market Maker Buy/Sell Model (MMXM): HTF bias, SMR liquidity raid into an HTF PD array, MSS with displacement, then an FVG / ICT 2022 / IOFED / Breaker+FVG / OTE entry. Partial at internal liquidity, runner to the draw on liquidity.";
                 Name = "MMXMStrategy";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 2;
@@ -183,7 +204,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BiasMode = MMXMBiasMode.Auto;
                 HtfMinutes = 60;
                 HtfSwingStrength = 2;
-                LtfSwingStrength = 2;
 
                 // 2. SMR liquidity
                 UseHtfSwingLiquidity = true;
@@ -201,17 +221,27 @@ namespace NinjaTrader.NinjaScript.Strategies
                 SmtInverse = false;
                 SmtLookbackBars = 20;
 
-                // 3. MSS / entry
+                // 3. MSS
+                MssBreakType = MMXMMssBreak.BodyClose;
+                MssReference = MMXMMssReference.NearestSwing;
+                MssSwingStrength = 2;
+                MssLookbackBars = 40;
+                MssMinBreakTicks = 0;
+                MaxBarsSweepToMss = 30;
+                MinDisplacementAtr = 0.0;
+                RequireDisplacementFvg = true;
+
+                // 4. Entry
                 EntryModel = MMXMEntryModel.Model2022;
                 FvgEntryLevel = MMXMFvgEntryLevel.ConsequentEncroachment;
                 OteLevel = 0.705;
+                OteZoneStart = 0.62;
+                OteZoneEnd = 0.79;
                 MinFvgTicks = 2;
-                MinDisplacementAtr = 0.0;
-                MaxBarsSweepToMss = 30;
                 FvgWaitBars = 4;
                 EntryExpiryBars = 12;
 
-                // 4. Risk
+                // 5. Risk
                 Contracts = 2;
                 Tp1Percent = 50;
                 StopBufferTicks = 2;
@@ -222,15 +252,53 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RequireDolTarget = false;
                 BreakevenOffsetTicks = 1;
 
-                // 5. Time / daily limits (New York time)
+                // 6. Time / daily limits (New York time)
                 TradeStart = 700;
                 TradeEnd = 1200;
                 CloseAtWindowEnd = false;
                 MaxTradesPerDay = 2;
                 StopAfterFirstWin = true;
 
-                // 6. Visuals
+                // 7. Visuals - general
                 ShowDrawings = true;
+                AllowEditDrawings = true;
+                ShowStatusBox = true;
+                ShowPriceInLabels = true;
+                LabelFont = new SimpleFont("Arial", 11);
+                LabelBrush = Brushes.Gainsboro;
+
+                // 8. Visuals - boxes
+                ShowHtfArrays = true;
+                HtfBullBrush = Brushes.DodgerBlue;
+                HtfBearBrush = Brushes.MediumOrchid;
+                HtfArrayOpacity = 15;
+                ShowLtfFvgs = false;
+                LtfBullFvgBrush = Brushes.LimeGreen;
+                LtfBearFvgBrush = Brushes.Crimson;
+                LtfFvgOpacity = 20;
+                KeepMitigatedBoxes = false;
+                ShowSessionBoxes = true;
+                AsiaBrush = Brushes.SlateGray;
+                LondonBrush = Brushes.Goldenrod;
+                SessionOpacity = 8;
+                EntryZoneOpacity = 35;
+                OteZoneBrush = Brushes.Orange;
+                BreakerBrush = Brushes.Gray;
+
+                // 9. Visuals - MSS, liquidity & trade
+                ShowMssLine = true;
+                MssBullBrush = Brushes.LimeGreen;
+                MssBearBrush = Brushes.OrangeRed;
+                MssLineWidth = 2;
+                MssDashStyle = DashStyleHelper.Solid;
+                MssLabelText = "MSS";
+                ShowLiquidityLines = true;
+                LiquidityBrush = Brushes.Goldenrod;
+                EntryBrush = Brushes.DodgerBlue;
+                StopBrush = Brushes.Red;
+                TargetBrush = Brushes.LimeGreen;
+                TradeLineWidth = 2;
+                ShowEntryArrows = true;
             }
             else if (State == State.Configure)
             {
@@ -245,6 +313,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 try { nyTz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time"); }
                 catch { nyTz = TimeZoneInfo.Local; }
 
+                if (LabelFont == null) LabelFont = new SimpleFont("Arial", 11);
                 asia = new SessionTracker { Name = "Asia", Start = AsiaStart, End = AsiaEnd };
                 london = new SessionTracker { Name = "London", Start = LondonStart, End = LondonEnd };
                 longSetup = new Setup { Dir = 1 };
@@ -257,7 +326,14 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (BarsInProgress == IdxHtf) { ProcessHtf(); return; }
             if (BarsInProgress != 0) return;   // SMT series is only read, never processed
 
-            if (CurrentBar < Math.Max(5, LtfSwingStrength * 2 + 2)) return;
+            inPrimaryBar = true;
+            try { OnPrimaryBar(); }
+            finally { inPrimaryBar = false; }
+        }
+
+        private void OnPrimaryBar()
+        {
+            if (CurrentBar < Math.Max(5, MssSwingStrength * 2 + 2)) return;
 
             if (Bars.IsFirstBarOfSession)
             {
@@ -266,7 +342,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // the session that just ended becomes the "previous day" liquidity
                 if (dayStarted)
                 {
-                    levels.RemoveAll(l => l.Source == LevelSource.PrevDay);
+                    levels.RemoveAll(l => l.Source == LevelSource.PrevDay && !l.Swept);
                     AddLevel(dayHigh, true, LevelSource.PrevDay, "PDH", Time[1]);
                     AddLevel(dayLow, false, LevelSource.PrevDay, "PDL", Time[1]);
                 }
@@ -287,33 +363,37 @@ namespace NinjaTrader.NinjaScript.Strategies
             UpdateSessionLevels(hhmm);
 
             bool htfReady = CurrentBars[IdxHtf] > HtfSwingStrength * 2 + 2;
-            if (!htfReady)
+            if (htfReady)
             {
-                MarkSweptLevels();
-                return;
-            }
+                bool inWindow = InWindow(TradeStart, TradeEnd, hhmm);
 
-            bool inWindow = InWindow(TradeStart, TradeEnd, hhmm);
+                ProcessSetup(longSetup, inWindow);
+                ProcessSetup(shortSetup, inWindow);
 
-            ProcessSetup(longSetup, inWindow);
-            ProcessSetup(shortSetup, inWindow);
-
-            if (CloseAtWindowEnd && !inWindow && Position.MarketPosition != MarketPosition.Flat)
-            {
-                if (Position.MarketPosition == MarketPosition.Long)
+                if (CloseAtWindowEnd && !inWindow && Position.MarketPosition != MarketPosition.Flat)
                 {
-                    ExitLong("Window end", longSetup.SigA);
-                    ExitLong("Window end", longSetup.SigB);
-                }
-                else
-                {
-                    ExitShort("Window end", shortSetup.SigA);
-                    ExitShort("Window end", shortSetup.SigB);
+                    if (Position.MarketPosition == MarketPosition.Long)
+                    {
+                        ExitLong("Window end", longSetup.SigA);
+                        ExitLong("Window end", longSetup.SigB);
+                    }
+                    else
+                    {
+                        ExitShort("Window end", shortSetup.SigA);
+                        ExitShort("Window end", shortSetup.SigB);
+                    }
                 }
             }
 
             MarkSweptLevels();
-            DrawStatus();
+
+            if (ShowDrawings)
+            {
+                DrawHtfArrays();
+                DrawLtfFvgs();
+                DrawLiquidity();
+                DrawStatus();
+            }
         }
 
         #region HTF processing
@@ -355,13 +435,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (Lows[IdxHtf][0] - Highs[IdxHtf][2] >= minGap)
             {
                 if (UseHtfFvgArrays)
-                    htfZones.Add(new Zone { Dir = 1, Top = Lows[IdxHtf][0], Bottom = Highs[IdxHtf][2], Time = Times[IdxHtf][1], HtfBar = cb - 1, Kind = "FVG" });
+                    htfZones.Add(new Zone { Id = ++objId, Dir = 1, Top = Lows[IdxHtf][0], Bottom = Highs[IdxHtf][2], Time = Times[IdxHtf][1], HtfBar = cb - 1, Kind = "FVG" });
                 if (UseHtfOrderBlocks) AddHtfOrderBlock(1, cb);
             }
             if (Lows[IdxHtf][2] - Highs[IdxHtf][0] >= minGap)
             {
                 if (UseHtfFvgArrays)
-                    htfZones.Add(new Zone { Dir = -1, Top = Lows[IdxHtf][2], Bottom = Highs[IdxHtf][0], Time = Times[IdxHtf][1], HtfBar = cb - 1, Kind = "FVG" });
+                    htfZones.Add(new Zone { Id = ++objId, Dir = -1, Top = Lows[IdxHtf][2], Bottom = Highs[IdxHtf][0], Time = Times[IdxHtf][1], HtfBar = cb - 1, Kind = "FVG" });
                 if (UseHtfOrderBlocks) AddHtfOrderBlock(-1, cb);
             }
 
@@ -369,11 +449,16 @@ namespace NinjaTrader.NinjaScript.Strategies
             foreach (Zone z in htfZones)
             {
                 if (!z.Valid) continue;
-                if (z.Dir > 0 && c < z.Bottom) z.Valid = false;
-                if (z.Dir < 0 && c > z.Top) z.Valid = false;
-                if (cb - z.HtfBar > HtfArrayMaxAgeBars) z.Valid = false;
+                bool mitigated = (z.Dir > 0 && c < z.Bottom) || (z.Dir < 0 && c > z.Top);
+                if (mitigated || cb - z.HtfBar > HtfArrayMaxAgeBars)
+                {
+                    z.Valid = false;
+                    z.EndTime = Times[IdxHtf][0];
+                }
             }
-            htfZones.RemoveAll(z => !z.Valid && cb - z.HtfBar > HtfArrayMaxAgeBars * 2);
+            bool boxesOn = ShowDrawings && ShowHtfArrays;
+            htfZones.RemoveAll(z => !z.Valid && (z.Finalized || !boxesOn) && cb - z.HtfBar > HtfArrayMaxAgeBars * 2);
+            htfDirty = true;
         }
 
         // Bullish OB = last down-close candle before the displacement that created the bullish FVG (mirror for bearish).
@@ -385,7 +470,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (!opposite) continue;
                 int bar = cb - i;
                 if (htfZones.Any(z => z.Kind == "OB" && z.HtfBar == bar && z.Dir == dir)) return;
-                htfZones.Add(new Zone { Dir = dir, Top = Highs[IdxHtf][i], Bottom = Lows[IdxHtf][i], Time = Times[IdxHtf][i], HtfBar = bar, Kind = "OB" });
+                htfZones.Add(new Zone { Id = ++objId, Dir = dir, Top = Highs[IdxHtf][i], Bottom = Lows[IdxHtf][i], Time = Times[IdxHtf][i], HtfBar = bar, Kind = "OB" });
                 return;
             }
         }
@@ -396,7 +481,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void UpdateLtfSwings()
         {
-            int n = LtfSwingStrength;
+            int n = MssSwingStrength;
             bool isHigh = true, isLow = true;
             for (int i = 1; i <= n; i++)
             {
@@ -413,50 +498,64 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             double minGap = MinFvgTicks * TickSize;
             if (Low[0] - High[2] >= minGap)
-                ltfFvgs.Add(new Fvg { Dir = 1, Top = Low[0], Bottom = High[2], Bar = CurrentBar - 1, CreatedBar = CurrentBar, Time = Time[1] });
+                ltfFvgs.Add(new Fvg { Id = ++objId, Dir = 1, Top = Low[0], Bottom = High[2], Bar = CurrentBar - 1, CreatedBar = CurrentBar, Time = Time[1] });
             if (Low[2] - High[0] >= minGap)
-                ltfFvgs.Add(new Fvg { Dir = -1, Top = Low[2], Bottom = High[0], Bar = CurrentBar - 1, CreatedBar = CurrentBar, Time = Time[1] });
+                ltfFvgs.Add(new Fvg { Id = ++objId, Dir = -1, Top = Low[2], Bottom = High[0], Bar = CurrentBar - 1, CreatedBar = CurrentBar, Time = Time[1] });
 
             foreach (Fvg f in ltfFvgs)
             {
                 if (!f.Valid || f.CreatedBar == CurrentBar) continue;
-                if (f.Dir > 0 && Close[0] < f.Bottom) f.Valid = false;
-                if (f.Dir < 0 && Close[0] > f.Top) f.Valid = false;
+                if ((f.Dir > 0 && Close[0] < f.Bottom) || (f.Dir < 0 && Close[0] > f.Top))
+                {
+                    f.Valid = false;
+                    f.EndTime = Time[0];
+                }
             }
             if (ltfFvgs.Count > 400) ltfFvgs.RemoveRange(0, 150);
         }
 
         private void UpdateSessionLevels(int hhmm)
         {
-            if (!UseSessionLiquidity) return;
-            TrackSession(asia, hhmm);
-            TrackSession(london, hhmm);
+            if (!UseSessionLiquidity && !ShowSessionBoxes) return;
+            TrackSession(asia, hhmm, AsiaBrush);
+            TrackSession(london, hhmm, LondonBrush);
         }
 
-        private void TrackSession(SessionTracker s, int hhmm)
+        private void TrackSession(SessionTracker s, int hhmm, Brush brush)
         {
             bool inside = InWindow(s.Start, s.End, hhmm);
             if (inside)
             {
-                if (!s.Active) { s.Active = true; s.High = High[0]; s.Low = Low[0]; s.StartTime = Time[0]; }
+                if (!s.Active) { s.Active = true; s.Count++; s.High = High[0]; s.Low = Low[0]; s.StartTime = Time[0]; }
                 else { s.High = Math.Max(s.High, High[0]); s.Low = Math.Min(s.Low, Low[0]); }
+
+                if (ShowDrawings && ShowSessionBoxes)
+                {
+                    string tag = "ses" + s.Name + s.Count;
+                    DrawBox(tag, s.StartTime, s.High, Time[0], s.Low, brush, SessionOpacity);
+                    DrawLabel(tag + "T", s.Name, s.StartTime, s.High, brush, 10);
+                }
             }
             else if (s.Active)
             {
                 s.Active = false;
-                levels.RemoveAll(l => l.Source == LevelSource.Session && l.Name.StartsWith(s.Name));
-                AddLevel(s.High, true, LevelSource.Session, s.Name + " H", s.StartTime);
-                AddLevel(s.Low, false, LevelSource.Session, s.Name + " L", s.StartTime);
+                if (UseSessionLiquidity)
+                {
+                    levels.RemoveAll(l => l.Source == LevelSource.Session && l.Name.StartsWith(s.Name) && !l.Swept);
+                    AddLevel(s.High, true, LevelSource.Session, s.Name + " H", s.StartTime);
+                    AddLevel(s.Low, false, LevelSource.Session, s.Name + " L", s.StartTime);
+                }
             }
         }
 
         private void AddLevel(double price, bool isHigh, LevelSource src, string name, DateTime time)
         {
-            levels.Add(new Level { Price = price, IsHigh = isHigh, Source = src, Name = name, Time = time });
+            levels.Add(new Level { Id = ++objId, Price = price, IsHigh = isHigh, Source = src, Name = name, Time = time });
             // keep the HTF swing list bounded
             var htf = levels.Where(l => l.Source == LevelSource.HtfSwing && l.IsHigh == isHigh).ToList();
             if (htf.Count > 25) levels.Remove(htf[0]);
-            if (levels.Count > 80) levels.RemoveAll(l => l.Swept && l.Source == LevelSource.HtfSwing);
+            bool linesOn = ShowDrawings && ShowLiquidityLines;
+            if (levels.Count > 80) levels.RemoveAll(l => l.Swept && (l.Finalized || !linesOn));
         }
 
         private void MarkSweptLevels()
@@ -464,8 +563,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             foreach (Level l in levels)
             {
                 if (l.Swept || l.Time >= Time[0]) continue;
-                if (l.IsHigh && High[0] > l.Price) l.Swept = true;
-                if (!l.IsHigh && Low[0] < l.Price) l.Swept = true;
+                if ((l.IsHigh && High[0] > l.Price) || (!l.IsHigh && Low[0] < l.Price))
+                {
+                    l.Swept = true;
+                    l.SweptTime = Time[0];
+                }
             }
         }
 
@@ -533,7 +635,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                     break;
 
                 case SetupState.MssConfirmed:
-                    UpdateLeg(s);
                     if (Beyond(d, s.Extreme, ExtremePrice(d, 0)))
                     {
                         // SMR extended after the MSS: the shift failed, wait for a new one from the new extreme
@@ -542,6 +643,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         UpdateSwept(s);
                         break;
                     }
+                    UpdateLeg(s);
                     if (CurrentBar - s.MssBar > FvgWaitBars + 1) { ResetSetup(s, "no entry FVG"); break; }
                     if (inWindow && CanTakeNewTrade() && other.State != SetupState.Armed)
                         TryArm(s);
@@ -553,7 +655,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
-        // price a is beyond b in the direction of the SMR extreme (lower for MMBM, higher for MMSM)
+        // price is beyond reference in the direction of the SMR extreme (lower for MMBM, higher for MMSM)
         private static bool Beyond(int dir, double reference, double price)
         {
             return dir > 0 ? price < reference : price > reference;
@@ -584,22 +686,22 @@ namespace NinjaTrader.NinjaScript.Strategies
             s.ExtremeBar = CurrentBar;
             s.ExtremeTime = Time[0];
             s.LegExtreme = OppositePrice(d, 0);
+            s.LegExtremeTime = Time[0];
             s.ArrayHit = null;
             s.MssLevel = double.NaN;
             s.MssBar = -1;
             s.EntryFvg = null;
+            s.HasBreaker = false;
             s.BeMoved = false;
             s.Counted = false;
+            s.FillDrawPending = false;
 
             InitSmt(s);
             FindArray(s);
             FindMssLevel(s);
 
             if (ShowDrawings)
-            {
-                Draw.Line(this, "liq" + s.Id, false, hit.Time, hit.Price, Time[0], hit.Price, Brushes.Goldenrod, DashStyleHelper.Dash, 1);
-                Draw.Text(this, "liqT" + s.Id, hit.Name + " $$$", 0, hit.Price + d * 2 * TickSize, Brushes.Goldenrod);
-            }
+                DrawLabel("sw" + s.Id, hit.Name + " $$$", 0, hit.Price, LiquidityBrush, -d * 14);
         }
 
         private void UpdateSwept(Setup s)
@@ -613,6 +715,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 s.ExtremeBar = CurrentBar;
                 s.ExtremeTime = Time[0];
                 s.LegExtreme = OppositePrice(d, 0);
+                s.LegExtremeTime = Time[0];
                 FindArray(s);
                 FindMssLevel(s);
             }
@@ -623,7 +726,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (double.IsNaN(s.MssLevel)) return;
 
-            bool mss = d > 0 ? Close[0] > s.MssLevel : Close[0] < s.MssLevel;
+            // ----- MSS: break of the reference swing (body close or wick, plus optional extra ticks) -----
+            double need = s.MssLevel + d * MssMinBreakTicks * TickSize;
+            double probe = MssBreakType == MMXMMssBreak.BodyClose ? Close[0] : OppositePrice(d, 0);
+            bool mss = d > 0 ? probe > need : probe < need;
             if (!mss) return;
 
             // ----- validate the Smart Money Reversal -----
@@ -634,16 +740,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             s.State = SetupState.MssConfirmed;
             s.MssBar = CurrentBar;
 
-            if (ShowDrawings)
-            {
-                Brush b = d > 0 ? Brushes.LimeGreen : Brushes.OrangeRed;
-                Draw.Line(this, "mss" + s.Id, false, s.MssSwingTime, s.MssLevel, Time[0], s.MssLevel, b, DashStyleHelper.Solid, 2);
-                Draw.Text(this, "mssT" + s.Id, "MSS", 0, s.MssLevel + d * 2 * TickSize, b);
-                Draw.Text(this, "smr" + s.Id, "SMR", CurrentBar - s.ExtremeBar, s.Extreme - d * 4 * TickSize, Brushes.DarkOrange);
-                if (s.ArrayHit != null)
-                    Draw.Rectangle(this, "arr" + s.Id, false, s.ArrayHit.Time, s.ArrayHit.Top, Time[0], s.ArrayHit.Bottom,
-                        Brushes.Transparent, d > 0 ? Brushes.SteelBlue : Brushes.MediumOrchid, 20);
-            }
+            if (ShowDrawings) DrawMss(s);
 
             // the entry may already be available on the MSS bar
             if (InWindow(TradeStart, TradeEnd, NyHhmm(Time[0])) && CanTakeNewTrade())
@@ -653,7 +750,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void UpdateLeg(Setup s)
         {
             double opp = OppositePrice(s.Dir, 0);
-            if (s.Dir > 0 ? opp > s.LegExtreme : opp < s.LegExtreme) s.LegExtreme = opp;
+            if (s.Dir > 0 ? opp > s.LegExtreme : opp < s.LegExtreme)
+            {
+                s.LegExtreme = opp;
+                s.LegExtremeTime = Time[0];
+            }
         }
 
         // SMR must trade into a still-valid HTF discount (MMBM) / premium (MMSM) array
@@ -664,29 +765,31 @@ namespace NinjaTrader.NinjaScript.Strategies
             foreach (Zone z in htfZones)
             {
                 if (!z.Valid || z.Dir != s.Dir || z.Time >= s.ExtremeTime) continue;
-                bool inside = s.Dir > 0
-                    ? s.Extreme <= z.Top + tol && s.Extreme >= z.Bottom - tol
-                    : s.Extreme >= z.Bottom - tol && s.Extreme <= z.Top + tol;
+                bool inside = s.Extreme <= z.Top + tol && s.Extreme >= z.Bottom - tol;
                 if (inside && (best == null || z.HtfBar > best.HtfBar)) best = z;
             }
             s.ArrayHit = best;   // if the raid runs through the array, the array has failed
         }
 
-        // MSS level = the short-term swing that preceded the final leg into the SMR extreme
+        // MSS level = a short-term swing that came before the final leg into the SMR extreme.
+        //   NearestSwing   : the most recent swing before the raid (classic ICT MSS)
+        //   StrongestSwing : the highest high (MMBM) / lowest low (MMSM) inside the MSS lookback
         private void FindMssLevel(Setup s)
         {
             List<Swing> list = s.Dir > 0 ? ltfHighs : ltfLows;
+            Swing pick = null;
             for (int i = list.Count - 1; i >= 0; i--)
             {
                 Swing sw = list[i];
                 if (sw.Bar >= s.ExtremeBar) continue;
-                if (s.ExtremeBar - sw.Bar > MaxBarsSweepToMss * 2) break;
-                s.MssLevel = sw.Price;
-                s.MssSwingBar = sw.Bar;
-                s.MssSwingTime = sw.Time;
-                return;
+                if (s.ExtremeBar - sw.Bar > MssLookbackBars) break;
+                if (MssReference == MMXMMssReference.NearestSwing) { pick = sw; break; }
+                if (pick == null || (s.Dir > 0 ? sw.Price > pick.Price : sw.Price < pick.Price)) pick = sw;
             }
-            s.MssLevel = double.NaN;
+            if (pick == null) { s.MssLevel = double.NaN; return; }
+            s.MssLevel = pick.Price;
+            s.MssSwingBar = pick.Bar;
+            s.MssSwingTime = pick.Time;
         }
 
         private bool HasDisplacement(Setup s)
@@ -749,14 +852,23 @@ namespace NinjaTrader.NinjaScript.Strategies
             int d = s.Dir;
             List<Fvg> cands = ltfFvgs.Where(f => f.Dir == d && f.Valid && f.Bar > s.ExtremeBar
                                                  && (d > 0 ? f.Bottom > s.Extreme : f.Top < s.Extreme)).ToList();
-            if (cands.Count == 0) return;   // no displacement FVG yet
+            bool fvgOptional = EntryModel == MMXMEntryModel.OTE && !RequireDisplacementFvg;
+            if (cands.Count == 0 && !fvgOptional) return;   // no displacement FVG yet
 
             bool waitedEnough = CurrentBar - s.MssBar >= FvgWaitBars;
             Fvg fvg = null;
             double entry = double.NaN;
+            s.HasBreaker = false;
 
             switch (EntryModel)
             {
+                case MMXMEntryModel.FVG:
+                {
+                    // the displacement FVG closest to price (most recent), at the chosen level
+                    fvg = cands.OrderByDescending(f => f.Bar).First();
+                    entry = FvgLevel(fvg, d, FvgEntryLevel);
+                    break;
+                }
                 case MMXMEntryModel.Model2022:
                 {
                     // the FVG created by the displacement that broke structure
@@ -776,7 +888,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 case MMXMEntryModel.BreakerFVG:
                 {
                     double bTop, bBot;
-                    if (!FindBreaker(s, out bTop, out bBot)) { ResetSetup(s, "no breaker candle"); return; }
+                    DateTime bTime;
+                    if (!FindBreaker(s, out bTop, out bBot, out bTime)) { ResetSetup(s, "no breaker candle"); return; }
                     foreach (Fvg f in cands.OrderByDescending(f => f.Bar))
                     {
                         double oTop = Math.Min(f.Top, bTop), oBot = Math.Max(f.Bottom, bBot);
@@ -787,14 +900,16 @@ namespace NinjaTrader.NinjaScript.Strategies
                         if (waitedEnough) ResetSetup(s, "breaker and FVG do not overlap");
                         return;
                     }
-                    if (ShowDrawings)
-                        Draw.Rectangle(this, "brk" + s.Id, false, s.MssSwingTime, bTop, Time[0], bBot, Brushes.Transparent, Brushes.Gray, 25);
+                    s.HasBreaker = true;
+                    s.BreakerTop = bTop;
+                    s.BreakerBottom = bBot;
+                    s.BreakerTime = bTime;
                     break;
                 }
                 case MMXMEntryModel.OTE:
                 {
-                    fvg = cands.OrderBy(f => f.Bar).First();   // displacement evidence only
-                    entry = OtePrice(s);
+                    fvg = cands.OrderBy(f => f.Bar).FirstOrDefault();   // displacement evidence only
+                    entry = OteFib(s, OteLevel);
                     break;
                 }
             }
@@ -811,6 +926,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (d * (tp2 - entry) / risk < MinRR - 1e-9) { ResetSetup(s, "R:R below minimum"); return; }
 
             s.EntryFvg = fvg;
+            s.EntryDesc = EntryDescription();
             s.EntryPrice = entry;
             s.StopPrice = stop;
             s.Tp2Price = tp2;
@@ -822,12 +938,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             SubmitEntries(s);
 
-            if (ShowDrawings)
-            {
-                Draw.Rectangle(this, "fvg" + s.Id, false, fvg.Time, fvg.Top, Time[0], fvg.Bottom, Brushes.Transparent,
-                    d > 0 ? Brushes.LightGreen : Brushes.LightPink, 35);
-                DrawTradeLines(s);
-            }
+            if (ShowDrawings) DrawEntry(s);
         }
 
         private static double FvgLevel(Fvg f, int dir, MMXMFvgEntryLevel lvl)
@@ -840,16 +951,17 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
-        private double OtePrice(Setup s)
+        // price at a given retracement of the displacement leg (0 = leg high/low, 1 = SMR extreme)
+        private double OteFib(Setup s, double ratio)
         {
-            double range = s.LegExtreme - s.Extreme;   // positive for MMBM, negative for MMSM
-            return s.LegExtreme - range * OteLevel;
+            return s.LegExtreme - (s.LegExtreme - s.Extreme) * ratio;
         }
 
         // Bullish breaker = last up-close candle at the swing high that preceded the SMR low (mirror for bearish)
-        private bool FindBreaker(Setup s, out double top, out double bottom)
+        private bool FindBreaker(Setup s, out double top, out double bottom, out DateTime time)
         {
             top = bottom = 0;
+            time = DateTime.MinValue;
             if (s.MssSwingBar < 0) return false;
             int startAgo = CurrentBar - s.MssSwingBar;
             for (int ago = startAgo; ago <= startAgo + 5 && ago <= CurrentBar; ago++)
@@ -858,9 +970,32 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (!match) continue;
                 top = High[ago];
                 bottom = Low[ago];
+                time = Time[ago];
                 return true;
             }
             return false;
+        }
+
+        private string LevelName(MMXMFvgEntryLevel lvl)
+        {
+            switch (lvl)
+            {
+                case MMXMFvgEntryLevel.NearEdge: return "edge";
+                case MMXMFvgEntryLevel.FarEdge: return "far edge";
+                default: return "CE 50%";
+            }
+        }
+
+        private string EntryDescription()
+        {
+            switch (EntryModel)
+            {
+                case MMXMEntryModel.FVG: return "FVG " + LevelName(FvgEntryLevel);
+                case MMXMEntryModel.Model2022: return "ICT 2022 FVG " + LevelName(FvgEntryLevel);
+                case MMXMEntryModel.IOFED: return "IOFED 1st FVG";
+                case MMXMEntryModel.BreakerFVG: return "Breaker + FVG";
+                default: return "OTE " + (OteLevel * 100).ToString("0.#") + "%";
+            }
         }
 
         // Draw on liquidity: nearest unswept HTF swing / previous-day level beyond entry that gives at least MinRR
@@ -940,7 +1075,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
 
             // OTE follows the displacement leg until filled; TP1 follows the leg high/low for all models
-            double newEntry = EntryModel == MMXMEntryModel.OTE ? Instrument.MasterInstrument.RoundToTickSize(OtePrice(s)) : s.EntryPrice;
+            double newEntry = EntryModel == MMXMEntryModel.OTE ? Instrument.MasterInstrument.RoundToTickSize(OteFib(s, OteLevel)) : s.EntryPrice;
             if (newEntry != s.EntryPrice)
             {
                 s.EntryPrice = newEntry;
@@ -961,7 +1096,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 SetProfitTarget(s.SigA, CalculationMode.Price, s.Tp1Price);
             }
 
-            if (ShowDrawings) DrawTradeLines(s);
+            if (ShowDrawings) DrawEntry(s);
         }
 
         #endregion
@@ -972,14 +1107,31 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             int d = s.Dir;
 
+            if (s.FillDrawPending)
+            {
+                s.FillDrawPending = false;
+                if (ShowDrawings && ShowEntryArrows)
+                {
+                    string txt = (d > 0 ? "BUY " : "SELL ") + s.EntryDesc;
+                    DrawingTool a = d > 0
+                        ? (DrawingTool)Draw.ArrowUp(this, "fill" + s.Id, false, 0, Low[0] - 4 * TickSize, EntryBrush)
+                        : (DrawingTool)Draw.ArrowDown(this, "fill" + s.Id, false, 0, High[0] + 4 * TickSize, EntryBrush);
+                    Unlock(a);
+                    DrawLabel("fillT" + s.Id, txt, 0, d > 0 ? Low[0] - 4 * TickSize : High[0] + 4 * TickSize, EntryBrush, -d * 22);
+                }
+            }
+
             if (Position.MarketPosition == MarketPosition.Flat)
             {
                 double pnl = SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit - s.CumProfitAtEntry;
                 if (pnl > 0) wonToday = true;
                 CancelEntryOrders();
                 if (ShowDrawings)
-                    Draw.Text(this, "res" + s.Id, (pnl >= 0 ? "+" : "") + pnl.ToString("0.00"), 0,
-                        OppositePrice(d, 0) + d * 4 * TickSize, pnl >= 0 ? Brushes.LimeGreen : Brushes.Red);
+                {
+                    DrawEntry(s);
+                    DrawLabel("res" + s.Id, (pnl >= 0 ? "+" : "") + pnl.ToString("0.00"), 0, OppositePrice(d, 0),
+                        pnl >= 0 ? TargetBrush : StopBrush, d * 16);
+                }
                 ResetSetup(s, null);
                 return;
             }
@@ -993,7 +1145,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 s.StopPrice = be;
             }
 
-            if (ShowDrawings) DrawTradeLines(s);
+            if (ShowDrawings) DrawEntry(s);
         }
 
         private void CancelEntryOrders()
@@ -1011,7 +1163,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void ResetSetup(Setup s, string reason)
         {
-            if (s.State == SetupState.Armed) CancelEntryOrders();
+            if (s.State == SetupState.Armed)
+            {
+                CancelEntryOrders();
+                if (ShowDrawings && inPrimaryBar) DrawLabel("ezX" + s.Id, "cancelled", 0, s.EntryPrice, LabelBrush, -s.Dir * 14);
+            }
             if (reason != null && TraceOrders) Print(string.Format("{0} {1} #{2} reset: {3}", Time[0], s.Model, s.Id, reason));
             s.State = SetupState.Idle;
             s.EntryFvg = null;
@@ -1019,6 +1175,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             s.MssLevel = double.NaN;
             s.BeMoved = false;
             s.Counted = false;
+            s.HasBreaker = false;
         }
 
         protected override void OnOrderUpdate(Order order, double limitPrice, double stopPrice, int quantity, int filled,
@@ -1045,6 +1202,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (s.State == SetupState.Armed)
             {
                 s.State = SetupState.InTrade;
+                s.FillDrawPending = true;
+                s.FillPrice = price;
                 if (!s.Counted)
                 {
                     s.Counted = true;
@@ -1061,7 +1220,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         #endregion
 
-        #region Helpers / drawing
+        #region Helpers
 
         private int NyHhmm(DateTime barTime)
         {
@@ -1078,23 +1237,193 @@ namespace NinjaTrader.NinjaScript.Strategies
             return hhmm > start || hhmm <= end;
         }
 
-        private void DrawTradeLines(Setup s)
+        private string Px(double price)
         {
-            int ago = Math.Max(0, CurrentBar - s.ArmedBar);
-            Draw.Line(this, "en" + s.Id, false, ago, s.EntryPrice, 0, s.EntryPrice, Brushes.DodgerBlue, DashStyleHelper.Solid, 2);
-            Draw.Line(this, "sl" + s.Id, false, ago, s.StopPrice, 0, s.StopPrice, Brushes.Red, DashStyleHelper.Solid, 2);
+            return ShowPriceInLabels ? " @ " + Instrument.MasterInstrument.FormatPrice(price) : "";
+        }
+
+        #endregion
+
+        #region Drawing
+
+        // Drawings are unlocked when "Allow editing drawings" is on, so they can be moved / resized / recoloured
+        // on the chart. Boxes that are still extending are redrawn each bar; finished ones keep your edits.
+        private void Unlock(DrawingTool d)
+        {
+            if (d != null) d.IsLocked = !AllowEditDrawings;
+        }
+
+        private void DrawBox(string tag, DateTime t0, double top, DateTime t1, double bottom, Brush brush, int opacity)
+        {
+            Unlock(Draw.Rectangle(this, tag, false, t0, top, t1, bottom, brush, brush, opacity));
+        }
+
+        private void DrawLn(string tag, DateTime t0, double y0, DateTime t1, double y1, Brush brush, DashStyleHelper dash, int width)
+        {
+            Unlock(Draw.Line(this, tag, false, t0, y0, t1, y1, brush, dash, width));
+        }
+
+        private void DrawLabel(string tag, string text, int barsAgo, double y, Brush brush, int yPixelOffset)
+        {
+            Unlock(Draw.Text(this, tag, false, text, barsAgo, y, yPixelOffset, brush, LabelFont,
+                System.Windows.TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0));
+        }
+
+        private void DrawLabel(string tag, string text, DateTime time, double y, Brush brush, int yPixelOffset)
+        {
+            Unlock(Draw.Text(this, tag, false, text, time, y, yPixelOffset, brush, LabelFont,
+                System.Windows.TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0));
+        }
+
+        // All valid HTF FVGs / order blocks, extended right until mitigated (redrawn once per HTF bar)
+        private void DrawHtfArrays()
+        {
+            if (!ShowHtfArrays || !htfDirty) return;
+            htfDirty = false;
+            foreach (Zone z in htfZones)
+            {
+                string tag = "htfz" + z.Id;
+                Brush b = z.Dir > 0 ? HtfBullBrush : HtfBearBrush;
+                if (z.Valid)
+                {
+                    DrawBox(tag, z.Time, z.Top, Time[0], z.Bottom, b, HtfArrayOpacity);
+                    if (!z.Drawn) DrawLabel(tag + "T", HtfMinutes + "m " + z.Kind, z.Time, z.Dir > 0 ? z.Bottom : z.Top, b, z.Dir > 0 ? -12 : 12);
+                    z.Drawn = true;
+                }
+                else if (!z.Finalized)
+                {
+                    z.Finalized = true;
+                    if (!z.Drawn) continue;
+                    if (KeepMitigatedBoxes) DrawBox(tag, z.Time, z.Top, z.EndTime, z.Bottom, b, HtfArrayOpacity);
+                    else { RemoveDrawObject(tag); RemoveDrawObject(tag + "T"); }
+                }
+            }
+        }
+
+        // All chart-timeframe FVGs, extended right until closed through
+        private void DrawLtfFvgs()
+        {
+            if (!ShowLtfFvgs) return;
+            for (int i = ltfFvgs.Count - 1; i >= 0; i--)
+            {
+                Fvg f = ltfFvgs[i];
+                if (CurrentBar - f.CreatedBar > 300) break;
+                string tag = "lfvg" + f.Id;
+                Brush b = f.Dir > 0 ? LtfBullFvgBrush : LtfBearFvgBrush;
+                if (f.Valid) DrawBox(tag, f.Time, f.Top, Time[0], f.Bottom, b, LtfFvgOpacity);
+                else if (!f.Finalized)
+                {
+                    f.Finalized = true;
+                    if (KeepMitigatedBoxes) DrawBox(tag, f.Time, f.Top, f.EndTime, f.Bottom, b, LtfFvgOpacity);
+                    else RemoveDrawObject(tag);
+                }
+            }
+        }
+
+        // Unswept liquidity extends right (dotted); once raided it stops at the raid bar (dashed)
+        private void DrawLiquidity()
+        {
+            if (!ShowLiquidityLines) return;
+            foreach (Level l in levels)
+            {
+                string tag = "lq" + l.Id;
+                if (!l.Swept)
+                {
+                    DrawLn(tag, l.Time, l.Price, Time[0], l.Price, LiquidityBrush, DashStyleHelper.Dot, 1);
+                    if (!l.Labeled)
+                    {
+                        l.Labeled = true;
+                        DrawLabel(tag + "T", l.Name, l.Time, l.Price, LiquidityBrush, l.IsHigh ? 10 : -10);
+                    }
+                }
+                else if (!l.Finalized)
+                {
+                    l.Finalized = true;
+                    DrawLn(tag, l.Time, l.Price, l.SweptTime, l.Price, LiquidityBrush, DashStyleHelper.Dash, 1);
+                }
+            }
+        }
+
+        private void DrawMss(Setup s)
+        {
+            int d = s.Dir;
+            if (ShowMssLine)
+            {
+                Brush b = d > 0 ? MssBullBrush : MssBearBrush;
+                DrawLn("mss" + s.Id, s.MssSwingTime, s.MssLevel, Time[0], s.MssLevel, b, MssDashStyle, MssLineWidth);
+                string txt = MssLabelText + (MssBreakType == MMXMMssBreak.WickBreak ? " (wick)" : "");
+                DrawLabel("mssT" + s.Id, txt, s.MssSwingTime, s.MssLevel, b, d * 12);
+            }
+            DrawLabel("smr" + s.Id, "SMR", CurrentBar - s.ExtremeBar, s.Extreme, Brushes.DarkOrange, -d * 14);
+            if (s.ArrayHit != null)
+            {
+                Brush ab = d > 0 ? HtfBullBrush : HtfBearBrush;
+                if (!ShowHtfArrays)
+                    DrawBox("arr" + s.Id, s.ArrayHit.Time, s.ArrayHit.Top, Time[0], s.ArrayHit.Bottom, ab, HtfArrayOpacity);
+                DrawLabel("arrT" + s.Id, "SMR in " + HtfMinutes + "m " + s.ArrayHit.Kind, CurrentBar - s.ExtremeBar, s.Extreme, ab, -d * 28);
+            }
+        }
+
+        // Entry zone (depends on the entry model) + entry / stop / TP1 / TP2 lines with labels
+        private void DrawEntry(Setup s)
+        {
+            int d = s.Dir;
+            string id = s.Id.ToString();
+            Brush zb = d > 0 ? LtfBullFvgBrush : LtfBearFvgBrush;
+            double labelY = s.EntryPrice;
+
+            switch (EntryModel)
+            {
+                case MMXMEntryModel.OTE:
+                {
+                    double a = OteFib(s, OteZoneStart), b = OteFib(s, OteZoneEnd);
+                    DrawBox("ez" + id, s.LegExtremeTime, a, Time[0], b, OteZoneBrush, EntryZoneOpacity);
+                    DrawLn("fib" + id, s.ExtremeTime, s.Extreme, s.LegExtremeTime, s.LegExtreme, LabelBrush, DashStyleHelper.Dash, 1);
+                    DrawLabel("fibA" + id, (OteZoneStart * 100).ToString("0.#") + "%", 0, a, OteZoneBrush, 0);
+                    DrawLabel("fibB" + id, (OteZoneEnd * 100).ToString("0.#") + "%", 0, b, OteZoneBrush, 0);
+                    labelY = d > 0 ? Math.Max(a, b) : Math.Min(a, b);
+                    break;
+                }
+                default:
+                {
+                    Fvg f = s.EntryFvg;
+                    if (f == null) break;
+                    DrawBox("ez" + id, f.Time, f.Top, Time[0], f.Bottom, zb, EntryZoneOpacity);
+                    if (EntryModel == MMXMEntryModel.FVG || EntryModel == MMXMEntryModel.Model2022)
+                    {
+                        double ce = (f.Top + f.Bottom) / 2.0;
+                        DrawLn("ce" + id, f.Time, ce, Time[0], ce, zb, DashStyleHelper.Dash, 1);
+                    }
+                    if (s.HasBreaker)
+                        DrawBox("brk" + id, s.BreakerTime, s.BreakerTop, Time[0], s.BreakerBottom, BreakerBrush, EntryZoneOpacity);
+                    labelY = d > 0 ? Math.Max(f.Top, s.HasBreaker ? s.BreakerTop : f.Top) : Math.Min(f.Bottom, s.HasBreaker ? s.BreakerBottom : f.Bottom);
+                    break;
+                }
+            }
+            DrawLabel("ezT" + id, s.Model + " | " + s.EntryDesc, CurrentBar - s.ArmedBar, labelY, zb, d * 12);
+
+            DateTime t0 = s.ArmedTime, t1 = Time[0];
+            DrawLn("en" + id, t0, s.EntryPrice, t1, s.EntryPrice, EntryBrush, DashStyleHelper.Solid, TradeLineWidth);
+            DrawLn("sl" + id, t0, s.StopPrice, t1, s.StopPrice, StopBrush, DashStyleHelper.Solid, TradeLineWidth);
+            DrawLn("tp2" + id, t0, s.Tp2Price, t1, s.Tp2Price, TargetBrush, DashStyleHelper.Solid, TradeLineWidth);
+            DrawLabel("enT" + id, "ENTRY " + s.EntryDesc + Px(s.EntryPrice), 0, s.EntryPrice, EntryBrush, 0);
+            DrawLabel("slT" + id, (s.BeMoved ? "SL (BE)" : "SL") + Px(s.StopPrice), 0, s.StopPrice, StopBrush, 0);
+            DrawLabel("tp2T" + id, "TP2 DOL " + s.Tp2Name + Px(s.Tp2Price), 0, s.Tp2Price, TargetBrush, 0);
             if (QtyA() > 0)
-                Draw.Line(this, "tp1" + s.Id, false, ago, s.Tp1Price, 0, s.Tp1Price, Brushes.LimeGreen, DashStyleHelper.Dash, 1);
-            Draw.Line(this, "tp2" + s.Id, false, ago, s.Tp2Price, 0, s.Tp2Price, Brushes.LimeGreen, DashStyleHelper.Solid, 2);
-            Draw.Text(this, "tp2T" + s.Id, "DOL " + s.Tp2Name, 0, s.Tp2Price + s.Dir * 2 * TickSize, Brushes.LimeGreen);
+            {
+                DrawLn("tp1" + id, t0, s.Tp1Price, t1, s.Tp1Price, TargetBrush, DashStyleHelper.Dash, 1);
+                DrawLabel("tp1T" + id, "TP1" + Px(s.Tp1Price), 0, s.Tp1Price, TargetBrush, 0);
+            }
         }
 
         private void DrawStatus()
         {
-            if (!ShowDrawings || State != State.Realtime && CurrentBar < Count - 2) return;
+            if (!ShowStatusBox) return;
+            if (State != State.Realtime && CurrentBar < Count - 2) return;
             string bias = htfBias > 0 ? "BULLISH (MMBM)" : htfBias < 0 ? "BEARISH (MMSM)" : "undefined";
-            string txt = string.Format("MMXM | HTF {0}m bias: {1} | mode: {2} | model: {3}\nLong: {4}  Short: {5} | trades today: {6}/{7}{8}",
-                HtfMinutes, bias, BiasMode, EntryModel, longSetup.State, shortSetup.State, tradesToday, MaxTradesPerDay,
+            string txt = string.Format("MMXM | HTF {0}m bias: {1} | mode: {2}\nEntry: {3} | MSS: {4}, {5}\nLong: {6}  Short: {7} | trades today: {8}/{9}{10}",
+                HtfMinutes, bias, BiasMode, EntryDescription(), MssBreakType, MssReference,
+                longSetup.State, shortSetup.State, tradesToday, MaxTradesPerDay,
                 wonToday && StopAfterFirstWin ? " (done - won)" : "");
             Draw.TextFixed(this, "mmxmStatus", txt, TextPosition.TopLeft);
         }
@@ -1117,11 +1446,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(1, 10)]
         [Display(Name = "HTF swing strength", Description = "Bars each side to confirm an HTF swing high/low.", Order = 3, GroupName = "1. Bias & timeframes")]
         public int HtfSwingStrength { get; set; }
-
-        [NinjaScriptProperty]
-        [Range(1, 10)]
-        [Display(Name = "LTF swing strength", Description = "Bars each side to confirm the chart-timeframe swing used for the MSS.", Order = 4, GroupName = "1. Bias & timeframes")]
-        public int LtfSwingStrength { get; set; }
 
         // ---------- 2. Smart Money Reversal ----------
         [NinjaScriptProperty]
@@ -1195,117 +1519,308 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "SMT lookback (bars)", Order = 16, GroupName = "2. Smart Money Reversal")]
         public int SmtLookbackBars { get; set; }
 
-        // ---------- 3. MSS & entry ----------
+        // ---------- 3. MSS ----------
         [NinjaScriptProperty]
-        [Display(Name = "Entry model", Order = 1, GroupName = "3. MSS & entry")]
+        [Display(Name = "MSS break type", Description = "BodyClose = a candle must CLOSE beyond the swing. WickBreak = any trade beyond it counts (faster, more false shifts).", Order = 1, GroupName = "3. MSS (market structure shift)")]
+        public MMXMMssBreak MssBreakType { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "MSS reference swing", Description = "NearestSwing = the short-term high/low right before the raid (classic). StrongestSwing = the highest high / lowest low inside the MSS lookback (stricter).", Order = 2, GroupName = "3. MSS (market structure shift)")]
+        public MMXMMssReference MssReference { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 10)]
+        [Display(Name = "MSS swing strength", Description = "Bars each side that confirm a chart-timeframe swing used as the MSS level (1 = very short-term, 3+ = more significant).", Order = 3, GroupName = "3. MSS (market structure shift)")]
+        public int MssSwingStrength { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(3, 1000)]
+        [Display(Name = "MSS lookback (bars before raid)", Description = "How far back before the raid extreme to look for the MSS swing.", Order = 4, GroupName = "3. MSS (market structure shift)")]
+        public int MssLookbackBars { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 1000)]
+        [Display(Name = "MSS min break (ticks)", Description = "Price must go this many ticks beyond the MSS level.", Order = 5, GroupName = "3. MSS (market structure shift)")]
+        public int MssMinBreakTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(2, 500)]
+        [Display(Name = "Max bars raid -> MSS", Order = 6, GroupName = "3. MSS (market structure shift)")]
+        public int MaxBarsSweepToMss { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0.0, 10.0)]
+        [Display(Name = "Min displacement (x ATR, 0 = off)", Description = "Require a candle body of at least this many ATR(14) in the reversal leg.", Order = 7, GroupName = "3. MSS (market structure shift)")]
+        public double MinDisplacementAtr { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Require displacement FVG (OTE)", Description = "FVG, ICT 2022, IOFED and Breaker entries always need an FVG. This makes OTE need one too.", Order = 8, GroupName = "3. MSS (market structure shift)")]
+        public bool RequireDisplacementFvg { get; set; }
+
+        // ---------- 4. Entry ----------
+        [NinjaScriptProperty]
+        [Display(Name = "Entry model", Description = "FVG = latest displacement FVG. Model2022 = FVG of the leg that broke structure. IOFED = first FVG, first touch. BreakerFVG = breaker overlapping FVG. OTE = fib retracement.", Order = 1, GroupName = "4. Entry")]
         public MMXMEntryModel EntryModel { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "2022 model FVG level", Description = "Where in the FVG the 2022 model enters.", Order = 2, GroupName = "3. MSS & entry")]
+        [Display(Name = "FVG entry level (FVG / 2022)", Description = "Where in the FVG the FVG and ICT 2022 models enter.", Order = 2, GroupName = "4. Entry")]
         public MMXMFvgEntryLevel FvgEntryLevel { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.5, 0.95)]
-        [Display(Name = "OTE level", Description = "Fib retracement of the displacement leg (0.62 - 0.79, default 0.705).", Order = 3, GroupName = "3. MSS & entry")]
+        [Display(Name = "OTE entry level", Description = "Fib retracement of the displacement leg used for the OTE entry (default 0.705).", Order = 3, GroupName = "4. Entry")]
         public double OteLevel { get; set; }
+
+        [Range(0.0, 1.0)]
+        [Display(Name = "OTE zone start (box)", Order = 4, GroupName = "4. Entry")]
+        public double OteZoneStart { get; set; }
+
+        [Range(0.0, 1.0)]
+        [Display(Name = "OTE zone end (box)", Order = 5, GroupName = "4. Entry")]
+        public double OteZoneEnd { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Min FVG size (ticks)", Order = 4, GroupName = "3. MSS & entry")]
+        [Display(Name = "Min FVG size (ticks)", Order = 6, GroupName = "4. Entry")]
         public int MinFvgTicks { get; set; }
 
         [NinjaScriptProperty]
-        [Range(0.0, 10.0)]
-        [Display(Name = "Min displacement (x ATR, 0 = off)", Description = "Require a candle body of at least this many ATR(14) in the reversal leg.", Order = 5, GroupName = "3. MSS & entry")]
-        public double MinDisplacementAtr { get; set; }
-
-        [NinjaScriptProperty]
-        [Range(2, 500)]
-        [Display(Name = "Max bars raid -> MSS", Order = 6, GroupName = "3. MSS & entry")]
-        public int MaxBarsSweepToMss { get; set; }
-
-        [NinjaScriptProperty]
         [Range(0, 50)]
-        [Display(Name = "FVG wait bars after MSS", Order = 7, GroupName = "3. MSS & entry")]
+        [Display(Name = "FVG wait bars after MSS", Order = 7, GroupName = "4. Entry")]
         public int FvgWaitBars { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 500)]
-        [Display(Name = "Entry order expiry (bars)", Order = 8, GroupName = "3. MSS & entry")]
+        [Display(Name = "Entry order expiry (bars)", Order = 8, GroupName = "4. Entry")]
         public int EntryExpiryBars { get; set; }
 
-        // ---------- 4. Risk ----------
+        // ---------- 5. Risk ----------
         [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Contracts", Order = 1, GroupName = "4. Risk & targets")]
+        [Display(Name = "Contracts", Order = 1, GroupName = "5. Risk & targets")]
         public int Contracts { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 100)]
-        [Display(Name = "TP1 partial %", Description = "Share of contracts closed at TP1 (internal liquidity). With 1 contract everything runs to the DOL.", Order = 2, GroupName = "4. Risk & targets")]
+        [Display(Name = "TP1 partial %", Description = "Share of contracts closed at TP1 (internal liquidity). With 1 contract everything runs to the DOL.", Order = 2, GroupName = "5. Risk & targets")]
         public int Tp1Percent { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 1000)]
-        [Display(Name = "Stop buffer beyond SMR (ticks)", Order = 3, GroupName = "4. Risk & targets")]
+        [Display(Name = "Stop buffer beyond SMR (ticks)", Order = 3, GroupName = "5. Risk & targets")]
         public int StopBufferTicks { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 100000)]
-        [Display(Name = "Max stop (ticks, 0 = off)", Order = 4, GroupName = "4. Risk & targets")]
+        [Display(Name = "Max stop (ticks, 0 = off)", Order = 4, GroupName = "5. Risk & targets")]
         public int MaxStopTicks { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.5, 50.0)]
-        [Display(Name = "Min R:R to DOL", Order = 5, GroupName = "4. Risk & targets")]
+        [Display(Name = "Min R:R to DOL", Order = 5, GroupName = "5. Risk & targets")]
         public double MinRR { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.0, 50.0)]
-        [Display(Name = "TP1 R multiple (0 = internal liquidity)", Order = 6, GroupName = "4. Risk & targets")]
+        [Display(Name = "TP1 R multiple (0 = internal liquidity)", Order = 6, GroupName = "5. Risk & targets")]
         public double Tp1RMultiple { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.5, 50.0)]
-        [Display(Name = "TP2 fallback R (no DOL found)", Order = 7, GroupName = "4. Risk & targets")]
+        [Display(Name = "TP2 fallback R (no DOL found)", Order = 7, GroupName = "5. Risk & targets")]
         public double Tp2FallbackR { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Require liquidity DOL target", Description = "Skip the trade if no unswept HTF / previous-day level gives the minimum R:R.", Order = 8, GroupName = "4. Risk & targets")]
+        [Display(Name = "Require liquidity DOL target", Description = "Skip the trade if no unswept HTF / previous-day level gives the minimum R:R.", Order = 8, GroupName = "5. Risk & targets")]
         public bool RequireDolTarget { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 1000)]
-        [Display(Name = "Breakeven offset (ticks)", Order = 9, GroupName = "4. Risk & targets")]
+        [Display(Name = "Breakeven offset (ticks)", Order = 9, GroupName = "5. Risk & targets")]
         public int BreakevenOffsetTicks { get; set; }
 
-        // ---------- 5. Time & limits ----------
+        // ---------- 6. Time & limits ----------
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Trade start (HHmm NY)", Order = 1, GroupName = "5. Time & daily limits")]
+        [Display(Name = "Trade start (HHmm NY)", Order = 1, GroupName = "6. Time & daily limits")]
         public int TradeStart { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Trade end (HHmm NY)", Order = 2, GroupName = "5. Time & daily limits")]
+        [Display(Name = "Trade end (HHmm NY)", Order = 2, GroupName = "6. Time & daily limits")]
         public int TradeEnd { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Flatten at window end", Order = 3, GroupName = "5. Time & daily limits")]
+        [Display(Name = "Flatten at window end", Order = 3, GroupName = "6. Time & daily limits")]
         public bool CloseAtWindowEnd { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 50)]
-        [Display(Name = "Max trades per day", Order = 4, GroupName = "5. Time & daily limits")]
+        [Display(Name = "Max trades per day", Order = 4, GroupName = "6. Time & daily limits")]
         public int MaxTradesPerDay { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Stop after first win", Order = 5, GroupName = "5. Time & daily limits")]
+        [Display(Name = "Stop after first win", Order = 5, GroupName = "6. Time & daily limits")]
         public bool StopAfterFirstWin { get; set; }
 
-        // ---------- 6. Visuals ----------
-        [Display(Name = "Show drawings", Order = 1, GroupName = "6. Visuals")]
+        // ---------- 7. Visuals - general ----------
+        [Display(Name = "Show drawings", Description = "Master switch for everything drawn on the chart.", Order = 1, GroupName = "7. Visuals - general")]
         public bool ShowDrawings { get; set; }
+
+        [Display(Name = "Allow editing drawings", Description = "Unlocks boxes/lines/labels so you can select, move, resize or recolour them on the chart.", Order = 2, GroupName = "7. Visuals - general")]
+        public bool AllowEditDrawings { get; set; }
+
+        [Display(Name = "Show status box", Order = 3, GroupName = "7. Visuals - general")]
+        public bool ShowStatusBox { get; set; }
+
+        [Display(Name = "Show prices in labels", Order = 4, GroupName = "7. Visuals - general")]
+        public bool ShowPriceInLabels { get; set; }
+
+        [Display(Name = "Label font", Order = 5, GroupName = "7. Visuals - general")]
+        public SimpleFont LabelFont { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Neutral label color", Order = 6, GroupName = "7. Visuals - general")]
+        public Brush LabelBrush { get; set; }
+        [Browsable(false)]
+        public string LabelBrushSerializable { get { return Serialize.BrushToString(LabelBrush); } set { LabelBrush = Serialize.StringToBrush(value); } }
+
+        // ---------- 8. Visuals - boxes ----------
+        [Display(Name = "Show HTF FVG / OB boxes", Order = 1, GroupName = "8. Visuals - boxes")]
+        public bool ShowHtfArrays { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "HTF bullish array color", Order = 2, GroupName = "8. Visuals - boxes")]
+        public Brush HtfBullBrush { get; set; }
+        [Browsable(false)]
+        public string HtfBullBrushSerializable { get { return Serialize.BrushToString(HtfBullBrush); } set { HtfBullBrush = Serialize.StringToBrush(value); } }
+
+        [XmlIgnore]
+        [Display(Name = "HTF bearish array color", Order = 3, GroupName = "8. Visuals - boxes")]
+        public Brush HtfBearBrush { get; set; }
+        [Browsable(false)]
+        public string HtfBearBrushSerializable { get { return Serialize.BrushToString(HtfBearBrush); } set { HtfBearBrush = Serialize.StringToBrush(value); } }
+
+        [Range(0, 100)]
+        [Display(Name = "HTF array opacity %", Order = 4, GroupName = "8. Visuals - boxes")]
+        public int HtfArrayOpacity { get; set; }
+
+        [Display(Name = "Show chart-TF FVG boxes", Order = 5, GroupName = "8. Visuals - boxes")]
+        public bool ShowLtfFvgs { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Bullish FVG color", Description = "Also used for the MMBM entry zone.", Order = 6, GroupName = "8. Visuals - boxes")]
+        public Brush LtfBullFvgBrush { get; set; }
+        [Browsable(false)]
+        public string LtfBullFvgBrushSerializable { get { return Serialize.BrushToString(LtfBullFvgBrush); } set { LtfBullFvgBrush = Serialize.StringToBrush(value); } }
+
+        [XmlIgnore]
+        [Display(Name = "Bearish FVG color", Description = "Also used for the MMSM entry zone.", Order = 7, GroupName = "8. Visuals - boxes")]
+        public Brush LtfBearFvgBrush { get; set; }
+        [Browsable(false)]
+        public string LtfBearFvgBrushSerializable { get { return Serialize.BrushToString(LtfBearFvgBrush); } set { LtfBearFvgBrush = Serialize.StringToBrush(value); } }
+
+        [Range(0, 100)]
+        [Display(Name = "Chart-TF FVG opacity %", Order = 8, GroupName = "8. Visuals - boxes")]
+        public int LtfFvgOpacity { get; set; }
+
+        [Display(Name = "Keep mitigated boxes", Description = "Off = boxes disappear when price closes through them. On = they stay, ending at the mitigation bar.", Order = 9, GroupName = "8. Visuals - boxes")]
+        public bool KeepMitigatedBoxes { get; set; }
+
+        [Display(Name = "Show Asia / London boxes", Order = 10, GroupName = "8. Visuals - boxes")]
+        public bool ShowSessionBoxes { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Asia box color", Order = 11, GroupName = "8. Visuals - boxes")]
+        public Brush AsiaBrush { get; set; }
+        [Browsable(false)]
+        public string AsiaBrushSerializable { get { return Serialize.BrushToString(AsiaBrush); } set { AsiaBrush = Serialize.StringToBrush(value); } }
+
+        [XmlIgnore]
+        [Display(Name = "London box color", Order = 12, GroupName = "8. Visuals - boxes")]
+        public Brush LondonBrush { get; set; }
+        [Browsable(false)]
+        public string LondonBrushSerializable { get { return Serialize.BrushToString(LondonBrush); } set { LondonBrush = Serialize.StringToBrush(value); } }
+
+        [Range(0, 100)]
+        [Display(Name = "Session box opacity %", Order = 13, GroupName = "8. Visuals - boxes")]
+        public int SessionOpacity { get; set; }
+
+        [Range(0, 100)]
+        [Display(Name = "Entry zone opacity %", Order = 14, GroupName = "8. Visuals - boxes")]
+        public int EntryZoneOpacity { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "OTE zone color", Order = 15, GroupName = "8. Visuals - boxes")]
+        public Brush OteZoneBrush { get; set; }
+        [Browsable(false)]
+        public string OteZoneBrushSerializable { get { return Serialize.BrushToString(OteZoneBrush); } set { OteZoneBrush = Serialize.StringToBrush(value); } }
+
+        [XmlIgnore]
+        [Display(Name = "Breaker box color", Order = 16, GroupName = "8. Visuals - boxes")]
+        public Brush BreakerBrush { get; set; }
+        [Browsable(false)]
+        public string BreakerBrushSerializable { get { return Serialize.BrushToString(BreakerBrush); } set { BreakerBrush = Serialize.StringToBrush(value); } }
+
+        // ---------- 9. Visuals - MSS, liquidity & trade ----------
+        [Display(Name = "Show MSS line", Order = 1, GroupName = "9. Visuals - MSS, liquidity & trade")]
+        public bool ShowMssLine { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "MSS bullish color", Order = 2, GroupName = "9. Visuals - MSS, liquidity & trade")]
+        public Brush MssBullBrush { get; set; }
+        [Browsable(false)]
+        public string MssBullBrushSerializable { get { return Serialize.BrushToString(MssBullBrush); } set { MssBullBrush = Serialize.StringToBrush(value); } }
+
+        [XmlIgnore]
+        [Display(Name = "MSS bearish color", Order = 3, GroupName = "9. Visuals - MSS, liquidity & trade")]
+        public Brush MssBearBrush { get; set; }
+        [Browsable(false)]
+        public string MssBearBrushSerializable { get { return Serialize.BrushToString(MssBearBrush); } set { MssBearBrush = Serialize.StringToBrush(value); } }
+
+        [Range(1, 10)]
+        [Display(Name = "MSS line width", Order = 4, GroupName = "9. Visuals - MSS, liquidity & trade")]
+        public int MssLineWidth { get; set; }
+
+        [Display(Name = "MSS line style", Order = 5, GroupName = "9. Visuals - MSS, liquidity & trade")]
+        public DashStyleHelper MssDashStyle { get; set; }
+
+        [Display(Name = "MSS label text", Order = 6, GroupName = "9. Visuals - MSS, liquidity & trade")]
+        public string MssLabelText { get; set; }
+
+        [Display(Name = "Show liquidity lines", Description = "PDH/PDL, HTF swing and Asia/London levels: dotted while unswept, dashed once raided.", Order = 7, GroupName = "9. Visuals - MSS, liquidity & trade")]
+        public bool ShowLiquidityLines { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Liquidity color", Order = 8, GroupName = "9. Visuals - MSS, liquidity & trade")]
+        public Brush LiquidityBrush { get; set; }
+        [Browsable(false)]
+        public string LiquidityBrushSerializable { get { return Serialize.BrushToString(LiquidityBrush); } set { LiquidityBrush = Serialize.StringToBrush(value); } }
+
+        [XmlIgnore]
+        [Display(Name = "Entry line color", Order = 9, GroupName = "9. Visuals - MSS, liquidity & trade")]
+        public Brush EntryBrush { get; set; }
+        [Browsable(false)]
+        public string EntryBrushSerializable { get { return Serialize.BrushToString(EntryBrush); } set { EntryBrush = Serialize.StringToBrush(value); } }
+
+        [XmlIgnore]
+        [Display(Name = "Stop line color", Order = 10, GroupName = "9. Visuals - MSS, liquidity & trade")]
+        public Brush StopBrush { get; set; }
+        [Browsable(false)]
+        public string StopBrushSerializable { get { return Serialize.BrushToString(StopBrush); } set { StopBrush = Serialize.StringToBrush(value); } }
+
+        [XmlIgnore]
+        [Display(Name = "Target line color", Order = 11, GroupName = "9. Visuals - MSS, liquidity & trade")]
+        public Brush TargetBrush { get; set; }
+        [Browsable(false)]
+        public string TargetBrushSerializable { get { return Serialize.BrushToString(TargetBrush); } set { TargetBrush = Serialize.StringToBrush(value); } }
+
+        [Range(1, 10)]
+        [Display(Name = "Trade line width", Order = 12, GroupName = "9. Visuals - MSS, liquidity & trade")]
+        public int TradeLineWidth { get; set; }
+
+        [Display(Name = "Show entry arrows", Order = 13, GroupName = "9. Visuals - MSS, liquidity & trade")]
+        public bool ShowEntryArrows { get; set; }
 
         #endregion
     }
