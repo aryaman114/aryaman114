@@ -36,6 +36,9 @@ namespace NinjaTrader.NinjaScript.Strategies
     public enum MMXMMssBreak { BodyClose, WickBreak }
     public enum MMXMMssReference { NearestSwing, StrongestSwing }
     public enum MMXMDolSource { OriginalConsolidation, NearestLiquidity }
+    public enum MMXMArrayDisplay { ChartTimeframe, HtfInput }
+    public enum MMXMArraysPerSwing { FirstAndLast, FirstOnly, LastOnly, All }
+    public enum MMXMBoxExtension { UntilMitigated, FixedBars, ToCurrentBar, None }
 
     public class MMXMStrategy : Strategy
     {
@@ -57,16 +60,34 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool Labeled, Finalized;
         }
 
-        private class Zone              // HTF FVG or order block (PD array)
+        private class Zone              // FVG or order block (PD array), on the HTF or the chart timeframe
         {
             public int Id;
             public int Dir;              // +1 bullish (discount array), -1 bearish (premium array)
             public double Top, Bottom;
             public DateTime Time, EndTime;
-            public int HtfBar;
+            public int HtfBar;           // bar index in its own series (HTF or chart)
+            public int EndBar = -1;      // bar index where it was mitigated
             public string Kind;          // "FVG" or "OB"
             public bool Valid = true;
-            public bool Drawn, Finalized;
+            public DateTime DrawnEnd;    // last right edge drawn (avoids redrawing static boxes)
+        }
+
+        private class Pivot             // alternating swing high / swing low
+        {
+            public int Bar;
+            public bool IsHigh;
+            public double Price;
+        }
+
+        // FVG / OB boxes of one timeframe + its swings, for the "first and last per swing" display
+        private class ArraySet
+        {
+            public int Bip;
+            public string TfName;
+            public List<Zone> Zones;
+            public readonly List<Pivot> Pivots = new List<Pivot>();
+            public HashSet<int> Shown = new HashSet<int>();
         }
 
         private class Fvg               // LTF fair value gap
@@ -171,7 +192,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         private readonly List<Swing> ltfHighs = new List<Swing>();
         private readonly List<Swing> ltfLows = new List<Swing>();
         private int objId;
-        private bool htfDirty;
         private bool inPrimaryBar;      // drawing is only done while processing the chart series
 
         private Swing htfLastHigh, htfLastLow;
@@ -187,6 +207,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private bool wonToday;
 
         private SessionTracker asia, london;
+        private ArraySet chartSet, htfSet;
+        private readonly List<Zone> chartZones = new List<Zone>();
         private readonly List<Consol> consols = new List<Consol>();
         private Consol activeConsol;
         private int lastConsolEnd = -1;
@@ -291,6 +313,16 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 // 8. Visuals - boxes
                 ShowHtfArrays = true;
+                ArrayDisplay = MMXMArrayDisplay.ChartTimeframe;
+                ArraysPerSwing = MMXMArraysPerSwing.FirstAndLast;
+                ArraySwingStrength = 3;
+                ArrayMaxSwings = 6;
+                ShowArrayFvgs = true;
+                ShowArrayObs = true;
+                ArrayExtension = MMXMBoxExtension.UntilMitigated;
+                ArrayExtendBars = 20;
+                ObBullBrush = Brushes.Teal;
+                ObBearBrush = Brushes.DarkOrange;
                 HtfBullBrush = Brushes.DodgerBlue;
                 HtfBearBrush = Brushes.MediumOrchid;
                 HtfArrayOpacity = 15;
@@ -356,6 +388,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 london = new SessionTracker { Name = "London", Start = LondonStart, End = LondonEnd };
                 longSetup = new Setup { Dir = 1 };
                 shortSetup = new Setup { Dir = -1 };
+                chartSet = new ArraySet { Bip = 0, Zones = chartZones, TfName = BarsPeriodName(BarsPeriod) };
+                htfSet = new ArraySet { Bip = IdxHtf, Zones = htfZones, TfName = MinutesName(HtfMinutes) };
             }
         }
 
@@ -398,6 +432,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             UpdateLtfSwings();
             UpdateLtfFvgs();
+            if (ShowDrawings && ShowHtfArrays && ArrayDisplay == MMXMArrayDisplay.ChartTimeframe)
+                UpdateChartArrays();
             UpdateSessionLevels(hhmm);
             UpdateConsolidations();
 
@@ -429,7 +465,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (ShowDrawings)
             {
-                DrawHtfArrays();
+                if (ShowHtfArrays)
+                    DrawArraySet(ArrayDisplay == MMXMArrayDisplay.ChartTimeframe ? chartSet : htfSet);
                 DrawLtfFvgs();
                 DrawLiquidity();
                 DrawStatus();
@@ -456,12 +493,14 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 htfLastHigh = new Swing { Bar = cb - n, Price = ph, Time = Times[IdxHtf][n] };
                 htfLastHighBroken = false;
+                AddPivot(htfSet, cb - n, true, ph);
                 AddLevel(ph, true, LevelSource.HtfSwing, "HTF BSL", Times[IdxHtf][n]);
             }
             if (isLow)
             {
                 htfLastLow = new Swing { Bar = cb - n, Price = pl, Time = Times[IdxHtf][n] };
                 htfLastLowBroken = false;
+                AddPivot(htfSet, cb - n, false, pl);
                 AddLevel(pl, false, LevelSource.HtfSwing, "HTF SSL", Times[IdxHtf][n]);
             }
 
@@ -494,11 +533,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     z.Valid = false;
                     z.EndTime = Times[IdxHtf][0];
+                    z.EndBar = cb;
                 }
             }
-            bool boxesOn = ShowDrawings && ShowHtfArrays;
-            htfZones.RemoveAll(z => !z.Valid && (z.Finalized || !boxesOn) && cb - z.HtfBar > HtfArrayMaxAgeBars * 2);
-            htfDirty = true;
+            foreach (Zone z in htfZones.Where(z => !z.Valid && cb - z.HtfBar > HtfArrayMaxAgeBars * 2).ToList())
+            {
+                if (htfSet != null) htfSet.Shown.Remove(z.Id);   // drawing stays as history
+                htfZones.Remove(z);
+            }
         }
 
         // Bullish OB = last down-close candle before the displacement that created the bullish FVG (mirror for bearish).
@@ -1464,28 +1506,176 @@ namespace NinjaTrader.NinjaScript.Strategies
                 System.Windows.TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0));
         }
 
-        // All valid HTF FVGs / order blocks, extended right until mitigated (redrawn once per HTF bar)
-        private void DrawHtfArrays()
+        // ---------- FVG / OB boxes: chart timeframe (auto) or HTF input, first + last per swing ----------
+
+        // Chart-timeframe FVGs, order blocks and swings (only used for drawing)
+        private void UpdateChartArrays()
         {
-            if (!ShowHtfArrays || !htfDirty) return;
-            htfDirty = false;
-            foreach (Zone z in htfZones)
+            double minGap = MinFvgTicks * TickSize;
+            if (Low[0] - High[2] >= minGap)
             {
-                string tag = "htfz" + z.Id;
-                Brush b = z.Dir > 0 ? HtfBullBrush : HtfBearBrush;
-                if (z.Valid)
+                chartZones.Add(new Zone { Id = ++objId, Dir = 1, Top = Low[0], Bottom = High[2], Time = Time[1], HtfBar = CurrentBar - 1, Kind = "FVG" });
+                AddChartOrderBlock(1);
+            }
+            if (Low[2] - High[0] >= minGap)
+            {
+                chartZones.Add(new Zone { Id = ++objId, Dir = -1, Top = Low[2], Bottom = High[0], Time = Time[1], HtfBar = CurrentBar - 1, Kind = "FVG" });
+                AddChartOrderBlock(-1);
+            }
+
+            foreach (Zone z in chartZones)
+            {
+                if (!z.Valid || z.HtfBar >= CurrentBar - 1) continue;
+                if ((z.Dir > 0 && Close[0] < z.Bottom) || (z.Dir < 0 && Close[0] > z.Top))
                 {
-                    DrawBox(tag, z.Time, z.Top, Time[0], z.Bottom, b, HtfArrayOpacity);
-                    if (!z.Drawn) DrawLabel(tag + "T", HtfMinutes + "m " + z.Kind, z.Time, z.Dir > 0 ? z.Bottom : z.Top, b, z.Dir > 0 ? -12 : 12);
-                    z.Drawn = true;
+                    z.Valid = false;
+                    z.EndBar = CurrentBar;
+                    z.EndTime = Time[0];
                 }
-                else if (!z.Finalized)
+            }
+            if (chartZones.Count > 500)
+            {
+                foreach (Zone z in chartZones.Take(200)) HideZone(chartSet, z);
+                chartZones.RemoveRange(0, 200);
+            }
+
+            int n = ArraySwingStrength;
+            if (CurrentBar < 2 * n) return;
+            bool isHigh = true, isLow = true;
+            for (int i = 1; i <= n; i++)
+            {
+                if (!(High[n] > High[n + i] && High[n] >= High[n - i])) isHigh = false;
+                if (!(Low[n] < Low[n + i] && Low[n] <= Low[n - i])) isLow = false;
+            }
+            if (isHigh) AddPivot(chartSet, CurrentBar - n, true, High[n]);
+            if (isLow) AddPivot(chartSet, CurrentBar - n, false, Low[n]);
+        }
+
+        // Bullish OB = last down-close candle before the displacement that created the bullish FVG (mirror for bearish).
+        private void AddChartOrderBlock(int dir)
+        {
+            for (int i = 2; i <= 6 && i <= CurrentBar; i++)
+            {
+                bool opposite = dir > 0 ? Close[i] < Open[i] : Close[i] > Open[i];
+                if (!opposite) continue;
+                int bar = CurrentBar - i;
+                if (chartZones.Any(z => z.Kind == "OB" && z.HtfBar == bar && z.Dir == dir)) return;
+                chartZones.Add(new Zone { Id = ++objId, Dir = dir, Top = High[i], Bottom = Low[i], Time = Time[i], HtfBar = bar, Kind = "OB" });
+                return;
+            }
+        }
+
+        // Swings alternate high / low; two highs in a row keep the higher one (two lows keep the lower one)
+        private static void AddPivot(ArraySet set, int bar, bool isHigh, double price)
+        {
+            if (set == null) return;
+            List<Pivot> p = set.Pivots;
+            if (p.Count > 0 && p[p.Count - 1].IsHigh == isHigh)
+            {
+                Pivot last = p[p.Count - 1];
+                if (isHigh ? price > last.Price : price < last.Price) { last.Bar = bar; last.Price = price; }
+                return;
+            }
+            p.Add(new Pivot { Bar = bar, IsHigh = isHigh, Price = price });
+            if (p.Count > 300) p.RemoveRange(0, 100);
+        }
+
+        // For each of the last ArrayMaxSwings swings: the leg away from the swing (down from a swing high,
+        // up from a swing low) and its FVG / OBs in that direction. Keep the first and/or last of them.
+        private HashSet<int> SelectArrays(ArraySet set)
+        {
+            HashSet<int> sel = new HashSet<int>();
+            List<Pivot> pv = set.Pivots;
+            int cur = CurrentBars[set.Bip];
+            for (int i = Math.Max(0, pv.Count - ArrayMaxSwings); i < pv.Count; i++)
+            {
+                Pivot a = pv[i];
+                int from = a.Bar - 2;                                   // the OB that made the swing sits at / just before it
+                int to = i + 1 < pv.Count ? pv[i + 1].Bar : cur;
+                int legDir = a.IsHigh ? -1 : 1;
+                List<Zone> leg = new List<Zone>();
+                foreach (Zone z in set.Zones)
                 {
-                    z.Finalized = true;
-                    if (!z.Drawn) continue;
-                    if (KeepMitigatedBoxes) DrawBox(tag, z.Time, z.Top, z.EndTime, z.Bottom, b, HtfArrayOpacity);
-                    else { RemoveDrawObject(tag); RemoveDrawObject(tag + "T"); }
+                    if (z.Dir != legDir || z.HtfBar < from || z.HtfBar > to) continue;
+                    if (z.Kind == "FVG" && !ShowArrayFvgs) continue;
+                    if (z.Kind == "OB" && !ShowArrayObs) continue;
+                    leg.Add(z);
                 }
+                if (leg.Count == 0) continue;
+                leg.Sort((x, y) => x.HtfBar != y.HtfBar ? x.HtfBar.CompareTo(y.HtfBar) : (x.Kind == "OB" ? -1 : 1));
+                List<Zone> keep = new List<Zone>();
+                switch (ArraysPerSwing)
+                {
+                    case MMXMArraysPerSwing.FirstOnly: keep.Add(leg[0]); break;
+                    case MMXMArraysPerSwing.LastOnly: keep.Add(leg[leg.Count - 1]); break;
+                    case MMXMArraysPerSwing.All: keep.AddRange(leg); break;
+                    default: keep.Add(leg[0]); keep.Add(leg[leg.Count - 1]); break;
+                }
+                foreach (Zone z in keep)
+                    if (z.Valid || KeepMitigatedBoxes || ArrayExtension == MMXMBoxExtension.ToCurrentBar) sel.Add(z.Id);
+            }
+            return sel;
+        }
+
+        private void DrawArraySet(ArraySet set)
+        {
+            if (set == null || CurrentBars[set.Bip] < 3) return;
+            HashSet<int> sel = SelectArrays(set);
+            int cur = CurrentBars[set.Bip];
+
+            foreach (Zone z in set.Zones)
+            {
+                if (!sel.Contains(z.Id))
+                {
+                    if (set.Shown.Contains(z.Id)) HideZone(set, z);
+                    continue;
+                }
+
+                int endBar;
+                switch (ArrayExtension)
+                {
+                    case MMXMBoxExtension.ToCurrentBar: endBar = cur; break;
+                    case MMXMBoxExtension.FixedBars: endBar = Math.Min(cur, z.HtfBar + ArrayExtendBars); break;
+                    case MMXMBoxExtension.None: endBar = Math.Min(cur, z.HtfBar + (z.Kind == "FVG" ? 1 : 0)); break;
+                    default: endBar = z.Valid || z.EndBar < 0 ? cur : z.EndBar; break;
+                }
+                DateTime endTime = Times[set.Bip][Math.Max(0, cur - endBar)];
+                if (set.Shown.Contains(z.Id) && z.DrawnEnd == endTime) continue;   // nothing changed
+
+                bool fvg = z.Kind == "FVG";
+                Brush b = z.Dir > 0 ? (fvg ? HtfBullBrush : ObBullBrush) : (fvg ? HtfBearBrush : ObBearBrush);
+                string tag = "az" + z.Id;
+                DrawBox(tag, z.Time, z.Top, endTime, z.Bottom, b, HtfArrayOpacity);
+                if (!set.Shown.Contains(z.Id))
+                    DrawLabel(tag + "T", set.TfName + " " + (z.Dir > 0 ? "+" : "-") + z.Kind, z.Time, z.Dir > 0 ? z.Bottom : z.Top, b, z.Dir > 0 ? -12 : 12);
+                z.DrawnEnd = endTime;
+                set.Shown.Add(z.Id);
+            }
+        }
+
+        private void HideZone(ArraySet set, Zone z)
+        {
+            if (!set.Shown.Remove(z.Id)) return;
+            RemoveDrawObject("az" + z.Id);
+            RemoveDrawObject("az" + z.Id + "T");
+        }
+
+        private static string MinutesName(int minutes)
+        {
+            if (minutes >= 1440 && minutes % 1440 == 0) return (minutes / 1440) + "D";
+            if (minutes >= 60 && minutes % 60 == 0) return (minutes / 60) + "h";
+            return minutes + "m";
+        }
+
+        private static string BarsPeriodName(BarsPeriod bp)
+        {
+            switch (bp.BarsPeriodType)
+            {
+                case BarsPeriodType.Minute: return MinutesName(bp.Value);
+                case BarsPeriodType.Day: return bp.Value + "D";
+                case BarsPeriodType.Week: return bp.Value + "W";
+                case BarsPeriodType.Month: return bp.Value + "M";
+                default: return bp.Value + " " + bp.BarsPeriodType;
             }
         }
 
@@ -1547,9 +1737,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (s.ArrayHit != null)
             {
                 Brush ab = d > 0 ? HtfBullBrush : HtfBearBrush;
-                if (!ShowHtfArrays)
+                if (!ShowHtfArrays || ArrayDisplay == MMXMArrayDisplay.ChartTimeframe)
                     DrawBox("arr" + s.Id, s.ArrayHit.Time, s.ArrayHit.Top, Time[0], s.ArrayHit.Bottom, ab, HtfArrayOpacity);
-                DrawLabel("arrT" + s.Id, "SMR in " + HtfMinutes + "m " + s.ArrayHit.Kind, CurrentBar - s.ExtremeBar, s.Extreme, ab, -d * 28);
+                DrawLabel("arrT" + s.Id, "SMR in " + MinutesName(HtfMinutes) + " " + s.ArrayHit.Kind, CurrentBar - s.ExtremeBar, s.Extreme, ab, -d * 28);
             }
         }
 
@@ -1879,78 +2069,117 @@ namespace NinjaTrader.NinjaScript.Strategies
         public string LabelBrushSerializable { get { return Serialize.BrushToString(LabelBrush); } set { LabelBrush = Serialize.StringToBrush(value); } }
 
         // ---------- 8. Visuals - boxes ----------
-        [Display(Name = "Show HTF FVG / OB boxes", Order = 1, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "Show FVG / OB boxes", Order = 1, GroupName = "8. Visuals - boxes")]
         public bool ShowHtfArrays { get; set; }
 
+        [Display(Name = "FVG / OB timeframe", Description = "ChartTimeframe = the chart you opened (1h chart -> 1h FVG/OB, 4h -> 4h, 30m -> 30m). HtfInput = the 'HTF minutes' series. Trade logic always uses 'HTF minutes'.", Order = 2, GroupName = "8. Visuals - boxes")]
+        public MMXMArrayDisplay ArrayDisplay { get; set; }
+
+        [Display(Name = "FVG / OB per swing", Description = "For each swing high / low: show the first and last FVG/OB of the move away from it (or only first / only last / all).", Order = 3, GroupName = "8. Visuals - boxes")]
+        public MMXMArraysPerSwing ArraysPerSwing { get; set; }
+
+        [Range(1, 20)]
+        [Display(Name = "FVG / OB swing strength", Description = "Bars each side that confirm a swing high / low for the per-swing filter (chart timeframe).", Order = 4, GroupName = "8. Visuals - boxes")]
+        public int ArraySwingStrength { get; set; }
+
+        [Range(1, 100)]
+        [Display(Name = "FVG / OB recent swings", Description = "How many of the latest swings get their FVG/OB drawn.", Order = 5, GroupName = "8. Visuals - boxes")]
+        public int ArrayMaxSwings { get; set; }
+
+        [Display(Name = "Show FVGs", Order = 6, GroupName = "8. Visuals - boxes")]
+        public bool ShowArrayFvgs { get; set; }
+
+        [Display(Name = "Show order blocks", Order = 7, GroupName = "8. Visuals - boxes")]
+        public bool ShowArrayObs { get; set; }
+
+        [Display(Name = "FVG / OB extension", Description = "UntilMitigated = extend right until a candle closes through. FixedBars = fixed length. ToCurrentBar = always to the latest bar. None = only the candles that formed it.", Order = 8, GroupName = "8. Visuals - boxes")]
+        public MMXMBoxExtension ArrayExtension { get; set; }
+
+        [Range(1, 5000)]
+        [Display(Name = "FVG / OB extension bars (FixedBars)", Order = 9, GroupName = "8. Visuals - boxes")]
+        public int ArrayExtendBars { get; set; }
+
         [XmlIgnore]
-        [Display(Name = "HTF bullish array color", Order = 2, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "Bullish OB color", Order = 10, GroupName = "8. Visuals - boxes")]
+        public Brush ObBullBrush { get; set; }
+        [Browsable(false)]
+        public string ObBullBrushSerializable { get { return Serialize.BrushToString(ObBullBrush); } set { ObBullBrush = Serialize.StringToBrush(value); } }
+
+        [XmlIgnore]
+        [Display(Name = "Bearish OB color", Order = 11, GroupName = "8. Visuals - boxes")]
+        public Brush ObBearBrush { get; set; }
+        [Browsable(false)]
+        public string ObBearBrushSerializable { get { return Serialize.BrushToString(ObBearBrush); } set { ObBearBrush = Serialize.StringToBrush(value); } }
+
+        [XmlIgnore]
+        [Display(Name = "Bullish FVG color", Order = 22, GroupName = "8. Visuals - boxes")]
         public Brush HtfBullBrush { get; set; }
         [Browsable(false)]
         public string HtfBullBrushSerializable { get { return Serialize.BrushToString(HtfBullBrush); } set { HtfBullBrush = Serialize.StringToBrush(value); } }
 
         [XmlIgnore]
-        [Display(Name = "HTF bearish array color", Order = 3, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "Bearish FVG color", Order = 23, GroupName = "8. Visuals - boxes")]
         public Brush HtfBearBrush { get; set; }
         [Browsable(false)]
         public string HtfBearBrushSerializable { get { return Serialize.BrushToString(HtfBearBrush); } set { HtfBearBrush = Serialize.StringToBrush(value); } }
 
         [Range(0, 100)]
-        [Display(Name = "HTF array opacity %", Order = 4, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "FVG / OB opacity %", Order = 24, GroupName = "8. Visuals - boxes")]
         public int HtfArrayOpacity { get; set; }
 
-        [Display(Name = "Show chart-TF FVG boxes", Order = 5, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "Show chart-TF FVG boxes", Order = 25, GroupName = "8. Visuals - boxes")]
         public bool ShowLtfFvgs { get; set; }
 
         [XmlIgnore]
-        [Display(Name = "Bullish FVG color", Description = "Also used for the MMBM entry zone.", Order = 6, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "Bullish FVG color", Description = "Also used for the MMBM entry zone.", Order = 26, GroupName = "8. Visuals - boxes")]
         public Brush LtfBullFvgBrush { get; set; }
         [Browsable(false)]
         public string LtfBullFvgBrushSerializable { get { return Serialize.BrushToString(LtfBullFvgBrush); } set { LtfBullFvgBrush = Serialize.StringToBrush(value); } }
 
         [XmlIgnore]
-        [Display(Name = "Bearish FVG color", Description = "Also used for the MMSM entry zone.", Order = 7, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "Bearish FVG color", Description = "Also used for the MMSM entry zone.", Order = 27, GroupName = "8. Visuals - boxes")]
         public Brush LtfBearFvgBrush { get; set; }
         [Browsable(false)]
         public string LtfBearFvgBrushSerializable { get { return Serialize.BrushToString(LtfBearFvgBrush); } set { LtfBearFvgBrush = Serialize.StringToBrush(value); } }
 
         [Range(0, 100)]
-        [Display(Name = "Chart-TF FVG opacity %", Order = 8, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "Chart-TF FVG opacity %", Order = 28, GroupName = "8. Visuals - boxes")]
         public int LtfFvgOpacity { get; set; }
 
-        [Display(Name = "Keep mitigated boxes", Description = "Off = boxes disappear when price closes through them. On = they stay, ending at the mitigation bar.", Order = 9, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "Keep mitigated boxes", Description = "Off = boxes disappear when price closes through them. On = they stay, ending at the mitigation bar.", Order = 29, GroupName = "8. Visuals - boxes")]
         public bool KeepMitigatedBoxes { get; set; }
 
-        [Display(Name = "Show Asia / London boxes", Order = 10, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "Show Asia / London boxes", Order = 30, GroupName = "8. Visuals - boxes")]
         public bool ShowSessionBoxes { get; set; }
 
         [XmlIgnore]
-        [Display(Name = "Asia box color", Order = 11, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "Asia box color", Order = 31, GroupName = "8. Visuals - boxes")]
         public Brush AsiaBrush { get; set; }
         [Browsable(false)]
         public string AsiaBrushSerializable { get { return Serialize.BrushToString(AsiaBrush); } set { AsiaBrush = Serialize.StringToBrush(value); } }
 
         [XmlIgnore]
-        [Display(Name = "London box color", Order = 12, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "London box color", Order = 32, GroupName = "8. Visuals - boxes")]
         public Brush LondonBrush { get; set; }
         [Browsable(false)]
         public string LondonBrushSerializable { get { return Serialize.BrushToString(LondonBrush); } set { LondonBrush = Serialize.StringToBrush(value); } }
 
         [Range(0, 100)]
-        [Display(Name = "Session box opacity %", Order = 13, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "Session box opacity %", Order = 33, GroupName = "8. Visuals - boxes")]
         public int SessionOpacity { get; set; }
 
         [Range(0, 100)]
-        [Display(Name = "Entry zone opacity %", Order = 14, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "Entry zone opacity %", Order = 34, GroupName = "8. Visuals - boxes")]
         public int EntryZoneOpacity { get; set; }
 
         [XmlIgnore]
-        [Display(Name = "OTE zone color", Order = 15, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "OTE zone color", Order = 35, GroupName = "8. Visuals - boxes")]
         public Brush OteZoneBrush { get; set; }
         [Browsable(false)]
         public string OteZoneBrushSerializable { get { return Serialize.BrushToString(OteZoneBrush); } set { OteZoneBrush = Serialize.StringToBrush(value); } }
 
         [XmlIgnore]
-        [Display(Name = "Breaker box color", Order = 16, GroupName = "8. Visuals - boxes")]
+        [Display(Name = "Breaker box color", Order = 36, GroupName = "8. Visuals - boxes")]
         public Brush BreakerBrush { get; set; }
         [Browsable(false)]
         public string BreakerBrushSerializable { get { return Serialize.BrushToString(BreakerBrush); } set { BreakerBrush = Serialize.StringToBrush(value); } }

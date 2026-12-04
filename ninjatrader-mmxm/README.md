@@ -71,6 +71,21 @@ On the chart, every entry gets:
 
 The MSS line's colour, width, style (solid, dash, dot) and label text are set in *9. Visuals*.
 
+### FVG / order block boxes (input group *8. Visuals - boxes*)
+
+![FVG / OB per swing](docs/fvg_ob_per_swing.png)
+
+| Input | Default | What it does |
+|---|---|---|
+| **FVG / OB timeframe** | `ChartTimeframe` | Draws the FVG/OBs of the chart you opened: a 1h chart shows 1h boxes, 4h shows 4h, 30m shows 30m. `HtfInput` draws the *HTF minutes* series instead. Either way, the trade logic (*Require SMR inside HTF array*) uses *HTF minutes*. |
+| **FVG / OB per swing** | `FirstAndLast` | For each swing high, it looks at the move **down** from it (bearish FVG/OBs). For each swing low, the move **up** (bullish ones). It shows only the **first** box of that move, usually the OB that made the swing, and the **last** one before the next swing. Other choices: `FirstOnly`, `LastOnly`, `All`. |
+| FVG / OB swing strength | 3 | How many bars on each side confirm a swing high or low for this filter. |
+| FVG / OB recent swings | 6 | How many of the latest swings get boxes. |
+| Show FVGs / Show order blocks | on / on | Shows or hides each kind. |
+| **FVG / OB extension** | `UntilMitigated` | `UntilMitigated` extends a box to the right until a candle closes through it. `FixedBars` draws a fixed length (*FVG / OB extension bars*, 20). `ToCurrentBar` always extends to the latest bar, even after mitigation. `None` covers only the candles that formed it. |
+| Keep mitigated boxes | off | When off, a box disappears once price closes through it. When on, it stays. |
+| Colours | blue / purple FVG, teal / orange OB | Bullish and bearish colours for FVGs and for OBs, plus opacity. |
+
 ### MMXM phase boxes (input group *10. MMXM phases*)
 
 The strategy finds price **consolidations** on the chart timeframe: at least *Consolidation min bars* bars (default 8) whose total height fits inside *Consolidation max height* × ATR(14) (default 2.0).
@@ -100,7 +115,7 @@ Every box and line has its own on/off switch, colour and opacity in the input gr
 
 | Drawing | Default | Settings |
 |---|---|---|
-| Higher-timeframe FVG / OB boxes (labelled, for example, `60m FVG`) | on | bullish colour, bearish colour, opacity |
+| FVG / OB boxes (labelled, for example, `1h +OB` or `4h -FVG`) | on | timeframe, per-swing filter, extension, FVG and OB colours, opacity (see below) |
 | Chart-timeframe FVG boxes | off | bullish colour, bearish colour, opacity |
 | Asia / London range boxes | **off** | colour for each, opacity |
 | Original consolidation / accumulation / re-accumulation / distribution boxes | on | colour for each, opacity (group 10) |
