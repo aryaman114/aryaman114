@@ -29,6 +29,11 @@ sizing   = input.string("Risk %", "Position sizing", options=["Risk %", "Fixed q
 riskPct  = input.float(1.0, "Risk % of equity", minval=0.01, group=grpR)
 fixedQty = input.float(1.0, "Fixed qty", minval=0.0001, group=grpR)
 
+grpB = "Break even"
+useBE    = input.bool(true, "Move SL to entry once in profit", group=grpB)
+beR      = input.float(1.0, "Profit needed (R, 1R = entry to original SL)", minval=0.1, step=0.1, group=grpB)
+beOffset = input.float(0.0, "Lock in this much beyond entry (price)", minval=0, group=grpB)
+
 grpN = "Sessions (New York time)"
 useAsia     = input.bool(true, "Trade Asia session", group=grpN)
 asiaSess    = input.session("1900-0400", "Asia session", group=grpN)
@@ -208,6 +213,8 @@ calcQty(float entry, float stop) =>
     sizing == "Risk %" ? (dist > 0 ? strategy.equity * riskPct / 100 / dist : 0.0) : fixedQty
 
 var string pendDir = ""
+var float tradeStop = na     // original SL of the latest order (defines 1R)
+var bool beDone = false
 var int pendBar = na
 
 // Session end flatten
@@ -215,6 +222,19 @@ if closeOutside and not inSess and inSess[1]
     strategy.close_all(comment="Session end")
     strategy.cancel_all()
     pendDir := ""
+
+// Break even (checked on bar close: stop moves from the next bar onwards)
+if strategy.position_size == 0
+    beDone := false
+else if useBE and not beDone and not na(tradeStop) and strategy.opentrades.entry_bar_index(0) < bar_index   // skip the fill candle: its high/low may come from before the fill
+    float ep = strategy.position_avg_price
+    float risk = math.abs(ep - tradeStop)
+    if strategy.position_size > 0 and high - ep >= beR * risk
+        strategy.exit("Long SL", from_entry="Long", stop=ep + beOffset, comment="BE")
+        beDone := true
+    else if strategy.position_size < 0 and ep - low >= beR * risk
+        strategy.exit("Short SL", from_entry="Short", stop=ep - beOffset, comment="BE")
+        beDone := true
 
 // EMA14 exits
 if strategy.position_size > 0 and longExitSig
@@ -246,6 +266,7 @@ if inSess and strategy.position_size == 0
                 strategy.cancel_all()
                 strategy.entry("Long", strategy.long, qty=q, limit=entry, comment="MSS-FVG buy")
                 strategy.exit("Long SL", from_entry="Long", stop=stop, comment="SL")
+                tradeStop := stop
                 pendDir := "L"
                 pendBar := bar_index
                 box.new(bar_index - k - 2, gHi, bar_index + expiryBars, gLo, border_color=color.new(color.teal, 40), bgcolor=color.new(color.teal, 85))
@@ -264,6 +285,7 @@ if inSess and strategy.position_size == 0
                 strategy.cancel_all()
                 strategy.entry("Short", strategy.short, qty=q, limit=entry, comment="MSS-FVG sell")
                 strategy.exit("Short SL", from_entry="Short", stop=stop, comment="SL")
+                tradeStop := stop
                 pendDir := "S"
                 pendBar := bar_index
                 box.new(bar_index - k - 2, gHi, bar_index + expiryBars, gLo, border_color=color.new(color.red, 40), bgcolor=color.new(color.red, 85))

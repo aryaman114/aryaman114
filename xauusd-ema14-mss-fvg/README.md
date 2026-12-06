@@ -37,6 +37,9 @@ All logic runs on the **5-minute** timeframe, on **closed candles only**.
    - **Candle B** (the next candle): closes with its **whole body below** EMA 14.
 
    The trade closes at the open of the following candle. This EMA 14 cross is the **only target**: there is no fixed take profit.
+9. **Break even**: once the trade is **1R in profit**, the stop loss moves to the entry price.
+   - 1R = the distance from entry to the original stop loss.
+   - Example: entry 2650.00, stop 2645.00 (R = $5). When price reaches 2655.00, the stop moves to 2650.00.
 
 ### Sell (mirror image)
 
@@ -50,6 +53,7 @@ All logic runs on the **5-minute** timeframe, on **closed candles only**.
    - The bearish order block is the **last bullish candle** (close > open) before the down-move that created the FVG.
    - Same fallback to the MSS leg high.
 8. **Exit**: one candle's body crosses EMA 14 and closes **above** it, then the next candle closes with its **whole body above** EMA 14.
+9. **Break even**: once price has moved 1R down from entry, the stop loss moves to the entry price.
 
 ### Order handling
 
@@ -79,6 +83,8 @@ All logic runs on the **5-minute** timeframe, on **closed candles only**.
 | Asia session (NY time) | 19:00–04:00 | Can be switched off |
 | New York session (NY time) | 08:00–17:00 | Can be switched off |
 | Max spread (MT5) | 60 points | New orders are skipped above this |
+| Break even | on, at 1R | Profit needed before the stop moves to entry |
+| Break-even offset | 0 | Lock in a little profit beyond entry (MT5: points, TradingView: price). Spread and commission mean an exact-entry stop can still close at a small loss |
 
 ---
 
@@ -107,6 +113,10 @@ All logic runs on the **5-minute** timeframe, on **closed candles only**.
 ---
 
 ## Notes and assumptions
+
+- **Break-even timing**:
+  - **MT5**: checked on every tick, so the stop moves as soon as price reaches 1R.
+  - **TradingView**: checked when the candle closes, so the stop moves from the next candle. A candle that touches 1R and then reverses to the stop in the same candle can show a full loss on TradingView, where MT5 would have closed at break even.
 
 These points weren't covered by the original rules, so they were set as follows. Change them in the settings if your view differs.
 

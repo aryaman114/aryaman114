@@ -15,7 +15,7 @@
 //|   - Buy and sell are exact mirror images of each other.          |
 //+------------------------------------------------------------------+
 #property copyright "aryaman114"
-#property version   "1.30"
+#property version   "1.40"
 #property description "XAUUSD M5: EMA14 filter + MSS + FVG-midpoint limit entry, EMA14 body-cross exit. Asia + New York sessions."
 
 #include <Trade/Trade.mqh>
@@ -62,6 +62,11 @@ input ENUM_SL_MODE   InpSlMode           = SL_ORDER_BLOCK;
 input int            InpObLookback       = 5;       // Order block: max bars to search past the leg low
 input double         InpSlBufferPoints   = 50;      // Extra distance beyond SL level (points)
 input int            InpMaxSpreadPoints  = 60;      // Skip new orders if spread is above this (points)
+
+input group "Break even"
+input bool           InpUseBreakEven     = true;    // Move SL to entry once in profit
+input double         InpBreakEvenR       = 1.0;     // Profit needed, in R (1R = entry to original SL)
+input double         InpBreakEvenOffset  = 0;       // Lock in this many points beyond entry (0 = exact entry)
 
 input group "Sessions (times are New York time)"
 input int            InpServerToNYHours  = 7;       // Broker server time minus New York time (hours)
@@ -437,6 +442,57 @@ void DeleteOrders(const int type, const string why)
      }
   }
 
+//+------------------------------------------------------------------+
+//| Break even: once price is InpBreakEvenR x initial risk in profit,|
+//| move SL to entry (+ offset). Runs on every tick.                 |
+//| Initial risk = open price to current SL while SL is still on the |
+//| losing side of entry, so the check needs no stored state.        |
+//+------------------------------------------------------------------+
+void ManageBreakEven()
+  {
+   if(!InpUseBreakEven)
+      return;
+   double stops = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
+   double bid   = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   double ask   = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong t = PositionGetTicket(i);
+      if(t == 0) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
+
+      double open = PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl   = PositionGetDouble(POSITION_SL);
+      double tp   = PositionGetDouble(POSITION_TP);
+      if(sl <= 0)
+         continue;
+
+      if(PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY)
+        {
+         if(sl >= open) continue;                       // already at break even
+         double risk = open - sl;
+         if(bid - open < InpBreakEvenR * risk) continue;
+         double newSl = NormPrice(open + InpBreakEvenOffset * _Point);
+         if(newSl <= sl || newSl > bid - stops) continue;
+         if(g_trade.PositionModify(t, newSl, tp))
+            PrintFormat("Buy #%I64u moved to break even: SL %s", t, DoubleToString(newSl, _Digits));
+        }
+      else
+        {
+         if(sl <= open) continue;
+         double risk = sl - open;
+         if(open - ask < InpBreakEvenR * risk) continue;
+         double newSl = NormPrice(open - InpBreakEvenOffset * _Point);
+         if(newSl >= sl || newSl < ask + stops) continue;
+         if(g_trade.PositionModify(t, newSl, tp))
+            PrintFormat("Sell #%I64u moved to break even: SL %s", t, DoubleToString(newSl, _Digits));
+        }
+     }
+  }
+
+//+------------------------------------------------------------------+
 void ExpireOrders()
   {
    int maxAge = InpOrderExpiryBars * PeriodSeconds(TF);
@@ -526,6 +582,8 @@ bool PlaceLimit(const bool isBuy, const Setup &st)
 //+------------------------------------------------------------------+
 void OnTick()
   {
+   ManageBreakEven();                               // every tick
+
    datetime t0 = iTime(_Symbol, TF, 0);
    if(t0 == 0 || t0 == g_lastBar)
       return;
