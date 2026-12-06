@@ -216,19 +216,35 @@ Optimize on one period and confirm on a period it has not seen.
 3. Paste the whole `.pine` file, click **Save**, then **Add to chart**.
 4. Results appear in the **Strategy Tester** tab. Open **Settings** (gear icon) to change any input.
 
-### What it shows on the chart
-- **Kill zones** shaded: purple = Asia, blue = New York
-- **H4 equilibrium** (50%) line: buys only below it, sells only above it
-- For each setup:
-  - "SSL/BSL swept" label
-  - **MSS** dashed line
-  - **FVG** box
-  - red **risk** box and green **reward** box, labelled with SL, entry, TP, quantity and money
-- **Panel** (top-right):
-  - H4 bias, kill zone and status
-  - risk per trade and reward:risk
-  - open order or trade, with P/L in R
-  - today, this week and net profit
+### What it marks on the chart
+Each item can be switched on or off in **Settings → Inputs → Chart markings**.
+
+| Marking | What you see |
+|---|---|
+| **H4 structure** | `H4 HH / HL / LH / LL` swing labels, dotted H4 swing levels, gold `H4 BOS ▲ / ▼` line and label |
+| **Premium / discount** | H4 dealing range shaded **red (premium, sell zone)** above the EQ 50% line and **green (discount, buy zone)** below, named at the right edge |
+| **PDH / PDL** | Previous day high and low lines with price labels |
+| **Kill zones** | A box around each **Asia** (purple) and **New York** (blue) session, growing with the session high and low |
+| **M5 swings** | Small triangles above swing highs and below swing lows |
+| **Liquidity** | **BSL** lines above swing highs and **SSL** lines below swing lows, extended until price takes them, then marked `BSL swept` / `SSL swept` |
+| **Fair value gaps** | Every FVG (green ▲ / red ▼), extended until filled, then greyed out |
+| **Traded setup** | `1. SWEEP`, `2. MSS` line, `3. FVG` box, `4. ENTRY`, red **SL / risk** box and green **TP / reward** box, labelled with price, quantity and money |
+| **Cancelled orders** | `x cancelled: expired / kill zone ended / target reached without fill` |
+| **Results** | `WIN +$48.88 (+1.0R)` / `LOSS -$48.88 (-1.0R)` at the exit |
+| **Panel** | H4 bias, kill zone, status, risk, reward:risk, open order/trade, today, this week, net profit |
+
+### Modification options (Settings → Inputs)
+| Group | You can change |
+|---|---|
+| **H4 bias** | Bias timeframe (default 4H), swing strength, premium/discount filter on/off |
+| **M5 entry** | Swing strength, sweep window, liquidity look-back, ATR length, displacement size, minimum FVG size, **entry level inside the FVG** (edge / 50% / far edge), order expiry |
+| **Risk & reward** | Risk mode (% or fixed money), risk %, risk money, **reward:risk** (1:1 default), SL buffer, min/max SL, quantity step, break-even on/off + trigger + lock, structure trailing on/off |
+| **Account protection** | One trade per kill zone, max trades per day, daily and weekly loss limits, weekly profit target |
+| **Kill zones** | Asia on/off + times, New York on/off + times (NY time), cancel at session end, Friday close on/off + time |
+| **Chart markings** | Every marking above on/off, max liquidity lines, max open FVGs |
+| **Style** | Colours (bullish, bearish, liquidity, MSS/BOS, setup FVG, Asia, NY, entry/EQ), label and panel text size, line width, liquidity line style, FVG transparency, risk/reward box length, panel position |
+
+**Properties** tab (TradingView's own settings): initial capital, commission, slippage, and the "verify price for limit orders" option.
 
 ### Alerts
 **Create alert** → condition **XAU ICT** → **"alert() function calls only"**. Each new order sends a message like this:

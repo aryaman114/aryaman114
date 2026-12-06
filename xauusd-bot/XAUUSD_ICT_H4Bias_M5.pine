@@ -12,7 +12,7 @@
 // =====================================================================================
 strategy("XAUUSD ICT: H4 Bias + M5 Sweep/MSS/FVG", shorttitle = "XAU ICT", overlay = true,
      initial_capital = 10000, currency = currency.USD, pyramiding = 0, max_bars_back = 500,
-     max_boxes_count = 300, max_lines_count = 300, max_labels_count = 300,
+     max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500,
      commission_type = strategy.commission.cash_per_contract, commission_value = 0.0, slippage = 2)
 
 // ---------------------------------------------------------------- inputs
@@ -61,13 +61,42 @@ cancelAtEnd = input.bool(true, "Cancel unfilled order when the kill zone ends", 
 closeFri    = input.bool(true, "Close everything on Friday", group = grpS)
 friClose    = input.int(1500, "Friday close time, NY (HHMM)", group = grpS)
 
-grpV = "Visuals"
-showDraw  = input.bool(true, "Draw setups (sweep, MSS, FVG, risk/reward boxes)", group = grpV)
-showKZ    = input.bool(true, "Shade kill zones", group = grpV)
-showEq    = input.bool(true, "Plot H4 equilibrium (50%) line", group = grpV)
-showPanel = input.bool(true, "Show panel", group = grpV)
+grpV = "Chart markings"
+showDraw    = input.bool(true, "Trade setups: 1 sweep, 2 MSS, 3 FVG, 4 entry + SL/TP boxes", group = grpV)
+showResults = input.bool(true, "Trade results (WIN / LOSS labels)", group = grpV)
+showH4      = input.bool(true, "H4 structure: HH/HL/LH/LL, BOS, premium / discount, EQ", group = grpV)
+showSwings  = input.bool(true, "M5 swing highs / lows", group = grpV)
+showLiq     = input.bool(true, "Liquidity lines (BSL / SSL) until swept", group = grpV)
+maxLiq      = input.int(8, "  Max liquidity lines per side", minval = 1, maxval = 50, group = grpV)
+showFVG     = input.bool(true, "All fair value gaps until filled", group = grpV)
+maxFVG      = input.int(12, "  Max open FVGs", minval = 1, maxval = 100, group = grpV)
+showPD      = input.bool(true, "Previous day high / low (PDH / PDL)", group = grpV)
+showKZBox   = input.bool(true, "Kill zone boxes (session high / low)", group = grpV)
+showKZbg    = input.bool(false, "Shade kill zone background", group = grpV)
+showPanel   = input.bool(true, "Show panel", group = grpV)
 
 TZ = "America/New_York"
+
+grpC = "Style: colours, sizes, lines"
+cBull      = input.color(#26a69a, "Bullish / reward / discount", group = grpC)
+cBear      = input.color(#ef5350, "Bearish / risk / premium", group = grpC)
+cLiq       = input.color(#ff9f43, "Liquidity, sweeps, swings, PDH / PDL", group = grpC)
+cMSS       = input.color(#f5c542, "MSS / BOS", group = grpC)
+cSetup     = input.color(#4f8cff, "Traded setup FVG", group = grpC)
+cAsia      = input.color(#9c27b0, "Asia kill zone", group = grpC)
+cNY        = input.color(#2196f3, "New York kill zone", group = grpC)
+cText      = input.color(#e8ecf4, "Entry / EQ", group = grpC)
+lblSizeIn  = input.string("Small", "Label & panel text size", options = ["Tiny", "Small", "Normal", "Large"], group = grpC)
+lineW      = input.int(1, "Line width", minval = 1, maxval = 4, group = grpC)
+liqStyleIn = input.string("Solid", "Liquidity line style", options = ["Solid", "Dashed", "Dotted"], group = grpC)
+fvgTransp  = input.int(88, "FVG box transparency (0 = solid, 100 = invisible)", minval = 0, maxval = 100, group = grpC)
+zoneBars   = input.int(48, "Risk / reward box length (bars)", minval = 5, maxval = 400, group = grpC)
+panelPosIn = input.string("Top right", "Panel position", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = grpC)
+
+lblSize  = lblSizeIn == "Tiny" ? size.tiny : lblSizeIn == "Normal" ? size.normal : lblSizeIn == "Large" ? size.large : size.small
+liqStyle = liqStyleIn == "Dashed" ? line.style_dashed : liqStyleIn == "Dotted" ? line.style_dotted : line.style_solid
+panelPos = panelPosIn == "Top left" ? position.top_left : panelPosIn == "Bottom right" ? position.bottom_right :
+     panelPosIn == "Bottom left" ? position.bottom_left : position.top_right
 
 // ---------------------------------------------------------------- H4 bias (market structure)
 // Close above the last swing high = bullish BOS, close below the last swing low = bearish BOS.
@@ -84,28 +113,49 @@ f_bias(int kk) =>
     var int trend = 0
     var float hiSinceSL = na
     var float loSinceSH = na
+    var int bosCnt = 0
+    var float bosLvl = na
+    var int bosDir = 0
+    var int shCnt = 0
+    var int slCnt = 0
+    var int shCode = 0
+    var int slCode = 0
     if not na(ph)
+        shCode := na(sh) ? 0 : ph > sh ? 1 : -1     // 1 = HH, -1 = LH
         sh := ph
         shBroken := false
         loSinceSH := lk
+        shCnt += 1
     else
         loSinceSH := math.min(loSinceSH, low)
     if not na(pl)
+        slCode := na(sl) ? 0 : pl > sl ? 1 : -1     // 1 = HL, -1 = LL
         sl := pl
         slBroken := false
         hiSinceSL := hk
+        slCnt += 1
     else
         hiSinceSL := math.max(hiSinceSL, high)
     if not shBroken and close > sh
         trend := 1
         shBroken := true
+        bosCnt += 1
+        bosLvl := sh
+        bosDir := 1
     if not slBroken and close < sl
         trend := -1
         slBroken := true
-    float eq = trend == 1 ? (hiSinceSL + sl) / 2 : trend == -1 ? (sh + loSinceSH) / 2 : na
-    [trend[1], eq[1]]   // last CLOSED H4 bar only (no repainting)
+        bosCnt += 1
+        bosLvl := sl
+        bosDir := -1
+    float rHi = trend == 1 ? hiSinceSL : trend == -1 ? sh : na
+    float rLo = trend == 1 ? sl : trend == -1 ? loSinceSH : na
+    float eq = (rHi + rLo) / 2
+    // [1] = last CLOSED H4 bar only (no repainting)
+    [trend[1], eq[1], rHi[1], rLo[1], sh[1], sl[1], bosCnt[1], bosLvl[1], bosDir[1], shCnt[1], shCode[1], slCnt[1], slCode[1]]
 
-[htfTrend, htfEq] = request.security(syminfo.tickerid, biasTF, f_bias(biasK), lookahead = barmerge.lookahead_on)
+[htfTrend, htfEq, htfHi, htfLo, h4SH, h4SL, h4BosCnt, h4BosLvl, h4BosDir, h4ShCnt, h4ShCode, h4SlCnt, h4SlCode] = request.security(syminfo.tickerid, biasTF, f_bias(biasK), lookahead = barmerge.lookahead_on)
+[pdh, pdl] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
 bias  = nz(htfTrend)
 eqLvl = htfEq
 atr   = ta.atr(atrLen)
@@ -300,6 +350,9 @@ if pending and not inPos
         pending := false
         lastKey := ""          // unfilled: allow another setup this session
         status  := "order cancelled (" + why + ")"
+        if showDraw
+            label.new(bar_index, tEntry, "x cancelled: " + why, style = label.style_label_left,
+                 color = color.new(#8b95ad, 30), textcolor = color.white, size = lblSize)
 
 // ---------------------------------------------------------------- new setup
 dayPct  = (strategy.equity - dayStartEq) / dayStartEq * 100
@@ -353,24 +406,25 @@ if canTrade and setOk
         if showDraw
             int fl = bar_index - (setF + 2)
             box.new(fl, math.max(setTop, setBot), bar_index + expiryBars, math.min(setTop, setBot),
-                 border_color = color.new(#4f8cff, 40), bgcolor = color.new(#4f8cff, 80), text = "FVG",
-                 text_color = color.new(#4f8cff, 0), text_size = size.tiny, text_halign = text.align_left)
-            line.new(bar_index - setH, setLevel, bar_index, setLevel, color = #f5c542, style = line.style_dashed, width = 1)
-            label.new(bar_index - setH, setLevel, "MSS", style = label.style_none, textcolor = #f5c542, size = size.small)
-            label.new(bar_index - setS, setExt, bias == 1 ? "SSL swept" : "BSL swept",
+                 border_color = color.new(cSetup, 40), bgcolor = color.new(cSetup, 80), text = "3. FVG",
+                 text_color = color.new(cSetup, 0), text_size = lblSize, text_halign = text.align_left)
+            line.new(bar_index - setH, setLevel, bar_index, setLevel, color = cMSS, style = line.style_dashed, width = lineW)
+            label.new(bar_index - setH, setLevel, "2. MSS", style = bias == 1 ? label.style_label_lower_right : label.style_label_upper_right,
+                 color = color.new(cMSS, 20), textcolor = color.black, size = lblSize)
+            label.new(bar_index - setS, setExt, bias == 1 ? "1. SWEEP (SSL)" : "1. SWEEP (BSL)",
                  style = bias == 1 ? label.style_label_up : label.style_label_down,
-                 color = color.new(#ff9f43, 15), textcolor = color.white, size = size.tiny)
-            int zr = bar_index + 48
+                 color = color.new(cLiq, 15), textcolor = color.white, size = lblSize)
+            int zr = bar_index + zoneBars
             box.new(bar_index, math.max(setEntry, setSL), zr, math.min(setEntry, setSL),
-                 border_color = color.new(#ef5350, 50), bgcolor = color.new(#ef5350, 82))
+                 border_color = color.new(cBear, 50), bgcolor = color.new(cBear, 82))
             box.new(bar_index, math.max(setEntry, setTP), zr, math.min(setEntry, setTP),
-                 border_color = color.new(#26a69a, 50), bgcolor = color.new(#26a69a, 82))
+                 border_color = color.new(cBull, 50), bgcolor = color.new(cBull, 82))
             label.new(zr, setSL, "SL " + str.tostring(setSL, format.mintick) + "  " + f_money(-tRiskMoney),
-                 style = label.style_label_left, color = color.new(#ef5350, 20), textcolor = color.white, size = size.small)
-            label.new(zr, setEntry, "ENTRY " + str.tostring(setEntry, format.mintick) + "  qty " + str.tostring(qty),
-                 style = label.style_label_left, color = color.new(#e8ecf4, 20), textcolor = color.black, size = size.small)
+                 style = label.style_label_left, color = color.new(cBear, 20), textcolor = color.white, size = lblSize)
+            label.new(zr, setEntry, "4. ENTRY " + str.tostring(setEntry, format.mintick) + "  qty " + str.tostring(qty),
+                 style = label.style_label_left, color = color.new(cText, 20), textcolor = color.black, size = lblSize)
             label.new(zr, setTP, "TP " + str.tostring(setTP, format.mintick) + "  " + f_money(rewardMoney) + "  (1:" + str.tostring(rr) + ")",
-                 style = label.style_label_left, color = color.new(#26a69a, 20), textcolor = color.white, size = size.small)
+                 style = label.style_label_left, color = color.new(cBull, 20), textcolor = color.white, size = lblSize)
 
 // exit orders (stop + target); re-sent every bar so break-even / trail updates apply
 if pending or strategy.position_size != 0
@@ -379,15 +433,186 @@ if pending or strategy.position_size != 0
     else if tDir == -1
         strategy.exit("S exit", "S", stop = stopPx, limit = tTP, comment_loss = "SL", comment_profit = "TP")
 
-// ---------------------------------------------------------------- visuals
-bgcolor(showKZ and sess == 1 ? color.new(#9c27b0, 92) : showKZ and sess == 2 ? color.new(#2196f3, 92) : na, title = "Kill zones")
-plot(showEq ? eqLvl : na, "H4 EQ (50%)", color = color.new(color.gray, 20), style = plot.style_linebr, linewidth = 1)
+// ---------------------------------------------------------------- chart markings
+int barsPerHTF = math.max(1, int(timeframe.in_seconds(biasTF) / timeframe.in_seconds(timeframe.period)))
 
-var table panel = table.new(position.top_right, 2, 9, bgcolor = #151b2b, frame_color = #232b40, frame_width = 1,
+// H4 structure: swing tags (HH/HL/LH/LL) and BOS
+if showH4 and nz(h4ShCnt) != nz(h4ShCnt[1]) and nz(h4ShCnt) > 0
+    label.new(math.max(0, bar_index - barsPerHTF * (biasK + 1)), h4SH,
+         "H4 " + (h4ShCode == 1 ? "HH" : h4ShCode == -1 ? "LH" : "swing high"),
+         style = label.style_label_down, color = color.new(cBear, 25), textcolor = color.white, size = lblSize)
+if showH4 and nz(h4SlCnt) != nz(h4SlCnt[1]) and nz(h4SlCnt) > 0
+    label.new(math.max(0, bar_index - barsPerHTF * (biasK + 1)), h4SL,
+         "H4 " + (h4SlCode == 1 ? "HL" : h4SlCode == -1 ? "LL" : "swing low"),
+         style = label.style_label_up, color = color.new(cBull, 25), textcolor = color.white, size = lblSize)
+if showH4 and nz(h4BosCnt) != nz(h4BosCnt[1]) and nz(h4BosCnt) > 0
+    line.new(math.max(0, bar_index - barsPerHTF * 3), h4BosLvl, bar_index, h4BosLvl, color = cMSS, width = lineW + 1)
+    label.new(bar_index, h4BosLvl, h4BosDir == 1 ? "H4 BOS ▲ bullish: buys only" : "H4 BOS ▼ bearish: sells only",
+         style = h4BosDir == 1 ? label.style_label_lower_left : label.style_label_upper_left,
+         color = color.new(cMSS, 10), textcolor = color.black, size = lblSize)
+
+// H4 dealing range: premium (red) / discount (green) / EQ
+pHi = plot(showH4 ? htfHi : na, "H4 range high", color = color.new(cBear, 50), style = plot.style_linebr)
+pEq = plot(showH4 ? eqLvl : na, "H4 EQ (50%)", color = color.new(cText, 30), style = plot.style_linebr, linewidth = 1)
+pLo = plot(showH4 ? htfLo : na, "H4 range low", color = color.new(cBull, 50), style = plot.style_linebr)
+fill(pHi, pEq, color = color.new(cBear, 94), title = "Premium")
+fill(pEq, pLo, color = color.new(cBull, 94), title = "Discount")
+plot(showH4 ? h4SH : na, "H4 last swing high", color = color.new(cBear, 40), style = plot.style_circles, linewidth = 1)
+plot(showH4 ? h4SL : na, "H4 last swing low", color = color.new(cBull, 40), style = plot.style_circles, linewidth = 1)
+
+// previous day high / low
+plot(showPD and pdh == pdh[1] ? pdh : na, "PDH", color = color.new(cLiq, 20), style = plot.style_linebr, linewidth = 2)
+plot(showPD and pdl == pdl[1] ? pdl : na, "PDL", color = color.new(cLiq, 20), style = plot.style_linebr, linewidth = 2)
+
+// M5 swing points
+plotshape(showSwings and not na(phv), title = "M5 swing high", style = shape.triangledown, location = location.abovebar,
+     color = color.new(cLiq, 30), offset = -k, size = size.tiny)
+plotshape(showSwings and not na(plv), title = "M5 swing low", style = shape.triangleup, location = location.belowbar,
+     color = color.new(cLiq, 30), offset = -k, size = size.tiny)
+
+// liquidity: buy-side above swing highs, sell-side below swing lows, extended until swept
+var array<line>  bslLines = array.new<line>()
+var array<float> bslLvls  = array.new<float>()
+var array<line>  sslLines = array.new<line>()
+var array<float> sslLvls  = array.new<float>()
+if showLiq
+    if array.size(bslLines) > 0
+        for i = array.size(bslLines) - 1 to 0
+            line ln = array.get(bslLines, i)
+            line.set_x2(ln, bar_index)
+            if high > array.get(bslLvls, i)
+                line.set_style(ln, line.style_dotted)
+                line.set_color(ln, color.new(cLiq, 60))
+                label.new(bar_index, array.get(bslLvls, i), "BSL swept", style = label.style_label_down,
+                     color = color.new(cLiq, 40), textcolor = color.white, size = lblSize)
+                array.remove(bslLines, i)
+                array.remove(bslLvls, i)
+    if array.size(sslLines) > 0
+        for i = array.size(sslLines) - 1 to 0
+            line ln = array.get(sslLines, i)
+            line.set_x2(ln, bar_index)
+            if low < array.get(sslLvls, i)
+                line.set_style(ln, line.style_dotted)
+                line.set_color(ln, color.new(cLiq, 60))
+                label.new(bar_index, array.get(sslLvls, i), "SSL swept", style = label.style_label_up,
+                     color = color.new(cLiq, 40), textcolor = color.white, size = lblSize)
+                array.remove(sslLines, i)
+                array.remove(sslLvls, i)
+    if not na(phv)
+        array.push(bslLines, line.new(bar_index - k, phv, bar_index, phv, color = color.new(cLiq, 25), width = lineW, style = liqStyle))
+        array.push(bslLvls, phv)
+        if array.size(bslLines) > maxLiq
+            line.delete(array.shift(bslLines))
+            array.shift(bslLvls)
+    if not na(plv)
+        array.push(sslLines, line.new(bar_index - k, plv, bar_index, plv, color = color.new(cLiq, 25), width = lineW, style = liqStyle))
+        array.push(sslLvls, plv)
+        if array.size(sslLines) > maxLiq
+            line.delete(array.shift(sslLines))
+            array.shift(sslLvls)
+
+// every fair value gap, extended until price fills it
+var array<box>   fvgBoxes = array.new<box>()
+var array<float> fvgTops  = array.new<float>()
+var array<float> fvgBots  = array.new<float>()
+var array<int>   fvgDirs  = array.new<int>()
+if showFVG
+    if array.size(fvgBoxes) > 0
+        for i = array.size(fvgBoxes) - 1 to 0
+            box b = array.get(fvgBoxes, i)
+            box.set_right(b, bar_index)
+            bool filled = array.get(fvgDirs, i) == 1 ? low <= array.get(fvgBots, i) : high >= array.get(fvgTops, i)
+            if filled
+                box.set_bgcolor(b, color.new(#8b95ad, 93))
+                box.set_border_color(b, color.new(#8b95ad, 80))
+                box.set_text_color(b, color.new(#8b95ad, 50))
+                array.remove(fvgBoxes, i)
+                array.remove(fvgTops, i)
+                array.remove(fvgBots, i)
+                array.remove(fvgDirs, i)
+    if bar_index > 2 and atr > 0
+        if low - high[2] >= minFvgATR * atr
+            array.push(fvgBoxes, box.new(bar_index - 2, low, bar_index, high[2], border_color = color.new(cBull, 65),
+                 bgcolor = color.new(cBull, fvgTransp), text = "FVG ▲", text_color = color.new(cBull, 20),
+                 text_size = lblSize, text_halign = text.align_right))
+            array.push(fvgTops, low)
+            array.push(fvgBots, high[2])
+            array.push(fvgDirs, 1)
+        if low[2] - high >= minFvgATR * atr
+            array.push(fvgBoxes, box.new(bar_index - 2, low[2], bar_index, high, border_color = color.new(cBear, 65),
+                 bgcolor = color.new(cBear, fvgTransp), text = "FVG ▼", text_color = color.new(cBear, 20),
+                 text_size = lblSize, text_halign = text.align_right))
+            array.push(fvgTops, low[2])
+            array.push(fvgBots, high)
+            array.push(fvgDirs, -1)
+        while array.size(fvgBoxes) > maxFVG
+            array.shift(fvgBoxes)
+            array.shift(fvgTops)
+            array.shift(fvgBots)
+            array.shift(fvgDirs)
+
+// kill zones: box around each session's high / low
+var box   kzBox = na
+var float kzHi  = na
+var float kzLo  = na
+if showKZBox and sess != 0
+    if sess != nz(sess[1])
+        color kc = sess == 1 ? cAsia : cNY
+        kzHi  := high
+        kzLo  := low
+        kzBox := box.new(bar_index, high, bar_index, low, border_color = color.new(kc, 50), bgcolor = color.new(kc, 92),
+             text = sess == 1 ? "ASIA KILL ZONE" : "NEW YORK KILL ZONE", text_color = color.new(kc, 10),
+             text_size = lblSize, text_halign = text.align_left, text_valign = text.align_top)
+    else if not na(kzBox)
+        kzHi := math.max(kzHi, high)
+        kzLo := math.min(kzLo, low)
+        box.set_top(kzBox, kzHi)
+        box.set_bottom(kzBox, kzLo)
+        box.set_right(kzBox, bar_index)
+bgcolor(showKZbg and sess == 1 ? color.new(cAsia, 92) : showKZbg and sess == 2 ? color.new(cNY, 92) : na, title = "Kill zone background")
+
+// trade results
+var int lastClosed = 0
+if showResults and strategy.closedtrades > lastClosed
+    for t = lastClosed to strategy.closedtrades - 1
+        float pr = strategy.closedtrades.profit(t)
+        float rm = tRiskMoney > 0 ? pr / tRiskMoney : na
+        label.new(strategy.closedtrades.exit_bar_index(t), strategy.closedtrades.exit_price(t),
+             (pr >= 0 ? "WIN " : "LOSS ") + f_money(pr) + "  (" + str.tostring(rm, "+0.0;-0.0") + "R)",
+             style = pr >= 0 ? label.style_label_down : label.style_label_up,
+             color = pr >= 0 ? color.new(cBull, 10) : color.new(cBear, 10), textcolor = color.white, size = lblSize)
+lastClosed := strategy.closedtrades
+
+// right-edge names for the levels
+var label lPrem = na
+var label lDisc = na
+var label lEq   = na
+var label lPDH  = na
+var label lPDL  = na
+if barstate.islast
+    label.delete(lPrem)
+    label.delete(lDisc)
+    label.delete(lEq)
+    label.delete(lPDH)
+    label.delete(lPDL)
+    if showH4 and not na(htfHi) and not na(htfLo)
+        lPrem := label.new(bar_index + 3, (htfHi + eqLvl) / 2, "PREMIUM (sell zone)", style = label.style_label_left,
+             color = color.new(cBear, 40), textcolor = color.white, size = lblSize)
+        lEq   := label.new(bar_index + 3, eqLvl, "H4 EQ 50%", style = label.style_label_left,
+             color = color.new(cText, 40), textcolor = color.black, size = lblSize)
+        lDisc := label.new(bar_index + 3, (htfLo + eqLvl) / 2, "DISCOUNT (buy zone)", style = label.style_label_left,
+             color = color.new(cBull, 40), textcolor = color.white, size = lblSize)
+    if showPD and not na(pdh)
+        lPDH := label.new(bar_index + 3, pdh, "PDH " + str.tostring(pdh, format.mintick), style = label.style_label_left,
+             color = color.new(cLiq, 30), textcolor = color.white, size = lblSize)
+        lPDL := label.new(bar_index + 3, pdl, "PDL " + str.tostring(pdl, format.mintick), style = label.style_label_left,
+             color = color.new(cLiq, 30), textcolor = color.white, size = lblSize)
+
+var table panel = table.new(panelPos, 2, 9, bgcolor = #151b2b, frame_color = #232b40, frame_width = 1,
      border_color = #232b40, border_width = 1)
 f_row(int r, string key, string val, color c) =>
-    table.cell(panel, 0, r, key, text_color = #8b95ad, text_size = size.small, text_halign = text.align_left)
-    table.cell(panel, 1, r, val, text_color = c, text_size = size.small, text_halign = text.align_left)
+    table.cell(panel, 0, r, key, text_color = #8b95ad, text_size = lblSize, text_halign = text.align_left)
+    table.cell(panel, 1, r, val, text_color = c, text_size = lblSize, text_halign = text.align_left)
 
 if showPanel and barstate.islast
     float dayPnl  = strategy.equity - dayStartEq
@@ -400,12 +625,12 @@ if showPanel and barstate.islast
              " = " + str.tostring(strategy.openprofit / tRiskMoney, "+0.00;-0.00") + "R"
     else if pending
         posTxt := (tDir == 1 ? "BUY" : "SELL") + " LIMIT " + str.tostring(tEntry, format.mintick) + "  risk " + f_money(-tRiskMoney)
-    f_row(0, "H4 bias", bias == 1 ? "BULLISH (buys only)" : bias == -1 ? "BEARISH (sells only)" : "NONE", bias == 1 ? #26a69a : bias == -1 ? #ef5350 : #8b95ad)
-    f_row(1, "Kill zone", sess == 1 ? "Asia" : sess == 2 ? "New York" : "closed", sess != 0 ? #f5c542 : #8b95ad)
-    f_row(2, "Status", status, #e8ecf4)
-    f_row(3, "Risk / trade", riskTxt, #ef5350)
-    f_row(4, "Reward : risk", str.tostring(rr) + " : 1  (target " + f_money(riskMoney * rr) + ")", #26a69a)
-    f_row(5, "Order / trade", posTxt, #e8ecf4)
-    f_row(6, "Today", f_money(dayPnl) + "  (" + str.tostring(dayPct, "+0.00;-0.00") + "%)  trades " + str.tostring(tradesToday), dayPnl >= 0 ? #26a69a : #ef5350)
-    f_row(7, "This week", f_money(weekPnl) + "  (" + str.tostring(weekPct, "+0.00;-0.00") + "%)", weekPnl >= 0 ? #26a69a : #ef5350)
-    f_row(8, "Net profit", f_money(strategy.netprofit) + "  |  trades " + str.tostring(strategy.closedtrades), strategy.netprofit >= 0 ? #26a69a : #ef5350)
+    f_row(0, "H4 bias", bias == 1 ? "BULLISH (buys only)" : bias == -1 ? "BEARISH (sells only)" : "NONE", bias == 1 ? cBull : bias == -1 ? cBear : #8b95ad)
+    f_row(1, "Kill zone", sess == 1 ? "Asia" : sess == 2 ? "New York" : "closed", sess != 0 ? cMSS : #8b95ad)
+    f_row(2, "Status", status, cText)
+    f_row(3, "Risk / trade", riskTxt, cBear)
+    f_row(4, "Reward : risk", str.tostring(rr) + " : 1  (target " + f_money(riskMoney * rr) + ")", cBull)
+    f_row(5, "Order / trade", posTxt, cText)
+    f_row(6, "Today", f_money(dayPnl) + "  (" + str.tostring(dayPct, "+0.00;-0.00") + "%)  trades " + str.tostring(tradesToday), dayPnl >= 0 ? cBull : cBear)
+    f_row(7, "This week", f_money(weekPnl) + "  (" + str.tostring(weekPct, "+0.00;-0.00") + "%)", weekPnl >= 0 ? cBull : cBear)
+    f_row(8, "Net profit", f_money(strategy.netprofit) + "  |  trades " + str.tostring(strategy.closedtrades), strategy.netprofit >= 0 ? cBull : cBear)
