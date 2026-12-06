@@ -2,6 +2,7 @@
 // =====================================================================================
 //  XAUUSD ICT strategy for TradingView
 //  H4 bias   : market structure (break of structure) + premium / discount
+//  Intraday  : bias from the last market structure shift (MSS) on M15 (changeable)
 //  M5 entry  : liquidity sweep -> market structure shift (displacement) -> limit in FVG
 //  Sessions  : Asia and New York kill zones only (New York time, DST automatic)
 //  Risk      : fixed % or fixed money per trade, reward:risk 1:1 by default
@@ -20,6 +21,13 @@ grpB = "H4 bias: market structure"
 biasTF  = input.timeframe("240", "Bias timeframe", group = grpB)
 biasK   = input.int(2, "Bias swing strength (bars each side)", minval = 1, group = grpB)
 usePD   = input.bool(true, "Buy only in discount / sell only in premium", group = grpB)
+
+grpI = "Intraday bias: market structure shift (MSS)"
+biasMode  = input.string("H4 + intraday MSS agree", "Trade direction decided by",
+     options = ["H4 + intraday MSS agree", "Intraday MSS only", "H4 only"], group = grpI)
+mssTF     = input.timeframe("15", "MSS timeframe (intraday bias)", group = grpI)
+mssK      = input.int(2, "MSS swing strength (bars each side)", minval = 1, group = grpI)
+mssMaxAge = input.int(0, "Intraday bias expires N hours after its MSS (0 = never)", minval = 0, group = grpI)
 
 grpE = "M5 entry: sweep -> MSS -> FVG"
 k          = input.int(2, "Swing strength (bars each side)", minval = 1, group = grpE)
@@ -65,6 +73,8 @@ grpV = "Chart markings"
 showDraw    = input.bool(true, "Trade setups: 1 sweep, 2 MSS, 3 FVG, 4 entry + SL/TP boxes", group = grpV)
 showResults = input.bool(true, "Trade results (WIN / LOSS labels)", group = grpV)
 showH4      = input.bool(true, "H4 structure: HH/HL/LH/LL, BOS, premium / discount, EQ", group = grpV)
+showMSS     = input.bool(true, "Intraday MSS (decides intraday bias) + bias background", group = grpV)
+showMSSbg   = input.bool(true, "  Tint background by intraday bias", group = grpV)
 showSwings  = input.bool(true, "M5 swing highs / lows", group = grpV)
 showLiq     = input.bool(true, "Liquidity lines (BSL / SSL) until swept", group = grpV)
 maxLiq      = input.int(8, "  Max liquidity lines per side", minval = 1, maxval = 50, group = grpV)
@@ -106,6 +116,7 @@ f_bias(int kk) =>
     float pl = ta.pivotlow(low, kk, kk)
     float hk = ta.highest(high, kk + 1)
     float lk = ta.lowest(low, kk + 1)
+    int tk = time[kk]
     var float sh = na
     var float sl = na
     var bool shBroken = true
@@ -120,9 +131,17 @@ f_bias(int kk) =>
     var int slCnt = 0
     var int shCode = 0
     var int slCode = 0
+    var int shT = 0
+    var int slT = 0
+    var int mssCnt = 0
+    var float mssLvl = na
+    var int mssDir = 0
+    var int mssSwT = 0
+    var int mssT = 0
     if not na(ph)
         shCode := na(sh) ? 0 : ph > sh ? 1 : -1     // 1 = HH, -1 = LH
         sh := ph
+        shT := tk
         shBroken := false
         loSinceSH := lk
         shCnt += 1
@@ -131,18 +150,31 @@ f_bias(int kk) =>
     if not na(pl)
         slCode := na(sl) ? 0 : pl > sl ? 1 : -1     // 1 = HL, -1 = LL
         sl := pl
+        slT := tk
         slBroken := false
         hiSinceSL := hk
         slCnt += 1
     else
         hiSinceSL := math.max(hiSinceSL, high)
     if not shBroken and close > sh
+        if trend != 1                                  // break against the trend = MSS
+            mssCnt += 1
+            mssLvl := sh
+            mssDir := 1
+            mssSwT := shT
+            mssT := time
         trend := 1
         shBroken := true
         bosCnt += 1
         bosLvl := sh
         bosDir := 1
     if not slBroken and close < sl
+        if trend != -1
+            mssCnt += 1
+            mssLvl := sl
+            mssDir := -1
+            mssSwT := slT
+            mssT := time
         trend := -1
         slBroken := true
         bosCnt += 1
@@ -152,11 +184,15 @@ f_bias(int kk) =>
     float rLo = trend == 1 ? sl : trend == -1 ? loSinceSH : na
     float eq = (rHi + rLo) / 2
     // [1] = last CLOSED H4 bar only (no repainting)
-    [trend[1], eq[1], rHi[1], rLo[1], sh[1], sl[1], bosCnt[1], bosLvl[1], bosDir[1], shCnt[1], shCode[1], slCnt[1], slCode[1]]
+    [trend[1], eq[1], rHi[1], rLo[1], sh[1], sl[1], bosCnt[1], bosLvl[1], bosDir[1], shCnt[1], shCode[1], slCnt[1], slCode[1], mssCnt[1], mssLvl[1], mssDir[1], mssSwT[1], mssT[1]]
 
-[htfTrend, htfEq, htfHi, htfLo, h4SH, h4SL, h4BosCnt, h4BosLvl, h4BosDir, h4ShCnt, h4ShCode, h4SlCnt, h4SlCode] = request.security(syminfo.tickerid, biasTF, f_bias(biasK), lookahead = barmerge.lookahead_on)
+[htfTrend, htfEq, htfHi, htfLo, h4SH, h4SL, h4BosCnt, h4BosLvl, h4BosDir, h4ShCnt, h4ShCode, h4SlCnt, h4SlCode, h4MssCnt, h4MssLvl, h4MssDir, h4MssSwT, h4MssT] = request.security(syminfo.tickerid, biasTF, f_bias(biasK), lookahead = barmerge.lookahead_on)
+[iTrend, iEq, iHi, iLo, iSH, iSL, iBosCnt, iBosLvl, iBosDir, iShCnt, iShCode, iSlCnt, iSlCode, iMssCnt, iMssLvl, iMssDir, iMssSwT, iMssT] = request.security(syminfo.tickerid, mssTF, f_bias(mssK), lookahead = barmerge.lookahead_on)
 [pdh, pdl] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
-bias  = nz(htfTrend)
+h4Bias   = nz(htfTrend)
+mssStale = mssMaxAge > 0 and nz(iMssT) > 0 and (time_close - iMssT) / 3600000.0 > mssMaxAge
+intraBias = mssStale ? 0 : nz(iTrend)
+bias = biasMode == "H4 only" ? h4Bias : biasMode == "Intraday MSS only" ? intraBias : (h4Bias == intraBias ? h4Bias : 0)
 eqLvl = htfEq
 atr   = ta.atr(atrLen)
 
@@ -365,7 +401,8 @@ riskMoney = riskMode == "Percent" ? balance * riskPct / 100 : riskMoneyIn
 flat = not inPos and not pending
 if flat and not isFriClose
     status := sess == 0 ? "waiting for kill zone" :
-         bias == 0 ? "no clear H4 structure" :
+         bias == 0 ? (biasMode == "H4 + intraday MSS agree" and h4Bias != 0 and intraBias != 0 ? "H4 and intraday MSS disagree" :
+                      h4Bias == 0 and biasMode != "Intraday MSS only" ? "no clear H4 structure" : "no intraday MSS bias") :
          onePerSess and lastKey == sessKey ? "already traded this kill zone" :
          tradesToday >= maxPerDay ? "max trades today" :
          dayPct <= -dayLossPct ? "daily loss limit hit" :
@@ -450,6 +487,17 @@ if showH4 and nz(h4BosCnt) != nz(h4BosCnt[1]) and nz(h4BosCnt) > 0
     label.new(bar_index, h4BosLvl, h4BosDir == 1 ? "H4 BOS ▲ bullish: buys only" : "H4 BOS ▼ bearish: sells only",
          style = h4BosDir == 1 ? label.style_label_lower_left : label.style_label_upper_left,
          color = color.new(cMSS, 10), textcolor = color.black, size = lblSize)
+
+// intraday MSS: line from the broken swing to the candle that closed through it (decides intraday bias)
+string mssTfTxt = timeframe.in_seconds(mssTF) >= 3600 ? str.tostring(timeframe.in_seconds(mssTF) / 3600) + "H" : str.tostring(timeframe.in_seconds(mssTF) / 60) + "m"
+if showMSS and nz(iMssCnt) != nz(iMssCnt[1]) and nz(iMssCnt) > 0
+    color mc = iMssDir == 1 ? cBull : cBear
+    line.new(iMssSwT, iMssLvl, time, iMssLvl, xloc = xloc.bar_time, color = mc, width = lineW + 1)
+    label.new(time, iMssLvl, mssTfTxt + " MSS " + (iMssDir == 1 ? "▲ intraday BULLISH: buys" : "▼ intraday BEARISH: sells"),
+         xloc = xloc.bar_time, style = iMssDir == 1 ? label.style_label_lower_left : label.style_label_upper_left,
+         color = color.new(mc, 10), textcolor = color.white, size = lblSize)
+bgcolor(showMSS and showMSSbg and intraBias == 1 ? color.new(cBull, 96) : showMSS and showMSSbg and intraBias == -1 ? color.new(cBear, 96) : na,
+     title = "Intraday bias background")
 
 // H4 dealing range: premium (red) / discount (green) / EQ
 pHi = plot(showH4 ? htfHi : na, "H4 range high", color = color.new(cBear, 50), style = plot.style_linebr)
@@ -608,7 +656,7 @@ if barstate.islast
         lPDL := label.new(bar_index + 3, pdl, "PDL " + str.tostring(pdl, format.mintick), style = label.style_label_left,
              color = color.new(cLiq, 30), textcolor = color.white, size = lblSize)
 
-var table panel = table.new(panelPos, 2, 9, bgcolor = #151b2b, frame_color = #232b40, frame_width = 1,
+var table panel = table.new(panelPos, 2, 11, bgcolor = #151b2b, frame_color = #232b40, frame_width = 1,
      border_color = #232b40, border_width = 1)
 f_row(int r, string key, string val, color c) =>
     table.cell(panel, 0, r, key, text_color = #8b95ad, text_size = lblSize, text_halign = text.align_left)
@@ -625,12 +673,18 @@ if showPanel and barstate.islast
              " = " + str.tostring(strategy.openprofit / tRiskMoney, "+0.00;-0.00") + "R"
     else if pending
         posTxt := (tDir == 1 ? "BUY" : "SELL") + " LIMIT " + str.tostring(tEntry, format.mintick) + "  risk " + f_money(-tRiskMoney)
-    f_row(0, "H4 bias", bias == 1 ? "BULLISH (buys only)" : bias == -1 ? "BEARISH (sells only)" : "NONE", bias == 1 ? cBull : bias == -1 ? cBear : #8b95ad)
-    f_row(1, "Kill zone", sess == 1 ? "Asia" : sess == 2 ? "New York" : "closed", sess != 0 ? cMSS : #8b95ad)
-    f_row(2, "Status", status, cText)
-    f_row(3, "Risk / trade", riskTxt, cBear)
-    f_row(4, "Reward : risk", str.tostring(rr) + " : 1  (target " + f_money(riskMoney * rr) + ")", cBull)
-    f_row(5, "Order / trade", posTxt, cText)
-    f_row(6, "Today", f_money(dayPnl) + "  (" + str.tostring(dayPct, "+0.00;-0.00") + "%)  trades " + str.tostring(tradesToday), dayPnl >= 0 ? cBull : cBear)
-    f_row(7, "This week", f_money(weekPnl) + "  (" + str.tostring(weekPct, "+0.00;-0.00") + "%)", weekPnl >= 0 ? cBull : cBear)
-    f_row(8, "Net profit", f_money(strategy.netprofit) + "  |  trades " + str.tostring(strategy.closedtrades), strategy.netprofit >= 0 ? cBull : cBear)
+    string mssTxt = intraBias == 1 ? "BULLISH" : intraBias == -1 ? "BEARISH" : mssStale ? "expired" : "no MSS yet"
+    if not na(iMssLvl) and intraBias != 0
+        mssTxt += "  (" + mssTfTxt + " MSS " + str.tostring(iMssLvl, format.mintick) + ")"
+    f_row(0, "H4 bias", h4Bias == 1 ? "BULLISH" : h4Bias == -1 ? "BEARISH" : "NONE", h4Bias == 1 ? cBull : h4Bias == -1 ? cBear : #8b95ad)
+    f_row(1, "Intraday bias", mssTxt, intraBias == 1 ? cBull : intraBias == -1 ? cBear : #8b95ad)
+    f_row(2, "Trade direction", (bias == 1 ? "BUYS ONLY" : bias == -1 ? "SELLS ONLY" : "NO TRADE") + "  [" + biasMode + "]",
+         bias == 1 ? cBull : bias == -1 ? cBear : #8b95ad)
+    f_row(3, "Kill zone", sess == 1 ? "Asia" : sess == 2 ? "New York" : "closed", sess != 0 ? cMSS : #8b95ad)
+    f_row(4, "Status", status, cText)
+    f_row(5, "Risk / trade", riskTxt, cBear)
+    f_row(6, "Reward : risk", str.tostring(rr) + " : 1  (target " + f_money(riskMoney * rr) + ")", cBull)
+    f_row(7, "Order / trade", posTxt, cText)
+    f_row(8, "Today", f_money(dayPnl) + "  (" + str.tostring(dayPct, "+0.00;-0.00") + "%)  trades " + str.tostring(tradesToday), dayPnl >= 0 ? cBull : cBear)
+    f_row(9, "This week", f_money(weekPnl) + "  (" + str.tostring(weekPct, "+0.00;-0.00") + "%)", weekPnl >= 0 ? cBull : cBear)
+    f_row(10, "Net profit", f_money(strategy.netprofit) + "  |  trades " + str.tostring(strategy.closedtrades), strategy.netprofit >= 0 ? cBull : cBear)

@@ -2,13 +2,14 @@
 //|                                        XAUUSD_ICT_H4Bias_M5.mq5  |
 //|  ICT-style EA for gold (no moving averages):                     |
 //|    H4  : bias from market structure (BOS) + premium / discount   |
+//|    M15 : intraday bias from the last market structure shift (MSS)|
 //|    M5  : liquidity sweep -> MSS with displacement -> FVG entry   |
 //|    When: Asia kill zone and New York kill zone only (NY time)    |
 //|    Risk: fixed %, partial + break-even at 1R, structure trailing |
 //+------------------------------------------------------------------+
 #property copyright "aryaman114"
-#property version   "2.00"
-#property description "XAUUSD ICT model: H4 structure bias, M5 sweep + MSS + FVG entry, Asia & NY kill zones."
+#property version   "2.10"
+#property description "XAUUSD ICT model: H4 structure bias + intraday MSS bias, M5 sweep + MSS + FVG entry, Asia & NY kill zones."
 
 #include <Trade/Trade.mqh>
 
@@ -16,6 +17,13 @@ enum ENUM_RISK_MODE
 {
    RISK_PERCENT     = 0,   // % of balance per trade
    RISK_FIXED_MONEY = 1    // Fixed amount (account currency) per trade
+};
+
+enum ENUM_BIAS_MODE
+{
+   BIAS_H4_AND_MSS = 0,   // H4 bias AND intraday MSS must agree
+   BIAS_MSS_ONLY   = 1,   // Intraday MSS only
+   BIAS_H4_ONLY    = 2    // H4 only
 };
 
 enum ENUM_TP_MODE
@@ -32,6 +40,14 @@ input int             InpBiasSwingStrength  = 2;     // fractal swing: bars on e
 input bool            InpUsePremiumDiscount = true;  // buy only in discount, sell only in premium
 
 //=== M5 entry =======================================================
+input group "=== Intraday bias: market structure shift (MSS) ==="
+input ENUM_BIAS_MODE  InpBiasMode      = BIAS_H4_AND_MSS;
+input ENUM_TIMEFRAMES InpMSSTF         = PERIOD_M15;   // timeframe that decides the intraday bias
+input int             InpMSSBars       = 400;          // bars scanned for intraday structure
+input int             InpMSSSwing      = 2;            // fractal swing: bars on each side
+input int             InpMSSMaxAgeHrs  = 0;            // intraday bias expires N hours after its MSS (0 = never)
+input bool            InpDrawMSS       = true;         // draw every intraday MSS on the chart
+
 input group "=== M5 entry: sweep -> MSS -> FVG ==="
 input ENUM_TIMEFRAMES InpEntryTF          = PERIOD_M5;
 input int             InpSwingStrength    = 2;     // M5 fractal swing: bars on each side
@@ -112,6 +128,15 @@ struct Setup
    datetime fvgTime, mssSwingTime, mssTime, sweepTime;
 };
 
+//--- last market structure shift on a timeframe
+struct MSSInfo
+{
+   int      dir;         // 1 = bullish MSS, -1 = bearish MSS, 0 = none
+   double   level;       // swing that was broken
+   datetime swingTime;   // time of that swing
+   datetime time;        // candle that closed through it
+};
+
 //--- globals
 CTrade   trade;
 int      hATR = INVALID_HANDLE;
@@ -122,6 +147,7 @@ int      asiaS, asiaE, nyS, nyE, friM;
 string   lastTradedSession = "";
 string   stBias = "", stSess = "", stMsg = "";
 uint     lastPanelMs = 0;
+datetime lastMSSDrawn = 0;
 
 //+------------------------------------------------------------------+
 int ParseHM(const string s)
@@ -148,7 +174,7 @@ int OnInit()
    }
    if((InpRiskMode == RISK_PERCENT && InpRiskPercent <= 0) ||
       (InpRiskMode == RISK_FIXED_MONEY && InpRiskMoney <= 0) ||
-      InpRewardRisk <= 0 || InpSwingStrength < 1 || InpBiasSwingStrength < 1)
+      InpRewardRisk <= 0 || InpSwingStrength < 1 || InpBiasSwingStrength < 1 || InpMSSSwing < 1)
    {
       Print("Risk, reward:risk and swing settings must be > 0");
       return INIT_PARAMETERS_INCORRECT;
@@ -192,10 +218,30 @@ void OnTick()
 
    TrailStructure();    // once per M5 bar
 
-   double eq = 0;
-   int bias = GetBias(eq);
-   string biasTxt = bias == 1 ? "BULLISH (buys only)" : bias == -1 ? "BEARISH (sells only)" : "NO CLEAR STRUCTURE";
-   if(eq > 0) biasTxt += StringFormat("  EQ %.2f", eq);
+   double eq = 0, eqI = 0;
+   MSSInfo im;
+   int h4    = GetBias(eq);
+   int intra = GetStructure(InpMSSTF, InpMSSBars, InpMSSSwing, eqI, im);
+   bool stale = InpMSSMaxAgeHrs > 0 && im.time > 0 &&
+                TimeCurrent() - (im.time + PeriodSeconds(InpMSSTF)) > InpMSSMaxAgeHrs * 3600;
+   if(stale) intra = 0;
+   if(InpDrawMSS && im.dir != 0 && im.time != lastMSSDrawn) { DrawMSS(im); lastMSSDrawn = im.time; }
+
+   int bias = InpBiasMode == BIAS_H4_ONLY  ? h4 :
+              InpBiasMode == BIAS_MSS_ONLY ? intra :
+              (h4 == intra ? h4 : 0);
+
+   string tfName = StringSubstr(EnumToString(InpMSSTF), 7);
+   string biasTxt = "H4       : " + (h4 == 1 ? "BULLISH" : h4 == -1 ? "BEARISH" : "no clear structure");
+   if(eq > 0) biasTxt += StringFormat("  (EQ %.2f)", eq);
+   biasTxt += "\nIntraday : " + (intra == 1 ? "BULLISH" : intra == -1 ? "BEARISH" : stale ? "expired" : "no MSS yet");
+   if(im.dir != 0)
+      biasTxt += StringFormat("  (%s MSS %s %.2f at %s)", tfName, im.dir == 1 ? "up" : "down", im.level,
+                              TimeToString(im.time, TIME_DATE | TIME_MINUTES));
+   string modeTxt = InpBiasMode == BIAS_H4_ONLY ? "H4 only" : InpBiasMode == BIAS_MSS_ONLY ? "MSS only" : "H4 + MSS agree";
+   biasTxt += "\nTrade    : " + (bias == 1 ? "BUYS ONLY" : bias == -1 ? "SELLS ONLY" :
+                                 InpBiasMode == BIAS_H4_AND_MSS && h4 != 0 && intra != 0 ? "NO TRADE (H4 and MSS disagree)" : "NO TRADE") +
+              "  [" + modeTxt + "]";
 
    int sess = CurrentSession();
    string sessTxt = sess == 1 ? "Asia KZ" : sess == 2 ? "New York KZ" : "outside kill zones";
@@ -208,7 +254,7 @@ void OnTick()
    if(NewsBlocked())                      { SetStatus(biasTxt, sessTxt, "high-impact USD news"); return; }
    string why;
    if(!RiskLimitsOK(why))                 { SetStatus(biasTxt, sessTxt, why); return; }
-   if(bias == 0)                          { SetStatus(biasTxt, sessTxt, "no trade"); return; }
+   if(bias == 0)                          { SetStatus(biasTxt, sessTxt, "no trade: bias not aligned"); return; }
 
    Setup s;
    if(FindSetup(bias, eq, s))
@@ -376,18 +422,20 @@ bool IsSwingLow(const MqlRates &r[], const int i, const int k, const int n, cons
 }
 
 //+------------------------------------------------------------------+
-//| H4 bias from market structure.                                   |
-//| Walks closed H4 candles oldest -> newest; a close above the last |
-//| swing high = bullish BOS, below the last swing low = bearish BOS.|
-//| eq = 50% of the current dealing range (premium / discount line). |
+//| Market structure on any timeframe.                               |
+//| Walks closed candles oldest -> newest; a close above the last    |
+//| swing high = bullish break, below the last swing low = bearish.  |
+//| A break AGAINST the current trend is a market structure shift    |
+//| (MSS); a break WITH the trend is a break of structure (BOS).     |
+//| Returns the trend; m = the latest MSS; eq = 50% of the range.    |
 //+------------------------------------------------------------------+
-int GetBias(double &eq)
+int GetStructure(const ENUM_TIMEFRAMES tf, const int bars, const int k, double &eq, MSSInfo &m)
 {
    eq = 0;
+   ZeroMemory(m);
    MqlRates h[];
    ArraySetAsSeries(h, true);
-   int n = CopyRates(_Symbol, InpBiasTF, 1, InpBiasBars, h);   // closed bars only
-   int k = InpBiasSwingStrength;
+   int n = CopyRates(_Symbol, tf, 1, bars, h);   // closed bars only
    if(n < 4 * k + 10) return 0;
 
    double sh = 0, sl = 0;
@@ -403,8 +451,16 @@ int GetBias(double &eq)
          if(IsSwingHigh(h, c, k, n, 0)) { sh = h[c].high; shIdx = c; shBroken = false; }
          if(IsSwingLow(h, c, k, n, 0))  { sl = h[c].low;  slIdx = c; slBroken = false; }
       }
-      if(!shBroken && h[t].close > sh) { trend =  1; shBroken = true; }
-      if(!slBroken && h[t].close < sl) { trend = -1; slBroken = true; }
+      if(!shBroken && h[t].close > sh)
+      {
+         if(trend != 1) { m.dir = 1; m.level = sh; m.swingTime = h[shIdx].time; m.time = h[t].time; }
+         trend = 1; shBroken = true;
+      }
+      if(!slBroken && h[t].close < sl)
+      {
+         if(trend != -1) { m.dir = -1; m.level = sl; m.swingTime = h[slIdx].time; m.time = h[t].time; }
+         trend = -1; slBroken = true;
+      }
    }
 
    if(trend == 1 && slIdx >= 0)
@@ -420,6 +476,13 @@ int GetBias(double &eq)
       eq = (sh + lo) / 2.0;
    }
    return trend;
+}
+
+// H4 bias (premium / discount from its dealing range)
+int GetBias(double &eq)
+{
+   MSSInfo m;
+   return GetStructure(InpBiasTF, InpBiasBars, InpBiasSwingStrength, eq, m);
 }
 
 //+------------------------------------------------------------------+
@@ -850,6 +913,22 @@ void DrawLabel(const string name, const datetime t, const double p, const string
    ObjectSetInteger(0, name, OBJPROP_ANCHOR, a);
 }
 
+// intraday market structure shift: line from the broken swing to the candle that closed through it
+void DrawMSS(const MSSInfo &m)
+{
+   string id = "ICT_MSS_" + IntegerToString((long)m.time);
+   datetime t2 = m.time + PeriodSeconds(InpMSSTF);
+   color c = m.dir == 1 ? clrMediumSeaGreen : clrTomato;
+   ObjectCreate(0, id, OBJ_TREND, 0, m.swingTime, m.level, t2, m.level);
+   ObjectSetInteger(0, id, OBJPROP_COLOR, c);
+   ObjectSetInteger(0, id, OBJPROP_WIDTH, 2);
+   ObjectSetInteger(0, id, OBJPROP_RAY_RIGHT, false);
+   string tfName = StringSubstr(EnumToString(InpMSSTF), 7);
+   DrawLabel(id + "_t", t2, m.level, StringFormat(" %s MSS %s: intraday %s", tfName, m.dir == 1 ? "up" : "down",
+             m.dir == 1 ? "BULLISH (buys)" : "BEARISH (sells)"), c, m.dir == 1 ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
+   ChartRedraw();
+}
+
 void DrawSetup(const Setup &s, const double riskM, const double rewardM)
 {
    string id = "ICT_" + IntegerToString((long)s.mssTime);
@@ -895,8 +974,8 @@ void UpdatePanel(const bool force)
    string riskTxt = InpRiskMode == RISK_PERCENT
                     ? StringFormat("%.2f%% of balance = %s", InpRiskPercent, Money(-RiskMoney()))
                     : StringFormat("fixed %s", Money(-RiskMoney()));
-   string txt = "XAUUSD ICT EA  (H4 structure / M5 sweep-MSS-FVG)\n" +
-                "H4 bias  : " + stBias + "\n" +
+   string txt = "XAUUSD ICT EA  (H4 structure + intraday MSS / M5 sweep-MSS-FVG)\n" +
+                stBias + "\n" +
                 "Session  : " + stSess + "\n" +
                 "Status   : " + stMsg + "\n" +
                 "------------- RISK & REWARD -------------\n" +

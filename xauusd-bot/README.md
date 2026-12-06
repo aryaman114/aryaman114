@@ -3,7 +3,8 @@
 An MT5 Expert Advisor for gold (XAUUSD) built on **ICT (Inner Circle Trader) concepts**. It uses **no moving averages**:
 
 - Every trade risks **1R** and targets **1R** (**1 : 1**), sized from your % or $ risk.
-- **4H** decides the bias from **market structure** (break of structure) and **premium/discount**.
+- **4H** decides the higher-timeframe bias from **market structure** (break of structure) and **premium/discount**.
+- **15M** decides the **intraday bias** from the last **market structure shift (MSS)**. By default a trade is taken only when the 4H bias and the intraday MSS bias agree.
 - **5M** times the entry: **liquidity sweep → market structure shift with displacement → limit entry in the fair value gap**.
 - It trades **only in the Asia and New York kill zones**, and takes both buys and sells.
 
@@ -30,6 +31,35 @@ The EA reads closed H4 candles and marks **swing highs and lows** (fractals: a h
 - Sell entries are allowed only in **premium** (above EQ).
 
 This keeps you from buying the top of a move.
+
+### 1b. Intraday bias: market structure shift (MSS)
+
+The EA also reads closed **15-minute** candles (changeable) and tracks their structure the same way:
+- A close through a swing **in the direction of the trend** is a **BOS**: the trend continues.
+- A close through a swing **against the trend** is a **market structure shift (MSS)**: the trend flips.
+
+**The last MSS sets the intraday bias.**
+
+| Last 15M MSS | Intraday bias |
+|---|---|
+| A candle **closed above the last swing high** while structure was bearish | **Bullish**: look for buys |
+| A candle **closed below the last swing low** while structure was bullish | **Bearish**: look for sells |
+
+**Which direction is traded** (input *Bias mode* / *Trade direction decided by*):
+
+| Mode | Buys when | Sells when |
+|---|---|---|
+| **H4 + intraday MSS agree** (default) | H4 bullish **and** last 15M MSS bullish | H4 bearish **and** last 15M MSS bearish |
+| **Intraday MSS only** | Last 15M MSS bullish | Last 15M MSS bearish |
+| **H4 only** (old behaviour) | H4 bullish | H4 bearish |
+
+If H4 and the intraday MSS disagree in the default mode, nothing is traded. The panel shows "H4 and MSS disagree".
+
+**Other settings:**
+- **Expiry:** *Intraday bias expires N hours after its MSS* (0 = never). Use 8–12 to require a fresh shift each session.
+- **Timeframe:** use 15M (default) for a steady intraday bias, 5M for faster flips, 1H for slower ones.
+
+The 5M entry model below still needs its **own** sweep → MSS → FVG in the intraday bias direction.
 
 ---
 
@@ -136,7 +166,9 @@ Example: 5 trades per week at 1:1, at 0.5% risk:
 ### On the chart and panel
 
 - **Chart:** every order draws a **red risk box** (entry → SL) and a **green reward box** (entry → TP). They are labelled with the money amounts, e.g. `RISK -USD 50.00` and `REWARD +USD 50.00  1:1.0`.
+- **Chart (MT5):** every intraday **15M MSS** is drawn as a green/red line from the broken swing, labelled `M15 MSS up: intraday BULLISH (buys)`.
 - **Panel (top-left):**
+  - H4 bias, intraday MSS bias (level and time of the last MSS) and the resulting trade direction
   - risk per trade in % and money, and the reward:risk setting
   - for a pending order: its risk, reward and RR
   - for an open trade: live P/L in money **and in R**, the reward still left, and whether the stop now **locks profit** or still **risks** money
@@ -222,6 +254,7 @@ Each item can be switched on or off in **Settings → Inputs → Chart markings*
 | Marking | What you see |
 |---|---|
 | **H4 structure** | `H4 HH / HL / LH / LL` swing labels, dotted H4 swing levels, gold `H4 BOS ▲ / ▼` line and label |
+| **Intraday MSS** | Green / red line from the broken 15M swing to the candle that closed through it, labelled `15m MSS ▲ intraday BULLISH: buys` / `▼ intraday BEARISH: sells`; light green / red background while the intraday bias is bullish / bearish |
 | **Premium / discount** | H4 dealing range shaded **red (premium, sell zone)** above the EQ 50% line and **green (discount, buy zone)** below, named at the right edge |
 | **PDH / PDL** | Previous day high and low lines with price labels |
 | **Kill zones** | A box around each **Asia** (purple) and **New York** (blue) session, growing with the session high and low |
@@ -231,12 +264,13 @@ Each item can be switched on or off in **Settings → Inputs → Chart markings*
 | **Traded setup** | `1. SWEEP`, `2. MSS` line, `3. FVG` box, `4. ENTRY`, red **SL / risk** box and green **TP / reward** box, labelled with price, quantity and money |
 | **Cancelled orders** | `x cancelled: expired / kill zone ended / target reached without fill` |
 | **Results** | `WIN +$48.88 (+1.0R)` / `LOSS -$48.88 (-1.0R)` at the exit |
-| **Panel** | H4 bias, kill zone, status, risk, reward:risk, open order/trade, today, this week, net profit |
+| **Panel** | H4 bias, intraday (MSS) bias, trade direction, kill zone, status, risk, reward:risk, open order/trade, today, this week, net profit |
 
 ### Modification options (Settings → Inputs)
 | Group | You can change |
 |---|---|
 | **H4 bias** | Bias timeframe (default 4H), swing strength, premium/discount filter on/off |
+| **Intraday bias (MSS)** | **Trade direction decided by**: H4 + intraday MSS agree / intraday MSS only / H4 only; MSS timeframe (default 15M); MSS swing strength; bias expiry in hours |
 | **M5 entry** | Swing strength, sweep window, liquidity look-back, ATR length, displacement size, minimum FVG size, **entry level inside the FVG** (edge / 50% / far edge), order expiry |
 | **Risk & reward** | Risk mode (% or fixed money), risk %, risk money, **reward:risk** (1:1 default), SL buffer, min/max SL, quantity step, break-even on/off + trigger + lock, structure trailing on/off |
 | **Account protection** | One trade per kill zone, max trades per day, daily and weekly loss limits, weekly profit target |
@@ -259,6 +293,7 @@ TradingView sizes orders in **units**:
 | Feature | MT5 | TradingView |
 |---|---|---|
 | H4 structure bias, premium/discount | ✅ | ✅ (non-repainting, uses the last closed H4 bar) |
+| Intraday bias from 15M MSS (3 modes, expiry) | ✅ | ✅ (non-repainting, uses the last closed 15M bar) |
 | Sweep → MSS → FVG entry, limit at CE | ✅ | ✅ |
 | Asia + NY kill zones, NY time, DST automatic | ✅ | ✅ |
 | Risk % or fixed money, reward:risk (1:1 default) | ✅ | ✅ |
