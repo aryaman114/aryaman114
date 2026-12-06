@@ -27,7 +27,11 @@ All logic runs on the **5-minute** timeframe, on **closed candles only**.
    - The most recent FVG is used by default (option: the largest).
    - Skipped if price has already traded back to its midpoint.
 6. **Entry**: a **buy limit at the FVG midpoint** = (FVG low + FVG high) / 2.
-7. **Stop loss**: below the MSS leg low, plus a buffer (option: below the FVG low).
+7. **Stop loss**: below the **order block low**, plus a buffer.
+   - The bullish order block is the **last bearish candle** (close < open) before the up-move that created the FVG.
+   - The search starts at the FVG's first candle and goes back up to 5 candles past the leg low.
+   - If no order block is found, or its low is not below the entry, the stop falls back to the MSS leg low.
+   - Other options: below the MSS leg low, or below the FVG low.
 8. **Exit (target)**: hold until
    - **Candle A**: its body crosses EMA 14 and closes **below** it, then
    - **Candle B** (the next candle): closes with its **whole body below** EMA 14.
@@ -42,7 +46,9 @@ All logic runs on the **5-minute** timeframe, on **closed candles only**.
 4. **MSS leg**: from the highest high between that swing low and the MSS candle, down to the MSS candle.
 5. **FVG**: a bearish gap inside that leg (candle 3's high is below candle 1's low).
 6. **Entry**: a **sell limit at the FVG midpoint**.
-7. **Stop loss**: above the MSS leg high, plus a buffer (option: above the FVG high).
+7. **Stop loss**: above the **order block high**, plus a buffer.
+   - The bearish order block is the **last bullish candle** (close > open) before the down-move that created the FVG.
+   - Same fallback to the MSS leg high.
 8. **Exit**: one candle's body crosses EMA 14 and closes **above** it, then the next candle closes with its **whole body above** EMA 14.
 
 ### Order handling
@@ -66,7 +72,8 @@ All logic runs on the **5-minute** timeframe, on **closed candles only**.
 | FVG to use | Latest | `Latest` or `Largest` |
 | Min FVG size | 0 | MT5: points. TradingView: price |
 | Order expiry | 12 bars | |
-| Stop loss mode | MSS leg extreme | or FVG far edge |
+| Stop loss mode | Order block | or MSS leg extreme, or FVG far edge |
+| Order block lookback | 5 bars | How far past the leg low/high to search for the order block |
 | SL buffer | 50 points / 0.5 | Gold with 2 digits: 50 points = $0.50 |
 | Fixed TP (R) | 0 | 0 = exit only by the EMA 14 rule |
 | Position sizing | Risk 1% | or fixed lots/qty |
@@ -95,6 +102,7 @@ All logic runs on the **5-minute** timeframe, on **closed candles only**.
 3. Results appear in **Strategy Tester**. The chart shows:
    - **MSS triangles**
    - **FVG boxes** with the limit price
+   - **Order block boxes** (OB, green = buy, pink = sell) where the stop loss is placed
    - **Session shading**: purple = Asia, blue = New York
 
 ---
@@ -103,7 +111,7 @@ All logic runs on the **5-minute** timeframe, on **closed candles only**.
 
 These points weren't covered by the original rules, so they were set as follows. Change them in the settings if your view differs.
 
-- **Stop loss**: none was given in the original rules, so one is placed at the MSS leg extreme. Without it, a trade would only exit on the EMA rule, which could mean a very large loss.
+- **Order block**: defined as the last opposite-colour candle before the displacement candle (the middle candle of the FVG).
 - **"Body crossing"**: candle A must open on one side of EMA 14 and close on the other, or gap across it from the previous close.
 - **"Next candle close with body"**: candle B's whole body (open and close) must be beyond EMA 14.
 - **Session filter**: applies to entries only. Open trades are managed by the exit rule unless *close outside sessions* is on.

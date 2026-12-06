@@ -22,7 +22,8 @@ minFvg     = input.float(0.0, "Minimum FVG size (price, 0 = any)", minval=0, gro
 expiryBars = input.int(12, "Cancel unfilled limit order after N bars", minval=1, group=grpF)
 
 grpR = "Risk"
-slMode   = input.string("MSS leg extreme", "Stop loss at", options=["MSS leg extreme", "FVG far edge"], group=grpR)
+slMode   = input.string("Order block", "Stop loss at", options=["Order block", "MSS leg extreme", "FVG far edge"], group=grpR)
+obLookback = input.int(5, "Order block: max bars to search past the leg low", minval=0, maxval=50, group=grpR)
 slBuffer = input.float(0.5, "SL buffer (price)", minval=0, group=grpR)
 rrTarget = input.float(0.0, "Fixed TP in R (0 = EMA14 exit only)", minval=0, group=grpR)
 sizing   = input.string("Risk %", "Position sizing", options=["Risk %", "Fixed qty"], group=grpR)
@@ -112,9 +113,22 @@ if not swLBroken and not na(swL) and close < swL
 plotshape(bullMss, "Bullish MSS", shape.triangleup, location.belowbar, color.teal, size=size.tiny)
 plotshape(bearMss, "Bearish MSS", shape.triangledown, location.abovebar, color.red, size=size.tiny)
 
+// ───────── Order block ─────────
+// Last opposite-colour candle before the displacement candle that created the FVG.
+// Buy: last bearish candle (close < open). Sell: last bullish candle (close > open).
+// Searches from offset 'fromOff' (FVG candle 1) back to 'toOff'. Returns the offset or na.
+findOrderBlock(int fromOff, int toOff, bool bullish) =>
+    int ob = na
+    if toOff >= fromOff
+        for i = fromOff to toOff
+            if (bullish and close[i] < open[i]) or (not bullish and close[i] > open[i])
+                ob := i
+                break
+    ob
+
 // ───────── FVG inside the MSS leg ─────────
 // Buy: leg = lowest low between the broken swing high and the MSS bar, up to the MSS bar.
-// Returns [found, fvgLow, fvgHigh, legLow, fvgOffset]
+// Returns [found, fvgLow, fvgHigh, legLow, fvgOffset, orderBlockOffset]
 buySetup(int swingOff) =>
     int legLen = math.min(swingOff, maxLegBars)
     int lowOff = 0
@@ -146,7 +160,8 @@ buySetup(int swingOff) =>
                         bestK := k
                     if fvgPick == "Latest"
                         break
-    [found, bestLo, bestHi, low[lowOff], bestK]
+    int obOff = found ? findOrderBlock(bestK + 2, lowOff + obLookback, true) : na
+    [found, bestLo, bestHi, low[lowOff], bestK, obOff]
 
 // Sell: exact mirror
 sellSetup(int swingOff) =>
@@ -180,7 +195,8 @@ sellSetup(int swingOff) =>
                         bestK := k
                     if fvgPick == "Latest"
                         break
-    [found, bestLo, bestHi, high[highOff], bestK]
+    int obOff = found ? findOrderBlock(bestK + 2, highOff + obLookback, false) : na
+    [found, bestLo, bestHi, high[highOff], bestK, obOff]
 
 // ───────── Exit rule ─────────
 // Buy exit : previous candle's body crosses and closes below EMA14, current candle closes with whole body below EMA14
@@ -220,10 +236,12 @@ else if pendDir != ""
 // ───────── New entries ─────────
 if inSess and strategy.position_size == 0
     if bullMss and tradeLongs and close > ema
-        [ok, gLo, gHi, legLo, k] = buySetup(bullSwingOff)
+        [ok, gLo, gHi, legLo, k, obOff] = buySetup(bullSwingOff)
         if ok
             float entry = (gLo + gHi) / 2
-            float stop = (slMode == "MSS leg extreme" ? legLo : gLo) - slBuffer
+            bool useOb = slMode == "Order block" and not na(obOff) and low[nz(obOff)] < entry
+            float slBase = useOb ? low[nz(obOff)] : slMode == "FVG far edge" ? gLo : legLo
+            float stop = slBase - slBuffer
             float tp = rrTarget > 0 ? entry + rrTarget * (entry - stop) : na
             float q = calcQty(entry, stop)
             if q > 0 and close > entry and entry > stop
@@ -233,12 +251,16 @@ if inSess and strategy.position_size == 0
                 pendDir := "L"
                 pendBar := bar_index
                 box.new(bar_index - k - 2, gHi, bar_index + expiryBars, gLo, border_color=color.new(color.teal, 40), bgcolor=color.new(color.teal, 85))
+                if not na(obOff)
+                    box.new(bar_index - obOff, high[obOff], bar_index + expiryBars, low[obOff], border_color=color.new(color.green, 30), bgcolor=color.new(color.green, 88), text="OB", text_size=size.tiny, text_color=color.green, text_halign=text.align_left)
                 label.new(bar_index, entry, "Buy limit " + str.tostring(entry, format.mintick), style=label.style_label_left, color=color.new(color.teal, 20), textcolor=color.white, size=size.tiny)
     else if bearMss and tradeShorts and close < ema
-        [ok, gLo, gHi, legHi, k] = sellSetup(bearSwingOff)
+        [ok, gLo, gHi, legHi, k, obOff] = sellSetup(bearSwingOff)
         if ok
             float entry = (gLo + gHi) / 2
-            float stop = (slMode == "MSS leg extreme" ? legHi : gHi) + slBuffer
+            bool useOb = slMode == "Order block" and not na(obOff) and high[nz(obOff)] > entry
+            float slBase = useOb ? high[nz(obOff)] : slMode == "FVG far edge" ? gHi : legHi
+            float stop = slBase + slBuffer
             float tp = rrTarget > 0 ? entry - rrTarget * (stop - entry) : na
             float q = calcQty(entry, stop)
             if q > 0 and close < entry and stop > entry
@@ -248,4 +270,6 @@ if inSess and strategy.position_size == 0
                 pendDir := "S"
                 pendBar := bar_index
                 box.new(bar_index - k - 2, gHi, bar_index + expiryBars, gLo, border_color=color.new(color.red, 40), bgcolor=color.new(color.red, 85))
+                if not na(obOff)
+                    box.new(bar_index - obOff, high[obOff], bar_index + expiryBars, low[obOff], border_color=color.new(color.fuchsia, 30), bgcolor=color.new(color.fuchsia, 88), text="OB", text_size=size.tiny, text_color=color.fuchsia, text_halign=text.align_left)
                 label.new(bar_index, entry, "Sell limit " + str.tostring(entry, format.mintick), style=label.style_label_left, color=color.new(color.red, 20), textcolor=color.white, size=size.tiny)

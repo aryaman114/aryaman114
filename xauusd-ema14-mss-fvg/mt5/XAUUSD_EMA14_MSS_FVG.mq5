@@ -9,11 +9,13 @@
 //|   - Exit         : one M5 candle body crosses and closes through |
 //|                    EMA14, then the next candle closes with its   |
 //|                    whole body on the other side                  |
+//|   - Stop loss    : beyond the order block (last opposite candle  |
+//|                    before the displacement) plus a buffer        |
 //|   - Sessions     : entries only in Asia and/or New York session  |
 //|   - Buy and sell are exact mirror images of each other.          |
 //+------------------------------------------------------------------+
 #property copyright "aryaman114"
-#property version   "1.10"
+#property version   "1.20"
 #property description "XAUUSD M5: EMA14 filter + MSS + FVG-midpoint limit entry, EMA14 body-cross exit. Asia + New York sessions."
 
 #include <Trade/Trade.mqh>
@@ -27,8 +29,9 @@ enum ENUM_FVG_PICK
 
 enum ENUM_SL_MODE
   {
-   SL_LEG_EXTREME = 0, // Beyond the MSS leg low / high
-   SL_FVG_EDGE    = 1  // Beyond the far edge of the FVG
+   SL_ORDER_BLOCK = 0, // Beyond the order block low / high
+   SL_LEG_EXTREME = 1, // Beyond the MSS leg low / high
+   SL_FVG_EDGE    = 2  // Beyond the far edge of the FVG
   };
 
 enum ENUM_LOT_MODE
@@ -55,7 +58,8 @@ input group "Risk"
 input ENUM_LOT_MODE  InpLotMode          = LOT_RISK_PERCENT;
 input double         InpFixedLots        = 0.01;    // Fixed lots (if Fixed lots mode)
 input double         InpRiskPercent      = 1.0;     // Risk % of balance per trade
-input ENUM_SL_MODE   InpSlMode           = SL_LEG_EXTREME;
+input ENUM_SL_MODE   InpSlMode           = SL_ORDER_BLOCK;
+input int            InpObLookback       = 5;       // Order block: max bars to search past the leg low
 input double         InpSlBufferPoints   = 50;      // Extra distance beyond SL level (points)
 input double         InpTakeProfitRR     = 0;       // Fixed TP in R multiples (0 = EMA14 exit only)
 input int            InpMaxSpreadPoints  = 60;      // Skip new orders if spread is above this (points)
@@ -87,6 +91,7 @@ struct Setup
    double            tp;
    double            fvgLow;
    double            fvgHigh;
+   double            obPrice;  // order block low (buy) / high (sell), 0 if none found
   };
 
 CTrade   g_trade;
@@ -119,7 +124,7 @@ int OnInit()
       Print("Session times must be HH:MM");
       return INIT_PARAMETERS_INCORRECT;
      }
-   if(InpSwingLen < 1 || InpMaxLegBars < 3 || InpMaxLegBars + 2 * InpSwingLen + 10 > BARS)
+   if(InpSwingLen < 1 || InpMaxLegBars < 3 || InpObLookback < 0 || InpMaxLegBars + 2 * InpSwingLen + 10 > BARS)
      {
       Print("Invalid swing / leg settings");
       return INIT_PARAMETERS_INCORRECT;
@@ -208,6 +213,25 @@ bool IsPivotLow(const MqlRates &r[], const int p, const int L)
   }
 
 //+------------------------------------------------------------------+
+//| Order block = last opposite-colour candle before the displacement|
+//| candle that created the FVG.                                     |
+//|  Buy : last bearish candle (close < open) at or before FVG c1    |
+//|  Sell: last bullish candle (close > open) at or before FVG c1    |
+//| Searches from shift 'from' (FVG candle 1) back to shift 'to'.    |
+//| Returns the shift, or -1 if none found.                          |
+//+------------------------------------------------------------------+
+int FindOrderBlock(const MqlRates &r[], const int from, const int to, const bool bullish)
+  {
+   int last = MathMin(to, BARS - 1);
+   for(int i = from; i <= last; i++)
+     {
+      if(bullish  && r[i].close < r[i].open) return i;
+      if(!bullish && r[i].close > r[i].open) return i;
+     }
+   return -1;
+  }
+
+//+------------------------------------------------------------------+
 //| Buy setup: FVG inside the bullish MSS leg                        |
 //|  leg = lowest low between the broken swing high and the MSS bar  |
 //|        up to the MSS bar (shift 1)                               |
@@ -224,6 +248,7 @@ Setup BuildBuySetup(const MqlRates &r[], const int swingShift)
          lowShift = i;
 
    double bestLo = 0, bestHi = 0;
+   int    bestK  = 0;
    bool   found  = false;
    // bullish FVG: candle k (newest) low > candle k+2 (oldest) high, all 3 candles inside the leg
    for(int k = 1; k + 2 <= lowShift; k++)
@@ -241,7 +266,7 @@ Setup BuildBuySetup(const MqlRates &r[], const int swingShift)
          continue;
       if(!found || (InpFvgPick == FVG_LARGEST && gHi - gLo > bestHi - bestLo))
         {
-         found = true; bestLo = gLo; bestHi = gHi;
+         found = true; bestLo = gLo; bestHi = gHi; bestK = k;
         }
       if(InpFvgPick == FVG_LATEST)
          break;
@@ -252,7 +277,13 @@ Setup BuildBuySetup(const MqlRates &r[], const int swingShift)
    st.fvgLow  = bestLo;
    st.fvgHigh = bestHi;
    st.entry   = (bestLo + bestHi) / 2.0;
-   double base = (InpSlMode == SL_LEG_EXTREME) ? r[lowShift].low : bestLo;
+   int obShift = FindOrderBlock(r, bestK + 2, lowShift + InpObLookback, true);
+   st.obPrice = (obShift > 0) ? r[obShift].low : 0;
+   double base = r[lowShift].low;                     // leg low (also the fallback if no order block)
+   if(InpSlMode == SL_ORDER_BLOCK && obShift > 0 && r[obShift].low < st.entry)
+      base = r[obShift].low;
+   else if(InpSlMode == SL_FVG_EDGE)
+      base = bestLo;
    st.sl      = base - InpSlBufferPoints * _Point;
    st.tp      = (InpTakeProfitRR > 0) ? st.entry + InpTakeProfitRR * (st.entry - st.sl) : 0;
    st.valid   = (st.entry > st.sl);
@@ -274,6 +305,7 @@ Setup BuildSellSetup(const MqlRates &r[], const int swingShift)
          highShift = i;
 
    double bestLo = 0, bestHi = 0;
+   int    bestK  = 0;
    bool   found  = false;
    // bearish FVG: candle k (newest) high < candle k+2 (oldest) low
    for(int k = 1; k + 2 <= highShift; k++)
@@ -291,7 +323,7 @@ Setup BuildSellSetup(const MqlRates &r[], const int swingShift)
          continue;
       if(!found || (InpFvgPick == FVG_LARGEST && gHi - gLo > bestHi - bestLo))
         {
-         found = true; bestLo = gLo; bestHi = gHi;
+         found = true; bestLo = gLo; bestHi = gHi; bestK = k;
         }
       if(InpFvgPick == FVG_LATEST)
          break;
@@ -302,7 +334,13 @@ Setup BuildSellSetup(const MqlRates &r[], const int swingShift)
    st.fvgLow  = bestLo;
    st.fvgHigh = bestHi;
    st.entry   = (bestLo + bestHi) / 2.0;
-   double base = (InpSlMode == SL_LEG_EXTREME) ? r[highShift].high : bestHi;
+   int obShift = FindOrderBlock(r, bestK + 2, highShift + InpObLookback, false);
+   st.obPrice = (obShift > 0) ? r[obShift].high : 0;
+   double base = r[highShift].high;                   // leg high (also the fallback if no order block)
+   if(InpSlMode == SL_ORDER_BLOCK && obShift > 0 && r[obShift].high > st.entry)
+      base = r[obShift].high;
+   else if(InpSlMode == SL_FVG_EDGE)
+      base = bestHi;
    st.sl      = base + InpSlBufferPoints * _Point;
    st.tp      = (InpTakeProfitRR > 0) ? st.entry - InpTakeProfitRR * (st.sl - st.entry) : 0;
    st.valid   = (st.sl > st.entry);
@@ -478,11 +516,12 @@ bool PlaceLimit(const bool isBuy, const Setup &st)
              ? g_trade.BuyLimit(lots, entry, _Symbol, sl, tp, ORDER_TIME_GTC, 0, "MSS-FVG buy")
              : g_trade.SellLimit(lots, entry, _Symbol, sl, tp, ORDER_TIME_GTC, 0, "MSS-FVG sell");
    if(ok)
-      PrintFormat("%s limit %.2f lots @ %s  SL %s  TP %s  (FVG %s - %s)",
+      PrintFormat("%s limit %.2f lots @ %s  SL %s  TP %s  (FVG %s - %s, OB %s)",
                   isBuy ? "Buy" : "Sell", lots,
                   DoubleToString(entry, _Digits), DoubleToString(sl, _Digits),
                   tp > 0 ? DoubleToString(tp, _Digits) : "EMA exit",
-                  DoubleToString(st.fvgLow, _Digits), DoubleToString(st.fvgHigh, _Digits));
+                  DoubleToString(st.fvgLow, _Digits), DoubleToString(st.fvgHigh, _Digits),
+                  st.obPrice > 0 ? DoubleToString(st.obPrice, _Digits) : "none");
    else
       PrintFormat("Order failed: %d %s", g_trade.ResultRetcode(), g_trade.ResultRetcodeDescription());
    return ok;
