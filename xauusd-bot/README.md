@@ -34,6 +34,8 @@ This keeps you from buying the top of a move.
 
 ### 1b. Intraday bias: market structure shift (MSS)
 
+![Intraday bias from the MSS](mss_bias.png)
+
 The EA also reads closed **15-minute** candles (changeable) and tracks their structure the same way:
 - A close through a swing **in the direction of the trend** is a **BOS**: the trend continues.
 - A close through a swing **against the trend** is a **market structure shift (MSS)**: the trend flips.
