@@ -1,0 +1,411 @@
+//@version=6
+// =====================================================================================
+//  XAUUSD ICT strategy for TradingView
+//  H4 bias   : market structure (break of structure) + premium / discount
+//  M5 entry  : liquidity sweep -> market structure shift (displacement) -> limit in FVG
+//  Sessions  : Asia and New York kill zones only (New York time, DST automatic)
+//  Risk      : fixed % or fixed money per trade, reward:risk 1:1 by default
+//
+//  How to use: open a 5-minute XAUUSD chart (e.g. OANDA:XAUUSD), Pine Editor ->
+//  paste this script -> "Add to chart". Results are in the Strategy Tester tab.
+//  Alerts: Create alert -> condition "XAU ICT" -> "alert() function calls only".
+// =====================================================================================
+strategy("XAUUSD ICT: H4 Bias + M5 Sweep/MSS/FVG", shorttitle = "XAU ICT", overlay = true,
+     initial_capital = 10000, currency = currency.USD, pyramiding = 0, max_bars_back = 500,
+     max_boxes_count = 300, max_lines_count = 300, max_labels_count = 300,
+     commission_type = strategy.commission.cash_per_contract, commission_value = 0.0, slippage = 2)
+
+// ---------------------------------------------------------------- inputs
+grpB = "H4 bias: market structure"
+biasTF  = input.timeframe("240", "Bias timeframe", group = grpB)
+biasK   = input.int(2, "Bias swing strength (bars each side)", minval = 1, group = grpB)
+usePD   = input.bool(true, "Buy only in discount / sell only in premium", group = grpB)
+
+grpE = "M5 entry: sweep -> MSS -> FVG"
+k          = input.int(2, "Swing strength (bars each side)", minval = 1, group = grpE)
+setupBars  = input.int(24, "Sweep must be within the last N bars", minval = 3, group = grpE)
+liqBars    = input.int(48, "Look-back for swept swing / MSS swing", minval = 5, group = grpE)
+atrLen     = input.int(14, "ATR length", minval = 1, group = grpE)
+dispATR    = input.float(1.2, "Displacement: min candle body (x ATR)", step = 0.1, group = grpE)
+minFvgATR  = input.float(0.15, "Min FVG size (x ATR)", step = 0.05, group = grpE)
+fvgLevel   = input.float(0.5, "Entry inside FVG (0 = near edge, 0.5 = CE, 1 = far edge)", minval = 0, maxval = 1, step = 0.25, group = grpE)
+expiryBars = input.int(12, "Cancel unfilled order after N bars", minval = 1, group = grpE)
+
+grpR = "Risk & reward"
+riskMode    = input.string("Percent", "Risk mode", options = ["Percent", "Fixed money"], group = grpR)
+riskPct     = input.float(0.5, "Risk per trade (%)", step = 0.1, group = grpR)
+riskMoneyIn = input.float(50.0, "Risk per trade (money)", step = 5, group = grpR)
+rr          = input.float(1.0, "Reward : risk (1 = 1:1)", minval = 0.25, step = 0.25, group = grpR)
+slBufATR    = input.float(0.1, "SL buffer beyond the sweep (x ATR)", step = 0.05, group = grpR)
+minSlATR    = input.float(0.5, "Min SL distance (x ATR)", step = 0.1, group = grpR)
+maxSlATR    = input.float(4.0, "Skip if SL wider than (x ATR)", step = 0.5, group = grpR)
+qtyStep     = input.float(1.0, "Quantity step (units; XAUUSD CFD: 1 = 1 oz = 0.01 lot)", group = grpR)
+useBE       = input.bool(false, "Move SL to break-even", group = grpR)
+beAtR       = input.float(0.7, "  ...when profit reaches (R)", step = 0.1, group = grpR)
+beLockR     = input.float(0.1, "  ...and lock (R)", step = 0.05, group = grpR)
+useTrail    = input.bool(false, "Trail SL behind M5 swings after break-even", group = grpR)
+
+grpP = "Account protection"
+onePerSess  = input.bool(true, "One trade per kill zone", group = grpP)
+maxPerDay   = input.int(2, "Max trades per day", minval = 1, group = grpP)
+dayLossPct  = input.float(2.0, "Daily loss limit (%)", group = grpP)
+weekLossPct = input.float(4.0, "Weekly loss limit (%)", group = grpP)
+weekTgtPct  = input.float(0.0, "Weekly profit target (%, 0 = off)", group = grpP)
+
+grpS = "Kill zones (New York time, DST automatic)"
+useAsia     = input.bool(true, "Trade Asia kill zone", group = grpS)
+asiaSess    = input.session("2000-0000", "Asia", group = grpS)
+useNY       = input.bool(true, "Trade New York kill zone", group = grpS)
+nySess      = input.session("0700-1000", "New York", group = grpS)
+cancelAtEnd = input.bool(true, "Cancel unfilled order when the kill zone ends", group = grpS)
+closeFri    = input.bool(true, "Close everything on Friday", group = grpS)
+friClose    = input.int(1500, "Friday close time, NY (HHMM)", group = grpS)
+
+grpV = "Visuals"
+showDraw  = input.bool(true, "Draw setups (sweep, MSS, FVG, risk/reward boxes)", group = grpV)
+showKZ    = input.bool(true, "Shade kill zones", group = grpV)
+showEq    = input.bool(true, "Plot H4 equilibrium (50%) line", group = grpV)
+showPanel = input.bool(true, "Show panel", group = grpV)
+
+TZ = "America/New_York"
+
+// ---------------------------------------------------------------- H4 bias (market structure)
+// Close above the last swing high = bullish BOS, close below the last swing low = bearish BOS.
+// eq = 50% of the current dealing range (premium above, discount below).
+f_bias(int kk) =>
+    float ph = ta.pivothigh(high, kk, kk)
+    float pl = ta.pivotlow(low, kk, kk)
+    float hk = ta.highest(high, kk + 1)
+    float lk = ta.lowest(low, kk + 1)
+    var float sh = na
+    var float sl = na
+    var bool shBroken = true
+    var bool slBroken = true
+    var int trend = 0
+    var float hiSinceSL = na
+    var float loSinceSH = na
+    if not na(ph)
+        sh := ph
+        shBroken := false
+        loSinceSH := lk
+    else
+        loSinceSH := math.min(loSinceSH, low)
+    if not na(pl)
+        sl := pl
+        slBroken := false
+        hiSinceSL := hk
+    else
+        hiSinceSL := math.max(hiSinceSL, high)
+    if not shBroken and close > sh
+        trend := 1
+        shBroken := true
+    if not slBroken and close < sl
+        trend := -1
+        slBroken := true
+    float eq = trend == 1 ? (hiSinceSL + sl) / 2 : trend == -1 ? (sh + loSinceSH) / 2 : na
+    [trend[1], eq[1]]   // last CLOSED H4 bar only (no repainting)
+
+[htfTrend, htfEq] = request.security(syminfo.tickerid, biasTF, f_bias(biasK), lookahead = barmerge.lookahead_on)
+bias  = nz(htfTrend)
+eqLvl = htfEq
+atr   = ta.atr(atrLen)
+
+// ---------------------------------------------------------------- helpers
+f_hm(string s, int from) =>
+    int(str.tonumber(str.substring(s, from, from + 2))) * 60 + int(str.tonumber(str.substring(s, from + 2, from + 4)))
+
+f_inWindow(int m, int s, int e) =>
+    s < e ? (m >= s and m < e) : (m >= s or m < e)
+
+f_money(float v) =>
+    (v < 0 ? "-$" : "+$") + str.tostring(math.abs(v), "#,##0.00")
+
+f_isSwingHigh(int j, int kk) =>
+    bool ok = j - kk >= 0 and j + kk <= bar_index
+    if ok
+        for m = 1 to kk
+            if high[j - m] >= high[j] or high[j + m] > high[j]
+                ok := false
+                break
+    ok
+
+f_isSwingLow(int j, int kk) =>
+    bool ok = j - kk >= 0 and j + kk <= bar_index
+    if ok
+        for m = 1 to kk
+            if low[j - m] <= low[j] or low[j + m] < low[j]
+                ok := false
+                break
+    ok
+
+// ---------------------------------------------------------------- M5 ICT setup on the bar that just closed
+// d = 1 buy model, -1 sell model. Offsets: 0 = MSS candle (just closed), s = sweep candle.
+f_setup(int d) =>
+    bool ok = d != 0 and atr > 0
+    int s = 0
+    float ext = d == 1 ? 1e10 : -1e10
+    // 1. sweep = extreme of the last N bars (excluding the MSS candle)
+    if ok
+        for i = 1 to setupBars - 1
+            if d == 1 and low[i] < ext
+                ext := low[i]
+                s := i
+            if d == -1 and high[i] > ext
+                ext := high[i]
+                s := i
+    ok := ok and s > 0
+    // ...that took an older swing (liquidity); MSS level = most recent opposite swing before the sweep
+    bool swept = false
+    int hIdx = 0
+    if ok
+        for j = s + 1 to s + liqBars
+            if j + k > bar_index
+                break
+            if not swept
+                swept := d == 1 ? (f_isSwingLow(j, k) and low[j] > ext) : (f_isSwingHigh(j, k) and high[j] < ext)
+            if hIdx == 0
+                hIdx := (d == 1 ? f_isSwingHigh(j, k) : f_isSwingLow(j, k)) ? j : 0
+    ok := ok and swept and hIdx > 0
+    float level = ok ? (d == 1 ? high[hIdx] : low[hIdx]) : na
+    // 2. MSS: this candle is the FIRST close through the level
+    ok := ok and (d == 1 ? close > level : close < level)
+    if ok and s > 1
+        for i = 1 to s - 1
+            if (d == 1 and close[i] > level) or (d == -1 and close[i] < level)
+                ok := false
+                break
+    // 3. displacement: a strong-bodied candle in the move
+    float maxBody = 0.0
+    if ok
+        for i = 0 to s - 1
+            maxBody := math.max(maxBody, (close[i] - open[i]) * d)
+    ok := ok and maxBody >= dispATR * atr
+    // 4. newest fair value gap inside the move
+    int f = -1
+    if ok and s >= 2
+        for i = 0 to s - 2
+            float gap = d == 1 ? low[i] - high[i + 2] : low[i + 2] - high[i]
+            if gap >= minFvgATR * atr
+                f := i
+                break
+    ok := ok and f >= 0
+    // entry / stop / target
+    float top = na
+    float bot = na
+    float entry = na
+    float sl = na
+    float tp = na
+    if ok
+        top := d == 1 ? low[f] : low[f + 2]
+        bot := d == 1 ? high[f + 2] : high[f]
+        entry := d == 1 ? top - fvgLevel * (top - bot) : bot + fvgLevel * (top - bot)
+        sl := ext - d * slBufATR * atr
+        float r = (entry - sl) * d
+        if r < minSlATR * atr
+            r := minSlATR * atr
+            sl := entry - d * r
+        ok := r <= maxSlATR * atr
+        if ok and usePD and not na(eqLvl)
+            ok := d == 1 ? entry <= eqLvl : entry >= eqLvl
+        tp := entry + d * rr * r
+    [ok, entry, sl, tp, ext, s, hIdx, level, f, top, bot]
+
+// ---------------------------------------------------------------- sessions (NY time of the bar close)
+tNow   = time_close
+nyMin  = hour(tNow, TZ) * 60 + minute(tNow, TZ)
+inAsia = useAsia and f_inWindow(nyMin, f_hm(asiaSess, 0), f_hm(asiaSess, 5))
+inNY   = useNY and f_inWindow(nyMin, f_hm(nySess, 0), f_hm(nySess, 5))
+sess   = inAsia ? 1 : inNY ? 2 : 0
+sessKey = str.tostring(year(tNow, TZ)) + "-" + str.tostring(month(tNow, TZ)) + "-" + str.tostring(dayofmonth(tNow, TZ)) + "_" + str.tostring(sess)
+isFriClose = closeFri and dayofweek(tNow, TZ) == dayofweek.friday and hour(tNow, TZ) * 100 + minute(tNow, TZ) >= friClose
+
+// ---------------------------------------------------------------- state
+var bool   pending     = false
+var int    placedBar   = 0
+var int    tDir        = 0
+var float  tEntry      = na
+var float  tTP         = na
+var float  tR          = na
+var float  tRiskMoney  = na
+var float  tQty        = na
+var float  stopPx      = na
+var bool   beDone      = false
+var string lastKey     = ""
+var int    tradesToday = 0
+var float  dayStartEq  = strategy.initial_capital
+var float  weekStartEq = strategy.initial_capital
+var float  lastPL      = na
+var float  lastPH      = na
+var string status      = "starting"
+
+if timeframe.change("D")
+    tradesToday := 0
+    dayStartEq  := strategy.equity
+if timeframe.change("W")
+    weekStartEq := strategy.equity
+
+inPos       = strategy.position_size != 0
+totalTrades = strategy.closedtrades + strategy.opentrades
+newTrade    = totalTrades > nz(totalTrades[1])
+if newTrade
+    pending     := false
+    beDone      := false
+    tradesToday += 1
+
+// latest confirmed M5 swings (for trailing)
+plv = ta.pivotlow(low, k, k)
+phv = ta.pivothigh(high, k, k)
+if not na(plv)
+    lastPL := plv
+if not na(phv)
+    lastPH := phv
+
+// ---------------------------------------------------------------- weekend
+if isFriClose
+    strategy.cancel_all()
+    strategy.close_all(comment = "Friday close")
+    pending := false
+    status  := "weekend: flat"
+
+// ---------------------------------------------------------------- open trade: break-even + structure trail
+if inPos
+    float ep = strategy.position_avg_price
+    if useBE and not beDone
+        float fav = tDir == 1 ? high - ep : ep - low
+        if fav >= beAtR * tR
+            stopPx := ep + tDir * beLockR * tR
+            beDone := true
+    if useTrail and beDone
+        if tDir == 1 and not na(lastPL)
+            float ns = lastPL - slBufATR * atr
+            if ns > stopPx and ns < close
+                stopPx := ns
+        if tDir == -1 and not na(lastPH)
+            float ns = lastPH + slBufATR * atr
+            if ns < stopPx and ns > close
+                stopPx := ns
+    status := "in trade"
+
+// ---------------------------------------------------------------- pending order housekeeping
+if pending and not inPos
+    string why = ""
+    if bar_index - placedBar >= expiryBars
+        why := "expired"
+    else if cancelAtEnd and sess == 0
+        why := "kill zone ended"
+    else if (tDir == 1 and high >= tTP) or (tDir == -1 and low <= tTP)
+        why := "target reached without fill"
+    if why != ""
+        strategy.cancel(tDir == 1 ? "L" : "S")
+        pending := false
+        lastKey := ""          // unfilled: allow another setup this session
+        status  := "order cancelled (" + why + ")"
+
+// ---------------------------------------------------------------- new setup
+dayPct  = (strategy.equity - dayStartEq) / dayStartEq * 100
+weekPct = (strategy.equity - weekStartEq) / weekStartEq * 100
+balance = strategy.initial_capital + strategy.netprofit
+riskMoney = riskMode == "Percent" ? balance * riskPct / 100 : riskMoneyIn
+
+[setOk, setEntry, setSL, setTP, setExt, setS, setH, setLevel, setF, setTop, setBot] = f_setup(bias)
+
+flat = not inPos and not pending
+if flat and not isFriClose
+    status := sess == 0 ? "waiting for kill zone" :
+         bias == 0 ? "no clear H4 structure" :
+         onePerSess and lastKey == sessKey ? "already traded this kill zone" :
+         tradesToday >= maxPerDay ? "max trades today" :
+         dayPct <= -dayLossPct ? "daily loss limit hit" :
+         weekPct <= -weekLossPct ? "weekly loss limit hit" :
+         weekTgtPct > 0 and weekPct >= weekTgtPct ? "weekly target reached" :
+         "hunting: sweep -> MSS -> FVG"
+
+canTrade = flat and not isFriClose and sess != 0 and bias != 0 and
+     (not onePerSess or lastKey != sessKey) and tradesToday < maxPerDay and
+     dayPct > -dayLossPct and weekPct > -weekLossPct and (weekTgtPct <= 0 or weekPct < weekTgtPct)
+
+if canTrade and setOk
+    float riskDist = math.abs(setEntry - setSL)
+    float qty = math.floor(riskMoney / (riskDist * syminfo.pointvalue) / qtyStep) * qtyStep
+    bool priceOk = bias == 1 ? setEntry < close : setEntry > close
+    if qty > 0 and priceOk
+        if bias == 1
+            strategy.entry("L", strategy.long, qty = qty, limit = setEntry, comment = "ICT buy")
+        else
+            strategy.entry("S", strategy.short, qty = qty, limit = setEntry, comment = "ICT sell")
+        pending    := true
+        placedBar  := bar_index
+        tDir       := bias
+        tEntry     := setEntry
+        tTP        := setTP
+        tR         := riskDist
+        tQty       := qty
+        tRiskMoney := qty * riskDist * syminfo.pointvalue
+        stopPx     := setSL
+        beDone     := false
+        lastKey    := sessKey
+        status     := "limit order placed"
+        float rewardMoney = qty * math.abs(setTP - setEntry) * syminfo.pointvalue
+        alert(str.format("XAUUSD ICT {0} LIMIT {1} | SL {2} | TP {3} | qty {4} | risk {5} | reward {6}",
+             bias == 1 ? "BUY" : "SELL", str.tostring(setEntry, format.mintick), str.tostring(setSL, format.mintick),
+             str.tostring(setTP, format.mintick), str.tostring(qty), f_money(-tRiskMoney), f_money(rewardMoney)),
+             alert.freq_once_per_bar_close)
+        if showDraw
+            int fl = bar_index - (setF + 2)
+            box.new(fl, math.max(setTop, setBot), bar_index + expiryBars, math.min(setTop, setBot),
+                 border_color = color.new(#4f8cff, 40), bgcolor = color.new(#4f8cff, 80), text = "FVG",
+                 text_color = color.new(#4f8cff, 0), text_size = size.tiny, text_halign = text.align_left)
+            line.new(bar_index - setH, setLevel, bar_index, setLevel, color = #f5c542, style = line.style_dashed, width = 1)
+            label.new(bar_index - setH, setLevel, "MSS", style = label.style_none, textcolor = #f5c542, size = size.small)
+            label.new(bar_index - setS, setExt, bias == 1 ? "SSL swept" : "BSL swept",
+                 style = bias == 1 ? label.style_label_up : label.style_label_down,
+                 color = color.new(#ff9f43, 15), textcolor = color.white, size = size.tiny)
+            int zr = bar_index + 48
+            box.new(bar_index, math.max(setEntry, setSL), zr, math.min(setEntry, setSL),
+                 border_color = color.new(#ef5350, 50), bgcolor = color.new(#ef5350, 82))
+            box.new(bar_index, math.max(setEntry, setTP), zr, math.min(setEntry, setTP),
+                 border_color = color.new(#26a69a, 50), bgcolor = color.new(#26a69a, 82))
+            label.new(zr, setSL, "SL " + str.tostring(setSL, format.mintick) + "  " + f_money(-tRiskMoney),
+                 style = label.style_label_left, color = color.new(#ef5350, 20), textcolor = color.white, size = size.small)
+            label.new(zr, setEntry, "ENTRY " + str.tostring(setEntry, format.mintick) + "  qty " + str.tostring(qty),
+                 style = label.style_label_left, color = color.new(#e8ecf4, 20), textcolor = color.black, size = size.small)
+            label.new(zr, setTP, "TP " + str.tostring(setTP, format.mintick) + "  " + f_money(rewardMoney) + "  (1:" + str.tostring(rr) + ")",
+                 style = label.style_label_left, color = color.new(#26a69a, 20), textcolor = color.white, size = size.small)
+
+// exit orders (stop + target); re-sent every bar so break-even / trail updates apply
+if pending or strategy.position_size != 0
+    if tDir == 1
+        strategy.exit("L exit", "L", stop = stopPx, limit = tTP, comment_loss = "SL", comment_profit = "TP")
+    else if tDir == -1
+        strategy.exit("S exit", "S", stop = stopPx, limit = tTP, comment_loss = "SL", comment_profit = "TP")
+
+// ---------------------------------------------------------------- visuals
+bgcolor(showKZ and sess == 1 ? color.new(#9c27b0, 92) : showKZ and sess == 2 ? color.new(#2196f3, 92) : na, title = "Kill zones")
+plot(showEq ? eqLvl : na, "H4 EQ (50%)", color = color.new(color.gray, 20), style = plot.style_linebr, linewidth = 1)
+
+var table panel = table.new(position.top_right, 2, 9, bgcolor = #151b2b, frame_color = #232b40, frame_width = 1,
+     border_color = #232b40, border_width = 1)
+f_row(int r, string key, string val, color c) =>
+    table.cell(panel, 0, r, key, text_color = #8b95ad, text_size = size.small, text_halign = text.align_left)
+    table.cell(panel, 1, r, val, text_color = c, text_size = size.small, text_halign = text.align_left)
+
+if showPanel and barstate.islast
+    float dayPnl  = strategy.equity - dayStartEq
+    float weekPnl = strategy.equity - weekStartEq
+    string riskTxt = riskMode == "Percent" ? str.tostring(riskPct) + "% = " + f_money(-riskMoney) : "fixed " + f_money(-riskMoney)
+    string posTxt = "none"
+    if strategy.position_size != 0
+        posTxt := (strategy.position_size > 0 ? "BUY " : "SELL ") + str.tostring(math.abs(strategy.position_size)) + " @ " +
+             str.tostring(strategy.position_avg_price, format.mintick) + "  " + f_money(strategy.openprofit) +
+             " = " + str.tostring(strategy.openprofit / tRiskMoney, "+0.00;-0.00") + "R"
+    else if pending
+        posTxt := (tDir == 1 ? "BUY" : "SELL") + " LIMIT " + str.tostring(tEntry, format.mintick) + "  risk " + f_money(-tRiskMoney)
+    f_row(0, "H4 bias", bias == 1 ? "BULLISH (buys only)" : bias == -1 ? "BEARISH (sells only)" : "NONE", bias == 1 ? #26a69a : bias == -1 ? #ef5350 : #8b95ad)
+    f_row(1, "Kill zone", sess == 1 ? "Asia" : sess == 2 ? "New York" : "closed", sess != 0 ? #f5c542 : #8b95ad)
+    f_row(2, "Status", status, #e8ecf4)
+    f_row(3, "Risk / trade", riskTxt, #ef5350)
+    f_row(4, "Reward : risk", str.tostring(rr) + " : 1  (target " + f_money(riskMoney * rr) + ")", #26a69a)
+    f_row(5, "Order / trade", posTxt, #e8ecf4)
+    f_row(6, "Today", f_money(dayPnl) + "  (" + str.tostring(dayPct, "+0.00;-0.00") + "%)  trades " + str.tostring(tradesToday), dayPnl >= 0 ? #26a69a : #ef5350)
+    f_row(7, "This week", f_money(weekPnl) + "  (" + str.tostring(weekPct, "+0.00;-0.00") + "%)", weekPnl >= 0 ? #26a69a : #ef5350)
+    f_row(8, "Net profit", f_money(strategy.netprofit) + "  |  trades " + str.tostring(strategy.closedtrades), strategy.netprofit >= 0 ? #26a69a : #ef5350)

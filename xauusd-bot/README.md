@@ -7,7 +7,9 @@ An MT5 Expert Advisor for gold (XAUUSD) built on **ICT (Inner Circle Trader) con
 - **5M** times the entry: **liquidity sweep → market structure shift with displacement → limit entry in the fair value gap**.
 - It trades **only in the Asia and New York kill zones**, and takes both buys and sells.
 
-File: [`XAUUSD_ICT_H4Bias_M5.mq5`](XAUUSD_ICT_H4Bias_M5.mq5)
+Files:
+- MetaTrader 5: [`XAUUSD_ICT_H4Bias_M5.mq5`](XAUUSD_ICT_H4Bias_M5.mq5)
+- TradingView (Pine Script v6): [`XAUUSD_ICT_H4Bias_M5.pine`](XAUUSD_ICT_H4Bias_M5.pine), see [section 9](#9-tradingview-version)
 
 ![Strategy overview](strategy.png)
 
@@ -201,6 +203,56 @@ No strategy profits every week. Anyone who guarantees that is selling something.
 - NY kill zone `07:00–10:00` vs. the ICT "silver bullet" hour `10:00–11:00`
 
 Optimize on one period and confirm on a period it has not seen.
+
+---
+
+## 9. TradingView version
+
+[`XAUUSD_ICT_H4Bias_M5.pine`](XAUUSD_ICT_H4Bias_M5.pine) is the same strategy as a TradingView **strategy** script (Pine Script v6), so you can backtest it in the Strategy Tester and get alerts.
+
+### Install
+1. Open a **5-minute XAUUSD** chart (for example `OANDA:XAUUSD`).
+2. Open **Pine Editor** (bottom panel) and delete the template.
+3. Paste the whole `.pine` file, click **Save**, then **Add to chart**.
+4. Results appear in the **Strategy Tester** tab. Open **Settings** (gear icon) to change any input.
+
+### What it shows on the chart
+- **Kill zones** shaded: purple = Asia, blue = New York
+- **H4 equilibrium** (50%) line: buys only below it, sells only above it
+- For each setup:
+  - "SSL/BSL swept" label
+  - **MSS** dashed line
+  - **FVG** box
+  - red **risk** box and green **reward** box, labelled with SL, entry, TP, quantity and money
+- **Panel** (top-right):
+  - H4 bias, kill zone and status
+  - risk per trade and reward:risk
+  - open order or trade, with P/L in R
+  - today, this week and net profit
+
+### Alerts
+**Create alert** → condition **XAU ICT** → **"alert() function calls only"**. Each new order sends a message like this:
+`XAUUSD ICT BUY LIMIT 2403.00 | SL 2399.24 | TP 2406.76 | qty 13 | risk -$48.88 | reward +$48.88`
+
+### Quantity
+TradingView sizes orders in **units**:
+- On `OANDA:XAUUSD`, 1 unit = 1 oz = 0.01 lot, so `qty 13` means 0.13 lots.
+- The script uses `syminfo.pointvalue`, so it also sizes correctly on futures (e.g. `GC1!`). Set the **Quantity step** input to 1 there.
+
+### Differences from the MT5 bot
+| Feature | MT5 | TradingView |
+|---|---|---|
+| H4 structure bias, premium/discount | ✅ | ✅ (non-repainting, uses the last closed H4 bar) |
+| Sweep → MSS → FVG entry, limit at CE | ✅ | ✅ |
+| Asia + NY kill zones, NY time, DST automatic | ✅ | ✅ |
+| Risk % or fixed money, reward:risk (1:1 default) | ✅ | ✅ |
+| Break-even and structure trail (optional) | ✅ | ✅ |
+| Partial close | ✅ | ❌ (not needed at 1:1) |
+| Opposing-liquidity target mode | ✅ | ❌ (fixed RR only) |
+| News filter | ✅ (MT5 calendar) | ❌ (no calendar in Pine; avoid trading around NFP, CPI and FOMC yourself) |
+| Spread filter | ✅ | ❌ (set spread or slippage in the strategy's **Properties** instead) |
+
+TradingView fills limit orders on candle data, not real ticks, so its results are an approximation. Treat the MT5 "real ticks" backtest as the more accurate one.
 
 ---
 
