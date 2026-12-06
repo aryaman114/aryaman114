@@ -134,7 +134,7 @@ def m5_panel(ax, d, seed):
     entry = (top + bot) / 2
     sl = (l[sw_i] - 0.4) if d > 0 else (h[sw_i] + 0.4)
     R = abs(entry - sl)
-    tp = entry + d * 2 * R
+    tp = entry + d * 1 * R
 
     fill = idx[6]
     if d > 0:
@@ -167,8 +167,7 @@ def m5_panel(ax, d, seed):
     label(ax, xe + 0.4, far, "3. FVG (3-candle gap)", BLUE)
 
     x0 = mss_bar + 1
-    for lvl, col, txt, ls in [(tp, UP, "TP 2R  ·  REWARD +$100", "--"),
-                              (entry + d * R, GOLD, "+1R (+$50): close 50%, SL → BE", "--"),
+    for lvl, col, txt, ls in [(tp, UP, "TP 1R  ·  REWARD +$50", "--"),
                               (entry, TEXT, "4. LIMIT ENTRY at FVG 50% (CE)", "-"),
                               (sl, DOWN, "SL beyond sweep  ·  RISK −$50 (1R)", "--")]:
         ax.plot([x0, xe], [lvl, lvl], color=col, lw=1.4, ls=ls, zorder=5)
@@ -207,9 +206,9 @@ cards = [
                              "Unfilled order cancelled at end"),
     ("NO TRADE WHEN", "4H structure unclear\nEntry in wrong half of range\nHigh-impact USD news ±30 min\n"
                       "Spread > $0.50"),
-    ("RISK : REWARD = 1 : 2", "Risk 0.5% ($50 on $10k)\nReward 2R = $100\nFull win +1.5R (half at 1R)\nProfitable above ≈40% wins"),
+    ("RISK : REWARD = 1 : 1", "Risk 0.5% = −$50 (1R)\nReward 1R = +$50\nHold full size to SL or TP\nNeed > 50% wins (≈53%+)"),
     ("ACCOUNT LIMITS", "Max 2 trades / day\nDaily stop −2%\nWeekly stop −4%\nFlat Friday 15:00 NY"),
-    ("REALISTIC GOAL", "Win rate ≈ 40–50%\n≈ 2–6 trades / week\nGood week ≈ +1% to +3%\nLosing weeks will happen"),
+    ("REALISTIC GOAL", "Win rate must beat ≈53%\n≈ 2–6 trades / week\nGood week ≈ +0.5% to +1.5%\nLosing weeks will happen"),
 ]
 gcard = gs[2, :].subgridspec(1, len(cards), wspace=0.06)
 for i, (head, body) in enumerate(cards):

@@ -2,7 +2,7 @@
 
 An MT5 Expert Advisor for gold (XAUUSD) built on **ICT (Inner Circle Trader) concepts**. It uses **no moving averages**:
 
-- Every trade risks **1R** and targets **2R** (1 : 2), sized from your % or $ risk.
+- Every trade risks **1R** and targets **1R** (**1 : 1**), sized from your % or $ risk.
 - **4H** decides the bias from **market structure** (break of structure) and **premium/discount**.
 - **5M** times the entry: **liquidity sweep → market structure shift with displacement → limit entry in the fair value gap**.
 - It trades **only in the Asia and New York kill zones**, and takes both buys and sells.
@@ -43,7 +43,7 @@ The EA checks this on every closed M5 candle inside a kill zone. Here is the **B
 | **4. FVG (fair value gap)** | Newest 3-candle gap in that move: candle 3's low is above candle 1's high (minimum 0.15 × ATR) |
 | **Entry** | **Buy limit at the FVG 50% level** (consequent encroachment, "CE") |
 | **Stop loss** | Below the sweep wick, plus 0.1 × ATR |
-| **Take profit** | 2R by default. Optional: target the **opposing liquidity** (the old high before the sweep) when it gives at least 2R. |
+| **Take profit** | **1R (1:1)** by default. Optional: target the **opposing liquidity** (the old high before the sweep) when it gives at least 1R. |
 
 The limit order is **cancelled** if:
 - it is not filled within 12 candles (1 hour),
@@ -67,7 +67,8 @@ London is not traded. **One trade per kill zone**, so at most 2 per day.
 
 ## 4. Risk & reward
 
-Every trade risks a **fixed amount (1R)** and targets **2R**: risk 1 to make 2, i.e. **1 : 2**.
+Every trade risks a **fixed amount (1R)** and targets the **same amount (1R)**: risk 1 to make 1, i.e. **1 : 1**.
+The whole position stays open until it hits the stop loss or the take profit. There is no partial close and no break-even move, because the target is already at +1R.
 
 ### Settings
 
@@ -76,48 +77,43 @@ Every trade risks a **fixed amount (1R)** and targets **2R**: risk 1 to make 2, 
 | `InpRiskMode` | `RISK_PERCENT` | `RISK_PERCENT` = % of balance, `RISK_FIXED_MONEY` = same $ amount every trade |
 | `InpRiskPercent` | `0.5` | Risk per trade in % (percent mode) |
 | `InpRiskMoney` | `50` | Risk per trade in account currency (fixed-money mode) |
-| `InpRewardRisk` | `2.0` | Reward : risk. `2.0` = 1:2, `3.0` = 1:3 |
-| `InpTPMode` | `TP_FIXED_RR` | Or `TP_LIQUIDITY`: target the opposing liquidity when it gives between `InpMinRR` and `InpMaxRR` |
+| `InpRewardRisk` | `1.0` | Reward : risk. `1.0` = 1:1, `1.5` = 1:1.5, `2.0` = 1:2 |
+| `InpUsePartial` | `false` | Partial close. Only useful with RR > 1 (e.g. RR 2 + partial at 1R) |
+| `InpTPMode` | `TP_FIXED_RR` | Or `TP_LIQUIDITY`: target the opposing liquidity when it gives between `InpMinRR` (1.0) and `InpMaxRR` |
 
 The lot size is calculated so that **a stop-loss hit always costs exactly 1R**, however wide the stop is. A wide stop gives a smaller lot, and a tight stop gives a bigger lot. If even the minimum lot (0.01) would risk more than 1R, the trade is **skipped**; it never over-risks.
 
-### What 1R and 2R look like in money (0.5% risk)
+### What 1R looks like in money (0.5% risk)
 
-| Account | Risk (1R) | Reward (2R) | Full win with partial (+1.5R) |
-|---|---|---|---|
-| $1,000 | $5 | $10 | $7.50 |
-| $5,000 | $25 | $50 | $37.50 |
-| $10,000 | $50 | $100 | $75 |
-| $25,000 | $125 | $250 | $187.50 |
+| Account | Risk (loss = −1R) | Reward (win = +1R) |
+|---|---|---|
+| $1,000 | −$5 | +$5 |
+| $5,000 | −$25 | +$25 |
+| $10,000 | −$50 | +$50 |
+| $25,000 | −$125 | +$125 |
 
 With a $1,000 account, many gold setups will be skipped: 0.01 lot already risks $1 per $1 of price move, so a $6 stop costs $6, more than the $5 budget.
 
-### The three possible outcomes of a trade
+### Why win rate matters at 1:1
 
-| Outcome | Result |
+At 1:1 a win and a loss are the same size, so **you only make money if you win more than half your trades**. Spread and commission are paid on every trade, so in practice you need roughly **53–55%+ wins**.
+
+| Reward : risk | Break-even win rate (before costs) |
 |---|---|
-| Stop loss hit before +1R | **−1R** |
-| Reaches +1R, then comes back to break-even | 50% closed at +1R, rest at entry + 0.1R → **≈ +0.55R** |
-| Reaches the 2R target | 50% at +1R + 50% at +2R → **+1.5R** (more if the structure trail is still running) |
+| **1 : 1** | **50%** |
+| 1 : 1.5 | 40% |
+| 1 : 2 | 33% |
 
-Set `InpUsePartial = false` for a pure 1:2 trade: each win is then **+2R**, but fewer trades get protected at break-even.
+The upside of 1:1 is that the target is closer, so it gets hit more often and trades are shorter. The downside is that it has no room for a below-50% week.
 
-### Why 1:2 matters: break-even win rate
-
-| Reward : risk | You are profitable above |
-|---|---|
-| 1 : 1 | 50% wins |
-| **1 : 2** | **≈ 33% wins** (≈ 40% with the 50% partial) |
-| 1 : 3 | 25% wins |
-
-Example: 5 trades per week at 1:2 without partials, at 0.5% risk:
-- 2 wins, 3 losses: +4R − 3R = **+1R ≈ +0.5%**
-- 3 wins, 2 losses: +6R − 2R = **+4R ≈ +2%**
-- 1 win, 4 losses: +2R − 4R = **−2R ≈ −1%**
+Example: 5 trades per week at 1:1, at 0.5% risk:
+- 4 wins, 1 loss: +4R − 1R = **+3R ≈ +1.5%**
+- 3 wins, 2 losses: +3R − 2R = **+1R ≈ +0.5%**
+- 2 wins, 3 losses: +2R − 3R = **−1R ≈ −0.5%**
 
 ### On the chart and panel
 
-- **Chart:** every order draws a **red risk box** (entry → SL) and a **green reward box** (entry → TP). They are labelled with the money amounts, e.g. `RISK -USD 50.00` and `REWARD +USD 100.00  1:2.0`.
+- **Chart:** every order draws a **red risk box** (entry → SL) and a **green reward box** (entry → TP). They are labelled with the money amounts, e.g. `RISK -USD 50.00` and `REWARD +USD 50.00  1:1.0`.
 - **Panel (top-left):**
   - risk per trade in % and money, and the reward:risk setting
   - for a pending order: its risk, reward and RR
@@ -131,8 +127,8 @@ Example: 5 trades per week at 1:2 without partials, at 0.5% risk:
 
 | Item | Rule |
 |---|---|
-| **At +1R** | Close 50%, move SL to entry + 0.1R. The trade can no longer become a loss. |
-| **After that** | Trail the SL behind each new **M5 swing low** (buys) or **swing high** (sells): structure-based, no indicators |
+| **Default (1:1)** | Hold the full position until **SL (−1R)** or **TP (+1R)**. No partial, no break-even move. |
+| **If you raise RR (e.g. 2.0)** | At `InpPartialAtR` (+1R) the SL moves to entry + 0.1R (and closes 50% if `InpUsePartial = true`). After that the SL trails behind each new **M5 swing low/high**. |
 | **Weekend** | Everything closed Friday 15:00 NY |
 
 ---
@@ -157,8 +153,8 @@ The EA also **draws each setup on the chart** (FVG box, MSS line, "SSL/BSL swept
 ## 7. Realistic weekly expectations
 
 - About **2–6 trades per week** (strict model plus two kill zones).
-- A sweep + MSS + FVG model at 2R typically wins about **40–50%** of trades.
-- At 0.5% risk, a good week is about **+1% to +3%**. Some weeks have no clean setups, and some weeks will be losing weeks.
+- At 1:1 the win rate **must stay above about 53%** (after spread) to make money. Measure this in the backtest; don't assume it.
+- At 0.5% risk, a good week is about **+0.5% to +1.5%**. Some weeks have no clean setups, and some weeks will be losing weeks.
 - The daily and weekly limits keep a bad week small. Raise risk only **after** a solid backtest and demo period.
 
 No strategy profits every week. Anyone who guarantees that is selling something.
@@ -180,7 +176,7 @@ No strategy profits every week. Anyone who guarantees that is selling something.
 ### Parameters worth testing (keep it small to avoid curve-fitting)
 - `InpFVGEntryLevel`: 0.0 (FVG edge, more fills) / 0.5 (CE) / 0.75
 - `InpDisplacementATR`: 1.0 / 1.2 / 1.5
-- `InpRewardRisk`: 1.5 / 2.0 / 3.0, and `InpTPMode`: fixed RR vs. opposing liquidity
+- `InpRewardRisk`: 1.0 / 1.5 / 2.0 (compare the win rate *and* the net profit), and `InpTPMode`: fixed RR vs. opposing liquidity
 - `InpUsePremiumDiscount`: on / off
 - NY kill zone `07:00–10:00` vs. the ICT "silver bullet" hour `10:00–11:00`
 

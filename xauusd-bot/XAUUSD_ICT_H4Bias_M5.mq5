@@ -48,16 +48,16 @@ input group "=== Risk & reward ==="
 input ENUM_RISK_MODE InpRiskMode        = RISK_PERCENT;
 input double       InpRiskPercent       = 0.5;   // risk per trade, % of balance (RISK_PERCENT)
 input double       InpRiskMoney         = 50.0;  // risk per trade, money (RISK_FIXED_MONEY)
-input double       InpRewardRisk        = 2.0;   // reward : risk  (2.0 = risk 1 to make 2)
+input double       InpRewardRisk        = 1.0;   // reward : risk  (1.0 = 1:1, 2.0 = 1:2)
 input ENUM_TP_MODE InpTPMode            = TP_FIXED_RR;
-input double       InpMinRR             = 2.0;   // liquidity mode: min RR to use the target
+input double       InpMinRR             = 1.0;   // liquidity mode: min RR to use the target
 input double       InpMaxRR             = 5.0;   // liquidity mode: cap
 input int          InpTargetBars        = 96;    // liquidity mode: look-back for opposing liquidity
 input double       InpSLBufferATR       = 0.1;   // SL beyond the sweep wick (x ATR)
 input double       InpMinSLATR          = 0.5;   // min SL distance (x ATR)
 input double       InpMaxSLATR          = 4.0;   // skip if SL wider (x ATR)
-input bool         InpUsePartial        = true;
-input double       InpPartialAtR        = 1.0;   // at +X R: close part, SL to break-even
+input bool         InpUsePartial        = false;  // off for 1:1 (TP is already at 1R)
+input double       InpPartialAtR        = 1.0;   // at +X R: SL to break-even (+ partial if on); >= RR = never
 input double       InpPartialPercent    = 50.0;
 input double       InpBELockR           = 0.1;   // SL to entry +/- X R
 input bool         InpUseStructureTrail = true;  // trail behind M5 swing lows/highs after BE
