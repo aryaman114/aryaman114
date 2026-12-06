@@ -1,0 +1,114 @@
+# XAUUSD 5m — EMA14 + MSS + FVG-midpoint strategy
+
+An algorithmic trading strategy for **XAUUSD (Gold)**, provided in two matching versions:
+
+| File | Platform | Use it for |
+|---|---|---|
+| `mt5/XAUUSD_EMA14_MSS_FVG.mq5` | MetaTrader 5 Expert Advisor | Automated live / demo trading and the MT5 Strategy Tester |
+| `tradingview/XAUUSD_EMA14_MSS_FVG.pine` | TradingView Pine Script v6 strategy | Visual backtesting and checking setups on the chart |
+
+Both follow the same rules. Buy and sell are **exact mirror images**.
+
+---
+
+## Rules
+
+All logic runs on the **5-minute** timeframe, on **closed candles only**.
+
+### Buy
+
+1. **Session**: the setup candle must be inside the **Asia** session (default 19:00–04:00 New York time) or the **New York** session (default 08:00–17:00 New York time).
+2. **Trend filter**: the setup candle closes **above EMA 14**.
+3. **MSS (Market Structure Shift)**: a candle **closes above the last swing high**.
+   - Swing high = a high with `N` lower highs on each side (default `N = 3`).
+   - With *Require shift* on (default), the broken swing high must be a **lower high** (below the swing high before it), so structure really shifts from bearish to bullish.
+4. **MSS leg**: runs from the lowest low between that swing high and the MSS candle, up to the MSS candle.
+5. **FVG**: a bullish Fair Value Gap inside that leg (candle 3's low is above candle 1's high).
+   - The most recent FVG is used by default (option: the largest).
+   - Skipped if price has already traded back to its midpoint.
+6. **Entry**: a **buy limit at the FVG midpoint** = (FVG low + FVG high) / 2.
+7. **Stop loss**: below the MSS leg low, plus a buffer (option: below the FVG low).
+8. **Exit (target)**: hold until
+   - **Candle A**: its body crosses EMA 14 and closes **below** it, then
+   - **Candle B** (the next candle): closes with its **whole body below** EMA 14.
+
+   The trade closes at the open of the following candle. An optional fixed R:R take profit can be turned on too.
+
+### Sell (mirror image)
+
+1. Setup candle is inside the Asia or New York session.
+2. The setup candle closes **below EMA 14**.
+3. **MSS**: a candle **closes below the last swing low**. With *Require shift* on, the broken swing low must be a **higher low**.
+4. **MSS leg**: from the highest high between that swing low and the MSS candle, down to the MSS candle.
+5. **FVG**: a bearish gap inside that leg (candle 3's high is below candle 1's low).
+6. **Entry**: a **sell limit at the FVG midpoint**.
+7. **Stop loss**: above the MSS leg high, plus a buffer (option: above the FVG high).
+8. **Exit**: one candle's body crosses EMA 14 and closes **above** it, then the next candle closes with its **whole body above** EMA 14.
+
+### Order handling
+
+- One trade at a time.
+- If the order is not filled within `12` bars (1 hour, adjustable), it is cancelled.
+- A pending order is also cancelled if the EMA 14 exit pattern appears before it fills, because the trend filter no longer holds.
+- A newer setup replaces an older unfilled order.
+- Optional: close everything when price is outside both sessions.
+
+---
+
+## Settings
+
+| Setting | Default | Notes |
+|---|---|---|
+| EMA period | 14 | |
+| Swing pivot strength | 3 | Bars on each side of a swing high or low |
+| Require shift | on | Turn off to treat any close beyond the last swing as an MSS |
+| Max leg bars | 60 | How far back the MSS leg is searched |
+| FVG to use | Latest | `Latest` or `Largest` |
+| Min FVG size | 0 | MT5: points. TradingView: price |
+| Order expiry | 12 bars | |
+| Stop loss mode | MSS leg extreme | or FVG far edge |
+| SL buffer | 50 points / 0.5 | Gold with 2 digits: 50 points = $0.50 |
+| Fixed TP (R) | 0 | 0 = exit only by the EMA 14 rule |
+| Position sizing | Risk 1% | or fixed lots/qty |
+| Asia session (NY time) | 19:00–04:00 | Can be switched off |
+| New York session (NY time) | 08:00–17:00 | Can be switched off |
+| Max spread (MT5) | 60 points | New orders are skipped above this |
+
+---
+
+## Installing
+
+### MetaTrader 5
+
+1. In MT5, open **File → Open Data Folder → MQL5 → Experts**, and copy `XAUUSD_EMA14_MSS_FVG.mq5` there.
+2. Open it in MetaEditor and press **Compile** (F7).
+3. Drag the EA onto an **XAUUSD** chart (any timeframe; it always reads M5 data) and enable **Algo Trading**.
+4. **Set `Server time minus New York time` correctly for your broker.** Session times are entered in New York time, and the EA converts them using this value.
+   - Most brokers run on GMT+2 in winter and GMT+3 in summer, so the server is **7 hours ahead of New York all year**. The default is `7`.
+   - To check: compare your MT5 Market Watch clock with the current New York time.
+5. Backtest first in the **Strategy Tester** (*Every tick based on real ticks*), then run it on a demo account.
+
+### TradingView
+
+1. Open an XAUUSD chart on the **5-minute** timeframe (e.g. `OANDA:XAUUSD`).
+2. Open **Pine Editor**, paste the `.pine` file, and click **Add to chart**.
+3. Results appear in **Strategy Tester**. The chart shows:
+   - **MSS triangles**
+   - **FVG boxes** with the limit price
+   - **Session shading**: purple = Asia, blue = New York
+
+---
+
+## Notes and assumptions
+
+These points weren't covered by the original rules, so they were set as follows. Change them in the settings if your view differs.
+
+- **Stop loss**: none was given in the original rules, so one is placed at the MSS leg extreme. Without it, a trade would only exit on the EMA rule, which could mean a very large loss.
+- **"Body crossing"**: candle A must open on one side of EMA 14 and close on the other, or gap across it from the previous close.
+- **"Next candle close with body"**: candle B's whole body (open and close) must be beyond EMA 14.
+- **Session filter**: applies to entries only. Open trades are managed by the exit rule unless *close outside sessions* is on.
+- **Not tested here**: neither file was compiled or run in this environment.
+  - **MT5**: compile in MetaEditor.
+  - **TradingView**: add it to a chart.
+  - In either case, check the logs for errors before using real money.
+- **Forward-test before going live**: always test on a demo account first. Past results do not guarantee future performance.

@@ -1,0 +1,251 @@
+//@version=6
+// XAUUSD 5m — EMA14 filter + Market Structure Shift + FVG-midpoint entry
+// Entries in Asia and/or New York session. Buy and sell are mirror images.
+// Same rules as the MT5 EA in ../mt5/XAUUSD_EMA14_MSS_FVG.mq5
+strategy("XAUUSD 5m EMA14 MSS FVG (Asia + NY)", shorttitle="EMA14 MSS FVG", overlay=true,
+     initial_capital=10000, currency=currency.USD, pyramiding=0,
+     default_qty_type=strategy.fixed, default_qty_value=1,
+     max_bars_back=500, max_boxes_count=200, max_labels_count=200)
+
+// ───────── Inputs ─────────
+grpI = "Indicator"
+emaLen = input.int(14, "EMA length", minval=1, group=grpI)
+
+grpS = "Market structure (MSS)"
+swingLen     = input.int(3, "Swing pivot strength (bars each side)", minval=1, maxval=10, group=grpS)
+requireShift = input.bool(true, "Buy: broken high must be a lower high / Sell: broken low must be a higher low", group=grpS)
+maxLegBars   = input.int(60, "Max bars back to search the MSS leg", minval=3, maxval=300, group=grpS)
+
+grpF = "FVG entry"
+fvgPick    = input.string("Latest", "FVG to use", options=["Latest", "Largest"], group=grpF)
+minFvg     = input.float(0.0, "Minimum FVG size (price, 0 = any)", minval=0, group=grpF)
+expiryBars = input.int(12, "Cancel unfilled limit order after N bars", minval=1, group=grpF)
+
+grpR = "Risk"
+slMode   = input.string("MSS leg extreme", "Stop loss at", options=["MSS leg extreme", "FVG far edge"], group=grpR)
+slBuffer = input.float(0.5, "SL buffer (price)", minval=0, group=grpR)
+rrTarget = input.float(0.0, "Fixed TP in R (0 = EMA14 exit only)", minval=0, group=grpR)
+sizing   = input.string("Risk %", "Position sizing", options=["Risk %", "Fixed qty"], group=grpR)
+riskPct  = input.float(1.0, "Risk % of equity", minval=0.01, group=grpR)
+fixedQty = input.float(1.0, "Fixed qty", minval=0.0001, group=grpR)
+
+grpN = "Sessions (New York time)"
+useAsia     = input.bool(true, "Trade Asia session", group=grpN)
+asiaSess    = input.session("1900-0400", "Asia session", group=grpN)
+useNY       = input.bool(true, "Trade New York session", group=grpN)
+nySess      = input.session("0800-1700", "New York session", group=grpN)
+closeOutside = input.bool(false, "Close trades / cancel orders outside all sessions", group=grpN)
+
+grpG = "General"
+tradeLongs  = input.bool(true, "Take buys", group=grpG)
+tradeShorts = input.bool(true, "Take sells", group=grpG)
+
+if timeframe.period != "5"
+    runtime.error("Apply this strategy to a 5-minute chart.")
+
+// ───────── EMA ─────────
+ema = ta.ema(close, emaLen)
+plot(ema, "EMA", color=color.orange, linewidth=2)
+
+// ───────── Sessions ─────────
+inAsia = useAsia and not na(time(timeframe.period, asiaSess, "America/New_York"))
+inNY   = useNY and not na(time(timeframe.period, nySess, "America/New_York"))
+inSess = inAsia or inNY
+bgcolor(inAsia ? color.new(color.purple, 93) : inNY ? color.new(color.blue, 93) : na, title="Session")
+
+// ───────── Swing pivots (older bars strictly lower/higher, newer bars not beyond) ─────────
+isPivotHigh(int L) =>
+    bool ok = true
+    float c = high[L]
+    for j = 1 to L
+        if high[L + j] >= c or high[L - j] > c
+            ok := false
+            break
+    ok
+
+isPivotLow(int L) =>
+    bool ok = true
+    float c = low[L]
+    for j = 1 to L
+        if low[L + j] <= c or low[L - j] < c
+            ok := false
+            break
+    ok
+
+var float swH = na
+var float prevSwH = na
+var int swHBar = na
+var bool swHBroken = true
+var float swL = na
+var float prevSwL = na
+var int swLBar = na
+var bool swLBroken = true
+
+bool newPH = bar_index >= 2 * swingLen and isPivotHigh(swingLen)
+bool newPL = bar_index >= 2 * swingLen and isPivotLow(swingLen)
+
+if newPH
+    prevSwH := swH
+    swH := high[swingLen]
+    swHBar := bar_index - swingLen
+    swHBroken := false
+if newPL
+    prevSwL := swL
+    swL := low[swingLen]
+    swLBar := bar_index - swingLen
+    swLBroken := false
+
+// ───────── MSS ─────────
+bool bullMss = false
+bool bearMss = false
+int bullSwingOff = na
+int bearSwingOff = na
+if not swHBroken and not na(swH) and close > swH
+    swHBroken := true
+    bullMss := not requireShift or (not na(prevSwH) and swH < prevSwH)
+    bullSwingOff := bar_index - swHBar
+if not swLBroken and not na(swL) and close < swL
+    swLBroken := true
+    bearMss := not requireShift or (not na(prevSwL) and swL > prevSwL)
+    bearSwingOff := bar_index - swLBar
+
+plotshape(bullMss, "Bullish MSS", shape.triangleup, location.belowbar, color.teal, size=size.tiny)
+plotshape(bearMss, "Bearish MSS", shape.triangledown, location.abovebar, color.red, size=size.tiny)
+
+// ───────── FVG inside the MSS leg ─────────
+// Buy: leg = lowest low between the broken swing high and the MSS bar, up to the MSS bar.
+// Returns [found, fvgLow, fvgHigh, legLow, fvgOffset]
+buySetup(int swingOff) =>
+    int legLen = math.min(swingOff, maxLegBars)
+    int lowOff = 0
+    if legLen >= 1
+        for i = 1 to legLen
+            if low[i] < low[lowOff]
+                lowOff := i
+    bool found = false
+    float bestLo = na
+    float bestHi = na
+    int bestK = na
+    if lowOff >= 2
+        for k = 0 to lowOff - 2
+            if low[k] > high[k + 2]
+                float gLo = high[k + 2]
+                float gHi = low[k]
+                float mid = (gLo + gHi) / 2
+                bool untouched = true
+                if k > 0
+                    for j = 0 to k - 1
+                        if low[j] <= mid
+                            untouched := false
+                            break
+                if untouched and gHi - gLo >= minFvg
+                    if not found or (fvgPick == "Largest" and gHi - gLo > bestHi - bestLo)
+                        found := true
+                        bestLo := gLo
+                        bestHi := gHi
+                        bestK := k
+                    if fvgPick == "Latest"
+                        break
+    [found, bestLo, bestHi, low[lowOff], bestK]
+
+// Sell: exact mirror
+sellSetup(int swingOff) =>
+    int legLen = math.min(swingOff, maxLegBars)
+    int highOff = 0
+    if legLen >= 1
+        for i = 1 to legLen
+            if high[i] > high[highOff]
+                highOff := i
+    bool found = false
+    float bestLo = na
+    float bestHi = na
+    int bestK = na
+    if highOff >= 2
+        for k = 0 to highOff - 2
+            if high[k] < low[k + 2]
+                float gHi = low[k + 2]
+                float gLo = high[k]
+                float mid = (gLo + gHi) / 2
+                bool untouched = true
+                if k > 0
+                    for j = 0 to k - 1
+                        if high[j] >= mid
+                            untouched := false
+                            break
+                if untouched and gHi - gLo >= minFvg
+                    if not found or (fvgPick == "Largest" and gHi - gLo > bestHi - bestLo)
+                        found := true
+                        bestLo := gLo
+                        bestHi := gHi
+                        bestK := k
+                    if fvgPick == "Latest"
+                        break
+    [found, bestLo, bestHi, high[highOff], bestK]
+
+// ───────── Exit rule ─────────
+// Buy exit : previous candle's body crosses and closes below EMA14, current candle closes with whole body below EMA14
+// Sell exit: mirror image
+longExitSig  = close[1] < ema[1] and (open[1] >= ema[1] or close[2] >= ema[2]) and math.max(open, close) < ema
+shortExitSig = close[1] > ema[1] and (open[1] <= ema[1] or close[2] <= ema[2]) and math.min(open, close) > ema
+
+calcQty(float entry, float stop) =>
+    float dist = math.abs(entry - stop) * syminfo.pointvalue
+    sizing == "Risk %" ? (dist > 0 ? strategy.equity * riskPct / 100 / dist : 0.0) : fixedQty
+
+var string pendDir = ""
+var int pendBar = na
+
+// Session end flatten
+if closeOutside and not inSess and inSess[1]
+    strategy.close_all(comment="Session end")
+    strategy.cancel_all()
+    pendDir := ""
+
+// EMA14 exits
+if strategy.position_size > 0 and longExitSig
+    strategy.close("Long", comment="EMA14 exit")
+if strategy.position_size < 0 and shortExitSig
+    strategy.close("Short", comment="EMA14 exit")
+
+// Pending order management
+if strategy.position_size != 0
+    pendDir := ""
+else if pendDir != ""
+    bool expired = bar_index - pendBar >= expiryBars
+    bool invalid = (pendDir == "L" and longExitSig) or (pendDir == "S" and shortExitSig)
+    if expired or invalid
+        strategy.cancel_all()
+        pendDir := ""
+
+// ───────── New entries ─────────
+if inSess and strategy.position_size == 0
+    if bullMss and tradeLongs and close > ema
+        [ok, gLo, gHi, legLo, k] = buySetup(bullSwingOff)
+        if ok
+            float entry = (gLo + gHi) / 2
+            float stop = (slMode == "MSS leg extreme" ? legLo : gLo) - slBuffer
+            float tp = rrTarget > 0 ? entry + rrTarget * (entry - stop) : na
+            float q = calcQty(entry, stop)
+            if q > 0 and close > entry and entry > stop
+                strategy.cancel_all()
+                strategy.entry("Long", strategy.long, qty=q, limit=entry, comment="MSS-FVG buy")
+                strategy.exit("Long X", from_entry="Long", stop=stop, limit=tp, comment_loss="SL", comment_profit="TP")
+                pendDir := "L"
+                pendBar := bar_index
+                box.new(bar_index - k - 2, gHi, bar_index + expiryBars, gLo, border_color=color.new(color.teal, 40), bgcolor=color.new(color.teal, 85))
+                label.new(bar_index, entry, "Buy limit " + str.tostring(entry, format.mintick), style=label.style_label_left, color=color.new(color.teal, 20), textcolor=color.white, size=size.tiny)
+    else if bearMss and tradeShorts and close < ema
+        [ok, gLo, gHi, legHi, k] = sellSetup(bearSwingOff)
+        if ok
+            float entry = (gLo + gHi) / 2
+            float stop = (slMode == "MSS leg extreme" ? legHi : gHi) + slBuffer
+            float tp = rrTarget > 0 ? entry - rrTarget * (stop - entry) : na
+            float q = calcQty(entry, stop)
+            if q > 0 and close < entry and stop > entry
+                strategy.cancel_all()
+                strategy.entry("Short", strategy.short, qty=q, limit=entry, comment="MSS-FVG sell")
+                strategy.exit("Short X", from_entry="Short", stop=stop, limit=tp, comment_loss="SL", comment_profit="TP")
+                pendDir := "S"
+                pendBar := bar_index
+                box.new(bar_index - k - 2, gHi, bar_index + expiryBars, gLo, border_color=color.new(color.red, 40), bgcolor=color.new(color.red, 85))
+                label.new(bar_index, entry, "Sell limit " + str.tostring(entry, format.mintick), style=label.style_label_left, color=color.new(color.red, 20), textcolor=color.white, size=size.tiny)
