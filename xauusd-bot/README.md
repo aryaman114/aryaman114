@@ -52,6 +52,26 @@ The limit order is **cancelled** if:
 
 ---
 
+### Final entry, stop loss and target (quick reference)
+
+![Final entry, stop loss and target](trade_plan.png)
+
+| | BUY | SELL |
+|---|---|---|
+| **Entry** | Buy limit at FVG 50% = (FVG top + FVG bottom) ÷ 2 | Sell limit at FVG 50% = (FVG top + FVG bottom) ÷ 2 |
+| **Stop loss** | Sweep low − 0.1 × ATR | Sweep high + 0.1 × ATR |
+| **Target (1:1)** | Entry + (Entry − SL) | Entry − (SL − Entry) |
+| **Lot size** | Risk $ ÷ (risk distance × $100) | same |
+| **Cancel** | Not filled in 1 h, kill zone ends, or target reached first | same |
+
+**Worked example (BUY, $10,000 account, 0.5% risk = $50):**
+- **FVG:** 2402.40 – 2403.60, so **entry = 2403.00**
+- **Sweep low:** 2399.40, ATR 1.60, so **SL = 2399.40 − 0.16 = 2399.24** (risk distance 3.76)
+- **Target:** 2403.00 + 3.76 = **2406.76**
+- **Lots:** 50 ÷ (3.76 × 100) = **0.13 lots**, so a loss is −$48.88 and a win is +$48.88
+
+---
+
 ## 3. Kill zones: only Asia and New York
 
 Times are in **New York time**. US daylight saving is handled automatically, so you don't change anything in March or November.
