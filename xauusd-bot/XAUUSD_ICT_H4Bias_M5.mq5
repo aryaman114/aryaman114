@@ -12,6 +12,12 @@
 
 #include <Trade/Trade.mqh>
 
+enum ENUM_RISK_MODE
+{
+   RISK_PERCENT     = 0,   // % of balance per trade
+   RISK_FIXED_MONEY = 1    // Fixed amount (account currency) per trade
+};
+
 enum ENUM_TP_MODE
 {
    TP_FIXED_RR  = 0,   // Fixed reward:risk
@@ -38,10 +44,12 @@ input double          InpFVGEntryLevel    = 0.5;   // 0 = near edge, 0.5 = CE (5
 input int             InpOrderExpiryBars  = 12;    // cancel unfilled limit after N bars
 
 //=== Risk & exits ===================================================
-input group "=== Risk & exits ==="
-input double       InpRiskPercent       = 0.5;   // % of balance risked per trade
+input group "=== Risk & reward ==="
+input ENUM_RISK_MODE InpRiskMode        = RISK_PERCENT;
+input double       InpRiskPercent       = 0.5;   // risk per trade, % of balance (RISK_PERCENT)
+input double       InpRiskMoney         = 50.0;  // risk per trade, money (RISK_FIXED_MONEY)
+input double       InpRewardRisk        = 2.0;   // reward : risk  (2.0 = risk 1 to make 2)
 input ENUM_TP_MODE InpTPMode            = TP_FIXED_RR;
-input double       InpRewardRisk        = 2.0;   // fixed RR (and fallback)
 input double       InpMinRR             = 2.0;   // liquidity mode: min RR to use the target
 input double       InpMaxRR             = 5.0;   // liquidity mode: cap
 input int          InpTargetBars        = 96;    // liquidity mode: look-back for opposing liquidity
@@ -112,7 +120,8 @@ datetime newsCacheTime = 0;
 datetime newsTimes[];
 int      asiaS, asiaE, nyS, nyE, friM;
 string   lastTradedSession = "";
-string   lastStatus = "";
+string   stBias = "", stSess = "", stMsg = "";
+uint     lastPanelMs = 0;
 
 //+------------------------------------------------------------------+
 int ParseHM(const string s)
@@ -137,8 +146,14 @@ int OnInit()
       Print("Session times must be HH:MM");
       return INIT_PARAMETERS_INCORRECT;
    }
-   if(InpRiskPercent <= 0 || InpRewardRisk <= 0 || InpSwingStrength < 1 || InpBiasSwingStrength < 1)
+   if((InpRiskMode == RISK_PERCENT && InpRiskPercent <= 0) ||
+      (InpRiskMode == RISK_FIXED_MONEY && InpRiskMoney <= 0) ||
+      InpRewardRisk <= 0 || InpSwingStrength < 1 || InpBiasSwingStrength < 1)
+   {
+      Print("Risk, reward:risk and swing settings must be > 0");
       return INIT_PARAMETERS_INCORRECT;
+   }
+   GlobalVariablesDeleteAll("ICT_RM_", TimeCurrent() - 30 * 86400);   // tidy old trade records
 
    hATR = iATR(_Symbol, InpEntryTF, InpATRPeriod);
    if(hATR == INVALID_HANDLE) return INIT_FAILED;
@@ -169,6 +184,7 @@ void OnTick()
 
    ManagePositions();   // partial + break-even (every tick)
    ManagePendings();    // expiry / kill zone end / target already hit
+   UpdatePanel(false);  // live risk / reward panel (max once per second)
 
    datetime bt = iTime(_Symbol, InpEntryTF, 0);
    if(bt == 0 || bt == lastBarTime) return;
@@ -197,10 +213,12 @@ void OnTick()
    Setup s;
    if(FindSetup(bias, eq, s))
    {
-      if(PlaceOrder(s))
+      double riskM = 0, rewardM = 0;
+      if(PlaceOrder(s, riskM, rewardM))
       {
          lastTradedSession = SessionKey(sess);
-         if(InpDrawSetups) DrawSetup(s);
+         if(InpDrawSetups) DrawSetup(s, riskM, rewardM);
+         SetStatus(biasTxt, sessTxt, "limit order placed");
       }
    }
    else
@@ -531,11 +549,30 @@ bool FindSetup(const int bias, const double eq, Setup &s)
 }
 
 //+------------------------------------------------------------------+
-//| Position sizing: risk a fixed % of balance                       |
+//| Risk & reward                                                    |
 //+------------------------------------------------------------------+
+double RiskMoney()
+{
+   if(InpRiskMode == RISK_FIXED_MONEY) return InpRiskMoney;
+   return AccountInfoDouble(ACCOUNT_BALANCE) * InpRiskPercent / 100.0;
+}
+
+// money P/L of moving `lots` from price a to price b in direction dir
+double MoneyMove(const int dir, const double lots, const double a, const double b)
+{
+   double v = 0;
+   if(!OrderCalcProfit(dir == 1 ? ORDER_TYPE_BUY : ORDER_TYPE_SELL, _Symbol, lots, a, b, v)) return 0;
+   return v;
+}
+
+string Money(const double v)
+{
+   return (v < 0 ? "-" : "+") + AccountInfoString(ACCOUNT_CURRENCY) + " " + DoubleToString(MathAbs(v), 2);
+}
+
 double CalcLots(const int dir, const double price, const double sl)
 {
-   double riskMoney = AccountInfoDouble(ACCOUNT_BALANCE) * InpRiskPercent / 100.0;
+   double riskMoney = RiskMoney();
    double pnl1Lot = 0;
    ENUM_ORDER_TYPE type = dir == 1 ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
    if(!OrderCalcProfit(type, _Symbol, 1.0, price, sl, pnl1Lot)) return 0;
@@ -564,7 +601,7 @@ double CalcLots(const int dir, const double price, const double sl)
    return NormalizeDouble(lots, (int)VolumeStepDigits(step));
 }
 
-bool PlaceOrder(const Setup &s)
+bool PlaceOrder(const Setup &s, double &riskM, double &rewardM)
 {
    double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
@@ -581,8 +618,14 @@ bool PlaceOrder(const Setup &s)
              : trade.SellLimit(lots, s.entry, _Symbol, s.sl, s.tp, ORDER_TIME_GTC, 0, InpComment);
    if(ok && (trade.ResultRetcode() == TRADE_RETCODE_DONE || trade.ResultRetcode() == TRADE_RETCODE_PLACED))
    {
-      PrintFormat("%s LIMIT %.2f lots @ %.2f  SL %.2f  TP %.2f | sweep %.2f, MSS %.2f, FVG %.2f-%.2f",
+      riskM   = -MoneyMove(s.dir, lots, s.entry, s.sl);
+      rewardM =  MoneyMove(s.dir, lots, s.entry, s.tp);
+      double rr = riskM > 0 ? rewardM / riskM : 0;
+      // position id = opening order ticket: remember the planned money risk for the panel
+      GlobalVariableSet("ICT_RM_" + IntegerToString((long)trade.ResultOrder()), riskM);
+      PrintFormat("%s LIMIT %.2f lots @ %.2f  SL %.2f  TP %.2f | RISK %s  REWARD %s  (1:%.1f) | sweep %.2f, MSS %.2f, FVG %.2f-%.2f",
                   s.dir == 1 ? "BUY" : "SELL", lots, s.entry, s.sl, s.tp,
+                  Money(-riskM), Money(rewardM), rr,
                   s.sweepPrice, s.mssLevel, s.fvgBot, s.fvgTop);
       return true;
    }
@@ -790,38 +833,118 @@ bool NewsBlocked()
 //+------------------------------------------------------------------+
 //| Chart drawing & panel                                            |
 //+------------------------------------------------------------------+
-void DrawSetup(const Setup &s)
+void DrawRect(const string name, const datetime t1, const double p1, const datetime t2, const double p2, const color c)
+{
+   ObjectCreate(0, name, OBJ_RECTANGLE, 0, t1, p1, t2, p2);
+   ObjectSetInteger(0, name, OBJPROP_COLOR, c);
+   ObjectSetInteger(0, name, OBJPROP_FILL, true);
+   ObjectSetInteger(0, name, OBJPROP_BACK, true);
+}
+
+void DrawLabel(const string name, const datetime t, const double p, const string txt, const color c, const ENUM_ANCHOR_POINT a)
+{
+   ObjectCreate(0, name, OBJ_TEXT, 0, t, p);
+   ObjectSetString(0, name, OBJPROP_TEXT, txt);
+   ObjectSetInteger(0, name, OBJPROP_COLOR, c);
+   ObjectSetInteger(0, name, OBJPROP_FONTSIZE, 8);
+   ObjectSetInteger(0, name, OBJPROP_ANCHOR, a);
+}
+
+void DrawSetup(const Setup &s, const double riskM, const double rewardM)
 {
    string id = "ICT_" + IntegerToString((long)s.mssTime);
-   datetime tEnd = s.mssTime + InpOrderExpiryBars * PeriodSeconds(InpEntryTF);
-   color c = s.dir == 1 ? clrSeaGreen : clrIndianRed;
+   int    ps = PeriodSeconds(InpEntryTF);
+   datetime tEnd  = s.mssTime + InpOrderExpiryBars * ps;
+   datetime tZone = s.mssTime + 48 * ps;                    // risk / reward boxes: 4 hours wide
 
-   ObjectCreate(0, id + "_fvg", OBJ_RECTANGLE, 0, s.fvgTime, s.fvgTop, tEnd, s.fvgBot);
-   ObjectSetInteger(0, id + "_fvg", OBJPROP_COLOR, c);
-   ObjectSetInteger(0, id + "_fvg", OBJPROP_FILL, true);
-   ObjectSetInteger(0, id + "_fvg", OBJPROP_BACK, true);
+   // ICT markings
+   DrawRect(id + "_fvg", s.fvgTime, s.fvgTop, tEnd, s.fvgBot, clrSteelBlue);
 
    ObjectCreate(0, id + "_mss", OBJ_TREND, 0, s.mssSwingTime, s.mssLevel, s.mssTime, s.mssLevel);
    ObjectSetInteger(0, id + "_mss", OBJPROP_COLOR, clrGold);
    ObjectSetInteger(0, id + "_mss", OBJPROP_STYLE, STYLE_DASH);
-   ObjectSetString(0, id + "_mss", OBJPROP_TEXT, "MSS");
+   DrawLabel(id + "_msst", s.mssSwingTime, s.mssLevel, "MSS", clrGold, s.dir == 1 ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
+   DrawLabel(id + "_sw", s.sweepTime, s.sweepPrice, s.dir == 1 ? "SSL swept" : "BSL swept", clrOrange,
+             s.dir == 1 ? ANCHOR_UPPER : ANCHOR_LOWER);
 
-   ObjectCreate(0, id + "_sw", OBJ_TEXT, 0, s.sweepTime, s.sweepPrice);
-   ObjectSetString(0, id + "_sw", OBJPROP_TEXT, s.dir == 1 ? "SSL swept" : "BSL swept");
-   ObjectSetInteger(0, id + "_sw", OBJPROP_COLOR, clrOrange);
-   ObjectSetInteger(0, id + "_sw", OBJPROP_ANCHOR, s.dir == 1 ? ANCHOR_UPPER : ANCHOR_LOWER);
+   // risk (red) and reward (green) zones, like a position tool
+   DrawRect(id + "_risk",   s.mssTime, s.entry, tZone, s.sl, C'90,30,35');
+   DrawRect(id + "_reward", s.mssTime, s.entry, tZone, s.tp, C'20,80,60');
+   double rr = riskM > 0 ? rewardM / riskM : 0;
+   DrawLabel(id + "_rt", tZone, s.sl, StringFormat(" RISK %s  (SL %.2f)", Money(-riskM), s.sl), clrTomato, ANCHOR_LEFT);
+   DrawLabel(id + "_wt", tZone, s.tp, StringFormat(" REWARD %s  (TP %.2f)  1:%.1f", Money(rewardM), s.tp, rr),
+             clrMediumSeaGreen, ANCHOR_LEFT);
+   DrawLabel(id + "_et", tZone, s.entry, StringFormat(" ENTRY %.2f", s.entry), clrWhite, ANCHOR_LEFT);
+   ChartRedraw();
 }
 
 void SetStatus(const string a, const string b = "", const string c = "")
 {
+   stBias = a; stSess = b; stMsg = c;
+   UpdatePanel(true);
+}
+
+// live panel: strategy status + risk / reward of the current order or trade + this week's result
+void UpdatePanel(const bool force)
+{
    if(!InpShowPanel) return;
-   string s = a + "|" + b + "|" + c;
-   if(s == lastStatus) return;
-   lastStatus = s;
-   Comment("XAUUSD ICT EA (H4 structure / M5 sweep-MSS-FVG)\n",
-           "H4 bias : ", a, "\n",
-           "Session : ", b, "\n",
-           "Status  : ", c, "\n",
-           "Risk/trade: ", DoubleToString(InpRiskPercent, 2), "%");
+   uint now = GetTickCount();
+   if(!force && now - lastPanelMs < 1000) return;
+   lastPanelMs = now;
+
+   string riskTxt = InpRiskMode == RISK_PERCENT
+                    ? StringFormat("%.2f%% of balance = %s", InpRiskPercent, Money(-RiskMoney()))
+                    : StringFormat("fixed %s", Money(-RiskMoney()));
+   string txt = "XAUUSD ICT EA  (H4 structure / M5 sweep-MSS-FVG)\n" +
+                "H4 bias  : " + stBias + "\n" +
+                "Session  : " + stSess + "\n" +
+                "Status   : " + stMsg + "\n" +
+                "------------- RISK & REWARD -------------\n" +
+                "Risk per trade : " + riskTxt + "\n" +
+                StringFormat("Reward : Risk   : %.1f : 1  (target %s)\n", InpRewardRisk, Money(RiskMoney() * InpRewardRisk));
+
+   // pending order
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+   {
+      if(OrderGetTicket(i) == 0 || !IsOurOrder()) continue;
+      int    d   = OrderGetInteger(ORDER_TYPE) == ORDER_TYPE_BUY_LIMIT ? 1 : -1;
+      double v   = OrderGetDouble(ORDER_VOLUME_CURRENT);
+      double op  = OrderGetDouble(ORDER_PRICE_OPEN);
+      double rk  = -MoneyMove(d, v, op, OrderGetDouble(ORDER_SL));
+      double rw  =  MoneyMove(d, v, op, OrderGetDouble(ORDER_TP));
+      txt += StringFormat("Pending  : %s LIMIT %.2f @ %.2f | risk %s | reward %s | 1:%.1f\n",
+                          d == 1 ? "BUY" : "SELL", v, op, Money(-rk), Money(rw), rk > 0 ? rw / rk : 0);
+   }
+
+   // open position
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      if(PositionGetTicket(i) == 0 || !IsOurPosition()) continue;
+      int    d    = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY ? 1 : -1;
+      double v    = PositionGetDouble(POSITION_VOLUME);
+      double op   = PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl   = PositionGetDouble(POSITION_SL);
+      double tp   = PositionGetDouble(POSITION_TP);
+      double pnl  = PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
+      string gv   = "ICT_RM_" + IntegerToString(PositionGetInteger(POSITION_IDENTIFIER));
+      double rk   = GlobalVariableCheck(gv) ? GlobalVariableGet(gv) : -MoneyMove(d, v, op, sl);
+      double rw   = tp > 0 ? MoneyMove(d, v, op, tp) : 0;
+      double lock = sl > 0 ? MoneyMove(d, v, op, sl) : 0;    // > 0 once SL is in profit
+      txt += StringFormat("Open     : %s %.2f @ %.2f | P/L %s = %+.2fR\n", d == 1 ? "BUY" : "SELL", v, op, Money(pnl),
+                          rk > 0 ? pnl / rk : 0);
+      txt += StringFormat("           planned risk %s | reward left %s | SL now %s %s\n", Money(-rk), Money(rw),
+                          lock >= 0 ? "locks" : "risks", Money(lock));
+   }
+
+   int dE = 0, wE = 0;
+   double day = ClosedPnLSince(iTime(_Symbol, PERIOD_D1, 0), dE);
+   double wk  = ClosedPnLSince(iTime(_Symbol, PERIOD_W1, 0), wE);
+   double bal = AccountInfoDouble(ACCOUNT_BALANCE);
+   double one = RiskMoney();
+   txt += StringFormat("Today    : %s (%+.2f%%, %+.1fR)  trades %d\n", Money(day), bal - day > 0 ? day / (bal - day) * 100 : 0,
+                       one > 0 ? day / one : 0, dE);
+   txt += StringFormat("This week: %s (%+.2f%%, %+.1fR)  trades %d", Money(wk), bal - wk > 0 ? wk / (bal - wk) * 100 : 0,
+                       one > 0 ? wk / one : 0, wE);
+   Comment(txt);
 }
 //+------------------------------------------------------------------+

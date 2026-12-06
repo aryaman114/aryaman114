@@ -2,6 +2,7 @@
 
 An MT5 Expert Advisor for gold (XAUUSD) built on **ICT (Inner Circle Trader) concepts**. It uses **no moving averages**:
 
+- Every trade risks **1R** and targets **2R** (1 : 2), sized from your % or $ risk.
 - **4H** decides the bias from **market structure** (break of structure) and **premium/discount**.
 - **5M** times the entry: **liquidity sweep → market structure shift with displacement → limit entry in the fair value gap**.
 - It trades **only in the Asia and New York kill zones**, and takes both buys and sells.
@@ -64,7 +65,69 @@ London is not traded. **One trade per kill zone**, so at most 2 per day.
 
 ---
 
-## 4. Trade management
+## 4. Risk & reward
+
+Every trade risks a **fixed amount (1R)** and targets **2R**: risk 1 to make 2, i.e. **1 : 2**.
+
+### Settings
+
+| Input | Default | Meaning |
+|---|---|---|
+| `InpRiskMode` | `RISK_PERCENT` | `RISK_PERCENT` = % of balance, `RISK_FIXED_MONEY` = same $ amount every trade |
+| `InpRiskPercent` | `0.5` | Risk per trade in % (percent mode) |
+| `InpRiskMoney` | `50` | Risk per trade in account currency (fixed-money mode) |
+| `InpRewardRisk` | `2.0` | Reward : risk. `2.0` = 1:2, `3.0` = 1:3 |
+| `InpTPMode` | `TP_FIXED_RR` | Or `TP_LIQUIDITY`: target the opposing liquidity when it gives between `InpMinRR` and `InpMaxRR` |
+
+The lot size is calculated so that **a stop-loss hit always costs exactly 1R**, however wide the stop is. A wide stop gives a smaller lot, and a tight stop gives a bigger lot. If even the minimum lot (0.01) would risk more than 1R, the trade is **skipped**; it never over-risks.
+
+### What 1R and 2R look like in money (0.5% risk)
+
+| Account | Risk (1R) | Reward (2R) | Full win with partial (+1.5R) |
+|---|---|---|---|
+| $1,000 | $5 | $10 | $7.50 |
+| $5,000 | $25 | $50 | $37.50 |
+| $10,000 | $50 | $100 | $75 |
+| $25,000 | $125 | $250 | $187.50 |
+
+With a $1,000 account, many gold setups will be skipped: 0.01 lot already risks $1 per $1 of price move, so a $6 stop costs $6, more than the $5 budget.
+
+### The three possible outcomes of a trade
+
+| Outcome | Result |
+|---|---|
+| Stop loss hit before +1R | **−1R** |
+| Reaches +1R, then comes back to break-even | 50% closed at +1R, rest at entry + 0.1R → **≈ +0.55R** |
+| Reaches the 2R target | 50% at +1R + 50% at +2R → **+1.5R** (more if the structure trail is still running) |
+
+Set `InpUsePartial = false` for a pure 1:2 trade: each win is then **+2R**, but fewer trades get protected at break-even.
+
+### Why 1:2 matters: break-even win rate
+
+| Reward : risk | You are profitable above |
+|---|---|
+| 1 : 1 | 50% wins |
+| **1 : 2** | **≈ 33% wins** (≈ 40% with the 50% partial) |
+| 1 : 3 | 25% wins |
+
+Example: 5 trades per week at 1:2 without partials, at 0.5% risk:
+- 2 wins, 3 losses: +4R − 3R = **+1R ≈ +0.5%**
+- 3 wins, 2 losses: +6R − 2R = **+4R ≈ +2%**
+- 1 win, 4 losses: +2R − 4R = **−2R ≈ −1%**
+
+### On the chart and panel
+
+- **Chart:** every order draws a **red risk box** (entry → SL) and a **green reward box** (entry → TP). They are labelled with the money amounts, e.g. `RISK -USD 50.00` and `REWARD +USD 100.00  1:2.0`.
+- **Panel (top-left):**
+  - risk per trade in % and money, and the reward:risk setting
+  - for a pending order: its risk, reward and RR
+  - for an open trade: live P/L in money **and in R**, the reward still left, and whether the stop now **locks profit** or still **risks** money
+  - today's and this week's result in money, %, and R
+- **Journal:** the Experts log prints `RISK` and `REWARD` for every order.
+
+---
+
+## 5. Trade management
 
 | Item | Rule |
 |---|---|
@@ -74,11 +137,11 @@ London is not traded. **One trade per kill zone**, so at most 2 per day.
 
 ---
 
-## 5. Filters and account protection
+## 6. Filters and account protection
 
 | Filter | Default |
 |---|---|
-| Risk per trade | **0.5% of balance** |
+| Risk per trade | see section 4 |
 | Max trades per day | 2 (one per kill zone) |
 | Daily loss limit | −2%, then stop for the day |
 | Weekly loss limit | −4%, then stop for the week |
@@ -87,11 +150,11 @@ London is not traded. **One trade per kill zone**, so at most 2 per day.
 | News | No new setup 30 min before or after **high-impact USD news** (MT5 calendar, live only) |
 | SL size | Skip if SL > 4 × ATR; minimum 0.5 × ATR |
 
-The EA also **draws each setup on the chart** (FVG box, MSS line, "SSL/BSL swept" label) and shows a status panel. You can see why it did or didn't trade.
+The EA also **draws each setup on the chart** (FVG box, MSS line, "SSL/BSL swept" label, red risk box and green reward box) and shows a status panel. You can see why it did or didn't trade.
 
 ---
 
-## 6. Realistic weekly expectations
+## 7. Realistic weekly expectations
 
 - About **2–6 trades per week** (strict model plus two kill zones).
 - A sweep + MSS + FVG model at 2R typically wins about **40–50%** of trades.
@@ -102,7 +165,7 @@ No strategy profits every week. Anyone who guarantees that is selling something.
 
 ---
 
-## 7. Install and test
+## 8. Install and test
 
 1. MT5 → **File → Open Data Folder** → `MQL5/Experts/` → copy `XAUUSD_ICT_H4Bias_M5.mq5` there.
 2. Open in **MetaEditor** → **Compile** (F7).
@@ -117,7 +180,7 @@ No strategy profits every week. Anyone who guarantees that is selling something.
 ### Parameters worth testing (keep it small to avoid curve-fitting)
 - `InpFVGEntryLevel`: 0.0 (FVG edge, more fills) / 0.5 (CE) / 0.75
 - `InpDisplacementATR`: 1.0 / 1.2 / 1.5
-- `InpTPMode`: fixed 2R vs. opposing liquidity
+- `InpRewardRisk`: 1.5 / 2.0 / 3.0, and `InpTPMode`: fixed RR vs. opposing liquidity
 - `InpUsePremiumDiscount`: on / off
 - NY kill zone `07:00–10:00` vs. the ICT "silver bullet" hour `10:00–11:00`
 

@@ -12,7 +12,7 @@ TEXT, MUTED = "#e8ecf4", "#8b95ad"
 UP, DOWN = "#26a69a", "#ef5350"
 GOLD, BLUE, ORANGE = "#f5c542", "#4f8cff", "#ff9f43"
 
-plt.rcParams.update({"font.family": "DejaVu Sans", "text.color": TEXT,
+plt.rcParams.update({"text.parse_math": False, "font.family": "DejaVu Sans", "text.color": TEXT,
                      "xtick.color": MUTED, "ytick.color": MUTED})
 
 
@@ -167,14 +167,14 @@ def m5_panel(ax, d, seed):
     label(ax, xe + 0.4, far, "3. FVG (3-candle gap)", BLUE)
 
     x0 = mss_bar + 1
-    for lvl, col, txt, ls in [(tp, UP, "TP  2R (or opposing liquidity)", "--"),
-                              (entry + d * R, GOLD, "+1R: close 50%, SL → BE, trail swings", "--"),
+    for lvl, col, txt, ls in [(tp, UP, "TP 2R  ·  REWARD +$100", "--"),
+                              (entry + d * R, GOLD, "+1R (+$50): close 50%, SL → BE", "--"),
                               (entry, TEXT, "4. LIMIT ENTRY at FVG 50% (CE)", "-"),
-                              (sl, DOWN, "SL beyond sweep wick", "--")]:
+                              (sl, DOWN, "SL beyond sweep  ·  RISK −$50 (1R)", "--")]:
         ax.plot([x0, xe], [lvl, lvl], color=col, lw=1.4, ls=ls, zorder=5)
         label(ax, xe + 0.4, lvl, txt, col)
-    ax.add_patch(Rectangle((x0, min(entry, tp)), xe - x0, abs(tp - entry), color=UP, alpha=0.08, zorder=1))
-    ax.add_patch(Rectangle((x0, min(entry, sl)), xe - x0, abs(entry - sl), color=DOWN, alpha=0.10, zorder=1))
+    ax.add_patch(Rectangle((x0, min(entry, tp)), xe - x0, abs(tp - entry), color=UP, alpha=0.14, zorder=1))
+    ax.add_patch(Rectangle((x0, min(entry, sl)), xe - x0, abs(entry - sl), color=DOWN, alpha=0.18, zorder=1))
     ax.set_xlim(-1, xe + 19)
     ys = np.r_[h, l, tp, sl, sl - d * 1.6, sw_y - d * 2.8]
     ax.set_ylim(ys.min() - 1.2, ys.max() + 1.2)
@@ -195,7 +195,7 @@ gs = fig.add_gridspec(3, 2, height_ratios=[1, 1.25, 0.44], hspace=0.30, wspace=0
 fig.text(0.04, 0.955, "XAUUSD ICT Algo: 4H Structure Bias + 5M Sweep → MSS → FVG", fontsize=25,
          fontweight="bold", color=GOLD)
 fig.text(0.04, 0.928, "No moving averages. Trades only the Asia and New York kill zones. Same rules mirrored "
-         "for buys and sells.   (Illustrative synthetic prices, not real data.)", fontsize=12, color=MUTED)
+         "for buys and sells.   (Illustrative synthetic prices, not real data; $ amounts assume a $10,000 account.)", fontsize=12, color=MUTED)
 
 h4_panel(fig.add_subplot(gs[0, 0]), +1, seed=4)
 h4_panel(fig.add_subplot(gs[0, 1]), -1, seed=9)
@@ -207,7 +207,7 @@ cards = [
                              "Unfilled order cancelled at end"),
     ("NO TRADE WHEN", "4H structure unclear\nEntry in wrong half of range\nHigh-impact USD news ±30 min\n"
                       "Spread > $0.50"),
-    ("RISK PER TRADE", "0.5% of balance\nSL beyond the sweep wick\nTP 2R (or liquidity)\n1 trade per kill zone"),
+    ("RISK : REWARD = 1 : 2", "Risk 0.5% ($50 on $10k)\nReward 2R = $100\nFull win +1.5R (half at 1R)\nProfitable above ≈40% wins"),
     ("ACCOUNT LIMITS", "Max 2 trades / day\nDaily stop −2%\nWeekly stop −4%\nFlat Friday 15:00 NY"),
     ("REALISTIC GOAL", "Win rate ≈ 40–50%\n≈ 2–6 trades / week\nGood week ≈ +1% to +3%\nLosing weeks will happen"),
 ]
