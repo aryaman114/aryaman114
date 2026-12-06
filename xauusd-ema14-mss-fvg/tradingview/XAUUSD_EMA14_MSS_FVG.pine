@@ -2,9 +2,12 @@
 // XAUUSD 5m — EMA14 filter + Market Structure Shift + FVG-midpoint entry
 // Entries in Asia and/or New York session. Buy and sell are mirror images.
 // Same rules as the MT5 EA in ../mt5/XAUUSD_EMA14_MSS_FVG.mq5
+// Stop: order block + break even at 1R + swing trailing. Target: EMA14 2-candle cross.
+// Limits: max trades per day, max daily loss. Margin 1% = 100:1 leverage (CFD-style).
 strategy("XAUUSD 5m EMA14 MSS FVG (Asia + NY)", shorttitle="EMA14 MSS FVG", overlay=true,
      initial_capital=10000, currency=currency.USD, pyramiding=0,
      default_qty_type=strategy.fixed, default_qty_value=1,
+     margin_long=1, margin_short=1,
      max_bars_back=500, max_boxes_count=200, max_labels_count=200)
 
 // ───────── Inputs ─────────
