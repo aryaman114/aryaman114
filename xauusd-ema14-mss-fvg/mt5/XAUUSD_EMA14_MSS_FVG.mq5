@@ -15,7 +15,7 @@
 //|   - Buy and sell are exact mirror images of each other.          |
 //+------------------------------------------------------------------+
 #property copyright "aryaman114"
-#property version   "1.40"
+#property version   "1.50"
 #property description "XAUUSD M5: EMA14 filter + MSS + FVG-midpoint limit entry, EMA14 body-cross exit. Asia + New York sessions."
 
 #include <Trade/Trade.mqh>
@@ -67,6 +67,10 @@ input group "Break even"
 input bool           InpUseBreakEven     = true;    // Move SL to entry once in profit
 input double         InpBreakEvenR       = 1.0;     // Profit needed, in R (1R = entry to original SL)
 input double         InpBreakEvenOffset  = 0;       // Lock in this many points beyond entry (0 = exact entry)
+
+input group "Trailing stop (after break even)"
+input bool           InpUseTrailing      = true;    // Trail SL behind new M5 swing lows / highs
+input double         InpTrailBufferPoints= 50;      // Distance beyond the swing low / high (points)
 
 input group "Sessions (times are New York time)"
 input int            InpServerToNYHours  = 7;       // Broker server time minus New York time (hours)
@@ -493,6 +497,68 @@ void ManageBreakEven()
   }
 
 //+------------------------------------------------------------------+
+//| Swing-structure trailing stop. Active only once SL is at or      |
+//| beyond entry (i.e. after break even). Buy: SL moves under the    |
+//| most recent confirmed M5 swing low formed since entry. Sell:     |
+//| mirror, above the most recent swing high. Never moves backwards. |
+//| Runs once per new M5 bar.                                        |
+//+------------------------------------------------------------------+
+void ManageTrailing(const MqlRates &r[])
+  {
+   if(!InpUseTrailing)
+      return;
+   const int L      = InpSwingLen;
+   double stops     = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
+   double bid       = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   double ask       = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+   double buffer    = InpTrailBufferPoints * _Point;
+   int    barSec    = PeriodSeconds(TF);
+
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong t = PositionGetTicket(i);
+      if(t == 0) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
+
+      double   open     = PositionGetDouble(POSITION_PRICE_OPEN);
+      double   sl       = PositionGetDouble(POSITION_SL);
+      double   tp       = PositionGetDouble(POSITION_TP);
+      datetime openTime = (datetime)PositionGetInteger(POSITION_TIME);
+      bool     isBuy    = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+      if(sl <= 0)
+         continue;
+      if(isBuy ? (sl < open) : (sl > open))
+         continue;                                     // break even not reached yet
+
+      // most recent confirmed swing formed on or after the entry candle
+      double newSl = 0;
+      for(int p = 1 + L; p + L < BARS; p++)
+        {
+         if(r[p].time + barSec <= openTime)
+            break;                                     // candle closed before the trade opened
+         if(isBuy && IsPivotLow(r, p, L))   { newSl = r[p].low  - buffer; break; }
+         if(!isBuy && IsPivotHigh(r, p, L)) { newSl = r[p].high + buffer; break; }
+        }
+      if(newSl <= 0)
+         continue;
+      newSl = NormPrice(newSl);
+
+      if(isBuy)
+        {
+         if(newSl <= sl || newSl > bid - stops) continue;
+        }
+      else
+        {
+         if(newSl >= sl || newSl < ask + stops) continue;
+        }
+      if(g_trade.PositionModify(t, newSl, tp))
+         PrintFormat("%s #%I64u trailing SL -> %s (swing %s)", isBuy ? "Buy" : "Sell", t,
+                     DoubleToString(newSl, _Digits), isBuy ? "low" : "high");
+     }
+  }
+
+//+------------------------------------------------------------------+
 void ExpireOrders()
   {
    int maxAge = InpOrderExpiryBars * PeriodSeconds(TF);
@@ -624,7 +690,10 @@ void OnTick()
       DeleteOrders(ORDER_TYPE_SELL_LIMIT, "trend invalidated (EMA14 cross)");
      }
 
-   //--- 3. cancel stale limit orders
+   //--- 3. trail stop behind new swing lows / highs (after break even)
+   ManageTrailing(r);
+
+   //--- 3b. cancel stale limit orders
    ExpireOrders();
 
    //--- 4. look for a fresh MSS on the bar that just closed
