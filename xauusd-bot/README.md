@@ -1,60 +1,76 @@
-# XAUUSD Algo: H4 Bias + M5 Pullback Entry
+# XAUUSD ICT Algo: 4H Structure Bias + 5M Sweep → MSS → FVG
 
-An MT5 Expert Advisor for gold (XAUUSD) that **trades in the direction of the 4-hour trend** and **enters on 5-minute pullbacks**. It takes both buys and sells. The H4 chart decides which side is allowed, and the M5 chart decides when to get in.
+An MT5 Expert Advisor for gold (XAUUSD) built on **ICT (Inner Circle Trader) concepts**. It uses **no moving averages**:
 
-File: [`XAUUSD_H4Bias_M5Pullback.mq5`](XAUUSD_H4Bias_M5Pullback.mq5)
+- **4H** decides the bias from **market structure** (break of structure) and **premium/discount**.
+- **5M** times the entry: **liquidity sweep → market structure shift with displacement → limit entry in the fair value gap**.
+- It trades **only in the Asia and New York kill zones**, and takes both buys and sells.
+
+File: [`XAUUSD_ICT_H4Bias_M5.mq5`](XAUUSD_ICT_H4Bias_M5.mq5)
 
 ![Strategy overview](strategy.png)
 
 ---
 
-## 1. The idea in one line
+## 1. 4H bias: market structure
 
-> Find the trend on H4, wait for price to pull back on M5, and enter when momentum returns in the trend direction, with a fixed small risk and at least a 1:2 reward.
+The EA reads closed H4 candles and marks **swing highs and lows** (fractals: a high with 2 lower highs on each side, and the mirror for lows).
 
-Gold trends strongly during the London and New York sessions and pulls back often. Buying dips in an H4 uptrend, or selling rallies in an H4 downtrend, keeps you on the side of the bigger flow. The M5 entry gives a tight stop, so the reward-to-risk is good.
-
----
-
-## 2. Step 1: 4H bias (direction filter)
-
-Checked on the **last closed H4 candle**:
-
-| Bias | Conditions (all must be true) |
+| Bias | Rule |
 |---|---|
-| **Bullish: buys only** | H4 close > EMA 50 · EMA 50 > EMA 200 · EMA 50 rising (higher than 3 bars ago) · ADX(14) ≥ 20 |
-| **Bearish: sells only** | H4 close < EMA 50 · EMA 50 < EMA 200 · EMA 50 falling · ADX(14) ≥ 20 |
-| **Neutral: no trades** | Anything else (ranging, EMAs crossing, weak ADX) |
+| **Bullish: buys only** | The most recent **break of structure (BOS)** was a candle **closing above** the last swing high |
+| **Bearish: sells only** | The most recent BOS was a candle **closing below** the last swing low |
+| **No trade** | No structure yet |
 
-Not trading when the bias is neutral is the most important filter. Most losing gold trades happen in choppy, directionless markets.
+**Premium / discount.** The current **dealing range** runs from the last swing low to the highest high since then in a bullish trend (mirrored in a bearish trend). Its 50% level is **equilibrium (EQ)**.
+- Buy entries are allowed only in **discount** (below EQ).
+- Sell entries are allowed only in **premium** (above EQ).
 
----
-
-## 3. Step 2: 5M entry (timing)
-
-On each new **closed M5 candle**, when the H4 bias is set:
-
-**BUY setup (H4 bullish)**
-1. **M5 trend agrees:** EMA 21 > EMA 50.
-2. **Pullback:** within the last 8 candles, price dipped to or below EMA 21, **without closing below EMA 50**. The trend is intact and only retracing.
-3. **Trigger candle:** a bullish candle that
-   - closes above EMA 21,
-   - closes above the **previous candle's high** (break of structure on M5), and
-   - has RSI(14) **above 50 and rising**.
-4. **No chasing:** skip if the close is more than 1 × ATR away from EMA 21.
-
-**SELL setup (H4 bearish):** the exact mirror. EMA 21 < EMA 50, a rally to EMA 21 without closing above EMA 50, then a bearish candle that closes below EMA 21 and below the previous low, with RSI below 50 and falling.
+This keeps you from buying the top of a move.
 
 ---
 
-## 4. Stop loss, take profit and trade management
+## 2. 5M entry: the ICT model
+
+The EA checks this on every closed M5 candle inside a kill zone. Here is the **BUY** model; the **SELL** model is the exact mirror.
+
+| Step | Rule in the code |
+|---|---|
+| **1. Liquidity sweep** | The lowest low of the last 24 candles **traded below an older swing low** (sell-side liquidity taken; stops run) |
+| **2. MSS (market structure shift)** | The last closed candle is the **first close above the swing high** that formed before the sweep |
+| **3. Displacement** | The move up contains a strong candle with a **body ≥ 1.2 × ATR** (a real shift, not drift) |
+| **4. FVG (fair value gap)** | Newest 3-candle gap in that move: candle 3's low is above candle 1's high (minimum 0.15 × ATR) |
+| **Entry** | **Buy limit at the FVG 50% level** (consequent encroachment, "CE") |
+| **Stop loss** | Below the sweep wick, plus 0.1 × ATR |
+| **Take profit** | 2R by default. Optional: target the **opposing liquidity** (the old high before the sweep) when it gives at least 2R. |
+
+The limit order is **cancelled** if:
+- it is not filled within 12 candles (1 hour),
+- the kill zone ends, or
+- price reaches the target without filling it.
+
+---
+
+## 3. Kill zones: only Asia and New York
+
+Times are in **New York time**. US daylight saving is handled automatically, so you don't change anything in March or November.
+
+| Session | Default (NY time) | UTC (winter / summer) |
+|---|---|---|
+| **Asia kill zone** | 20:00 – 00:00 | 01:00–05:00 / 00:00–04:00 |
+| **New York kill zone** | 07:00 – 10:00 | 12:00–15:00 / 11:00–14:00 |
+
+London is not traded. **One trade per kill zone**, so at most 2 per day.
+
+---
+
+## 4. Trade management
 
 | Item | Rule |
 |---|---|
-| **Stop loss** | Beyond the swing low (buys) or swing high (sells) of the last 10 M5 candles, + 0.2 × ATR buffer. Minimum 1 × ATR. **Skip** the trade if the stop would be wider than 3.5 × ATR. |
-| **Take profit** | 2R (twice the stop distance) |
-| **At +1R** | Close 50% of the position, then move the stop to entry + 0.1R. The trade can no longer become a loss. |
-| **After that** | Trail the stop at 2 × ATR(M5) behind price until it hits TP or the trailing stop |
+| **At +1R** | Close 50%, move SL to entry + 0.1R. The trade can no longer become a loss. |
+| **After that** | Trail the SL behind each new **M5 swing low** (buys) or **swing high** (sells): structure-based, no indicators |
+| **Weekend** | Everything closed Friday 15:00 NY |
 
 ---
 
@@ -62,60 +78,50 @@ On each new **closed M5 candle**, when the H4 bias is set:
 
 | Filter | Default |
 |---|---|
-| Sessions (UTC) | London **07:00–11:00**, New York **13:00–17:00**. Asia is skipped (thin, ranging). |
-| Spread | No entry if spread > $0.50 |
-| News | No entry 30 min before or after **high-impact USD news** (NFP, CPI, FOMC…), using MT5's built-in economic calendar (live only) |
 | Risk per trade | **0.5% of balance** |
-| Max trades per day | 2 |
+| Max trades per day | 2 (one per kill zone) |
 | Daily loss limit | −2%, then stop for the day |
 | Weekly loss limit | −4%, then stop for the week |
-| Weekly profit target | Off by default. Set e.g. `3.0` to stop for the week after +3%. |
-| Weekend | All positions closed Friday 20:00 UTC |
-| Positions | One at a time |
+| Weekly profit target | Off (set e.g. `3.0` to stop after +3%) |
+| Spread | No new setup if spread > $0.50 |
+| News | No new setup 30 min before or after **high-impact USD news** (MT5 calendar, live only) |
+| SL size | Skip if SL > 4 × ATR; minimum 0.5 × ATR |
+
+The EA also **draws each setup on the chart** (FVG box, MSS line, "SSL/BSL swept" label) and shows a status panel. You can see why it did or didn't trade.
 
 ---
 
-## 6. What "decent weekly profit" realistically means
+## 6. Realistic weekly expectations
 
-No strategy makes a profit every week, and anyone who promises that is selling something. Here is a reasonable expectation **if the backtest confirms the edge**:
+- About **2–6 trades per week** (strict model plus two kill zones).
+- A sweep + MSS + FVG model at 2R typically wins about **40–50%** of trades.
+- At 0.5% risk, a good week is about **+1% to +3%**. Some weeks have no clean setups, and some weeks will be losing weeks.
+- The daily and weekly limits keep a bad week small. Raise risk only **after** a solid backtest and demo period.
 
-- Typical result for a trend-pullback system with 1:2 RR: **win rate about 40–50%**.
-- About 4–8 trades per week, 0.5% risk each.
-- Example week with 6 trades and 3 wins: 3 × (+0.5R partial + ~1R runner) − 3 × 1R ≈ **+1.5R ≈ +0.75%**. Good trending weeks can reach +2–3%. Choppy weeks are often flat or −1 to −2%.
-- Over a month, a realistic aim is about **2–6%**, with some losing weeks. The weekly and daily limits keep a bad week small.
-
-If you want bigger weekly numbers, raise `InpRiskPercent` slowly (for example to 1%). Drawdowns grow just as fast, so do this **only after** the strategy is proven on a demo account.
+No strategy profits every week. Anyone who guarantees that is selling something.
 
 ---
 
-## 7. How to install and test
+## 7. Install and test
 
-1. MT5 → **File → Open Data Folder** → `MQL5/Experts/` → copy `XAUUSD_H4Bias_M5Pullback.mq5` there.
-2. Open it in **MetaEditor** and press **Compile** (F7).
+1. MT5 → **File → Open Data Folder** → `MQL5/Experts/` → copy `XAUUSD_ICT_H4Bias_M5.mq5` there.
+2. Open in **MetaEditor** → **Compile** (F7).
 3. **Strategy Tester** (Ctrl+R):
-   - Symbol: `XAUUSD` (or your broker's name, such as `GOLD` or `XAUUSDm`)
-   - Timeframe: **M5**
+   - Symbol `XAUUSD` (or your broker's name, such as `GOLD` or `XAUUSDm`), timeframe **M5**
    - Modelling: **Every tick based on real ticks**
-   - Period: at least **2–3 years**, so it covers both trending and ranging regimes
-   - Set `InpServerGMTOffset` to your broker's GMT offset (usually 2 or 3). The tester cannot detect it.
-4. Check: profit factor > 1.3, max drawdown < 15%, at least 200 trades, and a smooth equity curve.
-5. **Forward test on demo for at least 4–6 weeks** before using real money.
+   - Period: at least **2–3 years**
+   - Set **`InpServerGMTOffset`** to your broker's winter offset (most brokers use 2, i.e. GMT+2 in winter and GMT+3 in summer, so leave `InpServerFollowsUSDST = true`). The tester cannot detect this, and wrong values put the kill zones at the wrong hours.
+4. Check: profit factor > 1.3, max drawdown < 15%, at least 150 trades.
+5. **Demo-test for at least 4–6 weeks** before using real money.
 
-### Parameters worth optimizing (keep it small to avoid curve-fitting)
-- `InpRewardRisk`: 1.5 / 2.0 / 2.5
-- `InpMinADX`: 15 / 20 / 25
-- `InpPullbackBars`: 5 / 8 / 12
-- Session hours, to fit your broker's liquidity
+### Parameters worth testing (keep it small to avoid curve-fitting)
+- `InpFVGEntryLevel`: 0.0 (FVG edge, more fills) / 0.5 (CE) / 0.75
+- `InpDisplacementATR`: 1.0 / 1.2 / 1.5
+- `InpTPMode`: fixed 2R vs. opposing liquidity
+- `InpUsePremiumDiscount`: on / off
+- NY kill zone `07:00–10:00` vs. the ICT "silver bullet" hour `10:00–11:00`
 
-Optimize on one period (for example 2023–2024) and confirm on a period it has not seen (for example 2025–2026). If it only works on the optimized period, it is curve-fit.
-
----
-
-## 8. Ideas for version 2
-- Use H1 market structure (higher highs and higher lows) as an extra confirmation layer
-- Asian-range breakout as a second setup at the London open
-- Scale risk down after 2 consecutive losses
-- Telegram notifications on entries and exits
+Optimize on one period and confirm on a period it has not seen.
 
 ---
 
