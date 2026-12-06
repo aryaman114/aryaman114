@@ -36,7 +36,7 @@ All logic runs on the **5-minute** timeframe, on **closed candles only**.
    - **Candle A**: its body crosses EMA 14 and closes **below** it, then
    - **Candle B** (the next candle): closes with its **whole body below** EMA 14.
 
-   The trade closes at the open of the following candle. An optional fixed R:R take profit can be turned on too.
+   The trade closes at the open of the following candle. This EMA 14 cross is the **only target**: there is no fixed take profit.
 
 ### Sell (mirror image)
 
@@ -75,7 +75,6 @@ All logic runs on the **5-minute** timeframe, on **closed candles only**.
 | Stop loss mode | Order block | or MSS leg extreme, or FVG far edge |
 | Order block lookback | 5 bars | How far past the leg low/high to search for the order block |
 | SL buffer | 50 points / 0.5 | Gold with 2 digits: 50 points = $0.50 |
-| Fixed TP (R) | 0 | 0 = exit only by the EMA 14 rule |
 | Position sizing | Risk 1% | or fixed lots/qty |
 | Asia session (NY time) | 19:00–04:00 | Can be switched off |
 | New York session (NY time) | 08:00–17:00 | Can be switched off |

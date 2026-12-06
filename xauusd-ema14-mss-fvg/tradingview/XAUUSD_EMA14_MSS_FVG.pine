@@ -25,7 +25,6 @@ grpR = "Risk"
 slMode   = input.string("Order block", "Stop loss at", options=["Order block", "MSS leg extreme", "FVG far edge"], group=grpR)
 obLookback = input.int(5, "Order block: max bars to search past the leg low", minval=0, maxval=50, group=grpR)
 slBuffer = input.float(0.5, "SL buffer (price)", minval=0, group=grpR)
-rrTarget = input.float(0.0, "Fixed TP in R (0 = EMA14 exit only)", minval=0, group=grpR)
 sizing   = input.string("Risk %", "Position sizing", options=["Risk %", "Fixed qty"], group=grpR)
 riskPct  = input.float(1.0, "Risk % of equity", minval=0.01, group=grpR)
 fixedQty = input.float(1.0, "Fixed qty", minval=0.0001, group=grpR)
@@ -242,12 +241,11 @@ if inSess and strategy.position_size == 0
             bool useOb = slMode == "Order block" and not na(obOff) and low[nz(obOff)] < entry
             float slBase = useOb ? low[nz(obOff)] : slMode == "FVG far edge" ? gLo : legLo
             float stop = slBase - slBuffer
-            float tp = rrTarget > 0 ? entry + rrTarget * (entry - stop) : na
             float q = calcQty(entry, stop)
             if q > 0 and close > entry and entry > stop
                 strategy.cancel_all()
                 strategy.entry("Long", strategy.long, qty=q, limit=entry, comment="MSS-FVG buy")
-                strategy.exit("Long X", from_entry="Long", stop=stop, limit=tp, comment_loss="SL", comment_profit="TP")
+                strategy.exit("Long SL", from_entry="Long", stop=stop, comment="SL")
                 pendDir := "L"
                 pendBar := bar_index
                 box.new(bar_index - k - 2, gHi, bar_index + expiryBars, gLo, border_color=color.new(color.teal, 40), bgcolor=color.new(color.teal, 85))
@@ -261,12 +259,11 @@ if inSess and strategy.position_size == 0
             bool useOb = slMode == "Order block" and not na(obOff) and high[nz(obOff)] > entry
             float slBase = useOb ? high[nz(obOff)] : slMode == "FVG far edge" ? gHi : legHi
             float stop = slBase + slBuffer
-            float tp = rrTarget > 0 ? entry - rrTarget * (stop - entry) : na
             float q = calcQty(entry, stop)
             if q > 0 and close < entry and stop > entry
                 strategy.cancel_all()
                 strategy.entry("Short", strategy.short, qty=q, limit=entry, comment="MSS-FVG sell")
-                strategy.exit("Short X", from_entry="Short", stop=stop, limit=tp, comment_loss="SL", comment_profit="TP")
+                strategy.exit("Short SL", from_entry="Short", stop=stop, comment="SL")
                 pendDir := "S"
                 pendBar := bar_index
                 box.new(bar_index - k - 2, gHi, bar_index + expiryBars, gLo, border_color=color.new(color.red, 40), bgcolor=color.new(color.red, 85))

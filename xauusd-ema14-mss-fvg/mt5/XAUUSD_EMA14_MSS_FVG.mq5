@@ -15,7 +15,7 @@
 //|   - Buy and sell are exact mirror images of each other.          |
 //+------------------------------------------------------------------+
 #property copyright "aryaman114"
-#property version   "1.20"
+#property version   "1.30"
 #property description "XAUUSD M5: EMA14 filter + MSS + FVG-midpoint limit entry, EMA14 body-cross exit. Asia + New York sessions."
 
 #include <Trade/Trade.mqh>
@@ -61,7 +61,6 @@ input double         InpRiskPercent      = 1.0;     // Risk % of balance per tra
 input ENUM_SL_MODE   InpSlMode           = SL_ORDER_BLOCK;
 input int            InpObLookback       = 5;       // Order block: max bars to search past the leg low
 input double         InpSlBufferPoints   = 50;      // Extra distance beyond SL level (points)
-input double         InpTakeProfitRR     = 0;       // Fixed TP in R multiples (0 = EMA14 exit only)
 input int            InpMaxSpreadPoints  = 60;      // Skip new orders if spread is above this (points)
 
 input group "Sessions (times are New York time)"
@@ -88,7 +87,6 @@ struct Setup
    bool              valid;
    double            entry;    // FVG midpoint
    double            sl;
-   double            tp;
    double            fvgLow;
    double            fvgHigh;
    double            obPrice;  // order block low (buy) / high (sell), 0 if none found
@@ -285,7 +283,6 @@ Setup BuildBuySetup(const MqlRates &r[], const int swingShift)
    else if(InpSlMode == SL_FVG_EDGE)
       base = bestLo;
    st.sl      = base - InpSlBufferPoints * _Point;
-   st.tp      = (InpTakeProfitRR > 0) ? st.entry + InpTakeProfitRR * (st.entry - st.sl) : 0;
    st.valid   = (st.entry > st.sl);
    return st;
   }
@@ -342,7 +339,6 @@ Setup BuildSellSetup(const MqlRates &r[], const int swingShift)
    else if(InpSlMode == SL_FVG_EDGE)
       base = bestHi;
    st.sl      = base + InpSlBufferPoints * _Point;
-   st.tp      = (InpTakeProfitRR > 0) ? st.entry - InpTakeProfitRR * (st.sl - st.entry) : 0;
    st.valid   = (st.sl > st.entry);
    return st;
   }
@@ -495,7 +491,6 @@ bool PlaceLimit(const bool isBuy, const Setup &st)
 
    double entry = NormPrice(st.entry);
    double sl    = NormPrice(st.sl);
-   double tp    = (st.tp > 0) ? NormPrice(st.tp) : 0;
 
    if(isBuy)
      {
@@ -513,13 +508,12 @@ bool PlaceLimit(const bool isBuy, const Setup &st)
       return false;
 
    bool ok = isBuy
-             ? g_trade.BuyLimit(lots, entry, _Symbol, sl, tp, ORDER_TIME_GTC, 0, "MSS-FVG buy")
-             : g_trade.SellLimit(lots, entry, _Symbol, sl, tp, ORDER_TIME_GTC, 0, "MSS-FVG sell");
+             ? g_trade.BuyLimit(lots, entry, _Symbol, sl, 0, ORDER_TIME_GTC, 0, "MSS-FVG buy")
+             : g_trade.SellLimit(lots, entry, _Symbol, sl, 0, ORDER_TIME_GTC, 0, "MSS-FVG sell");
    if(ok)
-      PrintFormat("%s limit %.2f lots @ %s  SL %s  TP %s  (FVG %s - %s, OB %s)",
+      PrintFormat("%s limit %.2f lots @ %s  SL %s  target: EMA14 cross  (FVG %s - %s, OB %s)",
                   isBuy ? "Buy" : "Sell", lots,
                   DoubleToString(entry, _Digits), DoubleToString(sl, _Digits),
-                  tp > 0 ? DoubleToString(tp, _Digits) : "EMA exit",
                   DoubleToString(st.fvgLow, _Digits), DoubleToString(st.fvgHigh, _Digits),
                   st.obPrice > 0 ? DoubleToString(st.obPrice, _Digits) : "none");
    else
