@@ -63,6 +63,10 @@ All logic runs on the **5-minute** timeframe, on **closed candles only**.
 ### Order handling
 
 - One trade at a time.
+- **Max 2 trades per trading day** (0 = no limit).
+  - A trade counts when its order fills. Orders that expire or get cancelled don't count.
+  - The trading day starts at **17:00 New York time**, so one day = that evening's Asia session + the next New York session.
+  - Once the limit is hit, no new orders are placed until the next trading day. An open trade is still managed normally.
 - If the order is not filled within `12` bars (1 hour, adjustable), it is cancelled.
 - A pending order is also cancelled if the EMA 14 exit pattern appears before it fills, because the trend filter no longer holds.
 - A newer setup replaces an older unfilled order.
@@ -89,6 +93,8 @@ All logic runs on the **5-minute** timeframe, on **closed candles only**.
 | New York session (NY time) | 08:00–17:00 | Can be switched off |
 | Max spread (MT5) | 60 points | New orders are skipped above this |
 | Break even | on, at 1R | Profit needed before the stop moves to entry |
+| Max trades per day | 2 | 0 = no limit |
+| Day reset (NY time) | 17:00 | When the daily trade count resets |
 | Trailing stop | on | Swing-structure trail, starts only after break even |
 | Trail buffer | 50 points / 0.5 | Distance beyond the swing low / high |
 | Break-even offset | 0 | Lock in a little profit beyond entry (MT5: points, TradingView: price). Spread and commission mean an exact-entry stop can still close at a small loss |

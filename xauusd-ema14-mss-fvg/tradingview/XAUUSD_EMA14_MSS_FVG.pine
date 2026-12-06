@@ -49,6 +49,10 @@ grpG = "General"
 tradeLongs  = input.bool(true, "Take buys", group=grpG)
 tradeShorts = input.bool(true, "Take sells", group=grpG)
 
+grpD = "Daily limit"
+maxTradesDay = input.int(2, "Max filled trades per trading day (0 = no limit)", minval=0, group=grpD)
+dayResetHour = input.int(17, "Trading day starts at hour (NY time; 17 = Asia + NY in one day)", minval=0, maxval=23, group=grpD)
+
 if timeframe.period != "5"
     runtime.error("Apply this strategy to a 5-minute chart.")
 
@@ -222,6 +226,18 @@ var bool beDone = false
 var float curStop = na      // stop currently in force
 var int pendBar = na
 
+// ───────── Daily trade counter ─────────
+// Trading day id: date of (time shifted back by the reset hour) in New York time
+int tradingDay = dayofmonth(time - dayResetHour * 3600000, "America/New_York")
+var int tradesToday = 0
+var int prevTotalTrades = 0
+int totalTrades = strategy.closedtrades + strategy.opentrades
+if tradingDay != tradingDay[1]
+    tradesToday := 0
+tradesToday += totalTrades - prevTotalTrades     // new fills since last bar
+prevTotalTrades := totalTrades
+bool dayLimitOk = maxTradesDay == 0 or tradesToday < maxTradesDay
+
 // Session end flatten
 if closeOutside and not inSess and inSess[1]
     strategy.close_all(comment="Session end")
@@ -276,7 +292,7 @@ else if pendDir != ""
         pendDir := ""
 
 // ───────── New entries ─────────
-if inSess and strategy.position_size == 0
+if inSess and strategy.position_size == 0 and dayLimitOk
     if bullMss and tradeLongs and close > ema
         [ok, gLo, gHi, legLo, k, obOff] = buySetup(bullSwingOff)
         if ok

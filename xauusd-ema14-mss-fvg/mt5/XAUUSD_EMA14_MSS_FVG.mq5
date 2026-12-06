@@ -15,7 +15,7 @@
 //|   - Buy and sell are exact mirror images of each other.          |
 //+------------------------------------------------------------------+
 #property copyright "aryaman114"
-#property version   "1.50"
+#property version   "1.60"
 #property description "XAUUSD M5: EMA14 filter + MSS + FVG-midpoint limit entry, EMA14 body-cross exit. Asia + New York sessions."
 
 #include <Trade/Trade.mqh>
@@ -87,6 +87,10 @@ input bool           InpTradeBuys        = true;
 input bool           InpTradeSells       = true;
 input ulong          InpMagic            = 1405;    // Magic number
 
+input group "Daily limit"
+input int            InpMaxTradesPerDay  = 2;       // Max filled trades per trading day (0 = no limit)
+input string         InpDayResetNY       = "17:00"; // Trading day starts at (NY time; 17:00 = Asia + NY in one day)
+
 //--- constants / globals --------------------------------------------
 #define TF   PERIOD_M5
 #define BARS 400
@@ -105,6 +109,7 @@ CTrade   g_trade;
 int      g_ema        = INVALID_HANDLE;
 datetime g_lastBar    = 0;
 int      g_asiaStart, g_asiaEnd, g_nyStart, g_nyEnd;   // minutes of NY day
+int      g_dayReset;                                  // minutes of NY day
 
 //+------------------------------------------------------------------+
 int ParseHHMM(const string s)
@@ -126,7 +131,8 @@ int OnInit()
    g_asiaEnd   = ParseHHMM(InpAsiaEnd);
    g_nyStart   = ParseHHMM(InpNYStart);
    g_nyEnd     = ParseHHMM(InpNYEnd);
-   if(g_asiaStart < 0 || g_asiaEnd < 0 || g_nyStart < 0 || g_nyEnd < 0)
+   g_dayReset  = ParseHHMM(InpDayResetNY);
+   if(g_asiaStart < 0 || g_asiaEnd < 0 || g_nyStart < 0 || g_nyEnd < 0 || g_dayReset < 0)
      {
       Print("Session times must be HH:MM");
       return INIT_PARAMETERS_INCORRECT;
@@ -183,6 +189,42 @@ bool InSession(const datetime serverTime)
    if(InpUseNewYork && InWindow(mins, g_nyStart, g_nyEnd))
       return true;
    return false;
+  }
+
+//+------------------------------------------------------------------+
+//| Daily trade limit                                                |
+//| Start of the current trading day in server time (day begins at   |
+//| InpDayResetNY New York time).                                    |
+//+------------------------------------------------------------------+
+datetime TradingDayStart(const datetime serverNow)
+  {
+   datetime ny = serverNow - InpServerToNYHours * 3600;
+   MqlDateTime dt;
+   TimeToStruct(ny, dt);
+   int mins    = dt.hour * 60 + dt.min;
+   int since   = (mins >= g_dayReset) ? mins - g_dayReset : mins + 1440 - g_dayReset;
+   datetime nyStart = ny - since * 60 - dt.sec;
+   return nyStart + InpServerToNYHours * 3600;
+  }
+
+// Number of trades (entry deals) this EA opened since the trading day started
+int TradesToday()
+  {
+   datetime from = TradingDayStart(TimeCurrent());
+   if(!HistorySelect(from, TimeCurrent() + 60))
+      return 0;
+   int n = 0;
+   for(int i = HistoryDealsTotal() - 1; i >= 0; i--)
+     {
+      ulong d = HistoryDealGetTicket(i);
+      if(d == 0) continue;
+      if(HistoryDealGetString(d, DEAL_SYMBOL) != _Symbol) continue;
+      if((ulong)HistoryDealGetInteger(d, DEAL_MAGIC) != InpMagic) continue;
+      if(HistoryDealGetInteger(d, DEAL_ENTRY) != DEAL_ENTRY_IN) continue;
+      if((datetime)HistoryDealGetInteger(d, DEAL_TIME) < from) continue;
+      n++;
+     }
+   return n;
   }
 
 //+------------------------------------------------------------------+
@@ -705,6 +747,15 @@ void OnTick()
       return;
    if(CountPositions() > 0)
       return;                                       // one trade at a time
+   if(InpMaxTradesPerDay > 0)
+     {
+      int today = TradesToday();
+      if(today >= InpMaxTradesPerDay)
+        {
+         PrintFormat("Setup skipped: daily limit reached (%d/%d trades)", today, InpMaxTradesPerDay);
+         return;
+        }
+     }
    if(SymbolInfoInteger(_Symbol, SYMBOL_SPREAD) > InpMaxSpreadPoints)
      {
       Print("Setup skipped: spread too wide");
