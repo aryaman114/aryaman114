@@ -15,7 +15,7 @@
 //|   - Buy and sell are exact mirror images of each other.          |
 //+------------------------------------------------------------------+
 #property copyright "aryaman114"
-#property version   "1.60"
+#property version   "1.70"
 #property description "XAUUSD M5: EMA14 filter + MSS + FVG-midpoint limit entry, EMA14 body-cross exit. Asia + New York sessions."
 
 #include <Trade/Trade.mqh>
@@ -90,6 +90,8 @@ input ulong          InpMagic            = 1405;    // Magic number
 input group "Daily limit"
 input int            InpMaxTradesPerDay  = 2;       // Max filled trades per trading day (0 = no limit)
 input string         InpDayResetNY       = "17:00"; // Trading day starts at (NY time; 17:00 = Asia + NY in one day)
+input double         InpMaxDailyLossPct  = 2.0;     // Max daily loss, % of balance at day start (0 = off)
+input double         InpMaxDailyLossMoney= 0;       // Max daily loss in account currency (overrides % if > 0)
 
 //--- constants / globals --------------------------------------------
 #define TF   PERIOD_M5
@@ -110,6 +112,7 @@ int      g_ema        = INVALID_HANDLE;
 datetime g_lastBar    = 0;
 int      g_asiaStart, g_asiaEnd, g_nyStart, g_nyEnd;   // minutes of NY day
 int      g_dayReset;                                  // minutes of NY day
+datetime g_lossLockDay = 0;                          // trading day locked by the daily loss limit
 
 //+------------------------------------------------------------------+
 int ParseHHMM(const string s)
@@ -686,10 +689,75 @@ bool PlaceLimit(const bool isBuy, const Setup &st)
   }
 
 //+------------------------------------------------------------------+
+//| Daily loss limit                                                 |
+//| Daily P&L = closed P&L since the trading day started (profit +   |
+//| swap + commission + fees) + floating P&L of open positions.      |
+//| Only this EA's trades (magic number) are counted.                |
+//+------------------------------------------------------------------+
+double RealizedToday(const datetime from)
+  {
+   if(!HistorySelect(from, TimeCurrent() + 60))
+      return 0;
+   double pnl = 0;
+   for(int i = HistoryDealsTotal() - 1; i >= 0; i--)
+     {
+      ulong d = HistoryDealGetTicket(i);
+      if(d == 0) continue;
+      if(HistoryDealGetString(d, DEAL_SYMBOL) != _Symbol) continue;
+      if((ulong)HistoryDealGetInteger(d, DEAL_MAGIC) != InpMagic) continue;
+      if((datetime)HistoryDealGetInteger(d, DEAL_TIME) < from) continue;
+      pnl += HistoryDealGetDouble(d, DEAL_PROFIT) + HistoryDealGetDouble(d, DEAL_SWAP)
+             + HistoryDealGetDouble(d, DEAL_COMMISSION) + HistoryDealGetDouble(d, DEAL_FEE);
+     }
+   return pnl;
+  }
+
+double FloatingPnL()
+  {
+   double pnl = 0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong t = PositionGetTicket(i);
+      if(t == 0) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
+      pnl += PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
+     }
+   return pnl;
+  }
+
+// Returns true when trading is locked for the rest of the trading day.
+// Closes open trades and cancels orders the moment the limit is reached.
+bool DailyLossLocked()
+  {
+   if(InpMaxDailyLossPct <= 0 && InpMaxDailyLossMoney <= 0)
+      return false;
+   datetime dayStart = TradingDayStart(TimeCurrent());
+   if(g_lossLockDay == dayStart)
+      return true;
+
+   double realized = RealizedToday(dayStart);
+   double pnl      = realized + FloatingPnL();
+   double limit    = (InpMaxDailyLossMoney > 0)
+                     ? InpMaxDailyLossMoney
+                     : (AccountInfoDouble(ACCOUNT_BALANCE) - realized) * InpMaxDailyLossPct / 100.0;
+   if(limit <= 0 || pnl > -limit)
+      return false;
+
+   g_lossLockDay = dayStart;
+   PrintFormat("Daily loss limit hit: P&L %.2f <= -%.2f. No new trades until the next trading day.", pnl, limit);
+   ClosePositions(-1, "daily loss limit");
+   DeleteOrders(-1, "daily loss limit");
+   return true;
+  }
+
+//+------------------------------------------------------------------+
 //| Main: everything runs once per new M5 bar on closed-bar data     |
 //+------------------------------------------------------------------+
 void OnTick()
   {
+   if(CountPositions() > 0)
+      DailyLossLocked();                            // every tick while a trade is open
    ManageBreakEven();                               // every tick
 
    datetime t0 = iTime(_Symbol, TF, 0);
@@ -747,6 +815,11 @@ void OnTick()
       return;
    if(CountPositions() > 0)
       return;                                       // one trade at a time
+   if(DailyLossLocked())
+     {
+      Print("Setup skipped: daily loss limit reached");
+      return;
+     }
    if(InpMaxTradesPerDay > 0)
      {
       int today = TradesToday();

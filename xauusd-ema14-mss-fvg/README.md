@@ -67,6 +67,10 @@ All logic runs on the **5-minute** timeframe, on **closed candles only**.
   - A trade counts when its order fills. Orders that expire or get cancelled don't count.
   - The trading day starts at **17:00 New York time**, so one day = that evening's Asia session + the next New York session.
   - Once the limit is hit, no new orders are placed until the next trading day. An open trade is still managed normally.
+- **Max daily loss: 2%** of the balance at the start of the trading day (or a fixed amount; 0 = off).
+  - Daily P&L = closed trades since the day started (including commission and swap) + floating P&L on the open trade.
+  - When the loss reaches the limit, the open trade is closed, the pending order is cancelled, and no new trades are placed until the next trading day (17:00 New York time).
+  - MT5 checks on every tick while a trade is open. TradingView checks on candle close and greys out the locked candles.
 - If the order is not filled within `12` bars (1 hour, adjustable), it is cancelled.
 - A pending order is also cancelled if the EMA 14 exit pattern appears before it fills, because the trend filter no longer holds.
 - A newer setup replaces an older unfilled order.
@@ -94,7 +98,8 @@ All logic runs on the **5-minute** timeframe, on **closed candles only**.
 | Max spread (MT5) | 60 points | New orders are skipped above this |
 | Break even | on, at 1R | Profit needed before the stop moves to entry |
 | Max trades per day | 2 | 0 = no limit |
-| Day reset (NY time) | 17:00 | When the daily trade count resets |
+| Day reset (NY time) | 17:00 | When the daily trade count and daily loss reset |
+| Max daily loss | 2% | % of balance at day start. A fixed money amount can be set instead. 0 = off |
 | Trailing stop | on | Swing-structure trail, starts only after break even |
 | Trail buffer | 50 points / 0.5 | Distance beyond the swing low / high |
 | Break-even offset | 0 | Lock in a little profit beyond entry (MT5: points, TradingView: price). Spread and commission mean an exact-entry stop can still close at a small loss |
@@ -127,6 +132,7 @@ All logic runs on the **5-minute** timeframe, on **closed candles only**.
 
 ## Notes and assumptions
 
+- **Daily loss counts this strategy only**: in MT5 it counts this EA's trades on this symbol (by magic number), not other EAs or manual trades on the account. If you need an account-wide limit (e.g. prop-firm rules), keep the broker's own limit as the final safety net.
 - **Trailing needs break even**: the trail starts only once the stop is at entry. If you switch break even off, the trailing stop never starts.
 - **Trailing confirmation lag**: a swing low is only confirmed 3 candles after it forms (the swing strength setting), so the trail updates a few candles behind price.
 - **Break-even timing**:
