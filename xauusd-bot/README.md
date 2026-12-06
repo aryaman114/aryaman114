@@ -4,6 +4,8 @@ An MT5 Expert Advisor for gold (XAUUSD) that **trades in the direction of the 4-
 
 File: [`XAUUSD_H4Bias_M5Pullback.mq5`](XAUUSD_H4Bias_M5Pullback.mq5)
 
+![Strategy overview](strategy.png)
+
 ---
 
 ## 1. The idea in one line
