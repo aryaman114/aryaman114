@@ -90,7 +90,97 @@ An unfilled limit order is cancelled when any of these happens:
 
 ---
 
-## 3. Checklist for manual trading
+## 3. Trade structure
+
+### Sequence
+```
+4H BIAS ──► LIQUIDITY ──► SWEEP ──► MSS ──► 15m FVG ──► RETRACE ──► ENTRY ──► SL / TP
+(close     (5m swing     (wick     (5m      (3-candle    (price      (limit    (15m OB /
+ beyond     high/low)     through,  close    gap in the   comes back  at FVG    1.5R)
+ 4H swing)                close     beyond   move away    to the      50%)
+                          back)     swing)   from sweep)  50% level)
+```
+
+### BUY setup (4H bias bullish)
+```
+price
+  ^                                                  [8] TP = entry + 1.5 x risk
+  |  ...........................................................................
+  |                                                /
+  |   [4] MSS level = swing high                  /   <- [4] MSS: 5m candle CLOSES above
+  |  - - - - - - - - o - - - - - - - - - - - - - / - - - - - - - - - - - -
+  |                 / \                         /
+  |                /   \           +--------------------+
+  |       o       /     \          |   15m FVG  top      |   [5] bullish FVG
+  |      / \     /       \         | - - - - 50% - - - - |   <- [6] BUY LIMIT (entry)
+  |     /   \   /         \        |   15m FVG  bottom   |
+  |    /     \ /           \       +--------------------+
+  |  - - - - -o- - - - - - -\- - - /- - - - - - - - - - -   [2] swing low = sell-side liquidity
+  |                          \ # /
+  |  [7] SL ..................\#/........................   SL = 15m order-block low (<= 13.0 below entry)
+  |                            v
+  |                           [3] SWEEP: wick below the swing low, close back above
+  +--------------------------------------------------------------------------> time
+      # = 15m order block: last DOWN-close 15m candle before the move up (often the sweep candle)
+```
+
+### SELL setup (4H bias bearish)
+```
+price
+  ^                           [3] SWEEP: wick above the swing high, close back below
+  |                            ^
+  |  [7] SL ................../#\........................   SL = 15m order-block high (<= 13.0 above entry)
+  |                          / # \
+  |  - - - - -o- - - - - - -/- - - \- - - - - - - - - - -   [2] swing high = buy-side liquidity
+  |    \     / \           /       +--------------------+
+  |     \   /   \         /        |   15m FVG  top      |
+  |      \ /     \       /         | - - - - 50% - - - - |   <- [6] SELL LIMIT (entry)
+  |       o       \     /          |   15m FVG  bottom   |   [5] bearish FVG
+  |                \   /           +--------------------+
+  |                 \ /                         \
+  |  - - - - - - - - o - - - - - - - - - - - - - \ - - - - - - - - - - - -
+  |   [4] MSS level = swing low                   \   <- [4] MSS: 5m candle CLOSES below
+  |                                                \
+  |  ...........................................................................
+  |                                                  [8] TP = entry - 1.5 x risk
+  +--------------------------------------------------------------------------> time
+      # = 15m order block: last UP-close 15m candle before the move down (often the sweep candle)
+```
+
+### Worked example: price ladder (XAUUSD)
+```
+BUY                                         SELL
+TP     2659.80  (+9.60 = 1.5R)              SL     2675.90  (15m OB high)
+FVG    2652.40  top                          FVG    2671.60  top
+ENTRY  2650.20  (FVG 50%)                    ENTRY  2669.40  (FVG 50%)
+FVG    2648.00  bottom                       FVG    2667.20  bottom
+SL     2643.80  (15m OB low)                 TP     2659.65  (-9.75 = 1.5R)
+
+risk = 2650.20 - 2643.80 = 6.40  <= 13 OK   risk = 2675.90 - 2669.40 = 6.50  <= 13 OK
+TP   = 2650.20 + 1.5 x 6.40 = 2659.80       TP   = 2669.40 - 1.5 x 6.50 = 2659.65
+
+SKIP example: entry 2650.20, OB low 2635.00 -> risk 15.20 > 13.0 -> no trade
+```
+
+### Trade plan template (fill in before placing the order)
+```
+Date / session      : ____________   (Asia 20:00-00:00 / NY 07:00-11:00, NY time)
+Trade # today       : __ / 2
+Instrument          : XAUUSD / MGC
+4H bias             : BULLISH / BEARISH   (4H close beyond swing at ______)
+Liquidity swept     : swing LOW / HIGH at ______   sweep extreme ______
+MSS                 : 5m close beyond ______ at time ______
+15m FVG             : top ______  bottom ______  formed ______
+15m order block     : candle at ______   low / high ______
+ENTRY  (FVG 50%)    : ______
+SL     (OB)         : ______        risk = |entry - SL| = ______  (<= 13.0 ?)  YES / NO -> skip
+TP     (1.5R)       : ______
+Size                : ______ lots / contracts   ($ risk ______)
+Result              : TP / SL / cancelled (expired, session end, TP before fill)
+Notes / screenshot  : ________________________________________________
+```
+
+## 4. Checklist for manual trading
 
 ```
 BUY                                          SELL
@@ -107,7 +197,7 @@ BUY                                          SELL
 
 ---
 
-## 4. Using the script in TradingView
+## 5. Using the script in TradingView
 
 1. Open TradingView → **Pine Editor** → paste in `ict_sweep_mss_fvg_strategy.pine` → **Save** → **Add to chart**.
 2. Chart symbol: `OANDA:XAUUSD`, `FOREXCOM:XAUUSD` or `COMEX:MGC1!`. Timeframe: **5m** (1m and 3m also work).
@@ -139,7 +229,7 @@ BUY                                          SELL
 | | New York | 07:00–11:00 NY | NY AM session |
 | | Force flat | 16:45–18:00 NY | |
 
-## 5. Using the EA in MetaTrader 5
+## 6. Using the EA in MetaTrader 5
 
 1. Copy `ICT_Sweep_MSS_FVG_EA.mq5` into `MQL5/Experts/` (in MT5: **File → Open Data Folder**).
 2. Open it in **MetaEditor** and press **Compile** (F7). It should compile with 0 errors.
@@ -166,7 +256,7 @@ How the EA works:
 
 ---
 
-## 6. Notes and limits
+## 7. Notes and limits
 
 - **Backtest accuracy:** the stop, target and limit fill all happen inside one bar, and TradingView can only estimate the price path within a bar. Turn on *Bar Magnifier* (Strategy settings → Properties, paid plans) or test on a 1m chart for more realistic results.
 - **Spread and commission:** these are 0 by default. Set them under Properties, for example a 0.20–0.30 spread on XAUUSD, or $0.50–$1.00 commission per side on MGC.
