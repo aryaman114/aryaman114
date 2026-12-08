@@ -1,0 +1,252 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1010" viewBox="0 0 1600 1010">
+<rect width="1600" height="1010" fill="#0f141f"/>
+<text x="40.0" y="52.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="30" fill="#e6e9ef" font-weight="800" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">ICT Intraday Model — Trade Structure</text>
+<text x="40.0" y="80.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="15" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">XAUUSD · MGC   |   4H bias → 5m liquidity sweep → MSS → 15m FVG → retrace to 50% → entry</text>
+<rect x="40" y="104" width="112" height="34" rx="17" fill="#1b2232" stroke="#222a3a"/>
+<circle cx="58.0" cy="121.0" r="11" fill="#e6e9ef"/>
+<text x="58.0" y="125.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">1</text>
+<text x="76.0" y="126.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#e6e9ef" font-weight="600" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">4H bias</text>
+<text x="165.2" y="127.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="18" fill="#8b93a7" font-weight="700" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">→</text>
+<rect x="178.2" y="104" width="129" height="34" rx="17" fill="#1b2232" stroke="#222a3a"/>
+<circle cx="196.2" cy="121.0" r="11" fill="#f5b942"/>
+<text x="196.2" y="125.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">2</text>
+<text x="214.2" y="126.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#e6e9ef" font-weight="600" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Liquidity</text>
+<text x="320.6" y="127.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="18" fill="#8b93a7" font-weight="700" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">→</text>
+<rect x="333.59999999999997" y="104" width="95" height="34" rx="17" fill="#1b2232" stroke="#222a3a"/>
+<circle cx="351.6" cy="121.0" r="11" fill="#f5b942"/>
+<text x="351.6" y="125.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">3</text>
+<text x="369.6" y="126.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#e6e9ef" font-weight="600" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Sweep</text>
+<text x="441.6" y="127.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="18" fill="#8b93a7" font-weight="700" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">→</text>
+<rect x="454.59999999999997" y="104" width="78" height="34" rx="17" fill="#1b2232" stroke="#222a3a"/>
+<circle cx="472.6" cy="121.0" r="11" fill="#e6e9ef"/>
+<text x="472.6" y="125.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">4</text>
+<text x="490.6" y="126.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#e6e9ef" font-weight="600" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">MSS</text>
+<text x="545.4" y="127.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="18" fill="#8b93a7" font-weight="700" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">→</text>
+<rect x="558.4" y="104" width="112" height="34" rx="17" fill="#1b2232" stroke="#222a3a"/>
+<circle cx="576.4" cy="121.0" r="11" fill="#4c8dff"/>
+<text x="576.4" y="125.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">5</text>
+<text x="594.4" y="126.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#e6e9ef" font-weight="600" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">15m FVG</text>
+<text x="683.6" y="127.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="18" fill="#8b93a7" font-weight="700" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">→</text>
+<rect x="696.5999999999999" y="104" width="147" height="34" rx="17" fill="#1b2232" stroke="#222a3a"/>
+<circle cx="714.6" cy="121.0" r="11" fill="#4c8dff"/>
+<text x="714.6" y="125.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">6</text>
+<text x="732.6" y="126.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#e6e9ef" font-weight="600" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Entry @ 50%</text>
+<text x="856.2" y="127.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="18" fill="#8b93a7" font-weight="700" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">→</text>
+<rect x="869.1999999999999" y="104" width="147" height="34" rx="17" fill="#1b2232" stroke="#222a3a"/>
+<circle cx="887.2" cy="121.0" r="11" fill="#ef5350"/>
+<text x="887.2" y="125.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">7</text>
+<text x="905.2" y="126.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#e6e9ef" font-weight="600" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">SL @ 15m OB</text>
+<text x="1028.8" y="127.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="18" fill="#8b93a7" font-weight="700" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">→</text>
+<rect x="1041.8" y="104" width="112" height="34" rx="17" fill="#1b2232" stroke="#222a3a"/>
+<circle cx="1059.8" cy="121.0" r="11" fill="#26a69a"/>
+<text x="1059.8" y="125.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">8</text>
+<text x="1077.8" y="126.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#e6e9ef" font-weight="600" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">TP 1.5R</text>
+<rect x="30" y="160" width="760" height="760" rx="14" fill="#151b28" stroke="#222a3a"/>
+<text x="54.0" y="198.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="24" fill="#26a69a" font-weight="800" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">BUY SETUP</text>
+<rect x="534" y="176" width="232" height="32" rx="16" fill="#26a69a" opacity="0.18" stroke="#26a69a"/>
+<circle cx="552.0" cy="192.0" r="11" fill="#26a69a"/>
+<text x="552.0" y="196.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">1</text>
+<text x="570.0" y="197.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#26a69a" font-weight="800" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">4H BIAS: BULLISH ▲</text>
+<text x="54.0" y="222.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">4H close above last 4H swing high → buys only</text>
+<line x1="60" y1="356.7" x2="760" y2="356.7" stroke="#222a3a" stroke-width="1"/>
+<line x1="60" y1="463.3" x2="760" y2="463.3" stroke="#222a3a" stroke-width="1"/>
+<line x1="60" y1="570.0" x2="760" y2="570.0" stroke="#222a3a" stroke-width="1"/>
+<line x1="60" y1="676.7" x2="760" y2="676.7" stroke="#222a3a" stroke-width="1"/>
+<line x1="60" y1="783.3" x2="760" y2="783.3" stroke="#222a3a" stroke-width="1"/>
+<rect x="494.3" y="324.9" width="171.4" height="306.4" fill="#26a69a" opacity="0.13"/>
+<rect x="494.3" y="631.3" width="171.4" height="204.3" fill="#ef5350" opacity="0.13"/>
+<rect x="362.2" y="604.0" width="303.5" height="54.5" fill="#4c8dff" opacity="0.20" stroke="#4c8dff" stroke-opacity="0.7"/>
+<rect x="326.3" y="695.4" width="31.4" height="144.2" rx="4" fill="#b48cff" opacity="0.16" stroke="#b48cff" stroke-dasharray="4 3"/>
+<line x1="158.3" y1="767.4" x2="367.1" y2="767.4" stroke="#f5b942" stroke-width="1.5" stroke-dasharray="6 5" opacity="1"/>
+<line x1="242.3" y1="549.6" x2="423.1" y2="549.6" stroke="#e6e9ef" stroke-width="1.5" stroke-dasharray="6 5" opacity="0.85"/>
+<line x1="362.2" y1="631.3" x2="665.7" y2="631.3" stroke="#4c8dff" stroke-width="2.2" stroke-dasharray="2 0" opacity="1"/>
+<line x1="326.3" y1="835.5" x2="665.7" y2="835.5" stroke="#ef5350" stroke-width="2" stroke-dasharray="2 0" opacity="1"/>
+<line x1="426.0" y1="324.9" x2="665.7" y2="324.9" stroke="#26a69a" stroke-width="2" stroke-dasharray="2 0" opacity="1"/>
+<line x1="90.0" y1="467.9" x2="90.0" y2="549.6" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="82.2" y="495.1" width="15.7" height="40.9" fill="#ef5350" rx="1"/>
+<line x1="118.0" y1="522.3" x2="118.0" y2="631.3" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="110.2" y="536.0" width="15.7" height="81.7" fill="#ef5350" rx="1"/>
+<line x1="146.0" y1="604.0" x2="146.0" y2="713.0" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="138.2" y="617.7" width="15.7" height="68.1" fill="#ef5350" rx="1"/>
+<line x1="174.0" y1="672.1" x2="174.0" y2="767.4" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="166.2" y="685.7" width="15.7" height="54.5" fill="#ef5350" rx="1"/>
+<line x1="202.0" y1="658.5" x2="202.0" y2="753.8" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="194.2" y="672.1" width="15.7" height="68.1" fill="#26a69a" rx="1"/>
+<line x1="230.0" y1="576.8" x2="230.0" y2="685.7" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="222.2" y="590.4" width="15.7" height="81.7" fill="#26a69a" rx="1"/>
+<line x1="258.0" y1="549.6" x2="258.0" y2="617.7" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="250.2" y="590.4" width="15.7" height="13.6" fill="#ef5350" rx="1"/>
+<line x1="286.0" y1="590.4" x2="286.0" y2="672.1" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="278.2" y="604.0" width="15.7" height="54.5" fill="#ef5350" rx="1"/>
+<line x1="314.0" y1="644.9" x2="314.0" y2="726.6" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="306.2" y="658.5" width="15.7" height="54.5" fill="#ef5350" rx="1"/>
+<line x1="342.0" y1="699.4" x2="342.0" y2="835.5" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="334.2" y="713.0" width="15.7" height="40.9" fill="#ef5350" rx="1"/>
+<line x1="370.0" y1="658.5" x2="370.0" y2="767.4" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="362.2" y="672.1" width="15.7" height="81.7" fill="#26a69a" rx="1"/>
+<line x1="398.0" y1="522.3" x2="398.0" y2="685.7" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="390.2" y="536.0" width="15.7" height="136.2" fill="#26a69a" rx="1"/>
+<line x1="426.0" y1="481.5" x2="426.0" y2="604.0" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="418.2" y="495.1" width="15.7" height="40.9" fill="#26a69a" rx="1"/>
+<line x1="454.0" y1="467.9" x2="454.0" y2="549.6" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="446.2" y="495.1" width="15.7" height="40.9" fill="#ef5350" rx="1"/>
+<line x1="482.0" y1="522.3" x2="482.0" y2="617.7" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="474.2" y="536.0" width="15.7" height="68.1" fill="#ef5350" rx="1"/>
+<line x1="510.0" y1="590.4" x2="510.0" y2="636.7" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="502.2" y="604.0" width="15.7" height="13.6" fill="#ef5350" rx="1"/>
+<line x1="538.0" y1="536.0" x2="538.0" y2="624.5" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="530.2" y="549.6" width="15.7" height="68.1" fill="#26a69a" rx="1"/>
+<line x1="566.0" y1="440.6" x2="566.0" y2="563.2" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="558.2" y="454.3" width="15.7" height="95.3" fill="#26a69a" rx="1"/>
+<line x1="594.0" y1="413.4" x2="594.0" y2="481.5" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="586.2" y="427.0" width="15.7" height="27.2" fill="#26a69a" rx="1"/>
+<line x1="622.0" y1="358.9" x2="622.0" y2="440.6" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="614.2" y="372.6" width="15.7" height="54.5" fill="#26a69a" rx="1"/>
+<line x1="650.0" y1="304.5" x2="650.0" y2="386.2" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="642.2" y="318.1" width="15.7" height="54.5" fill="#26a69a" rx="1"/>
+<circle cx="174.0" cy="767.4" r="4.5" fill="none" stroke="#f5b942" stroke-width="2"/>
+<circle cx="258.0" cy="549.6" r="4.5" fill="none" stroke="#e6e9ef" stroke-width="2"/>
+<path d="M 342.0 845.5 l -7 11 l 14 0 z" fill="#f5b942"/>
+<circle cx="510.0" cy="631.3" r="7" fill="#4c8dff" stroke="#fff" stroke-width="2"/>
+<circle cx="398.0" cy="549.6" r="5" fill="#e6e9ef"/>
+<circle cx="650.0" cy="324.9" r="6" fill="#26a69a" stroke="#fff" stroke-width="2"/>
+<circle cx="77.0" cy="790.4" r="11" fill="#f5b942"/>
+<text x="77.0" y="794.9" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">2</text>
+<text x="94.0" y="795.4" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#f5b942" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Sell-side liquidity</text>
+<text x="94.0" y="812.4" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">last 5m swing low</text>
+<circle cx="315.0" cy="874.5" r="11" fill="#f5b942"/>
+<text x="315.0" y="879.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">3</text>
+<text x="298.0" y="879.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#f5b942" font-weight="700" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Liquidity sweep</text>
+<text x="298.0" y="896.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">wick below, close back above</text>
+<line x1="77.0" y1="408.4" x2="398.0" y2="549.6" stroke="#e6e9ef" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.8"/>
+<circle cx="77.0" cy="408.4" r="11" fill="#e6e9ef"/>
+<text x="77.0" y="412.9" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">4</text>
+<text x="94.0" y="413.4" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#e6e9ef" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">MSS: 5m close above</text>
+<text x="94.0" y="430.4" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">swing high that started the sweep leg</text>
+<circle cx="745.0" cy="565.0" r="11" fill="#4c8dff"/>
+<text x="745.0" y="569.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">5</text>
+<text x="728.0" y="570.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#4c8dff" font-weight="700" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">15m bullish FVG</text>
+<text x="728.0" y="587.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">3-candle gap in the displacement</text>
+<circle cx="745.0" cy="679.5" r="11" fill="#4c8dff"/>
+<text x="745.0" y="684.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">6</text>
+<text x="728.0" y="684.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#4c8dff" font-weight="700" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Buy limit @ FVG 50%</text>
+<text x="728.0" y="701.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">price retraces → entry fills</text>
+<circle cx="379.0" cy="860.5" r="11" fill="#ef5350"/>
+<text x="379.0" y="865.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">7</text>
+<text x="396.0" y="865.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#ef5350" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">SL = 15m order block low</text>
+<text x="396.0" y="882.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">last down-close 15m candle · skip if > 13.0</text>
+<circle cx="745.0" cy="285.9" r="11" fill="#26a69a"/>
+<text x="745.0" y="290.4" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">8</text>
+<text x="728.0" y="290.9" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#26a69a" font-weight="700" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">TP = 1.5R</text>
+<text x="728.0" y="307.9" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">risk × 1.5 from entry</text>
+<text x="504.3" y="346.9" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#26a69a" font-weight="800" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">REWARD 1.5R</text>
+<text x="580.0" y="738.4" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#ef5350" font-weight="800" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">RISK 1R</text>
+<rect x="810" y="160" width="760" height="760" rx="14" fill="#151b28" stroke="#222a3a"/>
+<text x="834.0" y="198.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="24" fill="#ef5350" font-weight="800" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">SELL SETUP</text>
+<rect x="1314" y="176" width="232" height="32" rx="16" fill="#ef5350" opacity="0.18" stroke="#ef5350"/>
+<circle cx="1332.0" cy="192.0" r="11" fill="#ef5350"/>
+<text x="1332.0" y="196.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">1</text>
+<text x="1350.0" y="197.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#ef5350" font-weight="800" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">4H BIAS: BEARISH ▼</text>
+<text x="834.0" y="222.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">4H close below last 4H swing low → sells only</text>
+<line x1="840" y1="356.7" x2="1540" y2="356.7" stroke="#222a3a" stroke-width="1"/>
+<line x1="840" y1="463.3" x2="1540" y2="463.3" stroke="#222a3a" stroke-width="1"/>
+<line x1="840" y1="570.0" x2="1540" y2="570.0" stroke="#222a3a" stroke-width="1"/>
+<line x1="840" y1="676.7" x2="1540" y2="676.7" stroke="#222a3a" stroke-width="1"/>
+<line x1="840" y1="783.3" x2="1540" y2="783.3" stroke="#222a3a" stroke-width="1"/>
+<rect x="1274.3" y="508.7" width="171.4" height="306.4" fill="#26a69a" opacity="0.13"/>
+<rect x="1274.3" y="304.5" width="171.4" height="204.3" fill="#ef5350" opacity="0.13"/>
+<rect x="1142.2" y="481.5" width="303.5" height="54.5" fill="#4c8dff" opacity="0.20" stroke="#4c8dff" stroke-opacity="0.7"/>
+<rect x="1106.3" y="300.5" width="31.4" height="144.2" rx="4" fill="#b48cff" opacity="0.16" stroke="#b48cff" stroke-dasharray="4 3"/>
+<line x1="938.3" y1="372.6" x2="1147.1" y2="372.6" stroke="#f5b942" stroke-width="1.5" stroke-dasharray="6 5" opacity="1"/>
+<line x1="1022.3" y1="590.4" x2="1203.1" y2="590.4" stroke="#e6e9ef" stroke-width="1.5" stroke-dasharray="6 5" opacity="0.85"/>
+<line x1="1142.2" y1="508.7" x2="1445.7" y2="508.7" stroke="#4c8dff" stroke-width="2.2" stroke-dasharray="2 0" opacity="1"/>
+<line x1="1106.3" y1="304.5" x2="1445.7" y2="304.5" stroke="#ef5350" stroke-width="2" stroke-dasharray="2 0" opacity="1"/>
+<line x1="1206.0" y1="815.1" x2="1445.7" y2="815.1" stroke="#26a69a" stroke-width="2" stroke-dasharray="2 0" opacity="1"/>
+<line x1="870.0" y1="590.4" x2="870.0" y2="672.1" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="862.2" y="604.0" width="15.7" height="40.9" fill="#26a69a" rx="1"/>
+<line x1="898.0" y1="508.7" x2="898.0" y2="617.7" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="890.2" y="522.3" width="15.7" height="81.7" fill="#26a69a" rx="1"/>
+<line x1="926.0" y1="427.0" x2="926.0" y2="536.0" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="918.2" y="454.3" width="15.7" height="68.1" fill="#26a69a" rx="1"/>
+<line x1="954.0" y1="372.6" x2="954.0" y2="467.9" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="946.2" y="399.8" width="15.7" height="54.5" fill="#26a69a" rx="1"/>
+<line x1="982.0" y1="386.2" x2="982.0" y2="481.5" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="974.2" y="399.8" width="15.7" height="68.1" fill="#ef5350" rx="1"/>
+<line x1="1010.0" y1="454.3" x2="1010.0" y2="563.2" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="1002.2" y="467.9" width="15.7" height="81.7" fill="#ef5350" rx="1"/>
+<line x1="1038.0" y1="522.3" x2="1038.0" y2="590.4" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="1030.2" y="536.0" width="15.7" height="13.6" fill="#26a69a" rx="1"/>
+<line x1="1066.0" y1="467.9" x2="1066.0" y2="549.6" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="1058.2" y="481.5" width="15.7" height="54.5" fill="#26a69a" rx="1"/>
+<line x1="1094.0" y1="413.4" x2="1094.0" y2="495.1" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="1086.2" y="427.0" width="15.7" height="54.5" fill="#26a69a" rx="1"/>
+<line x1="1122.0" y1="304.5" x2="1122.0" y2="440.6" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="1114.2" y="386.2" width="15.7" height="40.9" fill="#26a69a" rx="1"/>
+<line x1="1150.0" y1="372.6" x2="1150.0" y2="481.5" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="1142.2" y="386.2" width="15.7" height="81.7" fill="#ef5350" rx="1"/>
+<line x1="1178.0" y1="454.3" x2="1178.0" y2="617.7" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="1170.2" y="467.9" width="15.7" height="136.2" fill="#ef5350" rx="1"/>
+<line x1="1206.0" y1="536.0" x2="1206.0" y2="658.5" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="1198.2" y="604.0" width="15.7" height="40.9" fill="#ef5350" rx="1"/>
+<line x1="1234.0" y1="590.4" x2="1234.0" y2="672.1" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="1226.2" y="604.0" width="15.7" height="40.9" fill="#26a69a" rx="1"/>
+<line x1="1262.0" y1="522.3" x2="1262.0" y2="617.7" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="1254.2" y="536.0" width="15.7" height="68.1" fill="#26a69a" rx="1"/>
+<line x1="1290.0" y1="503.3" x2="1290.0" y2="549.6" stroke="#26a69a" stroke-width="1.6"/>
+<rect x="1282.2" y="522.3" width="15.7" height="13.6" fill="#26a69a" rx="1"/>
+<line x1="1318.0" y1="515.5" x2="1318.0" y2="604.0" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="1310.2" y="522.3" width="15.7" height="68.1" fill="#ef5350" rx="1"/>
+<line x1="1346.0" y1="576.8" x2="1346.0" y2="699.4" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="1338.2" y="590.4" width="15.7" height="95.3" fill="#ef5350" rx="1"/>
+<line x1="1374.0" y1="658.5" x2="1374.0" y2="726.6" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="1366.2" y="685.7" width="15.7" height="27.2" fill="#ef5350" rx="1"/>
+<line x1="1402.0" y1="699.4" x2="1402.0" y2="781.1" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="1394.2" y="713.0" width="15.7" height="54.5" fill="#ef5350" rx="1"/>
+<line x1="1430.0" y1="753.8" x2="1430.0" y2="835.5" stroke="#ef5350" stroke-width="1.6"/>
+<rect x="1422.2" y="767.4" width="15.7" height="54.5" fill="#ef5350" rx="1"/>
+<circle cx="954.0" cy="372.6" r="4.5" fill="none" stroke="#f5b942" stroke-width="2"/>
+<circle cx="1038.0" cy="590.4" r="4.5" fill="none" stroke="#e6e9ef" stroke-width="2"/>
+<path d="M 1122.0 294.5 l -7 -11 l 14 0 z" fill="#f5b942"/>
+<circle cx="1290.0" cy="508.7" r="7" fill="#4c8dff" stroke="#fff" stroke-width="2"/>
+<circle cx="1178.0" cy="590.4" r="5" fill="#e6e9ef"/>
+<circle cx="1430.0" cy="815.1" r="6" fill="#26a69a" stroke="#fff" stroke-width="2"/>
+<circle cx="857.0" cy="337.6" r="11" fill="#f5b942"/>
+<text x="857.0" y="342.1" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">2</text>
+<text x="874.0" y="342.6" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#f5b942" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Buy-side liquidity</text>
+<text x="874.0" y="359.6" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">last 5m swing high</text>
+<circle cx="1095.0" cy="249.5" r="11" fill="#f5b942"/>
+<text x="1095.0" y="254.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">3</text>
+<text x="1078.0" y="254.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#f5b942" font-weight="700" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Liquidity sweep</text>
+<text x="1078.0" y="271.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">wick above, close back below</text>
+<line x1="857.0" y1="727.6" x2="1178.0" y2="590.4" stroke="#e6e9ef" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.8"/>
+<circle cx="857.0" cy="727.6" r="11" fill="#e6e9ef"/>
+<text x="857.0" y="732.1" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">4</text>
+<text x="874.0" y="732.6" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#e6e9ef" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">MSS: 5m close below</text>
+<text x="874.0" y="749.6" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">swing low that started the sweep leg</text>
+<circle cx="1525.0" cy="561.0" r="11" fill="#4c8dff"/>
+<text x="1525.0" y="565.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">5</text>
+<text x="1508.0" y="566.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#4c8dff" font-weight="700" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">15m bearish FVG</text>
+<text x="1508.0" y="583.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">3-candle gap in the displacement</text>
+<circle cx="1525.0" cy="452.5" r="11" fill="#4c8dff"/>
+<text x="1525.0" y="457.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">6</text>
+<text x="1508.0" y="457.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#4c8dff" font-weight="700" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Sell limit @ FVG 50%</text>
+<text x="1508.0" y="474.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">price retraces → entry fills</text>
+<circle cx="1159.0" cy="265.5" r="11" fill="#ef5350"/>
+<text x="1159.0" y="270.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">7</text>
+<text x="1176.0" y="270.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#ef5350" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">SL = 15m order block high</text>
+<text x="1176.0" y="287.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">last up-close 15m candle · skip if > 13.0</text>
+<circle cx="1525.0" cy="840.1" r="11" fill="#26a69a"/>
+<text x="1525.0" y="844.6" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">8</text>
+<text x="1508.0" y="845.1" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#26a69a" font-weight="700" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">TP = 1.5R</text>
+<text x="1508.0" y="862.1" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">risk × 1.5 from entry</text>
+<text x="1284.3" y="803.1" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#26a69a" font-weight="800" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">REWARD 1.5R</text>
+<text x="1360.0" y="411.6" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#ef5350" font-weight="800" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">RISK 1R</text>
+<text x="40.0" y="958.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="11" fill="#8b93a7" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">SESSIONS</text>
+<text x="40.0" y="980.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#e6e9ef" font-weight="500" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Asia 20:00–00:00 · New York 07:00–11:00 (NY time)</text>
+<text x="452.4" y="958.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="11" fill="#8b93a7" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">MAX SL</text>
+<text x="452.4" y="980.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#e6e9ef" font-weight="500" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">13.0 = 130 pips XAUUSD / 13 pts MGC</text>
+<text x="758.4" y="958.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="11" fill="#8b93a7" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">MAX TRADES</text>
+<text x="758.4" y="980.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#e6e9ef" font-weight="500" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">2 per day</text>
+<text x="938.4" y="958.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="11" fill="#8b93a7" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">CANCEL</text>
+<text x="938.4" y="980.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" fill="#e6e9ef" font-weight="500" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">24 bars unfilled · session end · TP before fill</text>
+</svg>

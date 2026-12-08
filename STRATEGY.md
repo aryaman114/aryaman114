@@ -92,6 +92,8 @@ An unfilled limit order is cancelled when any of these happens:
 
 ## 3. Trade structure
 
+![ICT trade structure: buy and sell setups](docs/trade_structure.png)
+
 ### Sequence
 ```
 4H BIAS ──► LIQUIDITY ──► SWEEP ──► MSS ──► 15m FVG ──► RETRACE ──► ENTRY ──► SL / TP
