@@ -6,6 +6,7 @@
 **Code:**
 - [`ict_sweep_mss_fvg_strategy.pine`](ict_sweep_mss_fvg_strategy.pine): TradingView (Pine Script v5 strategy)
 - [`ICT_Sweep_MSS_FVG_EA.mq5`](ICT_Sweep_MSS_FVG_EA.mq5): MetaTrader 5 Expert Advisor (same rules)
+- [`ict_fvg_orderblock_indicator.pine`](ict_fvg_orderblock_indicator.pine) / [`ICT_FVG_OrderBlock_Indicator.mq5`](ICT_FVG_OrderBlock_Indicator.mq5): FVG + order block marker indicator (TradingView / MT5)
 
 ---
 
@@ -258,7 +259,24 @@ How the EA works:
 
 ---
 
-## 7. Notes and limits
+## 7. FVG + Order Block indicator
+
+This is a separate indicator that marks FVGs and order blocks on the chart. It uses the **same definitions as the strategy**, so the boxes it draws are the zones the strategy trades from. It's useful for trading manually, for checking the strategy's trades, or just to see the zones.
+
+| Zone | Definition | Box | Removed / greyed out when |
+|---|---|---|---|
+| Bullish FVG (green) | `low[candle 3] > high[candle 1]` | high of candle 1 → low of candle 3, with a dashed **50% line** (the entry level) | Price fills the gap (default). Can be set to "touches 50%" or "touches zone" |
+| Bearish FVG (red) | `high[candle 3] < low[candle 1]` | high of candle 3 → low of candle 1, with a dashed 50% line | Same as above |
+| Bullish OB (blue) | Last **down-close** candle at or before the bullish FVG's candle 1 | Candle high → low | A candle **closes** below the OB (default), or wicks below it |
+| Bearish OB (orange) | Last **up-close** candle at or before the bearish FVG's candle 1 | Candle high → low | A candle **closes** above the OB (default), or wicks above it |
+
+- **Zone timeframe: 15m by default.** It only uses completed candles, so the zones don't change after the fact. You can put it on a 1m, 3m or 5m chart and still see the 15m zones. Set the zone timeframe to the chart timeframe to mark chart-timeframe zones instead.
+- Active zones extend to the right until price mitigates them. By default it keeps the latest 8 zones of each type. Turn on *Keep mitigated zones* to see old zones in grey.
+- **TradingView:** Pine Editor → paste `ict_fvg_orderblock_indicator.pine` → *Add to chart*. Alerts available: new bullish or bearish FVG, new bullish or bearish OB, and price tapping a bullish or bearish FVG's 50% line.
+- **MT5:** copy `ICT_FVG_OrderBlock_Indicator.mq5` into `MQL5/Indicators/`, compile it in MetaEditor, then drag it onto the chart. It can show popup and push alerts for new zones. The colours are light so they work on white and dark charts. Change them in the inputs if you like.
+- The indicator **doesn't** check the 4H bias, sweep, MSS or session. It marks every FVG and OB. The strategy and EA only trade an FVG that comes after a sweep and MSS, in the direction of the 4H bias.
+
+## 8. Notes and limits
 
 - **Backtest accuracy:** the stop, target and limit fill all happen inside one bar, and TradingView can only estimate the price path within a bar. Turn on *Bar Magnifier* (Strategy settings → Properties, paid plans) or test on a 1m chart for more realistic results.
 - **Spread and commission:** these are 0 by default. Set them under Properties, for example a 0.20–0.30 spread on XAUUSD, or $0.50–$1.00 commission per side on MGC.
