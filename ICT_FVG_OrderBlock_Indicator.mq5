@@ -12,6 +12,7 @@
 //|  Zones are detected on the Zone timeframe (default M15) and       |
 //|  extend right until mitigated / invalidated.                      |
 //|  Dashed line inside each FVG = 50% midpoint (EA entry level).     |
+//|  By default only the first 2 FVGs (+ OBs) of each swing leg show. |
 //+------------------------------------------------------------------+
 #property copyright   "ICT Sweep-MSS-FVG"
 #property version     "1.00"
@@ -69,6 +70,11 @@ input color           InpColSweep    = clrGoldenrod;    // Sweep colour
 input color           InpColMssUp    = clrSeaGreen;     // Bullish MSS colour
 input color           InpColMssDn    = clrCrimson;      // Bearish MSS colour
 
+input group "Swing legs"
+input bool  InpLegOnly = true;      // Only show the first N FVGs + OBs of each swing leg
+input int   InpLegN    = 2;         // N (FVGs per swing leg)
+input int   InpLegLen  = 3;         // Leg swing strength (zone-TF bars each side)
+
 input group "Display & alerts"
 input int   InpMaxZones  = 8;       // Max active zones per type
 input bool  InpKeepOld   = false;   // Keep mitigated zones (grey)
@@ -86,6 +92,7 @@ struct Zone
    datetime t1;      // left edge (FVG candle 1 / OB candle)
    datetime t3;      // candle that completed the pattern (zone exists after it)
    datetime tDead;   // time it was mitigated, 0 = still live
+   int      rank;    // FVG number within its swing leg (1 = first), 0 = not ranked
   };
 
 Zone            Z[];
@@ -127,12 +134,12 @@ bool            g_structFirst   = true;
 const string    SPREFIX = "ICTSTR_";
 
 //+------------------------------------------------------------------+
-void AddZone(bool bull, bool ob, double top, double bot, datetime t1, datetime t3)
+void AddZone(bool bull, bool ob, double top, double bot, datetime t1, datetime t3, int rank = 0)
   {
    int n = ArraySize(Z);
    ArrayResize(Z, n + 1);
    Z[n].bull = bull; Z[n].ob = ob; Z[n].top = top; Z[n].bot = bot;
-   Z[n].t1 = t1; Z[n].t3 = t3; Z[n].tDead = 0;
+   Z[n].t1 = t1; Z[n].t3 = t3; Z[n].tDead = 0; Z[n].rank = rank;
   }
 
 bool IsDead(const Zone &z, const MqlRates &c, bool completed)
@@ -174,6 +181,12 @@ bool Compute(datetime &lastDone)
    ArrayResize(Z, 0);
    datetime lastBObT = 0, lastSObT = 0;
 
+   // swing-leg anchors: up-leg origin = lowest low since the last confirmed swing high,
+   // down-leg origin = highest high since the last confirmed swing low
+   int    L = InpLegLen;
+   double bAncLow  = 0, sAncHigh = 0;
+   int    bAncI = -1, sAncI = -1, bCount = 0, sCount = 0;
+
    for(int i = 0; i < n; i++)
      {
       bool completed = (i < n - 1);
@@ -188,31 +201,78 @@ bool Compute(datetime &lastDone)
 
       if(!completed || i < 2) continue;
 
-      // bullish FVG (+ OB)
-      if(E[i].low > E[i - 2].high && E[i].low - E[i - 2].high >= InpMinFvg)
+      //--- swing-leg anchors (completed candles only)
+      int  p = i - L;
+      bool pivH = false, pivL = false;
+      if(p - L >= 0)
         {
-         AddZone(true, false, E[i].low, E[i - 2].high, E[i - 2].time, E[i].time);
+         pivH = true; pivL = true;
+         for(int k = 1; k <= L; k++)
+           {
+            if(E[p - k].high >= E[p].high) pivH = false;
+            if(E[p + k].high >  E[p].high) pivH = false;
+            if(E[p - k].low  <= E[p].low)  pivL = false;
+            if(E[p + k].low  <  E[p].low)  pivL = false;
+           }
+        }
+      if(pivH)
+        {
+         // new swing high confirmed: next up-leg starts at the lowest low after it
+         int lk = i;
+         for(int k = i - 1; k >= p + 1; k--)
+            if(E[k].low < E[lk].low) lk = k;
+         bAncLow = E[lk].low; bAncI = lk; bCount = 0;
+         for(int c = lk + 2; c <= i - 1; c++)
+            if(E[c].low > E[c - 2].high && E[c].low - E[c - 2].high >= InpMinFvg) bCount++;
+        }
+      else if(bAncI < 0 || E[i].low < bAncLow)
+        { bAncLow = E[i].low; bAncI = i; bCount = 0; }
+
+      if(pivL)
+        {
+         int hk = i;
+         for(int k = i - 1; k >= p + 1; k--)
+            if(E[k].high > E[hk].high) hk = k;
+         sAncHigh = E[hk].high; sAncI = hk; sCount = 0;
+         for(int c = hk + 2; c <= i - 1; c++)
+            if(E[c].high < E[c - 2].low && E[c - 2].low - E[c].high >= InpMinFvg) sCount++;
+        }
+      else if(sAncI < 0 || E[i].high > sAncHigh)
+        { sAncHigh = E[i].high; sAncI = i; sCount = 0; }
+
+      bool bullFvg = E[i].low > E[i - 2].high && E[i].low - E[i - 2].high >= InpMinFvg;
+      bool bearFvg = E[i].high < E[i - 2].low && E[i - 2].low - E[i].high >= InpMinFvg;
+      int  bRank = 0, sRank = 0;
+      if(bullFvg && bAncI >= 0 && i - 2 >= bAncI) { bCount++; bRank = bCount; }
+      if(bearFvg && sAncI >= 0 && i - 2 >= sAncI) { sCount++; sRank = sCount; }
+      bool bOK = !InpLegOnly || (bRank >= 1 && bRank <= InpLegN);
+      bool sOK = !InpLegOnly || (sRank >= 1 && sRank <= InpLegN);
+
+      // bullish FVG (+ OB)
+      if(bullFvg && bOK)
+        {
+         AddZone(true, false, E[i].low, E[i - 2].high, E[i - 2].time, E[i].time, bRank);
          for(int j = i - 2; j >= 0 && j >= i - 2 - InpObLook; j--)
             if(E[j].close < E[j].open)
               {
                if(E[j].time != lastBObT)
                  {
-                  AddZone(true, true, E[j].high, E[j].low, E[j].time, E[i].time);
+                  AddZone(true, true, E[j].high, E[j].low, E[j].time, E[i].time, bRank);
                   lastBObT = E[j].time;
                  }
                break;
               }
         }
       // bearish FVG (+ OB)
-      if(E[i].high < E[i - 2].low && E[i - 2].low - E[i].high >= InpMinFvg)
+      if(bearFvg && sOK)
         {
-         AddZone(false, false, E[i - 2].low, E[i].high, E[i - 2].time, E[i].time);
+         AddZone(false, false, E[i - 2].low, E[i].high, E[i - 2].time, E[i].time, sRank);
          for(int j = i - 2; j >= 0 && j >= i - 2 - InpObLook; j--)
             if(E[j].close > E[j].open)
               {
                if(E[j].time != lastSObT)
                  {
-                  AddZone(false, true, E[j].high, E[j].low, E[j].time, E[i].time);
+                  AddZone(false, true, E[j].high, E[j].low, E[j].time, E[i].time, sRank);
                   lastSObT = E[j].time;
                  }
                break;
@@ -315,7 +375,8 @@ void Redraw()
         }
       if(InpShowText)
         {
-         string txt = g_tag + (Z[k].ob ? " OB " : " FVG ") + (Z[k].bull ? "bull" : "bear");
+         string txt = g_tag + (Z[k].ob ? " OB " : " FVG ") + (Z[k].bull ? "bull" : "bear") +
+                      (InpLegOnly && Z[k].rank > 0 ? " #" + IntegerToString(Z[k].rank) : "");
          DrawText(nm + "_T", Z[k].t1, Z[k].top, txt, Darker(clr));
          ArrayResize(keep, nk + 1); keep[nk++] = nm + "_T";
         }

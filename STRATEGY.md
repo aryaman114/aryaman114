@@ -286,6 +286,20 @@ This is a separate indicator that marks every part of the setup on the chart: **
 - **Zone timeframe: 15m by default.** It only uses completed candles, so the zones don't change after the fact. On a 1m, 3m or 5m chart you still see the 15m zones. Set the zone timeframe to the chart timeframe to mark chart-timeframe zones instead.
 - Active zones extend to the right until price mitigates them. By default it keeps the latest 8 zones of each type. Turn on *Keep mitigated zones* to see old zones in grey.
 
+### Only the first 2 FVGs + OBs of each swing leg (default)
+After every swing, the indicator shows only the **first 2 FVGs** of the move away from it, plus their order blocks. FVGs that form later in the same move are hidden. Each zone is numbered, for example `15m FVG ▲ #1`, `15m FVG ▲ #2`, `15m OB ▲ #1`.
+
+| Side | The move (leg) starts at | Count restarts when |
+|---|---|---|
+| Bullish FVG / OB | The **swing low**: the lowest low since the last confirmed 15m swing high | A new swing high is confirmed (the next leg starts at the low after it), or price makes a lower low |
+| Bearish FVG / OB | The **swing high**: the highest high since the last confirmed 15m swing low | A new swing low is confirmed, or price makes a higher high |
+
+- Swings are measured on the zone timeframe (15m), with 3 candles on each side by default (*Leg swing strength*).
+- A bullish FVG counts toward the leg only if its first candle is at or after the swing low. For bearish FVGs, the first candle must be at or after the swing high.
+- Change **N** to show more FVGs per leg (for example 3). Turn off *Only show the first N FVGs + OBs of each swing leg* to see every FVG again.
+- Rare edge case: a swing is only confirmed 3 candles later. If price turns and forms FVGs within those 3 candles, those first FVGs can be missed. The count is still correct for the FVGs that form after the swing is confirmed.
+- The strategy and EA don't use this filter. They trade the FVG that forms after the sweep and MSS.
+
 ### Reading a setup with the indicator
 1. **SSL sweep** label appears.
 2. **MSS ▲** line appears.

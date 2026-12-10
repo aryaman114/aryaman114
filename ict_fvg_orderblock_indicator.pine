@@ -16,6 +16,9 @@
 //
 //  Zones come from the "Zone timeframe" (default 15m, completed candles only,
 //  no repainting) and extend right until mitigated / invalidated.
+//  By default only the FIRST 2 FVGs (and their OBs) of each swing leg are shown:
+//  bullish = first 2 after the swing low the up-move started from,
+//  bearish = first 2 after the swing high the down-move started from.
 //  Dashed line inside each FVG = 50% midpoint (the strategy's entry level).
 // ════════════════════════════════════════════════════════════════════════════
 indicator("ICT Sweep · MSS · FVG · OB Marker", shorttitle = "ICT Sweep/MSS/FVG/OB", overlay = true,
@@ -56,6 +59,11 @@ colSweep    = input.color(#f5b942, "Sweep", inline = "sc", group = grpS)
 colMssUp    = input.color(#26a69a, "MSS ▲", inline = "sc", group = grpS)
 colMssDn    = input.color(#ef5350, "MSS ▼", inline = "sc", group = grpS)
 
+grpL     = "Swing legs"
+legOnly  = input.bool(true, "Only show the first N FVGs + OBs of each swing leg", group = grpL, tooltip = "Bullish: counted from the swing low the up-move started from. Bearish: counted from the swing high the down-move started from. Count restarts at every new swing.")
+legN     = input.int(2, "N (FVGs per swing leg)", minval = 1, maxval = 10, group = grpL)
+legLen   = input.int(3, "Leg swing strength (zone-TF bars each side)", minval = 1, group = grpL)
+
 grpD     = "Display"
 maxZones = input.int(8, "Max active zones per type", minval = 1, maxval = 50, group = grpD)
 keepOld  = input.bool(false, "Keep mitigated zones (greyed out)", group = grpD)
@@ -80,6 +88,70 @@ zoneTag = tfName(eTf)
 zones(off) =>
     bool  bull = low > high[2] and (low - high[2]) >= minFvg
     bool  bear = high < low[2] and (low[2] - high) >= minFvg
+
+    // ── swing-leg anchors ──
+    // up-leg origin   = lowest low since the last confirmed swing high
+    // down-leg origin = highest high since the last confirmed swing low
+    lph = ta.pivothigh(high, legLen, legLen)
+    lpl = ta.pivotlow(low, legLen, legLen)
+    var float bAncLow  = na
+    var int   bAncBar  = na
+    var int   bCount   = 0
+    var float sAncHigh = na
+    var int   sAncBar  = na
+    var int   sCount   = 0
+
+    if not na(lph)
+        // new swing high confirmed → next up-leg starts at the lowest low after it
+        float lo = low
+        int   lk = 0
+        if legLen > 1
+            for k = 1 to legLen - 1
+                if low[k] < lo
+                    lo := low[k]
+                    lk := k
+        bAncLow := lo
+        bAncBar := bar_index - lk
+        bCount  := 0
+        // bullish FVGs already completed (before this bar) whose candle 1 is at/after the new origin
+        if lk >= 3
+            for j = 1 to lk - 2
+                if low[j] > high[j + 2] and (low[j] - high[j + 2]) >= minFvg
+                    bCount += 1
+    else if na(bAncLow) or low < bAncLow
+        bAncLow := low
+        bAncBar := bar_index
+        bCount  := 0
+
+    if not na(lpl)
+        float hi = high
+        int   hk = 0
+        if legLen > 1
+            for k = 1 to legLen - 1
+                if high[k] > hi
+                    hi := high[k]
+                    hk := k
+        sAncHigh := hi
+        sAncBar  := bar_index - hk
+        sCount   := 0
+        if hk >= 3
+            for j = 1 to hk - 2
+                if high[j] < low[j + 2] and (low[j + 2] - high[j]) >= minFvg
+                    sCount += 1
+    else if na(sAncHigh) or high > sAncHigh
+        sAncHigh := high
+        sAncBar  := bar_index
+        sCount   := 0
+
+    // rank of this bar's FVG within its leg (0 = candle 1 is before the leg origin)
+    int bRank = 0
+    int sRank = 0
+    if bull and bar_index - 2 >= bAncBar
+        bCount += 1
+        bRank  := bCount
+    if bear and bar_index - 2 >= sAncBar
+        sCount += 1
+        sRank  := sCount
     float bTop = na
     float bBot = na
     int   bT1  = na
@@ -116,10 +188,10 @@ zones(off) =>
                 sObL := low[i]
                 sObT := time[i]
                 break
-    [bTop[off], bBot[off], bT1[off], bT3[off], bObH[off], bObL[off], bObT[off],
-     sTop[off], sBot[off], sT1[off], sT3[off], sObH[off], sObL[off], sObT[off]]
+    [bTop[off], bBot[off], bT1[off], bT3[off], bObH[off], bObL[off], bObT[off], bRank[off],
+     sTop[off], sBot[off], sT1[off], sT3[off], sObH[off], sObL[off], sObT[off], sRank[off]]
 
-[bTop, bBot, bT1, bT3, bObH, bObL, bObT, sTop, sBot, sT1, sT3, sObH, sObL, sObT] =
+[bTop, bBot, bT1, bT3, bObH, bObL, bObT, bRank, sTop, sBot, sT1, sT3, sObH, sObL, sObT, sRank] =
      request.security(syminfo.tickerid, eTf, zones(eOff), lookahead = eLook)
 
 // ─────────────────────────────── Zones ─────────────────────────────────────
@@ -201,25 +273,30 @@ bool newBearF = false
 bool newBullO = false
 bool newBearO = false
 
-if not na(bT3) and bT3 != nz(lastBT3)
+bLegOK = not legOnly or (bRank >= 1 and bRank <= legN)
+sLegOK = not legOnly or (sRank >= 1 and sRank <= legN)
+bTagN  = legOnly ? " #" + str.tostring(bRank) : ""
+sTagN  = legOnly ? " #" + str.tostring(sRank) : ""
+
+if not na(bT3) and bT3 != nz(lastBT3) and bLegOK
     lastBT3 := bT3
     if showBullF
         newBullF := true
-        pushZone(bullFz, newZone(bTop, bBot, bT1, true, false, colBullF, zoneTag + " FVG ▲"))
+        pushZone(bullFz, newZone(bTop, bBot, bT1, true, false, colBullF, zoneTag + " FVG ▲" + bTagN))
     if showBullO and not na(bObT) and bObT != nz(lastBObT)
         lastBObT := bObT
         newBullO := true
-        pushZone(bullOz, newZone(bObH, bObL, bObT, true, true, colBullO, zoneTag + " OB ▲"))
+        pushZone(bullOz, newZone(bObH, bObL, bObT, true, true, colBullO, zoneTag + " OB ▲" + bTagN))
 
-if not na(sT3) and sT3 != nz(lastST3)
+if not na(sT3) and sT3 != nz(lastST3) and sLegOK
     lastST3 := sT3
     if showBearF
         newBearF := true
-        pushZone(bearFz, newZone(sTop, sBot, sT1, false, false, colBearF, zoneTag + " FVG ▼"))
+        pushZone(bearFz, newZone(sTop, sBot, sT1, false, false, colBearF, zoneTag + " FVG ▼" + sTagN))
     if showBearO and not na(sObT) and sObT != nz(lastSObT)
         lastSObT := sObT
         newBearO := true
-        pushZone(bearOz, newZone(sObH, sObL, sObT, false, true, colBearO, zoneTag + " OB ▼"))
+        pushZone(bearOz, newZone(sObH, sObL, sObT, false, true, colBearO, zoneTag + " OB ▼" + sTagN))
 
 // ───────────────────────── Mitigation / extension ──────────────────────────
 tapBull = updateZones(bullFz)
