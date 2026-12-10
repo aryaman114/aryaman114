@@ -3,8 +3,9 @@
 //  ICT intraday model:  4H bias  →  LTF liquidity sweep  →  MSS  →  FVG retrace
 //  Instruments : XAUUSD (spot gold) · MGC (Micro Gold futures)
 //  Sessions    : Asia + New York (entries only inside these windows)
-//  Entry       : limit at the FVG midpoint (50% / consequent encroachment)
-//  Stop        : order-block low (longs) / order-block high (shorts)
+//  Setup       : sweep + MSS on the chart timeframe (5m)
+//  Entry       : limit at the 15m FVG midpoint (50% / consequent encroachment)
+//  Stop        : 15m order-block low (longs) / 15m order-block high (shorts)
 //  Target      : 1.5 R
 //  Filters     : skip any setup whose stop is > 13.0 price units
 //                (130 pips on XAUUSD, 13 points on MGC); max 2 trades per day
@@ -32,7 +33,7 @@ entryTfIn = input.timeframe("15", "FVG + order block timeframe", group = grpEntr
 fvgWait   = input.int(2, "Entry-TF candles after MSS allowed for the FVG to print", minval = 0, group = grpEntry)
 minFvg    = input.float(0.0, "Min FVG size (price units)", minval = 0, step = 0.1, group = grpEntry)
 obLook    = input.int(20, "Order block search (entry-TF candles back from the FVG)", minval = 1, group = grpEntry)
-expiryBars  = input.int(24, "Cancel unfilled limit order after N bars", minval = 1, group = grpLTF)
+expiryBars = input.int(24, "Cancel unfilled limit order after N chart bars", minval = 1, group = grpLTF)
 
 grpRisk  = "4 · Risk"
 rr       = input.float(1.5, "Risk : Reward", minval = 0.1, step = 0.1, group = grpRisk)
