@@ -6,7 +6,7 @@
 **Code:**
 - [`ict_sweep_mss_fvg_strategy.pine`](ict_sweep_mss_fvg_strategy.pine): TradingView (Pine Script v5 strategy)
 - [`ICT_Sweep_MSS_FVG_EA.mq5`](ICT_Sweep_MSS_FVG_EA.mq5): MetaTrader 5 Expert Advisor (same rules)
-- [`ict_fvg_orderblock_indicator.pine`](ict_fvg_orderblock_indicator.pine) / [`ICT_FVG_OrderBlock_Indicator.mq5`](ICT_FVG_OrderBlock_Indicator.mq5): FVG + order block marker indicator (TradingView / MT5)
+- [`ict_fvg_orderblock_indicator.pine`](ict_fvg_orderblock_indicator.pine) / [`ICT_FVG_OrderBlock_Indicator.mq5`](ICT_FVG_OrderBlock_Indicator.mq5): Sweep · MSS · FVG · order block marker indicator (TradingView / MT5)
 
 ---
 
@@ -259,10 +259,23 @@ How the EA works:
 
 ---
 
-## 7. FVG + Order Block indicator
+## 7. Sweep · MSS · FVG · Order Block indicator
 
-This is a separate indicator that marks FVGs and order blocks on the chart. It uses the **same definitions as the strategy**, so the boxes it draws are the zones the strategy trades from. It's useful for trading manually, for checking the strategy's trades, or just to see the zones.
+This is a separate indicator that marks every part of the setup on the chart: **liquidity sweeps, MSS, FVGs and order blocks**. It uses the **same definitions as the strategy**, so what it draws matches what the strategy and EA look for. It's useful for trading manually, for checking the strategy's trades, or just to see the structure.
 
+### Liquidity sweep + MSS (chart timeframe)
+| Mark | Definition | Drawn as |
+|---|---|---|
+| **SSL sweep** (buy side) | Price trades below the last swing low, and the candle closes back above it | Gold dashed line from the swing low to the sweep candle, with an "SSL sweep" label under the candle |
+| **BSL sweep** (sell side) | Price trades above the last swing high, and the candle closes back below it | Gold dashed line from the swing high to the sweep candle, with a "BSL sweep" label above the candle |
+| **MSS ▲** (bullish) | Within 30 bars of an SSL sweep, a candle closes above the swing high that started the move down into the sweep | Solid green line from that swing high to the break candle |
+| **MSS ▼** (bearish) | Within 30 bars of a BSL sweep, a candle closes below the swing low that started the move up into the sweep | Solid red line from that swing low to the break candle |
+| Swing points (optional) | Pivots with 3 bars on each side: the resting liquidity | Small grey triangles |
+
+- Each swing level can only be swept once. An MSS is only marked after a sweep, so a plain break of structure with no sweep before it isn't labelled as an MSS.
+- Optional **"Only mark in the HTF bias direction"**: with this on, it marks only SSL sweeps and bullish MSS while the 4H bias is bullish, and only BSL sweeps and bearish MSS while it's bearish. This is the same filter the strategy uses. It's **off by default**, so you see both sides.
+
+### FVG + order block (zone timeframe, default 15m)
 | Zone | Definition | Box | Removed / greyed out when |
 |---|---|---|---|
 | Bullish FVG (green) | `low[candle 3] > high[candle 1]` | high of candle 1 → low of candle 3, with a dashed **50% line** (the entry level) | Price fills the gap (default). Can be set to "touches 50%" or "touches zone" |
@@ -270,11 +283,26 @@ This is a separate indicator that marks FVGs and order blocks on the chart. It u
 | Bullish OB (blue) | Last **down-close** candle at or before the bullish FVG's candle 1 | Candle high → low | A candle **closes** below the OB (default), or wicks below it |
 | Bearish OB (orange) | Last **up-close** candle at or before the bearish FVG's candle 1 | Candle high → low | A candle **closes** above the OB (default), or wicks above it |
 
-- **Zone timeframe: 15m by default.** It only uses completed candles, so the zones don't change after the fact. You can put it on a 1m, 3m or 5m chart and still see the 15m zones. Set the zone timeframe to the chart timeframe to mark chart-timeframe zones instead.
+- **Zone timeframe: 15m by default.** It only uses completed candles, so the zones don't change after the fact. On a 1m, 3m or 5m chart you still see the 15m zones. Set the zone timeframe to the chart timeframe to mark chart-timeframe zones instead.
 - Active zones extend to the right until price mitigates them. By default it keeps the latest 8 zones of each type. Turn on *Keep mitigated zones* to see old zones in grey.
-- **TradingView:** Pine Editor → paste `ict_fvg_orderblock_indicator.pine` → *Add to chart*. Alerts available: new bullish or bearish FVG, new bullish or bearish OB, and price tapping a bullish or bearish FVG's 50% line.
-- **MT5:** copy `ICT_FVG_OrderBlock_Indicator.mq5` into `MQL5/Indicators/`, compile it in MetaEditor, then drag it onto the chart. It can show popup and push alerts for new zones. The colours are light so they work on white and dark charts. Change them in the inputs if you like.
-- The indicator **doesn't** check the 4H bias, sweep, MSS or session. It marks every FVG and OB. The strategy and EA only trade an FVG that comes after a sweep and MSS, in the direction of the 4H bias.
+
+### Reading a setup with the indicator
+1. **SSL sweep** label appears.
+2. **MSS ▲** line appears.
+3. A green **15m FVG** box appears in the move up, with a blue **15m OB** at or below where the move started.
+4. Wait for price to come back to the dashed **50% line** to enter. The stop goes at the OB low, and the target is 1.5R.
+
+Sells are the mirror image: BSL sweep, then MSS ▼, then a red FVG with an orange OB.
+
+### Installing it
+- **TradingView:** Pine Editor → paste `ict_fvg_orderblock_indicator.pine` → *Add to chart*. Alerts are available for:
+  - a sell-side or buy-side sweep
+  - a bullish or bearish MSS
+  - a new bullish or bearish FVG
+  - a new bullish or bearish OB
+  - price tapping a bullish or bearish FVG's 50% line
+- **MT5:** copy `ICT_FVG_OrderBlock_Indicator.mq5` into `MQL5/Indicators/`, compile it in MetaEditor, then drag it onto the chart. It can show popup and push alerts for new sweeps, MSS, FVGs and OBs. The colours are light so they work on white and dark charts. Change them in the inputs if you like.
+- The indicator **doesn't** check the session, the 13.0 stop limit or the daily trade limit. The strategy and EA apply those rules.
 
 ## 8. Notes and limits
 

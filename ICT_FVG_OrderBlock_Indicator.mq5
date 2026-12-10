@@ -1,7 +1,10 @@
 //+------------------------------------------------------------------+
 //|                                ICT_FVG_OrderBlock_Indicator.mq5   |
-//|  Marks fair value gaps and order blocks on the chart, using the   |
-//|  same definitions as ICT_Sweep_MSS_FVG_EA:                        |
+//|  Marks liquidity sweeps + MSS (chart timeframe) and fair value    |
+//|  gaps + order blocks (zone timeframe), using the same definitions |
+//|  as ICT_Sweep_MSS_FVG_EA:                                         |
+//|   Sweep (buy) : trade below last swing low, close back above      |
+//|   MSS   (buy) : close above the swing high that began the sweep   |
 //|   Bullish FVG : low[candle 3] > high[candle 1]                    |
 //|   Bearish FVG : high[candle 3] < low[candle 1]                    |
 //|   Bullish OB  : last DOWN-close candle at/before FVG candle 1     |
@@ -12,7 +15,7 @@
 //+------------------------------------------------------------------+
 #property copyright   "ICT Sweep-MSS-FVG"
 #property version     "1.00"
-#property description "Marks ICT fair value gaps (with 50% line) and order blocks from a chosen timeframe (default M15)."
+#property description "Marks ICT liquidity sweeps and MSS (chart timeframe), plus fair value gaps (with 50% line) and order blocks from a chosen timeframe (default M15)."
 #property indicator_chart_window
 #property indicator_buffers 0
 #property indicator_plots   0
@@ -51,13 +54,28 @@ input color       InpColBearO  = C'250,215,160';      // Bearish OB colour
 input int         InpObLook    = 20;                  // OB search (candles back from FVG)
 input ENUM_OB_MIT InpObMit     = OB_CLOSE;            // OB is invalidated when price...
 
+input group "Liquidity sweep + MSS (chart timeframe)"
+input bool            InpShowSweep   = true;            // Mark liquidity sweeps
+input bool            InpShowMss     = true;            // Mark market structure shifts (MSS)
+input bool            InpShowSwings  = false;           // Mark swing highs / lows (resting liquidity)
+input int             InpSwingLen    = 3;               // Swing strength (bars each side)
+input bool            InpNeedReclaim = true;            // Sweep candle must close back inside the level
+input int             InpMaxToMss    = 30;              // Max bars from sweep to MSS
+input int             InpStructBars  = 1500;            // Chart bars to scan
+input bool            InpUseBias     = false;           // Only mark in the HTF bias direction
+input ENUM_TIMEFRAMES InpBiasTF      = PERIOD_H4;       // Bias timeframe
+input int             InpBiasLen     = 3;               // Bias swing strength
+input color           InpColSweep    = clrGoldenrod;    // Sweep colour
+input color           InpColMssUp    = clrSeaGreen;     // Bullish MSS colour
+input color           InpColMssDn    = clrCrimson;      // Bearish MSS colour
+
 input group "Display & alerts"
 input int   InpMaxZones  = 8;       // Max active zones per type
 input bool  InpKeepOld   = false;   // Keep mitigated zones (grey)
 input bool  InpShowText  = true;    // Show zone labels
 input int   InpExtend    = 10;      // Extend live zones N chart bars to the right
-input bool  InpAlerts    = false;   // Popup alert on new FVG / OB
-input bool  InpPush      = false;   // Push notification on new FVG / OB
+input bool  InpAlerts    = false;   // Popup alert on new sweep / MSS / FVG / OB
+input bool  InpPush      = false;   // Push notification on new sweep / MSS / FVG / OB
 
 struct Zone
   {
@@ -78,6 +96,35 @@ datetime        g_lastBar   = 0;
 datetime        g_lastAlert = 0;
 bool            g_firstRun  = true;
 const string    PREFIX = "ICTZONE_";
+
+//--- sweep / MSS structure (chart timeframe)
+struct SEvt
+  {
+   bool     bull;
+   int      kind;    // 0 = sweep, 1 = MSS, 2 = swing point
+   double   level;   // swept level / MSS level / swing price
+   double   px;      // label price (sweep extreme)
+   datetime t0;      // swing that was swept / broken
+   datetime t1;      // sweep / MSS candle
+  };
+
+struct SSide
+  {
+   int      st;      // 0 idle, 1 swept (waiting for MSS)
+   int      sweepI;
+   double   mssLvl;
+   int      mssLvlI;
+   int      usedI;
+  };
+
+SEvt            EV[];
+datetime        g_bT[];
+int             g_bDir[];
+int             g_bN            = 0;
+datetime        g_structLast    = 0;
+datetime        g_structAlerted = 0;
+bool            g_structFirst   = true;
+const string    SPREFIX = "ICTSTR_";
 
 //+------------------------------------------------------------------+
 void AddZone(bool bull, bool ob, double top, double bot, datetime t1, datetime t3)
@@ -308,6 +355,238 @@ void AlertNew(datetime lastDone)
   }
 
 //+------------------------------------------------------------------+
+//| HTF bias history: g_bDir[i] = bias after HTF bar i closed          |
+//+------------------------------------------------------------------+
+bool BuildBias()
+  {
+   MqlRates h[];
+   ArraySetAsSeries(h, false);
+   int n = CopyRates(_Symbol, InpBiasTF, 0, 2000, h);
+   int L = InpBiasLen;
+   if(n < 2 * L + 2) return false;
+   ArrayResize(g_bT, n);
+   ArrayResize(g_bDir, n);
+   double hi = 0, lo = 0;
+   int dir = 0;
+   for(int i = 0; i < n; i++)
+     {
+      g_bT[i] = h[i].time;
+      if(i >= 2 * L)
+        {
+         int j = i - L;
+         bool isH = true, isL = true;
+         for(int k = 1; k <= L; k++)
+           {
+            if(h[j - k].high >= h[j].high) isH = false;
+            if(h[j + k].high >  h[j].high) isH = false;
+            if(h[j - k].low  <= h[j].low)  isL = false;
+            if(h[j + k].low  <  h[j].low)  isL = false;
+           }
+         if(isH) hi = h[j].high;
+         if(isL) lo = h[j].low;
+        }
+      if(hi > 0 && h[i].close > hi) { dir = 1;  hi = 0; }
+      if(lo > 0 && h[i].close < lo) { dir = -1; lo = 0; }
+      g_bDir[i] = dir;
+     }
+   g_bN = n;
+   return true;
+  }
+
+// bias in force during chart bar t = bias after the last COMPLETED HTF bar (no lookahead)
+int BiasAt(datetime t, int &ptr)
+  {
+   while(ptr + 1 < g_bN && g_bT[ptr + 1] <= t) ptr++;
+   if(g_bN == 0 || g_bT[ptr] > t || ptr == 0) return 0;
+   return g_bDir[ptr - 1];
+  }
+
+void AddEvt(bool bull, int kind, double level, double px, datetime t0, datetime t1)
+  {
+   int n = ArraySize(EV);
+   ArrayResize(EV, n + 1);
+   EV[n].bull = bull; EV[n].kind = kind; EV[n].level = level;
+   EV[n].px = px; EV[n].t0 = t0; EV[n].t1 = t1;
+  }
+
+// one side of the sweep -> MSS state machine (dir = +1 buy, -1 sell) on completed bar i
+void StepSide(SSide &st, int dir, const MqlRates &C[], int i, double level, int levelI, double opp, int oppI, int bias)
+  {
+   bool ok = !InpUseBias || bias == dir;
+   if(st.st == 0 && ok && levelI >= 0 && oppI >= 0 && levelI != st.usedI)
+     {
+      bool swept     = dir > 0 ? C[i].low < level   : C[i].high > level;
+      bool reclaimed = dir > 0 ? C[i].close > level : C[i].close < level;
+      if(swept && (!InpNeedReclaim || reclaimed))
+        {
+         st.st      = 1;
+         st.sweepI  = i;
+         st.mssLvl  = opp;
+         st.mssLvlI = oppI;
+         st.usedI   = levelI;
+         AddEvt(dir > 0, 0, level, dir > 0 ? C[i].low : C[i].high, C[levelI].time, C[i].time);
+        }
+     }
+   if(st.st == 1 && i > st.sweepI)
+     {
+      if(i - st.sweepI > InpMaxToMss)
+         st.st = 0;
+      else if(dir > 0 ? C[i].close > st.mssLvl : C[i].close < st.mssLvl)
+        {
+         AddEvt(dir > 0, 1, st.mssLvl, st.mssLvl, C[st.mssLvlI].time, C[i].time);
+         st.st = 0;
+        }
+     }
+  }
+
+// Rebuild sweeps / MSS from chart history (completed bars only)
+bool BuildStructure()
+  {
+   MqlRates C[];
+   ArraySetAsSeries(C, false);
+   int n = CopyRates(_Symbol, _Period, 0, InpStructBars, C);
+   int L = InpSwingLen;
+   if(n < 4 * L + 10) return false;
+   if(InpUseBias && !BuildBias()) return false;
+
+   ArrayResize(EV, 0);
+   double swH = 0, swL = 0;
+   int    swHI = -1, swLI = -1;
+   SSide  b, s;
+   ZeroMemory(b); ZeroMemory(s);
+   b.usedI = -1; s.usedI = -1;
+   int ptr = 0;
+
+   for(int i = 0; i < n - 1; i++)
+     {
+      int bias = InpUseBias ? BiasAt(C[i].time, ptr) : 0;
+      int p = i - L;                                   // pivot candidate confirmed on bar i
+      if(p - L >= 0)
+        {
+         bool isH = true, isL = true;
+         for(int k = 1; k <= L; k++)
+           {
+            if(C[p - k].high >= C[p].high) isH = false;
+            if(C[p + k].high >  C[p].high) isH = false;
+            if(C[p - k].low  <= C[p].low)  isL = false;
+            if(C[p + k].low  <  C[p].low)  isL = false;
+           }
+         if(isH)
+           {
+            swH = C[p].high; swHI = p;
+            AddEvt(false, 2, swH, swH, C[p].time, C[p].time);
+            if(b.st == 1 && p < b.sweepI && p > b.mssLvlI) { b.mssLvl = swH; b.mssLvlI = p; }
+           }
+         if(isL)
+           {
+            swL = C[p].low; swLI = p;
+            AddEvt(true, 2, swL, swL, C[p].time, C[p].time);
+            if(s.st == 1 && p < s.sweepI && p > s.mssLvlI) { s.mssLvl = swL; s.mssLvlI = p; }
+           }
+        }
+      StepSide(b,  1, C, i, swL, swLI, swH, swHI, bias);
+      StepSide(s, -1, C, i, swH, swHI, swL, swLI, bias);
+     }
+   g_structLast = C[n - 2].time;
+   return true;
+  }
+
+void SLine(const string name, datetime t0, datetime t1, double p, color clr, ENUM_LINE_STYLE style, int width)
+  {
+   if(ObjectFind(0, name) < 0)
+     {
+      ObjectCreate(0, name, OBJ_TREND, 0, t0, p, t1, p);
+      ObjectSetInteger(0, name, OBJPROP_RAY_RIGHT, false);
+      ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, name, OBJPROP_HIDDEN, true);
+     }
+   ObjectSetInteger(0, name, OBJPROP_COLOR, clr);
+   ObjectSetInteger(0, name, OBJPROP_STYLE, style);
+   ObjectSetInteger(0, name, OBJPROP_WIDTH, width);
+  }
+
+void SText(const string name, datetime t, double p, const string txt, color clr, ENUM_ANCHOR_POINT anchor, int size)
+  {
+   if(ObjectFind(0, name) < 0)
+     {
+      ObjectCreate(0, name, OBJ_TEXT, 0, t, p);
+      ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, name, OBJPROP_HIDDEN, true);
+     }
+   ObjectSetString(0, name, OBJPROP_TEXT, txt);
+   ObjectSetInteger(0, name, OBJPROP_COLOR, clr);
+   ObjectSetInteger(0, name, OBJPROP_ANCHOR, anchor);
+   ObjectSetInteger(0, name, OBJPROP_FONTSIZE, size);
+  }
+
+void DrawStructure()
+  {
+   string keep[];
+   int    nk = 0;
+   for(int k = 0; k < ArraySize(EV); k++)
+     {
+      string nm = SPREFIX + IntegerToString(EV[k].kind) + (EV[k].bull ? "B" : "S") + "_" +
+                  IntegerToString((long)EV[k].t0) + "_" + IntegerToString((long)EV[k].t1);
+      if(EV[k].kind == 0 && InpShowSweep)
+        {
+         SLine(nm + "_L", EV[k].t0, EV[k].t1, EV[k].level, InpColSweep, STYLE_DASH, 1);
+         SText(nm + "_T", EV[k].t1, EV[k].px, EV[k].bull ? "SSL sweep" : "BSL sweep", InpColSweep,
+               EV[k].bull ? ANCHOR_UPPER : ANCHOR_LOWER, 7);
+        }
+      else if(EV[k].kind == 1 && InpShowMss)
+        {
+         color c = EV[k].bull ? InpColMssUp : InpColMssDn;
+         SLine(nm + "_L", EV[k].t0, EV[k].t1, EV[k].level, c, STYLE_SOLID, 2);
+         SText(nm + "_T", EV[k].t1, EV[k].level, EV[k].bull ? "MSS " + ShortToString(0x25B2) : "MSS " + ShortToString(0x25BC), c,
+               EV[k].bull ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER, 8);
+        }
+      else if(EV[k].kind == 2 && InpShowSwings)
+        {
+         SText(nm + "_T", EV[k].t0, EV[k].level, EV[k].bull ? ShortToString(0x25B2) : ShortToString(0x25BC), clrGray,
+               EV[k].bull ? ANCHOR_UPPER : ANCHOR_LOWER, 7);
+        }
+      else
+         continue;
+      ArrayResize(keep, nk + 2);
+      keep[nk++] = nm + "_L";
+      keep[nk++] = nm + "_T";
+     }
+
+   for(int i = ObjectsTotal(0, 0, -1) - 1; i >= 0; i--)
+     {
+      string nm = ObjectName(0, i, 0, -1);
+      if(StringFind(nm, SPREFIX) != 0) continue;
+      bool found = false;
+      for(int j = 0; j < nk; j++)
+         if(keep[j] == nm) { found = true; break; }
+      if(!found) ObjectDelete(0, nm);
+     }
+  }
+
+void AlertStructure()
+  {
+   if(g_structFirst || g_structLast == g_structAlerted)
+     {
+      g_structAlerted = g_structLast;
+      g_structFirst   = false;
+      return;
+     }
+   g_structAlerted = g_structLast;
+   if(!InpAlerts && !InpPush) return;
+   for(int k = 0; k < ArraySize(EV); k++)
+     {
+      if(EV[k].t1 != g_structLast || EV[k].kind == 2) continue;
+      if(EV[k].kind == 0 && !InpShowSweep) continue;
+      if(EV[k].kind == 1 && !InpShowMss) continue;
+      string msg = EV[k].kind == 0
+                   ? StringFormat("%s: %s liquidity swept at %s", _Symbol, EV[k].bull ? "sell-side" : "buy-side", DoubleToString(EV[k].level, _Digits))
+                   : StringFormat("%s: %s MSS, close beyond %s", _Symbol, EV[k].bull ? "bullish" : "bearish", DoubleToString(EV[k].level, _Digits));
+      if(InpAlerts) Alert(msg);
+      if(InpPush)   SendNotification(msg);
+     }
+  }
+
+//+------------------------------------------------------------------+
 int OnInit()
   {
    g_etf = (InpZoneTF == PERIOD_CURRENT) ? (ENUM_TIMEFRAMES)_Period : InpZoneTF;
@@ -321,6 +600,7 @@ int OnInit()
 void OnDeinit(const int reason)
   {
    ObjectsDeleteAll(0, PREFIX);
+   ObjectsDeleteAll(0, SPREFIX);
    ChartRedraw();
   }
 
@@ -331,6 +611,15 @@ int OnCalculate(const int rates_total, const int prev_calculated, const datetime
    // run on every new chart bar, otherwise at most once per second
    datetime bar = iTime(_Symbol, _Period, 0);
    uint now = GetTickCount();
+
+   // sweeps / MSS only change when a chart bar completes
+   if(bar != g_lastBar || prev_calculated == 0)
+      if(BuildStructure())
+        {
+         DrawStructure();
+         AlertStructure();
+        }
+
    if(bar == g_lastBar && now - g_lastRun < 1000 && prev_calculated > 0)
       return rates_total;
 

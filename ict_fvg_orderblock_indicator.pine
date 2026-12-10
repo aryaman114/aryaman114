@@ -1,8 +1,13 @@
 //@version=5
 // ════════════════════════════════════════════════════════════════════════════
-//  ICT FVG + Order Block marker
-//  Marks fair value gaps and the order block behind each displacement,
-//  using the same definitions as "ICT 4H Bias · Sweep → MSS → FVG" strategy:
+//  ICT Liquidity Sweep · MSS · FVG · Order Block marker
+//  Marks liquidity sweeps and market structure shifts (chart timeframe) plus
+//  fair value gaps and the order block behind each displacement (zone timeframe),
+//  using the same definitions as the "ICT 4H Bias · Sweep → MSS → FVG" strategy:
+//
+//   Sweep (buy) : price trades below the last swing low, candle closes back above
+//   MSS   (buy) : candle closes above the swing high that started the sweep leg
+//   (sell side is the mirror)
 //
 //   Bullish FVG : low[candle 3] > high[candle 1]       (box = high1 → low3)
 //   Bearish FVG : high[candle 3] < low[candle 1]       (box = high3 → low1)
@@ -13,8 +18,8 @@
 //  no repainting) and extend right until mitigated / invalidated.
 //  Dashed line inside each FVG = 50% midpoint (the strategy's entry level).
 // ════════════════════════════════════════════════════════════════════════════
-indicator("ICT FVG + Order Block Marker", shorttitle = "ICT FVG/OB", overlay = true,
-     max_boxes_count = 500, max_lines_count = 500, max_bars_back = 500)
+indicator("ICT Sweep · MSS · FVG · OB Marker", shorttitle = "ICT Sweep/MSS/FVG/OB", overlay = true,
+     max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500, max_bars_back = 500)
 
 // ─────────────────────────────── Inputs ────────────────────────────────────
 grpTf    = "Timeframe"
@@ -36,6 +41,20 @@ showBearO = input.bool(true, "Bearish OB", inline = "so", group = grpO)
 colBearO  = input.color(color.new(#f5a442, 78), "", inline = "so", group = grpO)
 obLook    = input.int(20, "OB search (candles back from FVG)", minval = 1, group = grpO)
 obMit     = input.string("Close through", "OB is invalidated when price…", options = ["Close through", "Wick through"], group = grpO)
+
+grpS        = "Liquidity sweep + MSS (chart timeframe)"
+showSweep   = input.bool(true, "Mark liquidity sweeps", group = grpS)
+showMss     = input.bool(true, "Mark market structure shifts (MSS)", group = grpS)
+showSwings  = input.bool(false, "Mark swing highs / lows (resting liquidity)", group = grpS)
+swLen       = input.int(3, "Swing strength (bars each side)", minval = 1, group = grpS)
+needReclaim = input.bool(true, "Sweep candle must close back inside the level", group = grpS)
+maxToMss    = input.int(30, "Max bars from sweep to MSS", minval = 1, group = grpS)
+useBias     = input.bool(false, "Only mark in the HTF bias direction", group = grpS)
+biasTf      = input.timeframe("240", "Bias timeframe", group = grpS)
+biasLen     = input.int(3, "Bias swing strength", minval = 1, group = grpS)
+colSweep    = input.color(#f5b942, "Sweep", inline = "sc", group = grpS)
+colMssUp    = input.color(#26a69a, "MSS ▲", inline = "sc", group = grpS)
+colMssDn    = input.color(#ef5350, "MSS ▼", inline = "sc", group = grpS)
 
 grpD     = "Display"
 maxZones = input.int(8, "Max active zones per type", minval = 1, maxval = 50, group = grpD)
@@ -208,7 +227,124 @@ tapBear = updateZones(bearFz)
 updateZones(bullOz)
 updateZones(bearOz)
 
+// ─────────────────── Liquidity sweep + MSS (chart timeframe) ───────────────
+if useBias and timeframe.in_seconds(biasTf) <= timeframe.in_seconds()
+    runtime.error("Bias timeframe must be higher than the chart timeframe.")
+
+// HTF bias: bullish after a close above the last HTF swing high, bearish after a close below the last HTF swing low
+htfStructure(len) =>
+    ph = ta.pivothigh(high, len, len)
+    pl = ta.pivotlow(low, len, len)
+    var float hi  = na
+    var float lo  = na
+    var int   dir = 0
+    if not na(ph)
+        hi := ph
+    if not na(pl)
+        lo := pl
+    if not na(hi) and close > hi
+        dir := 1
+        hi  := na
+    if not na(lo) and close < lo
+        dir := -1
+        lo  := na
+    dir[1]
+
+htfBias = request.security(syminfo.tickerid, biasTf, htfStructure(biasLen), lookahead = barmerge.lookahead_on)
+longOK  = not useBias or htfBias == 1
+shortOK = not useBias or htfBias == -1
+
+sph = ta.pivothigh(high, swLen, swLen)
+spl = ta.pivotlow(low, swLen, swLen)
+
+plotshape(showSwings and not na(sph), "Swing high", shape.triangledown, location.abovebar, color.new(color.gray, 30), offset = -swLen, size = size.tiny)
+plotshape(showSwings and not na(spl), "Swing low", shape.triangleup, location.belowbar, color.new(color.gray, 30), offset = -swLen, size = size.tiny)
+
+var float swH    = na
+var int   swHBar = na
+var float swL    = na
+var int   swLBar = na
+
+// 0 = idle, 1 = liquidity swept (waiting for MSS)
+var int   bSt        = 0
+var int   bSweepBar  = na
+var float bMssLvl    = na
+var int   bMssLvlBar = na
+var int   bUsed      = na
+var int   sSt        = 0
+var int   sSweepBar  = na
+var float sMssLvl    = na
+var int   sMssLvlBar = na
+var int   sUsed      = na
+
+bool bullSweepNow = false
+bool bearSweepNow = false
+bool bullMssNow   = false
+bool bearMssNow   = false
+
+// new swings (+ refine the MSS level with a swing that formed before the sweep but confirmed after it)
+if not na(sph)
+    swH    := sph
+    swHBar := bar_index - swLen
+    if bSt == 1 and swHBar < bSweepBar and swHBar > bMssLvlBar
+        bMssLvl    := sph
+        bMssLvlBar := swHBar
+if not na(spl)
+    swL    := spl
+    swLBar := bar_index - swLen
+    if sSt == 1 and swLBar < sSweepBar and swLBar > sMssLvlBar
+        sMssLvl    := spl
+        sMssLvlBar := swLBar
+
+// BUY side: sell-side liquidity sweep → bullish MSS
+if bSt == 0 and longOK and not na(swL) and not na(swH) and swLBar != nz(bUsed, -1) and low < swL and (not needReclaim or close > swL)
+    bSt          := 1
+    bSweepBar    := bar_index
+    bMssLvl      := swH
+    bMssLvlBar   := swHBar
+    bUsed        := swLBar
+    bullSweepNow := true
+    if showSweep
+        line.new(swLBar, swL, bar_index, swL, color = colSweep, style = line.style_dashed, width = 1)
+        label.new(bar_index, low, "SSL sweep", style = label.style_label_up, color = color.new(colSweep, 10), textcolor = color.black, size = size.tiny)
+
+if bSt == 1 and bar_index > bSweepBar
+    if bar_index - bSweepBar > maxToMss
+        bSt := 0
+    else if close > bMssLvl
+        bSt        := 0
+        bullMssNow := true
+        if showMss
+            line.new(bMssLvlBar, bMssLvl, bar_index, bMssLvl, color = colMssUp, width = 2)
+            label.new(bar_index, bMssLvl, "MSS ▲", style = label.style_label_down, color = colMssUp, textcolor = color.white, size = size.tiny)
+
+// SELL side: buy-side liquidity sweep → bearish MSS
+if sSt == 0 and shortOK and not na(swH) and not na(swL) and swHBar != nz(sUsed, -1) and high > swH and (not needReclaim or close < swH)
+    sSt          := 1
+    sSweepBar    := bar_index
+    sMssLvl      := swL
+    sMssLvlBar   := swLBar
+    sUsed        := swHBar
+    bearSweepNow := true
+    if showSweep
+        line.new(swHBar, swH, bar_index, swH, color = colSweep, style = line.style_dashed, width = 1)
+        label.new(bar_index, high, "BSL sweep", style = label.style_label_down, color = color.new(colSweep, 10), textcolor = color.black, size = size.tiny)
+
+if sSt == 1 and bar_index > sSweepBar
+    if bar_index - sSweepBar > maxToMss
+        sSt := 0
+    else if close < sMssLvl
+        sSt        := 0
+        bearMssNow := true
+        if showMss
+            line.new(sMssLvlBar, sMssLvl, bar_index, sMssLvl, color = colMssDn, width = 2)
+            label.new(bar_index, sMssLvl, "MSS ▼", style = label.style_label_up, color = colMssDn, textcolor = color.white, size = size.tiny)
+
 // ─────────────────────────────── Alerts ────────────────────────────────────
+alertcondition(bullSweepNow, "Sell-side liquidity sweep", "{{ticker}}: sell-side liquidity swept (watch for bullish MSS)")
+alertcondition(bearSweepNow, "Buy-side liquidity sweep", "{{ticker}}: buy-side liquidity swept (watch for bearish MSS)")
+alertcondition(bullMssNow, "Bullish MSS", "{{ticker}}: bullish market structure shift after a sweep")
+alertcondition(bearMssNow, "Bearish MSS", "{{ticker}}: bearish market structure shift after a sweep")
 alertcondition(newBullF, "New bullish FVG", "{{ticker}}: new bullish FVG")
 alertcondition(newBearF, "New bearish FVG", "{{ticker}}: new bearish FVG")
 alertcondition(newBullO, "New bullish order block", "{{ticker}}: new bullish order block")
