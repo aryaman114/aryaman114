@@ -13,6 +13,7 @@
 //|  extend right until mitigated / invalidated.                      |
 //|  Dashed line inside each FVG = 50% midpoint (EA entry level).     |
 //|  By default only the first 2 FVGs (+ OBs) of each swing leg show. |
+//|  Extended lines at FVG / OB edges (+ OB 50%) with price tags.     |
 //+------------------------------------------------------------------+
 #property copyright   "ICT Sweep-MSS-FVG"
 #property version     "1.00"
@@ -74,6 +75,15 @@ input group "Swing legs"
 input bool  InpLegOnly = true;      // Only show the first N FVGs + OBs of each swing leg
 input int   InpLegN    = 2;         // N (FVGs per swing leg)
 input int   InpLegLen  = 3;         // Leg swing strength (zone-TF bars each side)
+
+input group "Extended lines"
+input bool            InpExtOn      = true;          // Extend lines from FVG / OB top and bottom
+input bool            InpExtObMid   = true;          // OB 50% line (mean threshold)
+input bool            InpExtKeep    = false;         // Keep lines after mitigation (grey dotted S/R levels)
+input ENUM_LINE_STYLE InpExtStyle   = STYLE_SOLID;   // Line style
+input int             InpExtWidth   = 1;             // Line width
+input bool            InpExtPrice   = true;          // Price labels on the right
+input int             InpExtKeepMax = 20;            // Max kept lines after mitigation
 
 input group "Display & alerts"
 input int   InpMaxZones  = 8;       // Max active zones per type
@@ -336,6 +346,37 @@ void DrawText(const string name, datetime t, double p, const string txt, color c
    ObjectSetInteger(0, name, OBJPROP_COLOR, clr);
   }
 
+// horizontal level line; ray = extends to the right edge of the chart
+void ExtLine(const string name, datetime t1, datetime t2, double p, color clr, ENUM_LINE_STYLE style, int width, bool ray)
+  {
+   if(ObjectFind(0, name) < 0)
+     {
+      ObjectCreate(0, name, OBJ_TREND, 0, t1, p, t2, p);
+      ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, name, OBJPROP_HIDDEN, true);
+      ObjectSetInteger(0, name, OBJPROP_BACK, true);
+     }
+   ObjectMove(0, name, 0, t1, p);
+   ObjectMove(0, name, 1, t2, p);
+   ObjectSetInteger(0, name, OBJPROP_COLOR, clr);
+   ObjectSetInteger(0, name, OBJPROP_STYLE, style);
+   ObjectSetInteger(0, name, OBJPROP_WIDTH, width);
+   ObjectSetInteger(0, name, OBJPROP_RAY_RIGHT, ray);
+  }
+
+// price tag at the right of a level
+void PriceTag(const string name, datetime t, double p, color clr)
+  {
+   if(ObjectFind(0, name) < 0)
+     {
+      ObjectCreate(0, name, OBJ_ARROW_RIGHT_PRICE, 0, t, p);
+      ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, name, OBJPROP_HIDDEN, true);
+     }
+   ObjectMove(0, name, 0, t, p);
+   ObjectSetInteger(0, name, OBJPROP_COLOR, clr);
+  }
+
 color Darker(color c)
   {
    int v = (int)c;
@@ -352,33 +393,87 @@ void Redraw()
    // newest first, so the per-type limit keeps the most recent zones
    int cntLive[4] = {0, 0, 0, 0};
    int cntDead[4] = {0, 0, 0, 0};
+   int keptLines  = 0;
    for(int k = ArraySize(Z) - 1; k >= 0; k--)
      {
       if(!Shown(Z[k])) continue;
-      int type = (Z[k].ob ? 2 : 0) + (Z[k].bull ? 0 : 1);
+      int  type = (Z[k].ob ? 2 : 0) + (Z[k].bull ? 0 : 1);
       bool live = (Z[k].tDead == 0);
-      if(live)  { if(cntLive[type] >= InpMaxZones) continue; cntLive[type]++; }
-      else      { if(!InpKeepOld || cntDead[type] >= InpMaxZones) continue; cntDead[type]++; }
+      bool drawBox, drawExt;
+      if(live)
+        {
+         if(cntLive[type] >= InpMaxZones) continue;
+         cntLive[type]++;
+         drawBox = true;
+         drawExt = InpExtOn;
+        }
+      else
+        {
+         drawBox = InpKeepOld && cntDead[type] < InpMaxZones;
+         if(drawBox) cntDead[type]++;
+         int nLines = (Z[k].ob && InpExtObMid) ? 3 : 2;
+         bool keepLines = InpExtOn && InpExtKeep && keptLines + nLines <= InpExtKeepMax;
+         if(keepLines) keptLines += nLines;
+         drawExt = InpExtOn && (keepLines || drawBox);
+         if(!drawBox && !drawExt) continue;
+        }
 
       color base = Z[k].ob ? (Z[k].bull ? InpColBullO : InpColBearO) : (Z[k].bull ? InpColBullF : InpColBearF);
       color clr  = live ? base : C'200,200,200';
       datetime right = live ? liveRight : Z[k].tDead;
       string nm = ZoneName(Z[k]);
+      double mid = (Z[k].top + Z[k].bot) / 2.0;
 
-      DrawRect(nm, Z[k].t1, Z[k].top, right, Z[k].bot, clr);
-      ArrayResize(keep, nk + 1); keep[nk++] = nm;
-
-      if(!Z[k].ob && InpShowMid)
+      if(drawBox)
         {
-         DrawLine(nm + "_M", Z[k].t1, right, (Z[k].top + Z[k].bot) / 2.0, Darker(clr));
-         ArrayResize(keep, nk + 1); keep[nk++] = nm + "_M";
+         DrawRect(nm, Z[k].t1, Z[k].top, right, Z[k].bot, clr);
+         ArrayResize(keep, nk + 1); keep[nk++] = nm;
+
+         if(!Z[k].ob && InpShowMid)
+           {
+            DrawLine(nm + "_M", Z[k].t1, right, mid, Darker(clr));
+            ArrayResize(keep, nk + 1); keep[nk++] = nm + "_M";
+           }
+         if(InpShowText)
+           {
+            string txt = g_tag + (Z[k].ob ? " OB " : " FVG ") + (Z[k].bull ? "bull" : "bear") +
+                         (InpLegOnly && Z[k].rank > 0 ? " #" + IntegerToString(Z[k].rank) : "");
+            DrawText(nm + "_T", Z[k].t1, Z[k].top, txt, Darker(clr));
+            ArrayResize(keep, nk + 1); keep[nk++] = nm + "_T";
+           }
         }
-      if(InpShowText)
+
+      //--- extended edge lines (top, bottom, OB 50%) + price tags
+      if(drawExt)
         {
-         string txt = g_tag + (Z[k].ob ? " OB " : " FVG ") + (Z[k].bull ? "bull" : "bear") +
-                      (InpLegOnly && Z[k].rank > 0 ? " #" + IntegerToString(Z[k].rank) : "");
-         DrawText(nm + "_T", Z[k].t1, Z[k].top, txt, Darker(clr));
-         ArrayResize(keep, nk + 1); keep[nk++] = nm + "_T";
+         double lv[3];
+         int    nl = 0;
+         lv[nl++] = Z[k].top;
+         lv[nl++] = Z[k].bot;
+         if(Z[k].ob && InpExtObMid) lv[nl++] = mid;
+
+         bool  kept   = !live && InpExtKeep;                 // kept after mitigation: grey dotted ray
+         color lclr   = live ? Darker(base) : C'160,160,160';
+         ENUM_LINE_STYLE st = kept ? STYLE_DOT : (live ? InpExtStyle : STYLE_SOLID);
+         bool  ray    = live || kept;
+         datetime t2  = live ? liveRight : (kept ? Z[k].tDead + PeriodSeconds(_Period) : Z[k].tDead);
+
+         for(int q = 0; q < nl; q++)
+           {
+            string ln = nm + "_X" + IntegerToString(q);
+            ExtLine(ln, Z[k].t1, t2, lv[q], lclr, st, InpExtWidth, ray);
+            ArrayResize(keep, nk + 1); keep[nk++] = ln;
+           }
+         if(live && InpExtPrice)
+           {
+            if(!Z[k].ob && InpShowMid) lv[nl++] = mid;
+            for(int q = 0; q < nl; q++)
+              {
+               string pn = nm + "_P" + IntegerToString(q);
+               PriceTag(pn, liveRight, lv[q], lclr);
+               ArrayResize(keep, nk + 1); keep[nk++] = pn;
+              }
+           }
         }
      }
 

@@ -300,6 +300,19 @@ After every swing, the indicator shows only the **first 2 FVGs** of the move awa
 - Rare edge case: a swing is only confirmed 3 candles later. If price turns and forms FVGs within those 3 candles, those first FVGs can be missed. The count is still correct for the FVGs that form after the swing is confirmed.
 - The strategy and EA don't use this filter. They trade the FVG that forms after the sweep and MSS.
 
+### Extended lines (FVG + OB levels)
+Every FVG and OB on the chart gets horizontal **level lines that run to the right**, so you can see where the zone's levels are as price comes back to them.
+
+| Zone | Lines | Price label on the right |
+|---|---|---|
+| FVG | Top and bottom of the gap. The dashed 50% entry line is already shown | Top, bottom and 50% |
+| OB | High, low and the **50% line (mean threshold)** | High, low and 50% |
+
+- **Lines run "Until mitigated"** (default): the lines are removed together with the zone. If *Keep mitigated zones* is on, the lines stop where the zone was used up instead.
+- **"Keep after mitigation"**: when a zone is used up, its lines stay on the chart as **grey dotted support/resistance levels**. The most recent 20 lines are kept, and you can change that number.
+- You can set the line style (solid, dashed or dotted) and width, and turn the price labels and the OB 50% line on or off.
+- TradingView: to keep drawings within TradingView's limits, the indicator keeps the latest 40 sweep/MSS marks (adjustable in *Display*).
+
 ### Reading a setup with the indicator
 1. **SSL sweep** label appears.
 2. **MSS ▲** line appears.
