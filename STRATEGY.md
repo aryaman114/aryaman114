@@ -68,19 +68,17 @@ The FVG is found on the **15-minute** chart. Only completed 15m candles are used
 | | BUY | SELL |
 |---|---|---|
 | **Entry** | Buy limit at `(15m FVG top + bottom) / 2` | Sell limit at `(15m FVG top + bottom) / 2` |
-| **Order block (15m)** | Last **down-close** 15m candle at the **bottom of the move** (the sweep low), see below | Last **up-close** 15m candle at the **top of the move** (the sweep high), see below |
+| **Order block (15m)** | The 15m candle **below the FVG** (the FVG's first candle) | The 15m candle **above the FVG** (the FVG's first candle) |
 | **SL** | 15m order-block **low** (minus an optional buffer) | 15m order-block **high** (plus an optional buffer) |
 | **Risk** | `entry − SL` | `SL − entry` |
 | **TP** | `entry + 1.5 × risk` | `entry − 1.5 × risk` |
 
-- **How the correct order block is found (buy; sells are the mirror):**
-  1. Look at the 15m candles from the candle that swept liquidity up to the FVG's first candle.
-  2. Take the candle with the **lowest low**. This is where the displacement started.
-  3. If that candle **closed down**, it is the order block.
-  4. If it **closed up** (for example a hammer that swept and reversed), the order block is the **down-close candle just before it** (up to 3 candles back). Its low is stretched down to the sweep low, so the stop stays below the liquidity that was taken.
-  5. If no down-close candle is found, the stop goes at the sweep low (buys) or sweep high (sells).
-- **Why:** a small down candle inside the move up is **not** an order block. It is just a pause in the displacement. The order block is the last opposite candle at the **origin** of the move, where liquidity was swept and price turned. Using it gives a stop below the sweep, so the stop is wider and more setups are skipped by the 13.0 limit, but the stop sits where the setup is actually wrong.
-- Setting **Order block rule** to *Last opposite candle before FVG* brings back the old rule: the nearest down-close (buy) / up-close (sell) 15m candle at or before the FVG's first candle, not older than the sweep candle.
+- **Order block = the candle below the FVG (buy) / above the FVG (sell).** An FVG is made of 3 candles. For a buy, candle 1 sits **under** the gap. That candle is the order block, and the stop goes at its **low**. For a sell, candle 1 sits **above** the gap, and the stop goes at its **high**.
+- If that candle can't be found, the stop goes at the sweep low (buys) or sweep high (sells).
+- This gives a tighter stop than an order block further back at the sweep, so fewer setups are skipped by the 13.0 limit.
+- **Order block rule** has two other choices:
+  - *Swing origin (ICT)*: the last down-close (buy) / up-close (sell) 15m candle at the sweep low / high, where the move started. If that candle closed the other way (for example a hammer), the opposite candle just before it is used, stretched to the sweep. The stop is wider.
+  - *Last opposite candle before FVG*: the nearest down-close (buy) / up-close (sell) 15m candle at or before the FVG's first candle, not older than the sweep candle.
 - **If risk > 13.0, the setup is skipped.** The chart shows a grey "Skip" label. A 15m order block usually gives a wider stop than a 5m one, so expect more skips.
 - The order is placed only if all of these are true: you are in an entry session, no position is open, no other order is working, and fewer than 2 trades have been taken today.
 - To go back to taking the FVG and order block from the chart timeframe, set **FVG + order block timeframe** to the chart timeframe.
@@ -131,7 +129,7 @@ price
   |                            v
   |                           [3] SWEEP: wick below the swing low, close back above
   +--------------------------------------------------------------------------> time
-      # = 15m order block: last DOWN-close 15m candle before the move up (often the sweep candle)
+      # = order block (option "Swing origin"). Default rule: the 15m candle just below the FVG; SL = its low
 ```
 
 ### SELL setup (4H bias bearish)
@@ -154,7 +152,7 @@ price
   |  ...........................................................................
   |                                                  [8] TP = entry - 1.5 x risk
   +--------------------------------------------------------------------------> time
-      # = 15m order block: last UP-close 15m candle before the move down (often the sweep candle)
+      # = order block (option "Swing origin"). Default rule: the 15m candle just above the FVG; SL = its high
 ```
 
 ### Worked example: price ladder (XAUUSD)
@@ -228,7 +226,7 @@ BUY                                          SELL
 | Entry zone | FVG + order block timeframe | 15 (15m) | Set to the chart timeframe to use chart-timeframe FVGs |
 | | Entry-TF candles after MSS for FVG | 2 | |
 | | Min FVG size | 0 | Raise this to ignore tiny gaps (for example 0.5) |
-| | Order block rule | Swing origin (ICT) | Or *Last opposite candle before FVG* (old rule) |
+| | Order block rule | Candle below / above FVG | Or *Swing origin (ICT)*, or *Last opposite candle before FVG* |
 | | Order block search | 20 | 15m candles to look back from the FVG |
 | | Cancel unfilled order after | 24 bars | Chart bars: 2 hours on a 5m chart |
 | Risk | Risk : Reward | 1.5 | |
@@ -291,12 +289,12 @@ This is a separate indicator that marks every part of the setup on the chart: **
 |---|---|---|---|
 | Bullish FVG (green) | `low[candle 3] > high[candle 1]` | high of candle 1 → low of candle 3, with a dashed **50% line** (the entry level) | Price fills the gap (default). Can be set to "touches 50%" or "touches zone" |
 | Bearish FVG (red) | `high[candle 3] < low[candle 1]` | high of candle 3 → low of candle 1, with a dashed 50% line | Same as above |
-| Bullish OB (blue) | Last **down-close** candle at the **swing low** the move up started from. If the swing-low candle closed up, the down-close candle just before it, stretched to the swing low | Candle high → low | A candle **closes** below the OB (default), or wicks below it |
-| Bearish OB (orange) | Last **up-close** candle at the **swing high** the move down started from. If the swing-high candle closed down, the up-close candle just before it, stretched to the swing high | Candle high → low | A candle **closes** above the OB (default), or wicks above it |
+| Bullish OB (blue) | The candle **below** the bullish FVG (FVG candle 1) | Candle high → low | A candle **closes** below the OB (default), or wicks below it |
+| Bearish OB (orange) | The candle **above** the bearish FVG (FVG candle 1) | Candle high → low | A candle **closes** above the OB (default), or wicks above it |
 
-- **Order block rule: Swing origin (ICT)** (default). There is **one OB per swing leg**: the candle at the start of the move. FVG #1 and FVG #2 of the same leg share it, so only `OB ▲ #1` is drawn. Small opposite candles inside the move are no longer marked as order blocks.
-- If the swing candle is more than *OB search* candles before the FVG, the indicator falls back to the old rule for that FVG.
-- Set the rule to *Last opposite candle before FVG* to get the old behaviour: one OB for each FVG, the nearest opposite candle before it.
+- **Order block rule: Candle below / above FVG** (default). Every FVG gets its own OB: the candle directly under a bullish FVG, or directly over a bearish FVG. FVG #1 has `OB ▲ #1`, FVG #2 has `OB ▲ #2`.
+- *Swing origin (ICT)*: one OB per swing leg, at the swing low / high where the move started. FVG #1 and #2 share it. If the swing candle is more than *OB search* candles before the FVG, the indicator falls back to the last opposite candle for that FVG.
+- *Last opposite candle before FVG*: one OB for each FVG, the nearest opposite candle before it.
 
 - **FVG / OB from the chart timeframe only** (on by default). You only see the FVGs and OBs of the timeframe you have open: a 5m chart shows 5m zones, a 15m chart shows 15m zones, a 1H chart shows 1H zones, and so on. Switching the chart timeframe redraws the zones for the new timeframe.
 - To see one fixed timeframe's zones on every chart (for example 15m zones on a 5m chart, as the strategy uses for entries), turn the option off and set *Fixed zone timeframe*. A fixed timeframe only uses completed candles, so the zones don't change after the fact.

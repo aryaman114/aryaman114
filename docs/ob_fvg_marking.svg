@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1080" viewBox="0 0 1600 1080">
 <rect width="1600" height="1080" fill="#0f141f"/>
 <text x="40.0" y="52.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="30" fill="#e6e9ef" font-weight="800" text-anchor="start" paint-order="stroke" stroke="#0f141f" stroke-width="5" stroke-linejoin="round">How the indicator marks FVGs and order blocks</text>
-<text x="40.0" y="80.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="15" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#0f141f" stroke-width="5" stroke-linejoin="round">Chart-timeframe zones · first 2 FVGs per swing leg · swing-origin (ICT) order block · extended lines with price tags</text>
+<text x="40.0" y="80.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="15" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#0f141f" stroke-width="5" stroke-linejoin="round">Buy: OB = candle BELOW the FVG  ·  Sell: OB = candle ABOVE the FVG  ·  first 2 FVGs per swing leg  ·  extended lines with price tags</text>
 <rect x="40" y="100" width="750" height="700" rx="14" fill="#151b28" stroke="#222a3a"/>
 <text x="64.0" y="138.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="24" fill="#26a69a" font-weight="800" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">BULLISH  FVG + OB</text>
 <text x="64.0" y="162.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">SSL sweep → MSS ▲ → displacement up</text>
@@ -16,8 +16,10 @@
 <line x1="390.1" y1="401.5" x2="700.0" y2="401.5" stroke="#26a69a" stroke-width="1.3" stroke-dasharray="6 4" opacity="1.0"/>
 <rect x="297.3" y="504.2" width="402.7" height="60.4" fill="#26a69a" fill-opacity="0.24" stroke="#26a69a" stroke-width="1.5"/>
 <line x1="297.3" y1="534.4" x2="700.0" y2="534.4" stroke="#26a69a" stroke-width="1.6" stroke-dasharray="6 4" opacity="1.0"/>
-<rect x="263.2" y="588.8" width="436.8" height="120.8" fill="#4c8dff" fill-opacity="0.2" stroke="#4c8dff" stroke-width="1.5"/>
-<line x1="263.2" y1="649.2" x2="700.0" y2="649.2" stroke="#4c8dff" stroke-width="1.4" stroke-dasharray="2 4" opacity="1.0"/>
+<rect x="294.2" y="564.6" width="405.8" height="84.6" fill="#4c8dff" fill-opacity="0.22" stroke="#4c8dff" stroke-width="1.5"/>
+<line x1="294.2" y1="606.9" x2="700.0" y2="606.9" stroke="#4c8dff" stroke-width="1.4" stroke-dasharray="2 4" opacity="1.0"/>
+<rect x="387.0" y="419.6" width="313.0" height="60.4" fill="#4c8dff" fill-opacity="0.22" stroke="#4c8dff" stroke-width="1.5"/>
+<line x1="387.0" y1="449.8" x2="700.0" y2="449.8" stroke="#4c8dff" stroke-width="1.4" stroke-dasharray="2 4" opacity="1.0"/>
 <line x1="182.8" y1="661.2" x2="291.1" y2="661.2" stroke="#f5b942" stroke-width="1.6" stroke-dasharray="6 5" opacity="1.0"/>
 <line x1="213.8" y1="516.2" x2="353.0" y2="516.2" stroke="#26a69a" stroke-width="2.2" stroke-dasharray="1 0" opacity="1.0"/>
 <line x1="90.0" y1="431.7" x2="90.0" y2="504.2" stroke="#ef5350" stroke-width="2" opacity="1.0"/>
@@ -66,25 +68,28 @@
 <text x="739.0" y="538.9" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#0f141f" font-weight="700" text-anchor="middle">2654.5</text>
 <rect x="706.0" y="555.6" width="66" height="18" rx="4" fill="#26a69a"/>
 <text x="739.0" y="569.1" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#0f141f" font-weight="700" text-anchor="middle">2652.0</text>
-<rect x="706.0" y="579.8" width="66" height="18" rx="4" fill="#4c8dff"/>
-<text x="739.0" y="593.2" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#0f141f" font-weight="700" text-anchor="middle">2650.0</text>
+<rect x="706.0" y="597.9" width="66" height="18" rx="4" fill="#4c8dff"/>
+<text x="739.0" y="611.4" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#0f141f" font-weight="700" text-anchor="middle">2648.5</text>
 <rect x="706.0" y="640.2" width="66" height="18" rx="4" fill="#4c8dff"/>
 <text x="739.0" y="653.7" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#0f141f" font-weight="700" text-anchor="middle">2645.0</text>
-<rect x="706.0" y="700.6" width="66" height="18" rx="4" fill="#4c8dff"/>
-<text x="739.0" y="714.1" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#0f141f" font-weight="700" text-anchor="middle">2640.0</text>
+<rect x="706.0" y="440.8" width="66" height="18" rx="4" fill="#4c8dff"/>
+<text x="739.0" y="454.3" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#0f141f" font-weight="700" text-anchor="middle">2661.5</text>
+<rect x="706.0" y="471.0" width="66" height="18" rx="4" fill="#4c8dff"/>
+<text x="739.0" y="484.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#0f141f" font-weight="700" text-anchor="middle">2659.0</text>
 <circle cx="91.0" cy="691.2" r="11" fill="#f5b942"/>
 <text x="91.0" y="695.8" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">1</text>
 <text x="108.0" y="696.2" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" fill="#f5b942" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">SSL: swing-low liquidity</text>
-<text x="275.6" y="731.6" font-family="Inter, DejaVu Sans, sans-serif" font-size="12.5" fill="#f5b942" font-weight="700" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">sweep</text>
+<text x="283.6" y="711.6" font-family="Inter, DejaVu Sans, sans-serif" font-size="12.5" fill="#f5b942" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">sweep</text>
 <circle cx="172.8" cy="497.2" r="11" fill="#26a69a"/>
 <text x="172.8" y="501.8" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">2</text>
 <text x="189.8" y="502.2" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" fill="#26a69a" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">MSS ▲</text>
-<line x1="275.6" y1="711.6" x2="139.6" y2="739.6" stroke="#4c8dff" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.85"/>
-<circle cx="128.6" cy="748.6" r="11" fill="#4c8dff"/>
-<text x="128.6" y="753.1" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">3</text>
-<text x="145.6" y="753.6" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" fill="#4c8dff" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">OB ▲ #1  = last DOWN-close candle at the swing low</text>
-<text x="145.6" y="770.6" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">box = candle high → low  ·  dotted = 50% mean threshold  ·  SL = OB low</text>
-<text x="306.6" y="556.6" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="700" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">c1</text>
+<line x1="306.6" y1="653.2" x2="170.6" y2="730.2" stroke="#4c8dff" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.85"/>
+<circle cx="159.6" cy="739.2" r="11" fill="#4c8dff"/>
+<text x="159.6" y="743.7" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">3</text>
+<text x="176.6" y="744.2" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" fill="#4c8dff" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">OB ▲ #1 = the candle BELOW the FVG (candle 1)</text>
+<text x="176.6" y="761.2" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">box = candle high → low  ·  dotted = 50%  ·  SL = OB low</text>
+<text x="527.1" y="454.8" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" fill="#4c8dff" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">OB ▲ #2</text>
+<text x="289.1" y="570.6" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="700" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">c1</text>
 <text x="368.4" y="411.6" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="700" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">c3</text>
 <circle cx="463.2" cy="535.4" r="11" fill="#26a69a"/>
 <text x="463.2" y="539.9" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">4</text>
@@ -93,10 +98,6 @@
 <circle cx="557.1" cy="379.5" r="11" fill="#26a69a"/>
 <text x="557.1" y="384.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">5</text>
 <text x="574.1" y="384.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" fill="#26a69a" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">FVG ▲ #2</text>
-<text x="399.4" y="393.6" font-family="Inter, DejaVu Sans, sans-serif" font-size="20" fill="#ef5350" font-weight="800" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">✗</text>
-<line x1="393.4" y1="389.6" x2="389.4" y2="327.3" stroke="#8b93a7" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.85"/>
-<text x="249.4" y="321.3" font-family="Inter, DejaVu Sans, sans-serif" font-size="12.5" fill="#e6e9ef" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">not an OB: small pause</text>
-<text x="249.4" y="337.3" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">candle inside the move</text>
 <text x="577.5" y="308.8" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">FVG #3 hidden (first 2 per leg)</text>
 <text x="739.0" y="790.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#8b93a7" font-weight="600" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">price tags</text>
 <rect x="810" y="100" width="750" height="700" rx="14" fill="#151b28" stroke="#222a3a"/>
@@ -113,8 +114,10 @@
 <line x1="1160.1" y1="558.5" x2="1470.0" y2="558.5" stroke="#ef5350" stroke-width="1.3" stroke-dasharray="6 4" opacity="1.0"/>
 <rect x="1067.3" y="395.4" width="402.7" height="60.4" fill="#ef5350" fill-opacity="0.24" stroke="#ef5350" stroke-width="1.5"/>
 <line x1="1067.3" y1="425.6" x2="1470.0" y2="425.6" stroke="#ef5350" stroke-width="1.6" stroke-dasharray="6 4" opacity="1.0"/>
-<rect x="1033.2" y="250.4" width="436.8" height="120.8" fill="#f5a442" fill-opacity="0.2" stroke="#f5a442" stroke-width="1.5"/>
-<line x1="1033.2" y1="310.8" x2="1470.0" y2="310.8" stroke="#f5a442" stroke-width="1.4" stroke-dasharray="2 4" opacity="1.0"/>
+<rect x="1064.2" y="310.8" width="405.8" height="84.6" fill="#f5a442" fill-opacity="0.22" stroke="#f5a442" stroke-width="1.5"/>
+<line x1="1064.2" y1="353.1" x2="1470.0" y2="353.1" stroke="#f5a442" stroke-width="1.4" stroke-dasharray="2 4" opacity="1.0"/>
+<rect x="1157.0" y="480.0" width="313.0" height="60.4" fill="#f5a442" fill-opacity="0.22" stroke="#f5a442" stroke-width="1.5"/>
+<line x1="1157.0" y1="510.2" x2="1470.0" y2="510.2" stroke="#f5a442" stroke-width="1.4" stroke-dasharray="2 4" opacity="1.0"/>
 <line x1="952.8" y1="298.8" x2="1061.1" y2="298.8" stroke="#f5b942" stroke-width="1.6" stroke-dasharray="6 5" opacity="1.0"/>
 <line x1="983.8" y1="443.8" x2="1123.0" y2="443.8" stroke="#ef5350" stroke-width="2.2" stroke-dasharray="1 0" opacity="1.0"/>
 <line x1="860.0" y1="455.8" x2="860.0" y2="528.3" stroke="#26a69a" stroke-width="2" opacity="1.0"/>
@@ -163,25 +166,28 @@
 <text x="1509.0" y="430.1" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#0f141f" font-weight="700" text-anchor="middle">2663.5</text>
 <rect x="1476.0" y="386.4" width="66" height="18" rx="4" fill="#ef5350"/>
 <text x="1509.0" y="399.9" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#0f141f" font-weight="700" text-anchor="middle">2666.0</text>
-<rect x="1476.0" y="362.2" width="66" height="18" rx="4" fill="#f5a442"/>
-<text x="1509.0" y="375.8" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#0f141f" font-weight="700" text-anchor="middle">2668.0</text>
+<rect x="1476.0" y="344.1" width="66" height="18" rx="4" fill="#f5a442"/>
+<text x="1509.0" y="357.6" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#0f141f" font-weight="700" text-anchor="middle">2669.5</text>
 <rect x="1476.0" y="301.8" width="66" height="18" rx="4" fill="#f5a442"/>
 <text x="1509.0" y="315.3" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#0f141f" font-weight="700" text-anchor="middle">2673.0</text>
-<rect x="1476.0" y="241.4" width="66" height="18" rx="4" fill="#f5a442"/>
-<text x="1509.0" y="254.9" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#0f141f" font-weight="700" text-anchor="middle">2678.0</text>
+<rect x="1476.0" y="501.2" width="66" height="18" rx="4" fill="#f5a442"/>
+<text x="1509.0" y="514.7" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#0f141f" font-weight="700" text-anchor="middle">2656.5</text>
+<rect x="1476.0" y="471.0" width="66" height="18" rx="4" fill="#f5a442"/>
+<text x="1509.0" y="484.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#0f141f" font-weight="700" text-anchor="middle">2659.0</text>
 <circle cx="861.0" cy="268.8" r="11" fill="#f5b942"/>
 <text x="861.0" y="273.2" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">1</text>
 <text x="878.0" y="273.8" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" fill="#f5b942" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">BSL: swing-high liquidity</text>
-<text x="1037.6" y="258.4" font-family="Inter, DejaVu Sans, sans-serif" font-size="12.5" fill="#f5b942" font-weight="700" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">sweep</text>
+<text x="1053.6" y="260.4" font-family="Inter, DejaVu Sans, sans-serif" font-size="12.5" fill="#f5b942" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">sweep</text>
 <circle cx="942.8" cy="462.8" r="11" fill="#ef5350"/>
 <text x="942.8" y="467.2" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">2</text>
 <text x="959.8" y="467.8" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" fill="#ef5350" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">MSS ▼</text>
-<line x1="1045.6" y1="248.4" x2="909.6" y2="210.4" stroke="#f5a442" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.85"/>
-<circle cx="898.6" cy="199.4" r="11" fill="#f5a442"/>
-<text x="898.6" y="203.9" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">3</text>
-<text x="915.6" y="204.4" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" fill="#f5a442" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">OB ▼ #1  = last UP-close candle at the swing high</text>
-<text x="915.6" y="221.4" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">box = candle high → low  ·  dotted = 50% mean threshold  ·  SL = OB high</text>
-<text x="1076.6" y="413.4" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="700" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">c1</text>
+<line x1="1076.6" y1="306.8" x2="940.6" y2="235.8" stroke="#f5a442" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.85"/>
+<circle cx="929.6" cy="224.8" r="11" fill="#f5a442"/>
+<text x="929.6" y="229.3" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">3</text>
+<text x="946.6" y="229.8" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" fill="#f5a442" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">OB ▼ #1 = the candle ABOVE the FVG (candle 1)</text>
+<text x="946.6" y="246.8" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">box = candle high → low  ·  dotted = 50%  ·  SL = OB high</text>
+<text x="1297.1" y="515.2" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" fill="#f5a442" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">OB ▼ #2</text>
+<text x="1059.1" y="399.4" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="700" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">c1</text>
 <text x="1138.4" y="558.4" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="700" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">c3</text>
 <circle cx="1233.2" cy="426.6" r="11" fill="#ef5350"/>
 <text x="1233.2" y="431.1" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">4</text>
@@ -190,10 +196,6 @@
 <circle cx="1327.1" cy="580.5" r="11" fill="#ef5350"/>
 <text x="1327.1" y="585.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">5</text>
 <text x="1344.1" y="585.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" fill="#ef5350" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">FVG ▼ #2</text>
-<text x="1169.4" y="574.4" font-family="Inter, DejaVu Sans, sans-serif" font-size="20" fill="#26a69a" font-weight="800" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">✗</text>
-<line x1="1163.4" y1="560.4" x2="1159.4" y2="640.7" stroke="#8b93a7" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.85"/>
-<text x="1019.4" y="646.7" font-family="Inter, DejaVu Sans, sans-serif" font-size="12.5" fill="#e6e9ef" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">not an OB: small pause</text>
-<text x="1019.4" y="662.7" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">candle inside the move</text>
 <text x="1347.5" y="659.2" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#8b93a7" font-weight="700" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">FVG #3 hidden (first 2 per leg)</text>
 <text x="1509.0" y="790.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#8b93a7" font-weight="600" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">price tags</text>
 <rect x="40" y="820" width="370" height="230" rx="12" fill="#151b28" stroke="#222a3a"/>
@@ -212,34 +214,26 @@
 <circle cx="456.0" cy="848.0" r="11" fill="#4c8dff"/>
 <text x="456.0" y="852.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">O</text>
 <text x="476.0" y="853.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" fill="#4c8dff" font-weight="800" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">OB (order block)</text>
-<text x="450.0" y="882.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Bullish: last DOWN-close candle at the</text>
-<text x="450.0" y="902.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">swing low where liquidity was swept.</text>
-<text x="450.0" y="922.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Bearish: last UP-close candle at the</text>
-<text x="450.0" y="942.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">swing high.  One OB per swing leg.</text>
+<text x="450.0" y="882.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Buy: the candle BELOW the bullish FVG</text>
+<text x="450.0" y="902.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">(candle 1 of the 3-candle gap).</text>
+<text x="450.0" y="922.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Sell: the candle ABOVE the bearish FVG.</text>
+<text x="450.0" y="942.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Every FVG gets its own OB (#1, #2).</text>
 <text x="450.0" y="962.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Box = candle high → low.</text>
 <text x="450.0" y="982.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Dotted line = 50% (mean threshold).</text>
 <text x="450.0" y="1002.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">· SL = OB low (buy) / OB high (sell).</text>
 <text x="450.0" y="1022.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">· Removed when a candle closes through it.</text>
 <rect x="820" y="820" width="370" height="230" rx="12" fill="#151b28" stroke="#222a3a"/>
 <circle cx="846.0" cy="848.0" r="11" fill="#f5b942"/>
-<text x="846.0" y="852.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">!</text>
-<text x="866.0" y="853.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" fill="#f5b942" font-weight="800" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Special case: hammer at the low</text>
-<text x="840.0" y="880.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Swing candle closed UP → OB = the</text>
-<text x="840.0" y="900.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">DOWN candle just before it, stretched</text>
-<text x="840.0" y="920.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">to the hammer low (SL below the sweep).</text>
-<rect x="922.0" y="975.1" width="250.0" height="72.9" fill="#4c8dff" fill-opacity="0.2" stroke="#4c8dff" stroke-width="1.5"/>
-<line x1="840.0" y1="1048.0" x2="1170.0" y2="1048.0" stroke="#f5b942" stroke-width="1.2" stroke-dasharray="5 4" opacity="0.9"/>
-<line x1="890.0" y1="945.4" x2="890.0" y2="983.2" stroke="#ef5350" stroke-width="2" opacity="1.0"/>
-<rect x="881.0" y="950.8" width="18.0" height="27.0" fill="#ef5350" rx="1.5" opacity="1.0"/>
-<line x1="936.0" y1="975.1" x2="936.0" y2="1012.9" stroke="#ef5350" stroke-width="2" opacity="1.0"/>
-<rect x="927.0" y="977.8" width="18.0" height="24.3" fill="#ef5350" rx="1.5" opacity="1.0"/>
-<line x1="982.0" y1="983.2" x2="982.0" y2="1048.0" stroke="#26a69a" stroke-width="2" opacity="1.0"/>
-<rect x="973.0" y="985.9" width="18.0" height="16.2" fill="#26a69a" rx="1.5" opacity="1.0"/>
-<line x1="1028.0" y1="945.4" x2="1028.0" y2="988.6" stroke="#26a69a" stroke-width="2" opacity="1.0"/>
-<rect x="1019.0" y="948.1" width="18.0" height="37.8" fill="#26a69a" rx="1.5" opacity="1.0"/>
-<text x="936.0" y="969.1" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" fill="#4c8dff" font-weight="800" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">OB</text>
-<text x="982.0" y="1064.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#f5b942" font-weight="700" text-anchor="middle" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">hammer sweep</text>
-<text x="1166.0" y="1042.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" fill="#4c8dff" font-weight="700" text-anchor="end" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">OB low</text>
+<text x="846.0" y="852.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">R</text>
+<text x="866.0" y="853.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" fill="#f5b942" font-weight="800" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Order block rule (setting)</text>
+<text x="840.0" y="882.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Candle below / above FVG  (default)</text>
+<text x="840.0" y="902.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">  → what this image shows.</text>
+<text x="840.0" y="922.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Swing origin (ICT)</text>
+<text x="840.0" y="942.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">  → candle at the swing low / high</text>
+<text x="840.0" y="962.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">     where liquidity was swept.</text>
+<text x="840.0" y="982.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">Last opposite candle before FVG</text>
+<text x="840.0" y="1002.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#e6e9ef" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">  → nearest down / up candle.</text>
+<text x="840.0" y="1022.0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#8b93a7" font-weight="400" text-anchor="start" paint-order="stroke" stroke="#151b28" stroke-width="5" stroke-linejoin="round">· Same setting in indicator, strategy, EA.</text>
 <rect x="1210" y="820" width="370" height="230" rx="12" fill="#151b28" stroke="#222a3a"/>
 <circle cx="1236.0" cy="848.0" r="11" fill="#f5b942"/>
 <text x="1236.0" y="852.5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" fill="#0f141f" font-weight="800" text-anchor="middle">L</text>

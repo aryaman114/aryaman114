@@ -7,10 +7,9 @@
 //|   MSS   (buy) : close above the swing high that began the sweep   |
 //|   Bullish FVG : low[candle 3] > high[candle 1]                    |
 //|   Bearish FVG : high[candle 3] < low[candle 1]                    |
-//|   Bullish OB  : last DOWN-close candle at the swing low the move  |
-//|                 started from (stretched to the swing low)         |
-//|   Bearish OB  : last UP-close candle at the swing high the move   |
-//|                 started from (stretched to the swing high)        |
+//|   Bullish OB  : the candle BELOW the bullish FVG (FVG candle 1)   |
+//|   Bearish OB  : the candle ABOVE the bearish FVG (FVG candle 1)   |
+//|   (options: swing-origin OB, or last opposite candle before FVG)  |
 //|  Zones are detected on the CHART timeframe by default (5m chart = |
 //|  5m zones only); optionally on a fixed zone timeframe, and        |
 //|  extend right until mitigated / invalidated.                      |
@@ -41,8 +40,9 @@ enum ENUM_OB_MIT
 
 enum ENUM_OB_RULE
   {
-   OB_ORIGIN = 0,   // Swing origin (ICT)
-   OB_LAST   = 1    // Last opposite candle before FVG
+   OB_CANDLE1 = 0,  // Candle below / above FVG
+   OB_ORIGIN  = 1,  // Swing origin (ICT)
+   OB_LAST    = 2   // Last opposite candle before FVG
   };
 
 enum ENUM_EXT_UNTIL
@@ -71,7 +71,7 @@ input bool        InpShowBullO = true;                // Bullish OB
 input color       InpColBullO  = C'180,205,250';      // Bullish OB colour
 input bool        InpShowBearO = true;                // Bearish OB
 input color       InpColBearO  = C'250,215,160';      // Bearish OB colour
-input ENUM_OB_RULE InpObRule   = OB_ORIGIN;           // Order block rule
+input ENUM_OB_RULE InpObRule   = OB_CANDLE1;          // Order block rule
 input int         InpObLook    = 20;                  // OB search (candles back from FVG)
 input ENUM_OB_MIT InpObMit     = OB_CLOSE;            // OB is invalidated when price...
 
@@ -285,7 +285,12 @@ bool Compute(datetime &lastDone)
          AddZone(true, false, E[i].low, E[i - 2].high, E[i - 2].time, E[i].time, bRank);
          int    ob = -1;
          double obH = 0, obL = 0;
-         if(InpObRule == OB_ORIGIN && bRank >= 1 && i - bAncI <= 2 + InpObLook)
+         if(InpObRule == OB_CANDLE1)
+           {
+            // OB = the candle below the bullish FVG (FVG candle 1)
+            ob = i - 2; obH = E[ob].high; obL = E[ob].low;
+           }
+         else if(InpObRule == OB_ORIGIN && bRank >= 1 && i - bAncI <= 2 + InpObLook)
            {
             // swing-origin OB: the swing-low candle if it closed down, else the down-close candle just before it,
             // stretched to the swing low so it covers the sweep wick
@@ -311,7 +316,12 @@ bool Compute(datetime &lastDone)
          AddZone(false, false, E[i - 2].low, E[i].high, E[i - 2].time, E[i].time, sRank);
          int    ob = -1;
          double obH = 0, obL = 0;
-         if(InpObRule == OB_ORIGIN && sRank >= 1 && i - sAncI <= 2 + InpObLook)
+         if(InpObRule == OB_CANDLE1)
+           {
+            // OB = the candle above the bearish FVG (FVG candle 1)
+            ob = i - 2; obH = E[ob].high; obL = E[ob].low;
+           }
+         else if(InpObRule == OB_ORIGIN && sRank >= 1 && i - sAncI <= 2 + InpObLook)
            {
             // swing-origin OB: the swing-high candle if it closed up, else the up-close candle just before it,
             // stretched to the swing high so it covers the sweep wick

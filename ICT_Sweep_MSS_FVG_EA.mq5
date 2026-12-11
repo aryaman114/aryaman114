@@ -36,8 +36,9 @@ enum ENUM_TZMODE
 //--- inputs
 enum ENUM_OB_RULE
   {
-   OB_ORIGIN = 0,   // Swing origin (ICT)
-   OB_LAST   = 1    // Last opposite candle before FVG
+   OB_CANDLE1 = 0,  // Candle below / above FVG
+   OB_ORIGIN  = 1,  // Swing origin (ICT)
+   OB_LAST    = 2   // Last opposite candle before FVG
   };
 
 input group "1 - Higher timeframe bias"
@@ -58,7 +59,7 @@ input ENUM_TIMEFRAMES InpEntryTF     = PERIOD_M15;     // FVG + order block time
 input int             InpFvgWait     = 2;              // Entry-TF candles after MSS allowed for FVG to print
 input double          InpMinFvg      = 0.0;            // Min FVG size (price units)
 input int             InpObLook      = 20;             // Order block search (entry-TF candles back from FVG)
-input ENUM_OB_RULE    InpObRule      = OB_ORIGIN;      // Order block rule (SL)
+input ENUM_OB_RULE    InpObRule      = OB_CANDLE1;     // Order block rule (SL)
 
 input group "4 - Risk"
 input double      InpRR        = 1.5;          // Risk : Reward
@@ -679,8 +680,15 @@ void ProcessSide(Side &s, int dir, bool biasOK, bool entryWin, bool flatNow, int
    // entry-TF order block (else fall back to the sweep extreme)
    //  swing origin (default): last opposite candle at the sweep low / high (see OriginOB)
    //  last opposite         : nearest opposite candle before the FVG, not older than the sweep candle
+   //  candle below / above FVG: the FVG's first entry-TF candle -> its low (buy) / high (sell)
    double ob = 0;
-   if(InpObRule == OB_ORIGIN)
+   if(InpObRule == OB_CANDLE1)
+     {
+      int sh = iBarShift(_Symbol, g_etf, f.t1, true);
+      if(sh >= 0) ob = dir > 0 ? iLow(_Symbol, g_etf, sh) : iHigh(_Symbol, g_etf, sh);
+      if(ob <= 0) ob = s.ext;
+     }
+   else if(InpObRule == OB_ORIGIN)
      {
       datetime oT;
       ob = OriginOB(dir, s.sweepTE, f.t1, oT);

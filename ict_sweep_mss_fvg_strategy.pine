@@ -33,7 +33,7 @@ entryTfIn = input.timeframe("15", "FVG + order block timeframe", group = grpEntr
 fvgWait   = input.int(2, "Entry-TF candles after MSS allowed for the FVG to print", minval = 0, group = grpEntry)
 minFvg    = input.float(0.0, "Min FVG size (price units)", minval = 0, step = 0.1, group = grpEntry)
 obLook    = input.int(20, "Order block search (entry-TF candles back from the FVG)", minval = 1, group = grpEntry)
-obMode    = input.string("Swing origin (ICT)", "Order block rule", options = ["Swing origin (ICT)", "Last opposite candle before FVG"], group = grpEntry, tooltip = "Swing origin (ICT): the OB is the last down-close (buy) / up-close (sell) entry-TF candle at the bottom / top of the move, i.e. where liquidity was swept and the displacement started. If the extreme candle itself closed the other way, the opposite candle right before it is the OB and its range is stretched to cover the sweep wick. Last opposite candle: the old rule (nearest opposite candle before the FVG, can sit inside the displacement).")
+obMode    = input.string("Candle below / above FVG", "Order block rule", options = ["Candle below / above FVG", "Swing origin (ICT)", "Last opposite candle before FVG"], group = grpEntry, tooltip = "Candle below / above FVG (default): the OB is the FVG's first entry-TF candle — the candle BELOW a bullish FVG (SL = its low) / ABOVE a bearish FVG (SL = its high). Swing origin (ICT): the OB is the last down-close (buy) / up-close (sell) entry-TF candle at the bottom / top of the move, i.e. where liquidity was swept and the displacement started. If the extreme candle itself closed the other way, the opposite candle right before it is the OB and its range is stretched to cover the sweep wick. Last opposite candle: the old rule (nearest opposite candle before the FVG, can sit inside the displacement).")
 expiryBars = input.int(24, "Cancel unfilled limit order after N chart bars", minval = 1, group = grpLTF)
 
 grpRisk  = "4 · Risk"
@@ -220,6 +220,22 @@ originOB(bool bull, int fromT, int toT) =>
             obHi := math.max(obHi, array.get(cH, ext))
     [obHi, obLo, obT]
 
+// high / low of the stored entry-TF candle that opened at time t (na if not stored)
+candleAt(int t) =>
+    float h = na
+    float l = na
+    int   n = array.size(cT)
+    if n > 0 and not na(t)
+        for i = n - 1 to 0
+            int ct = array.get(cT, i)
+            if ct == t
+                h := array.get(cH, i)
+                l := array.get(cL, i)
+                break
+            if ct < t
+                break
+    [h, l]
+
 // latest bullish / bearish entry-TF FVG (+ its order block); *Known = chart bar on which it became visible
 var float bfTop   = na
 var float bfBot   = na
@@ -378,8 +394,10 @@ if bState == 2
         // bullish order block (SL): swing-origin OB = last down-close entry-TF candle at the sweep low;
         // old rule = last down-close candle at/before the FVG's first candle, not older than the sweep.
         // Falls back to the sweep low when no OB is found.
+        // candle-below-FVG OB = the FVG's first entry-TF candle (the candle below the gap) → SL = its low
         [bObHi, bObLo, bObT2] = originOB(true, bSweepT15, bfT1)
-        float obLow = obMode == "Swing origin (ICT)" ? nz(bObLo, bSweepLow) : (not na(bfObT) and bfObT >= bSweepT15 ? bfOb : bSweepLow)
+        [bC1H, bC1L]          = candleAt(bfT1)
+        float obLow = obMode == "Candle below / above FVG" ? nz(bC1L, bSweepLow) : obMode == "Swing origin (ICT)" ? nz(bObLo, bSweepLow) : (not na(bfObT) and bfObT >= bSweepT15 ? bfOb : bSweepLow)
 
         sl      = obLow - slBuf
         risk    = mid - sl
@@ -454,8 +472,10 @@ if sState == 2
         // bearish order block (SL): swing-origin OB = last up-close entry-TF candle at the sweep high;
         // old rule = last up-close candle at/before the FVG's first candle, not older than the sweep.
         // Falls back to the sweep high when no OB is found.
+        // candle-above-FVG OB = the FVG's first entry-TF candle (the candle above the gap) → SL = its high
         [sObHi, sObLo, sObT2] = originOB(false, sSweepT15, sfT1)
-        float obHigh = obMode == "Swing origin (ICT)" ? nz(sObHi, sSweepHigh) : (not na(sfObT) and sfObT >= sSweepT15 ? sfOb : sSweepHigh)
+        [sC1H, sC1L]          = candleAt(sfT1)
+        float obHigh = obMode == "Candle below / above FVG" ? nz(sC1H, sSweepHigh) : obMode == "Swing origin (ICT)" ? nz(sObHi, sSweepHigh) : (not na(sfObT) and sfObT >= sSweepT15 ? sfOb : sSweepHigh)
 
         sl       = obHigh + slBuf
         risk     = sl - mid
