@@ -310,6 +310,17 @@ Every FVG and OB on the chart gets horizontal **level lines that run to the righ
 
 - **Lines run "Until mitigated"** (default): the lines are removed together with the zone. If *Keep mitigated zones* is on, the lines stop where the zone was used up instead.
 - **"Keep after mitigation"**: when a zone is used up, its lines stay on the chart as **grey dotted support/resistance levels**. The most recent 20 lines are kept, and you can change that number.
+- **Extend lines until** sets how far right the lines run:
+
+  | Option | Lines stop at |
+  |---|---|
+  | **Mitigation** (default) | The right edge of the chart until the zone is used up, as described above |
+  | **End of day** | The close of the trading day in which the zone formed. A zone from the Asia session stops at that day's close |
+  | **End of week** | The close of the trading week in which the zone formed |
+
+  With *End of day* or *End of week*, the lines are drawn to that fixed time even while the zone is still live. A zone that is mitigated earlier still stops where it was used up, unless *Keep after mitigation* is on. In that case its grey dotted lines run to the end of the day or week.
+- **Zone boxes also stop at end of day / week** (on by default): the FVG/OB boxes end at the same time as the lines. Turn it off to keep the boxes running to the right edge while only the lines stop.
+- The day and week follow the symbol's trading session. TradingView uses the symbol's daily and weekly close, and MT5 uses your broker's D1 and W1 candles (broker server time).
 - You can set the line style (solid, dashed or dotted) and width, and turn the price labels and the OB 50% line on or off.
 - TradingView: to keep drawings within TradingView's limits, the indicator keeps the latest 40 sweep/MSS marks (adjustable in *Display*).
 

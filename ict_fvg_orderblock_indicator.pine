@@ -22,6 +22,7 @@
 //  Dashed line inside each FVG = 50% midpoint (the strategy's entry level).
 //  Extended lines: top / bottom of every FVG and OB (+ OB 50% mean threshold)
 //  run to the right with price labels; optionally kept after mitigation.
+//  Lines can run until mitigation, to the end of the day, or to the end of the week.
 // ════════════════════════════════════════════════════════════════════════════
 indicator("ICT Sweep · MSS · FVG · OB Marker", shorttitle = "ICT Sweep/MSS/FVG/OB", overlay = true,
      max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500, max_bars_back = 500)
@@ -68,6 +69,8 @@ legLen   = input.int(3, "Leg swing strength (zone-TF bars each side)", minval = 
 
 grpX       = "Extended lines"
 extOn      = input.bool(true, "Extend lines from FVG / OB top and bottom", group = grpX)
+extUntil   = input.string("Mitigation", "Extend lines until", options = ["Mitigation", "End of day", "End of week"], group = grpX, tooltip = "Mitigation: lines run to the right edge until the zone is used up. End of day / End of week: lines stop at the close of the trading day / week in which the zone formed (or earlier if mitigated).")
+extBoxes   = input.bool(true, "Zone boxes also stop at end of day / week", group = grpX)
 extObMid   = input.bool(true, "OB 50% line (mean threshold)", group = grpX)
 extMode    = input.string("Until mitigated", "Lines run…", options = ["Until mitigated", "Keep after mitigation"], group = grpX, tooltip = "Keep after mitigation: when a zone is used up its lines stay on the chart (grey, dotted) as support / resistance levels.")
 extStyleIn = input.string("Solid", "Line style", options = ["Solid", "Dashed", "Dotted"], inline = "xs", group = grpX)
@@ -82,6 +85,11 @@ showText = input.bool(true, "Show zone labels", group = grpD)
 maxMarks = input.int(40, "Max sweep / MSS marks on chart", minval = 1, maxval = 150, group = grpD)
 
 extStyle = extStyleIn == "Dashed" ? line.style_dashed : extStyleIn == "Dotted" ? line.style_dotted : line.style_solid
+
+// close time of the current trading day / week (symbol session), used for "End of day / week"
+dayEnd  = time_close("D")
+weekEnd = time_close("W")
+extEndT = extUntil == "End of day" ? dayEnd : extUntil == "End of week" ? weekEnd : na
 
 // ───────────────────────────── Timeframe ───────────────────────────────────
 eTf   = zoneTfIn == "" ? timeframe.period : zoneTfIn
@@ -219,6 +227,7 @@ type Zone
     bool  tapped = false
     array<line>  xl        // extended edge lines (top, bottom, OB 50%)
     array<label> xp        // price labels for the extended lines
+    int   endT             // end of day / week for the lines (na = run until mitigation)
 
 var array<Zone> bullFz = array.new<Zone>()
 var array<Zone> bearFz = array.new<Zone>()
@@ -227,14 +236,17 @@ var array<Zone> bearOz = array.new<Zone>()
 var array<line> keptLines = array.new<line>()   // extended lines kept after mitigation
 
 newZone(float top, float bot, int t1, bool bull, bool isOb, color col, string txt) =>
-    bx = box.new(t1, top, time, bot, xloc = xloc.bar_time, extend = extend.right,
+    int  endT   = extEndT
+    bool fixed  = not na(endT)                     // lines stop at end of day / week
+    bool boxFix = fixed and extBoxes               // box stops there too
+    bx = box.new(t1, top, boxFix ? endT : time, bot, xloc = xloc.bar_time, extend = boxFix ? extend.none : extend.right,
          border_color = color.new(col, 40), bgcolor = col,
          text = showText ? txt : "", text_size = size.tiny, text_color = color.new(color.white, 25),
          text_halign = text.align_right, text_valign = text.align_center)
     line ln = na
     if not isOb and showMid
         mid = (top + bot) / 2.0
-        ln := line.new(t1, mid, time, mid, xloc = xloc.bar_time, extend = extend.right,
+        ln := line.new(t1, mid, boxFix ? endT : time, mid, xloc = xloc.bar_time, extend = boxFix ? extend.none : extend.right,
              color = color.new(col, 10), style = line.style_dashed, width = 1)
     // extended edge lines + price labels
     xl = array.new<line>()
@@ -245,14 +257,15 @@ newZone(float top, float bot, int t1, bool bull, bool isOb, color col, string tx
         if isOb and extObMid
             array.push(levels, (top + bot) / 2.0)
         for lv in levels
-            array.push(xl, line.new(t1, lv, time, lv, xloc = xloc.bar_time, extend = extend.right, color = solid, style = extStyle, width = extWidth))
+            array.push(xl, line.new(t1, lv, fixed ? endT : time, lv, xloc = xloc.bar_time, extend = fixed ? extend.none : extend.right,
+                 color = solid, style = extStyle, width = extWidth))
         if extPrice
             if not isOb and showMid
                 array.push(levels, (top + bot) / 2.0)
             for lv in levels
-                array.push(xp, label.new(time, lv, str.tostring(lv, format.mintick), xloc = xloc.bar_time,
+                array.push(xp, label.new(fixed ? endT : time, lv, str.tostring(lv, format.mintick), xloc = xloc.bar_time,
                      style = label.style_label_left, color = color.new(color.black, 100), textcolor = solid, size = size.tiny))
-    Zone.new(bx = bx, ln = ln, top = top, bot = bot, bull = bull, isOb = isOb, xl = xl, xp = xp)
+    Zone.new(bx = bx, ln = ln, top = top, bot = bot, bull = bull, isOb = isOb, xl = xl, xp = xp, endT = endT)
 
 deleteZone(Zone z) =>
     box.delete(z.bx)
@@ -300,25 +313,25 @@ updateZones(array<Zone> arr) =>
                             line.delete(array.shift(keptLines))
                     else if keepOld
                         line.set_extend(l, extend.none)
-                        line.set_x2(l, time)
+                        line.set_x2(l, na(z.endT) ? time : math.min(time, z.endT))
                         line.set_color(l, color.new(color.gray, 60))
                     else
                         line.delete(l)
                 if keepOld
                     box.set_extend(z.bx, extend.none)
-                    box.set_right(z.bx, time)
+                    box.set_right(z.bx, na(z.endT) or not extBoxes ? time : math.min(time, z.endT))
                     box.set_bgcolor(z.bx, color.new(color.gray, 88))
                     box.set_border_color(z.bx, color.new(color.gray, 70))
                     if not na(z.ln)
                         line.set_extend(z.ln, extend.none)
-                        line.set_x2(z.ln, time)
+                        line.set_x2(z.ln, na(z.endT) or not extBoxes ? time : math.min(time, z.endT))
                         line.set_color(z.ln, color.new(color.gray, 60))
                 else
                     box.delete(z.bx)
                     line.delete(z.ln)
                 array.remove(arr, i)
-            else
-                // keep price labels just right of the last bar
+            else if na(z.endT)
+                // keep price labels just right of the last bar (labels of day / week lines stay at the line end)
                 for lb in z.xp
                     label.set_x(lb, time + 2 * timeframe.in_seconds() * 1000)
     tappedNow

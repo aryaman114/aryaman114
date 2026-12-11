@@ -13,7 +13,8 @@
 //|  extend right until mitigated / invalidated.                      |
 //|  Dashed line inside each FVG = 50% midpoint (EA entry level).     |
 //|  By default only the first 2 FVGs (+ OBs) of each swing leg show. |
-//|  Extended lines at FVG / OB edges (+ OB 50%) with price tags.     |
+//|  Extended lines at FVG / OB edges (+ OB 50%) with price tags,     |
+//|  running until mitigation, end of day or end of week.             |
 //+------------------------------------------------------------------+
 #property copyright   "ICT Sweep-MSS-FVG"
 #property version     "1.00"
@@ -33,6 +34,13 @@ enum ENUM_OB_MIT
   {
    OB_CLOSE = 0,    // Close through
    OB_WICK  = 1     // Wick through
+  };
+
+enum ENUM_EXT_UNTIL
+  {
+   EXT_MITIGATION = 0,   // Mitigation (right edge)
+   EXT_DAY        = 1,   // End of day
+   EXT_WEEK       = 2    // End of week
   };
 
 input group "Timeframe"
@@ -78,6 +86,8 @@ input int   InpLegLen  = 3;         // Leg swing strength (zone-TF bars each sid
 
 input group "Extended lines"
 input bool            InpExtOn      = true;          // Extend lines from FVG / OB top and bottom
+input ENUM_EXT_UNTIL  InpExtUntil   = EXT_MITIGATION; // Extend lines until
+input bool            InpExtBoxes   = true;          // Zone boxes also stop at end of day / week
 input bool            InpExtObMid   = true;          // OB 50% line (mean threshold)
 input bool            InpExtKeep    = false;         // Keep lines after mitigation (grey dotted S/R levels)
 input ENUM_LINE_STYLE InpExtStyle   = STYLE_SOLID;   // Line style
@@ -364,6 +374,21 @@ void ExtLine(const string name, datetime t1, datetime t2, double p, color clr, E
    ObjectSetInteger(0, name, OBJPROP_RAY_RIGHT, ray);
   }
 
+datetime TMin(datetime a, datetime b) { return a < b ? a : b; }
+
+// end of the broker day / week that contains t (0 = lines run until mitigation)
+datetime PeriodEnd(datetime t)
+  {
+   if(InpExtUntil == EXT_MITIGATION) return 0;
+   ENUM_TIMEFRAMES tf  = (InpExtUntil == EXT_DAY) ? PERIOD_D1 : PERIOD_W1;
+   int             len = (InpExtUntil == EXT_DAY) ? 86400 : 7 * 86400;
+   int      sh = iBarShift(_Symbol, tf, t, false);
+   datetime st = sh >= 0 ? iTime(_Symbol, tf, sh) : 0;
+   if(st == 0 || st > t)
+      st = (InpExtUntil == EXT_DAY) ? t - (t % 86400) : t - ((t - 259200) % (7 * 86400));   // fallback: midnight / Sunday 00:00
+   return st + len;
+  }
+
 // price tag at the right of a level
 void PriceTag(const string name, datetime t, double p, color clr)
   {
@@ -420,7 +445,10 @@ void Redraw()
 
       color base = Z[k].ob ? (Z[k].bull ? InpColBullO : InpColBearO) : (Z[k].bull ? InpColBullF : InpColBearF);
       color clr  = live ? base : C'200,200,200';
-      datetime right = live ? liveRight : Z[k].tDead;
+      datetime endT   = PeriodEnd(Z[k].t3);              // end of day / week (0 = until mitigation)
+      bool     fixed  = endT > 0;
+      bool     boxFix = fixed && InpExtBoxes;
+      datetime right  = live ? (boxFix ? endT : liveRight) : (boxFix ? TMin(Z[k].tDead, endT) : Z[k].tDead);
       string nm = ZoneName(Z[k]);
       double mid = (Z[k].top + Z[k].bot) / 2.0;
 
@@ -455,8 +483,10 @@ void Redraw()
          bool  kept   = !live && InpExtKeep;                 // kept after mitigation: grey dotted ray
          color lclr   = live ? Darker(base) : C'160,160,160';
          ENUM_LINE_STYLE st = kept ? STYLE_DOT : (live ? InpExtStyle : STYLE_SOLID);
-         bool  ray    = live || kept;
-         datetime t2  = live ? liveRight : (kept ? Z[k].tDead + PeriodSeconds(_Period) : Z[k].tDead);
+         bool  ray    = !fixed && (live || kept);
+         datetime t2;
+         if(fixed) t2 = (live || kept) ? endT : TMin(Z[k].tDead, endT);
+         else      t2 = live ? liveRight : (kept ? Z[k].tDead + PeriodSeconds(_Period) : Z[k].tDead);
 
          for(int q = 0; q < nl; q++)
            {
@@ -470,7 +500,7 @@ void Redraw()
             for(int q = 0; q < nl; q++)
               {
                string pn = nm + "_P" + IntegerToString(q);
-               PriceTag(pn, liveRight, lv[q], lclr);
+               PriceTag(pn, fixed ? endT : liveRight, lv[q], lclr);
                ArrayResize(keep, nk + 1); keep[nk++] = pn;
               }
            }
