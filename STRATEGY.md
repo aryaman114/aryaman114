@@ -61,6 +61,8 @@ The FVG is found on the **15-minute** chart. Only completed 15m candles are used
 | `low[15m candle 3] > high[15m candle 1]` | `high[15m candle 3] < low[15m candle 1]` |
 | **Strict (default):** candle 2 closes **up** and **above** candle 1's high | **Strict (default):** candle 2 closes **down** and **below** candle 1's low |
 
+![Correct FVG marking](docs/fvg_rule.png)
+
 - **Strict FVG** (on by default): candle 2 must be the **displacement candle** that created the gap. A gap whose middle candle closed the wrong way, or didn't close beyond candle 1, is not counted. Turn *Strict FVG* off to accept any 3-candle gap.
 
 - The FVG's first 15m candle must be the 15m candle that contains the sweep, or a later one. This means the gap belongs to the move that starts at the sweep.

@@ -43,6 +43,8 @@ It only draws on the chart and does not place trades. The strategy (`ict_sweep_m
 
 ---
 
+![Correct FVG marking](docs/fvg_rule.png)
+
 ## 3. Settings
 
 | Group | Setting | Default | What it does |
