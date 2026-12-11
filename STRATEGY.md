@@ -6,7 +6,7 @@
 **Code:**
 - [`ict_sweep_mss_fvg_strategy.pine`](ict_sweep_mss_fvg_strategy.pine): TradingView (Pine Script v5 strategy)
 - [`ICT_Sweep_MSS_FVG_EA.mq5`](ICT_Sweep_MSS_FVG_EA.mq5): MetaTrader 5 Expert Advisor (same rules)
-- [`ict_fvg_orderblock_indicator.pine`](ict_fvg_orderblock_indicator.pine) / [`ICT_FVG_OrderBlock_Indicator.mq5`](ICT_FVG_OrderBlock_Indicator.mq5): Sweep · MSS · FVG · order block marker indicator (TradingView / MT5)
+- [`ict_fvg_orderblock_indicator.pine`](ict_fvg_orderblock_indicator.pine) / [`ICT_FVG_OrderBlock_Indicator.mq5`](ICT_FVG_OrderBlock_Indicator.mq5): Sweep · MSS · FVG · order block marker indicator (TradingView / MT5) ([indicator guide](INDICATOR_README.md))
 
 ---
 
