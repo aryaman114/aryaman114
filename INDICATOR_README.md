@@ -38,6 +38,7 @@ It only draws on the chart and does not place trades. The strategy (`ict_sweep_m
 
 - **Stop loss:** at the OB **low** for a buy, and at the OB **high** for a sell.
 - **First 2 FVGs per swing:** by default only FVG #1 and #2 after each swing low or high are shown, each with its own OB (`FVG ▲ #1`, `OB ▲ #1`, ...).
+- **Default view:** only **FVGs and OBs** from the chart timeframe are shown. Sweep and MSS marks are off by default, and you can turn them on in *Liquidity sweep + MSS*.
 - **Chart timeframe:** zones come from the timeframe you have open. A 5m chart shows 5m zones, a 15m chart shows 15m zones, and so on.
 - **When zones disappear:** an FVG is removed when price fills it (full fill by default). An OB is removed when a candle closes through it.
 
@@ -60,7 +61,7 @@ It only draws on the chart and does not place trades. The strategy (`ict_sweep_m
 | | **Order block rule** | **Candle below / above FVG** | *Swing origin (ICT)*: the candle at the swing low or high where liquidity was swept. *Last opposite candle before FVG*: the nearest down candle (buy) or up candle (sell) |
 | | OB search | 20 | How many candles back to look. Used by the other two rules |
 | | OB is invalidated when price… | Close through | Or *Wick through* |
-| Liquidity sweep + MSS | Mark sweeps / MSS / swing points | On / On / Off | |
+| Liquidity sweep + MSS | Mark sweeps / MSS / swing points | Off / Off / Off | Off by default, so only the FVGs and OBs show. Turn them on to see sweeps and MSS |
 | | Swing strength | 3 | Candles on each side of a swing point |
 | | Sweep must close back inside | On | Strict ICT sweep |
 | | Max bars from sweep to MSS | 30 | |

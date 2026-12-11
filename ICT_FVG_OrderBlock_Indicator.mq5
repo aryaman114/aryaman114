@@ -79,8 +79,8 @@ input int         InpObLook    = 20;                  // OB search (candles back
 input ENUM_OB_MIT InpObMit     = OB_CLOSE;            // OB is invalidated when price...
 
 input group "Liquidity sweep + MSS (chart timeframe)"
-input bool            InpShowSweep   = true;            // Mark liquidity sweeps
-input bool            InpShowMss     = true;            // Mark market structure shifts (MSS)
+input bool            InpShowSweep   = false;           // Mark liquidity sweeps
+input bool            InpShowMss     = false;           // Mark market structure shifts (MSS)
 input bool            InpShowSwings  = false;           // Mark swing highs / lows (resting liquidity)
 input int             InpSwingLen    = 3;               // Swing strength (bars each side)
 input bool            InpNeedReclaim = true;            // Sweep candle must close back inside the level

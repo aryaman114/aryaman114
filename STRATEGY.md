@@ -275,6 +275,8 @@ How the EA works:
 
 This is a separate indicator that marks every part of the setup on the chart: **liquidity sweeps, MSS, FVGs and order blocks**. It uses the **same definitions as the strategy**, so what it draws matches what the strategy and EA look for. It's useful for trading manually, for checking the strategy's trades, or just to see the structure.
 
+**Default view:** only the **FVGs and order blocks of the chart timeframe** are shown. The sweep and MSS marks below are **off by default**. Turn on *Mark liquidity sweeps* and *Mark market structure shifts (MSS)* to see them.
+
 ### Liquidity sweep + MSS (chart timeframe)
 | Mark | Definition | Drawn as |
 |---|---|---|

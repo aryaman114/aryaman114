@@ -18,6 +18,8 @@
 //   Bearish OB  : the candle ABOVE the bearish FVG (FVG candle 1)   → SL = its high
 //   (options: swing-origin OB at the swing low / high, or last opposite candle before the FVG)
 //
+//  DEFAULT VIEW: only FVGs and OBs of the CHART timeframe are shown
+//  (sweep / MSS marks are off by default; turn them on in the inputs).
 //  Zones come from the CHART timeframe by default (5m chart → 5m FVG/OB only,
 //  15m chart → 15m only, ...). Optionally a fixed zone timeframe (completed
 //  candles only, no repainting). Zones extend right until mitigated / invalidated.
@@ -57,8 +59,8 @@ obLook    = input.int(20, "OB search (candles back from FVG)", minval = 1, group
 obMit     = input.string("Close through", "OB is invalidated when price…", options = ["Close through", "Wick through"], group = grpO)
 
 grpS        = "Liquidity sweep + MSS (chart timeframe)"
-showSweep   = input.bool(true, "Mark liquidity sweeps", group = grpS)
-showMss     = input.bool(true, "Mark market structure shifts (MSS)", group = grpS)
+showSweep   = input.bool(false, "Mark liquidity sweeps", group = grpS)
+showMss     = input.bool(false, "Mark market structure shifts (MSS)", group = grpS)
 showSwings  = input.bool(false, "Mark swing highs / lows (resting liquidity)", group = grpS)
 swLen       = input.int(3, "Swing strength (bars each side)", minval = 1, group = grpS)
 needReclaim = input.bool(true, "Sweep candle must close back inside the level", group = grpS)
