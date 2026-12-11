@@ -284,6 +284,9 @@ This is a separate indicator that marks every part of the setup on the chart: **
 - Optional **"Only mark in the HTF bias direction"**: with this on, it marks only SSL sweeps and bullish MSS while the 4H bias is bullish, and only BSL sweeps and bearish MSS while it's bearish. This is the same filter the strategy uses. It's **off by default**, so you see both sides.
 
 ### FVG + order block (chart timeframe by default)
+
+![How the indicator marks FVGs and order blocks](docs/ob_fvg_marking.png)
+
 | Zone | Definition | Box | Removed / greyed out when |
 |---|---|---|---|
 | Bullish FVG (green) | `low[candle 3] > high[candle 1]` | high of candle 1 → low of candle 3, with a dashed **50% line** (the entry level) | Price fills the gap (default). Can be set to "touches 50%" or "touches zone" |
