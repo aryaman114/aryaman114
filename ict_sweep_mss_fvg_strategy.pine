@@ -32,6 +32,7 @@ grpEntry  = "3 · Entry zone (FVG + order block)"
 entryTfIn = input.timeframe("15", "FVG + order block timeframe", group = grpEntry, tooltip = "Timeframe the entry FVG and the order block (SL) are taken from. Sweep and MSS are always on the chart timeframe. Leave empty / set to chart timeframe to use chart-timeframe FVGs.")
 fvgWait   = input.int(2, "Entry-TF candles after MSS allowed for the FVG to print", minval = 0, group = grpEntry)
 minFvg    = input.float(0.0, "Min FVG size (price units)", minval = 0, step = 0.1, group = grpEntry)
+fvgStrict = input.bool(true, "Strict FVG (candle 2 = displacement candle)", group = grpEntry, tooltip = "Bullish FVG: candle 3 low above candle 1 high AND candle 2 is a bullish displacement candle (closes up, above candle 1 high). Bearish: candle 3 high below candle 1 low AND candle 2 closes down, below candle 1 low. Off = any 3-candle gap.")
 obLook    = input.int(20, "Order block search (entry-TF candles back from the FVG)", minval = 1, group = grpEntry)
 obMode    = input.string("Candle below / above FVG", "Order block rule", options = ["Candle below / above FVG", "Swing origin (ICT)", "Last opposite candle before FVG"], group = grpEntry, tooltip = "Candle below / above FVG (default): the OB is the FVG's first entry-TF candle — the candle BELOW a bullish FVG (SL = its low) / ABOVE a bearish FVG (SL = its high). Swing origin (ICT): the OB is the last down-close (buy) / up-close (sell) entry-TF candle at the bottom / top of the move, i.e. where liquidity was swept and the displacement started. If the extreme candle itself closed the other way, the opposite candle right before it is the OB and its range is stretched to cover the sweep wick. Last opposite candle: the old rule (nearest opposite candle before the FVG, can sit inside the displacement).")
 expiryBars = input.int(24, "Cancel unfilled limit order after N chart bars", minval = 1, group = grpLTF)
@@ -126,8 +127,8 @@ eRatio     = math.max(1, math.round(timeframe.in_seconds(eTf) / timeframe.in_sec
 eBarStart  = time(eTf)
 
 entryZones(off) =>
-    bool  bull = low > high[2] and (low - high[2]) >= minFvg
-    bool  bear = high < low[2] and (low[2] - high) >= minFvg
+    bool  bull = low > high[2] and (low - high[2]) >= minFvg and (not fvgStrict or (close[1] > open[1] and close[1] > high[2]))
+    bool  bear = high < low[2] and (low[2] - high) >= minFvg and (not fvgStrict or (close[1] < open[1] and close[1] < low[2]))
     float bTop = na
     float bBot = na
     int   bT1  = na

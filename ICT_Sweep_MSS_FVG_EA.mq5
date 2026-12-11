@@ -58,6 +58,7 @@ input group "3 - Entry zone (FVG + order block)"
 input ENUM_TIMEFRAMES InpEntryTF     = PERIOD_M15;     // FVG + order block timeframe (PERIOD_CURRENT = setup TF)
 input int             InpFvgWait     = 2;              // Entry-TF candles after MSS allowed for FVG to print
 input double          InpMinFvg      = 0.0;            // Min FVG size (price units)
+input bool            InpFvgStrict   = true;           // Strict FVG: candle 2 = displacement candle
 input int             InpObLook      = 20;             // Order block search (entry-TF candles back from FVG)
 input ENUM_OB_RULE    InpObRule      = OB_CANDLE1;     // Order block rule (SL)
 
@@ -505,7 +506,9 @@ void UpdateEntryZones()
    g_lastE = E[0].time;
 
    // bullish FVG: low of candle 3 > high of candle 1; OB = last down-close candle at/before candle 1
-   if(E[0].low > E[2].high && E[0].low - E[2].high >= InpMinFvg)
+   // strict: candle 2 (E[1]) must close up and above candle 1's high (bull) / down and below candle 1's low (bear)
+   if(E[0].low > E[2].high && E[0].low - E[2].high >= InpMinFvg &&
+      (!InpFvgStrict || (E[1].close > E[1].open && E[1].close > E[2].high)))
      {
       bullF.top = E[0].low;  bullF.bot = E[2].high;
       bullF.t1  = E[2].time; bullF.t3  = E[0].time;
@@ -515,7 +518,8 @@ void UpdateEntryZones()
          if(E[i].close < E[i].open) { bullF.ob = E[i].low; bullF.obT = E[i].time; break; }
      }
    // bearish FVG: high of candle 3 < low of candle 1; OB = last up-close candle at/before candle 1
-   if(E[0].high < E[2].low && E[2].low - E[0].high >= InpMinFvg)
+   if(E[0].high < E[2].low && E[2].low - E[0].high >= InpMinFvg &&
+      (!InpFvgStrict || (E[1].close < E[1].open && E[1].close < E[2].low)))
      {
       bearF.top = E[2].low;  bearF.bot = E[0].high;
       bearF.t1  = E[2].time; bearF.t3  = E[0].time;

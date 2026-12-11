@@ -10,7 +10,10 @@
 //   (sell side is the mirror)
 //
 //   Bullish FVG : low[candle 3] > high[candle 1]       (box = high1 → low3)
+//                 strict (default): candle 2 closes UP and above candle 1's high
 //   Bearish FVG : high[candle 3] < low[candle 1]       (box = high3 → low1)
+//                 strict (default): candle 2 closes DOWN and below candle 1's low
+//   FVGs are drawn only after candle 3 has closed.
 //   Bullish OB  : the candle BELOW the bullish FVG (FVG candle 1)   → SL = its low
 //   Bearish OB  : the candle ABOVE the bearish FVG (FVG candle 1)   → SL = its high
 //   (options: swing-origin OB at the swing low / high, or last opposite candle before the FVG)
@@ -41,6 +44,7 @@ showBearF = input.bool(true, "Bearish FVG", inline = "sf", group = grpF)
 colBearF  = input.color(color.new(#ef5350, 80), "", inline = "sf", group = grpF)
 showMid   = input.bool(true, "Show 50% line (entry level)", group = grpF)
 minFvg    = input.float(0.0, "Min FVG size (price units)", minval = 0, step = 0.1, group = grpF)
+fvgStrict = input.bool(true, "Strict FVG (candle 2 = displacement candle)", group = grpF, tooltip = "Bullish FVG: candle 3 low above candle 1 high AND candle 2 is a bullish displacement candle (closes up, above candle 1 high). Bearish: candle 3 high below candle 1 low AND candle 2 closes down, below candle 1 low. Off = any 3-candle gap.")
 fvgMit    = input.string("Full fill", "FVG is mitigated when price…", options = ["Full fill", "Touches 50%", "Touches zone"], group = grpF)
 
 grpO      = "Order blocks"
@@ -110,10 +114,18 @@ tfName(string tf) =>
 zoneTag = tfName(eTf)
 
 // ──────────────────── Detection on the zone timeframe ──────────────────────
+// FVG with candle 3 at offset k (candle 2 = k + 1, candle 1 = k + 2).
+// Bullish: low of candle 3 > high of candle 1; strict: candle 2 closes up AND above candle 1's high.
+// Bearish: high of candle 3 < low of candle 1; strict: candle 2 closes down AND below candle 1's low.
+bullFvgAt(int k) =>
+    low[k] > high[k + 2] and (low[k] - high[k + 2]) >= minFvg and (not fvgStrict or (close[k + 1] > open[k + 1] and close[k + 1] > high[k + 2]))
+bearFvgAt(int k) =>
+    high[k] < low[k + 2] and (low[k + 2] - high[k]) >= minFvg and (not fvgStrict or (close[k + 1] < open[k + 1] and close[k + 1] < low[k + 2]))
+
 // Returns the FVG + its order block for the last COMPLETED zone-TF candle.
 zones(off) =>
-    bool  bull = low > high[2] and (low - high[2]) >= minFvg
-    bool  bear = high < low[2] and (low[2] - high) >= minFvg
+    bool  bull = bullFvgAt(0)
+    bool  bear = bearFvgAt(0)
 
     // ── swing-leg anchors ──
     // up-leg origin   = lowest low since the last confirmed swing high
@@ -142,7 +154,7 @@ zones(off) =>
         // bullish FVGs already completed (before this bar) whose candle 1 is at/after the new origin
         if lk >= 3
             for j = 1 to lk - 2
-                if low[j] > high[j + 2] and (low[j] - high[j + 2]) >= minFvg
+                if bullFvgAt(j)
                     bCount += 1
     else if na(bAncLow) or low < bAncLow
         bAncLow := low
@@ -162,7 +174,7 @@ zones(off) =>
         sCount   := 0
         if hk >= 3
             for j = 1 to hk - 2
-                if high[j] < low[j + 2] and (low[j + 2] - high[j]) >= minFvg
+                if bearFvgAt(j)
                     sCount += 1
     else if na(sAncHigh) or high > sAncHigh
         sAncHigh := high
@@ -392,8 +404,10 @@ bLegOK = not legOnly or (bRank >= 1 and bRank <= legN)
 sLegOK = not legOnly or (sRank >= 1 and sRank <= legN)
 bTagN  = legOnly ? " #" + str.tostring(bRank) : ""
 sTagN  = legOnly ? " #" + str.tostring(sRank) : ""
+// on the chart timeframe, draw a new FVG / OB only when candle 3 has CLOSED (no flicker on the live candle)
+confOK = not eSame or barstate.isconfirmed
 
-if not na(bT3) and bT3 != nz(lastBT3) and bLegOK
+if confOK and not na(bT3) and bT3 != nz(lastBT3) and bLegOK
     lastBT3 := bT3
     if showBullF
         newBullF := true
@@ -403,7 +417,7 @@ if not na(bT3) and bT3 != nz(lastBT3) and bLegOK
         newBullO := true
         pushZone(bullOz, newZone(bObH, bObL, bObT, true, true, colBullO, zoneTag + " OB ▲" + bTagN))
 
-if not na(sT3) and sT3 != nz(lastST3) and sLegOK
+if confOK and not na(sT3) and sT3 != nz(lastST3) and sLegOK
     lastST3 := sT3
     if showBearF
         newBearF := true

@@ -6,7 +6,9 @@
 //|   Sweep (buy) : trade below last swing low, close back above      |
 //|   MSS   (buy) : close above the swing high that began the sweep   |
 //|   Bullish FVG : low[candle 3] > high[candle 1]                    |
+//|                 strict: candle 2 closes up, above candle 1 high   |
 //|   Bearish FVG : high[candle 3] < low[candle 1]                    |
+//|                 strict: candle 2 closes down, below candle 1 low  |
 //|   Bullish OB  : the candle BELOW the bullish FVG (FVG candle 1)   |
 //|   Bearish OB  : the candle ABOVE the bearish FVG (FVG candle 1)   |
 //|   (options: swing-origin OB, or last opposite candle before FVG)  |
@@ -64,6 +66,7 @@ input bool         InpShowBearF = true;               // Bearish FVG
 input color        InpColBearF  = C'245,190,190';     // Bearish FVG colour
 input bool         InpShowMid   = true;               // Show 50% line (entry level)
 input double       InpMinFvg    = 0.0;                // Min FVG size (price units)
+input bool         InpFvgStrict = true;               // Strict FVG: candle 2 = displacement candle
 input ENUM_FVG_MIT InpFvgMit    = FVG_FULL;           // FVG is mitigated when price...
 
 input group "Order blocks"
@@ -201,6 +204,25 @@ bool Shown(const Zone &z)
 //+------------------------------------------------------------------+
 //| Rebuild all zones from zone-TF history                            |
 //+------------------------------------------------------------------+
+//+------------------------------------------------------------------+
+//| FVG with candle 3 at index c (oldest-first array).               |
+//| Bullish: low3 > high1; strict: candle 2 closes up, above high1.   |
+//| Bearish: high3 < low1; strict: candle 2 closes down, below low1.  |
+//+------------------------------------------------------------------+
+bool BullFvg(const MqlRates &E[], int c)
+  {
+   if(c < 2) return false;
+   if(!(E[c].low > E[c - 2].high && E[c].low - E[c - 2].high >= InpMinFvg)) return false;
+   return !InpFvgStrict || (E[c - 1].close > E[c - 1].open && E[c - 1].close > E[c - 2].high);
+  }
+
+bool BearFvg(const MqlRates &E[], int c)
+  {
+   if(c < 2) return false;
+   if(!(E[c].high < E[c - 2].low && E[c - 2].low - E[c].high >= InpMinFvg)) return false;
+   return !InpFvgStrict || (E[c - 1].close < E[c - 1].open && E[c - 1].close < E[c - 2].low);
+  }
+
 bool Compute(datetime &lastDone)
   {
    MqlRates E[];
@@ -254,7 +276,7 @@ bool Compute(datetime &lastDone)
             if(E[k].low < E[lk].low) lk = k;
          bAncLow = E[lk].low; bAncI = lk; bCount = 0;
          for(int c = lk + 2; c <= i - 1; c++)
-            if(E[c].low > E[c - 2].high && E[c].low - E[c - 2].high >= InpMinFvg) bCount++;
+            if(BullFvg(E, c)) bCount++;
         }
       else if(bAncI < 0 || E[i].low < bAncLow)
         { bAncLow = E[i].low; bAncI = i; bCount = 0; }
@@ -266,13 +288,13 @@ bool Compute(datetime &lastDone)
             if(E[k].high > E[hk].high) hk = k;
          sAncHigh = E[hk].high; sAncI = hk; sCount = 0;
          for(int c = hk + 2; c <= i - 1; c++)
-            if(E[c].high < E[c - 2].low && E[c - 2].low - E[c].high >= InpMinFvg) sCount++;
+            if(BearFvg(E, c)) sCount++;
         }
       else if(sAncI < 0 || E[i].high > sAncHigh)
         { sAncHigh = E[i].high; sAncI = i; sCount = 0; }
 
-      bool bullFvg = E[i].low > E[i - 2].high && E[i].low - E[i - 2].high >= InpMinFvg;
-      bool bearFvg = E[i].high < E[i - 2].low && E[i - 2].low - E[i].high >= InpMinFvg;
+      bool bullFvg = BullFvg(E, i);
+      bool bearFvg = BearFvg(E, i);
       int  bRank = 0, sRank = 0;
       if(bullFvg && bAncI >= 0 && i - 2 >= bAncI) { bCount++; bRank = bCount; }
       if(bearFvg && sAncI >= 0 && i - 2 >= sAncI) { sCount++; sRank = sCount; }

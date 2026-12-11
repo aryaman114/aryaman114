@@ -59,6 +59,9 @@ The FVG is found on the **15-minute** chart. Only completed 15m candles are used
 | BUY (bullish FVG) | SELL (bearish FVG) |
 |---|---|
 | `low[15m candle 3] > high[15m candle 1]` | `high[15m candle 3] < low[15m candle 1]` |
+| **Strict (default):** candle 2 closes **up** and **above** candle 1's high | **Strict (default):** candle 2 closes **down** and **below** candle 1's low |
+
+- **Strict FVG** (on by default): candle 2 must be the **displacement candle** that created the gap. A gap whose middle candle closed the wrong way, or didn't close beyond candle 1, is not counted. Turn *Strict FVG* off to accept any 3-candle gap.
 
 - The FVG's first 15m candle must be the 15m candle that contains the sweep, or a later one. This means the gap belongs to the move that starts at the sweep.
 - After the MSS, the FVG has up to 2 more 15m candles to form. If it doesn't, the setup is cancelled.
@@ -226,6 +229,7 @@ BUY                                          SELL
 | Entry zone | FVG + order block timeframe | 15 (15m) | Set to the chart timeframe to use chart-timeframe FVGs |
 | | Entry-TF candles after MSS for FVG | 2 | |
 | | Min FVG size | 0 | Raise this to ignore tiny gaps (for example 0.5) |
+| | Strict FVG | on | Candle 2 must be a displacement candle in the trade direction |
 | | Order block rule | Candle below / above FVG | Or *Swing origin (ICT)*, or *Last opposite candle before FVG* |
 | | Order block search | 20 | 15m candles to look back from the FVG |
 | | Cancel unfilled order after | 24 bars | Chart bars: 2 hours on a 5m chart |
@@ -287,8 +291,8 @@ This is a separate indicator that marks every part of the setup on the chart: **
 
 | Zone | Definition | Box | Removed / greyed out when |
 |---|---|---|---|
-| Bullish FVG (green) | `low[candle 3] > high[candle 1]` | high of candle 1 → low of candle 3, with a dashed **50% line** (the entry level) | Price fills the gap (default). Can be set to "touches 50%" or "touches zone" |
-| Bearish FVG (red) | `high[candle 3] < low[candle 1]` | high of candle 3 → low of candle 1, with a dashed 50% line | Same as above |
+| Bullish FVG (green) | `low[candle 3] > high[candle 1]`, and (strict, default) candle 2 closes up, above candle 1's high | high of candle 1 → low of candle 3, with a dashed **50% line** (the entry level) | Price fills the gap (default). Can be set to "touches 50%" or "touches zone" |
+| Bearish FVG (red) | `high[candle 3] < low[candle 1]`, and (strict, default) candle 2 closes down, below candle 1's low | high of candle 3 → low of candle 1, with a dashed 50% line | Same as above |
 | Bullish OB (blue) | The candle **below** the bullish FVG (FVG candle 1) | Candle high → low | A candle **closes** below the OB (default), or wicks below it |
 | Bearish OB (orange) | The candle **above** the bearish FVG (FVG candle 1) | Candle high → low | A candle **closes** above the OB (default), or wicks above it |
 

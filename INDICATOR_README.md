@@ -31,8 +31,8 @@ It only draws on the chart and does not place trades. The strategy (`ict_sweep_m
 | **BSL sweep** (sell side) | Price trades above the last swing high, and the candle closes back below it | Gold dashed line + "BSL sweep" label |
 | **MSS ▲** | After an SSL sweep, a candle **closes above** the swing high that started the move down | Green line + "MSS ▲" |
 | **MSS ▼** | After a BSL sweep, a candle **closes below** the swing low that started the move up | Red line + "MSS ▼" |
-| **Bullish FVG** | Low of candle 3 > high of candle 1 | Green box. The dashed line is the 50% level, where you enter |
-| **Bearish FVG** | High of candle 3 < low of candle 1 | Red box. The dashed line is the 50% level, where you enter |
+| **Bullish FVG** | Low of candle 3 > high of candle 1, and candle 2 closes **up**, above candle 1's high (strict) | Green box. The dashed line is the 50% level, where you enter |
+| **Bearish FVG** | High of candle 3 < low of candle 1, and candle 2 closes **down**, below candle 1's low (strict) | Red box. The dashed line is the 50% level, where you enter |
 | **Bullish OB** | The candle **below** the bullish FVG (candle 1) | Blue box from the candle's high to its low. The dotted line is its 50% level |
 | **Bearish OB** | The candle **above** the bearish FVG (candle 1) | Orange box from the candle's high to its low. The dotted line is its 50% level |
 
@@ -52,6 +52,7 @@ It only draws on the chart and does not place trades. The strategy (`ict_sweep_m
 | Fair value gaps | Bullish / Bearish FVG + colours | On | Show or hide each side and pick colours |
 | | Show 50% line | On | The dashed entry line inside each FVG |
 | | Min FVG size | 0 | Ignore gaps smaller than this (for example 0.5 on XAUUSD) |
+| | Strict FVG (candle 2 = displacement candle) | On | Off = accept any 3-candle gap, even if the middle candle closed the wrong way |
 | | FVG is mitigated when price… | Full fill | Or *Touches 50%*, or *Touches zone* |
 | Order blocks | Bullish / Bearish OB + colours | On | |
 | | **Order block rule** | **Candle below / above FVG** | *Swing origin (ICT)*: the candle at the swing low or high where liquidity was swept. *Last opposite candle before FVG*: the nearest down candle (buy) or up candle (sell) |
@@ -103,7 +104,7 @@ The MT5 inputs use the same names. MT5 also has *Zone-TF candles to scan* (500),
 
 ## 6. Notes
 
-- **Completed candles only:** with a fixed higher timeframe, the indicator only uses completed candles, so the zones don't change after they appear. On the chart timeframe, a zone appears when its third candle closes.
+- **Completed candles only:** with a fixed higher timeframe, the indicator only uses completed candles, so the zones don't change after they appear. On the chart timeframe, an FVG is drawn only after its third candle has **closed**, so it doesn't flicker on the live candle.
 - **Swing points appear late:** a swing high or low is only confirmed after *swing strength* candles have closed on its right, so sweep and MSS marks appear that many candles after the swing.
 - **Not compiled:** the scripts haven't been compiled or tested here. If TradingView or MetaEditor shows an error, send the message so it can be fixed.
 - **Backtest first:** this is a charting tool, not financial advice. Test any setup on a demo account before trading real money.
