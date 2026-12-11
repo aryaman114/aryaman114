@@ -34,6 +34,12 @@ enum ENUM_TZMODE
   };
 
 //--- inputs
+enum ENUM_OB_RULE
+  {
+   OB_ORIGIN = 0,   // Swing origin (ICT)
+   OB_LAST   = 1    // Last opposite candle before FVG
+  };
+
 input group "1 - Higher timeframe bias"
 input ENUM_TIMEFRAMES InpHTF      = PERIOD_H4;   // HTF timeframe
 input int             InpHtfLen   = 3;           // HTF swing strength (bars each side)
@@ -52,6 +58,7 @@ input ENUM_TIMEFRAMES InpEntryTF     = PERIOD_M15;     // FVG + order block time
 input int             InpFvgWait     = 2;              // Entry-TF candles after MSS allowed for FVG to print
 input double          InpMinFvg      = 0.0;            // Min FVG size (price units)
 input int             InpObLook      = 20;             // Order block search (entry-TF candles back from FVG)
+input ENUM_OB_RULE    InpObRule      = OB_ORIGIN;      // Order block rule (SL)
 
 input group "4 - Risk"
 input double      InpRR        = 1.5;          // Risk : Reward
@@ -518,6 +525,39 @@ void UpdateEntryZones()
      }
   }
 
+//+------------------------------------------------------------------+
+//| Swing-origin (ICT) order block between the sweep and the FVG.     |
+//| Origin = extreme entry-TF candle (lowest low for buys, highest    |
+//| high for sells) from the sweep candle (fromT) to the FVG's first  |
+//| candle (toT). If it closed down (buy) / up (sell) it is the OB,   |
+//| else the opposite candle just before it (max 3 back), stretched   |
+//| to the extreme so the SL stays beyond the swept liquidity.        |
+//| Returns the OB low (buy) / high (sell), 0 = not found.            |
+//+------------------------------------------------------------------+
+double OriginOB(int dir, datetime fromT, datetime toT, datetime &obT)
+  {
+   obT = 0;
+   if(fromT <= 0 || toT < fromT) return 0;
+   MqlRates E[];
+   ArraySetAsSeries(E, false);                                   // oldest first
+   int n = CopyRates(_Symbol, g_etf, fromT - 3 * PeriodSeconds(g_etf), toT, E);
+   if(n <= 0) return 0;
+   int ext = -1;
+   for(int i = 0; i < n; i++)
+     {
+      if(E[i].time < fromT || E[i].time > toT) continue;
+      if(ext < 0 || (dir > 0 ? E[i].low < E[ext].low : E[i].high > E[ext].high)) ext = i;
+     }
+   if(ext < 0) return 0;
+   int ob = ext;
+   bool opp = dir > 0 ? E[ext].close < E[ext].open : E[ext].close > E[ext].open;
+   if(!opp)
+      for(int j = ext - 1; j >= 0 && j >= ext - 3; j--)
+         if(dir > 0 ? E[j].close < E[j].open : E[j].close > E[j].open) { ob = j; break; }
+   obT = E[ob].time;
+   return dir > 0 ? MathMin(E[ob].low, E[ext].low) : MathMax(E[ob].high, E[ext].high);
+  }
+
 datetime EntryBarStart(datetime t)
   {
    int sh = iBarShift(_Symbol, g_etf, t, false);
@@ -636,8 +676,18 @@ void ProcessSide(Side &s, int dir, bool biasOK, bool entryWin, bool flatNow, int
         }
      }
 
-   // entry-TF order block, not older than the candle that swept liquidity (else fall back to the sweep extreme)
-   double ob = (f.obT > 0 && f.obT >= s.sweepTE) ? f.ob : s.ext;
+   // entry-TF order block (else fall back to the sweep extreme)
+   //  swing origin (default): last opposite candle at the sweep low / high (see OriginOB)
+   //  last opposite         : nearest opposite candle before the FVG, not older than the sweep candle
+   double ob = 0;
+   if(InpObRule == OB_ORIGIN)
+     {
+      datetime oT;
+      ob = OriginOB(dir, s.sweepTE, f.t1, oT);
+      if(ob <= 0) ob = s.ext;
+     }
+   else
+      ob = (f.obT > 0 && f.obT >= s.sweepTE) ? f.ob : s.ext;
 
    double sl   = ob - dir * InpSlBuffer;
    double risk = dir * (mid - sl);

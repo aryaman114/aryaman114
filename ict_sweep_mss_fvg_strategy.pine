@@ -33,6 +33,7 @@ entryTfIn = input.timeframe("15", "FVG + order block timeframe", group = grpEntr
 fvgWait   = input.int(2, "Entry-TF candles after MSS allowed for the FVG to print", minval = 0, group = grpEntry)
 minFvg    = input.float(0.0, "Min FVG size (price units)", minval = 0, step = 0.1, group = grpEntry)
 obLook    = input.int(20, "Order block search (entry-TF candles back from the FVG)", minval = 1, group = grpEntry)
+obMode    = input.string("Swing origin (ICT)", "Order block rule", options = ["Swing origin (ICT)", "Last opposite candle before FVG"], group = grpEntry, tooltip = "Swing origin (ICT): the OB is the last down-close (buy) / up-close (sell) entry-TF candle at the bottom / top of the move, i.e. where liquidity was swept and the displacement started. If the extreme candle itself closed the other way, the opposite candle right before it is the OB and its range is stretched to cover the sweep wick. Last opposite candle: the old rule (nearest opposite candle before the FVG, can sit inside the displacement).")
 expiryBars = input.int(24, "Cancel unfilled limit order after N chart bars", minval = 1, group = grpLTF)
 
 grpRisk  = "4 · Risk"
@@ -115,7 +116,8 @@ var int   swLBar = na
 
 // ─────────────── Entry-timeframe (default 15m) FVG + order block ───────────
 // Bullish FVG: low of candle 3 above high of candle 1. Bearish: high of candle 3 below low of candle 1.
-// Bullish OB: last down-close candle at/before candle 1. Bearish OB: last up-close candle at/before candle 1.
+// Order block: by default the swing-origin OB (see originOB below). The values returned here are the
+// old rule (last down-close / up-close candle at/before candle 1), used when "Order block rule" is set to it.
 // On a higher entry TF only COMPLETED candles are used (lookahead_on + [1]) → no repainting.
 eSame      = timeframe.in_seconds(eTf) == timeframe.in_seconds()
 eOff       = eSame ? 0 : 1
@@ -161,6 +163,62 @@ entryZones(off) =>
     [bTop[off], bBot[off], bT1[off], bT3[off], bOb[off], bObT[off], sTop[off], sBot[off], sT1[off], sT3[off], sOb[off], sObT[off]]
 
 [eBTop, eBBot, eBT1, eBT3, eBOb, eBObT, eSTop, eSBot, eST1, eST3, eSOb, eSObT] = request.security(syminfo.tickerid, eTf, entryZones(eOff), lookahead = eLook)
+
+// last completed entry-TF candles (for the swing-origin order block)
+[eO, eH, eL, eC, eT] = request.security(syminfo.tickerid, eTf, [open[eOff], high[eOff], low[eOff], close[eOff], time[eOff]], lookahead = eLook)
+var array<int>   cT = array.new<int>()
+var array<float> cO = array.new<float>()
+var array<float> cH = array.new<float>()
+var array<float> cL = array.new<float>()
+var array<float> cC = array.new<float>()
+if not na(eT) and (array.size(cT) == 0 or eT != array.last(cT))
+    array.push(cT, eT)
+    array.push(cO, eO)
+    array.push(cH, eH)
+    array.push(cL, eL)
+    array.push(cC, eC)
+    if array.size(cT) > 300
+        array.shift(cT)
+        array.shift(cO)
+        array.shift(cH)
+        array.shift(cL)
+        array.shift(cC)
+
+// Correct (ICT) order block = the last opposite-colour entry-TF candle at the ORIGIN of the displacement.
+// Origin = the extreme entry-TF candle (lowest low for buys, highest high for sells) from the sweep candle
+// (fromT) to the FVG's first candle (toT). If that candle closed down (buy) / up (sell) it is the OB.
+// Otherwise the opposite candle just before it (up to 3 candles back) is the OB, stretched to the extreme
+// so the stop stays beyond the swept liquidity. Returns [high, low, time]; na when nothing is found.
+originOB(bool bull, int fromT, int toT) =>
+    float obHi = na
+    float obLo = na
+    int   obT  = na
+    int   n    = array.size(cT)
+    int   ext  = -1
+    if n > 0 and not na(fromT) and not na(toT)
+        for i = n - 1 to 0
+            int t = array.get(cT, i)
+            if t < fromT
+                break
+            if t <= toT
+                if ext < 0 or (bull ? array.get(cL, i) < array.get(cL, ext) : array.get(cH, i) > array.get(cH, ext))
+                    ext := i
+    if ext >= 0
+        int ob = ext
+        bool opp = bull ? array.get(cC, ext) < array.get(cO, ext) : array.get(cC, ext) > array.get(cO, ext)
+        if not opp and ext > 0
+            for j = ext - 1 to math.max(0, ext - 3)
+                if bull ? array.get(cC, j) < array.get(cO, j) : array.get(cC, j) > array.get(cO, j)
+                    ob := j
+                    break
+        obHi := array.get(cH, ob)
+        obLo := array.get(cL, ob)
+        obT  := array.get(cT, ob)
+        if bull
+            obLo := math.min(obLo, array.get(cL, ext))
+        else
+            obHi := math.max(obHi, array.get(cH, ext))
+    [obHi, obLo, obT]
 
 // latest bullish / bearish entry-TF FVG (+ its order block); *Known = chart bar on which it became visible
 var float bfTop   = na
@@ -317,9 +375,11 @@ if bState == 2
                 mitigated := true
                 break
 
-        // bullish order block = last down-close entry-TF candle at/before the FVG's first candle,
-        // not older than the candle that swept liquidity (otherwise fall back to the sweep low)
-        float obLow = not na(bfObT) and bfObT >= bSweepT15 ? bfOb : bSweepLow
+        // bullish order block (SL): swing-origin OB = last down-close entry-TF candle at the sweep low;
+        // old rule = last down-close candle at/before the FVG's first candle, not older than the sweep.
+        // Falls back to the sweep low when no OB is found.
+        [bObHi, bObLo, bObT2] = originOB(true, bSweepT15, bfT1)
+        float obLow = obMode == "Swing origin (ICT)" ? nz(bObLo, bSweepLow) : (not na(bfObT) and bfObT >= bSweepT15 ? bfOb : bSweepLow)
 
         sl      = obLow - slBuf
         risk    = mid - sl
@@ -391,9 +451,11 @@ if sState == 2
                 mitigated := true
                 break
 
-        // bearish order block = last up-close entry-TF candle at/before the FVG's first candle,
-        // not older than the candle that swept liquidity (otherwise fall back to the sweep high)
-        float obHigh = not na(sfObT) and sfObT >= sSweepT15 ? sfOb : sSweepHigh
+        // bearish order block (SL): swing-origin OB = last up-close entry-TF candle at the sweep high;
+        // old rule = last up-close candle at/before the FVG's first candle, not older than the sweep.
+        // Falls back to the sweep high when no OB is found.
+        [sObHi, sObLo, sObT2] = originOB(false, sSweepT15, sfT1)
+        float obHigh = obMode == "Swing origin (ICT)" ? nz(sObHi, sSweepHigh) : (not na(sfObT) and sfObT >= sSweepT15 ? sfOb : sSweepHigh)
 
         sl       = obHigh + slBuf
         risk     = sl - mid

@@ -7,8 +7,10 @@
 //|   MSS   (buy) : close above the swing high that began the sweep   |
 //|   Bullish FVG : low[candle 3] > high[candle 1]                    |
 //|   Bearish FVG : high[candle 3] < low[candle 1]                    |
-//|   Bullish OB  : last DOWN-close candle at/before FVG candle 1     |
-//|   Bearish OB  : last UP-close candle at/before FVG candle 1       |
+//|   Bullish OB  : last DOWN-close candle at the swing low the move  |
+//|                 started from (stretched to the swing low)         |
+//|   Bearish OB  : last UP-close candle at the swing high the move   |
+//|                 started from (stretched to the swing high)        |
 //|  Zones are detected on the CHART timeframe by default (5m chart = |
 //|  5m zones only); optionally on a fixed zone timeframe, and        |
 //|  extend right until mitigated / invalidated.                      |
@@ -37,6 +39,12 @@ enum ENUM_OB_MIT
    OB_WICK  = 1     // Wick through
   };
 
+enum ENUM_OB_RULE
+  {
+   OB_ORIGIN = 0,   // Swing origin (ICT)
+   OB_LAST   = 1    // Last opposite candle before FVG
+  };
+
 enum ENUM_EXT_UNTIL
   {
    EXT_MITIGATION = 0,   // Mitigation (right edge)
@@ -63,6 +71,7 @@ input bool        InpShowBullO = true;                // Bullish OB
 input color       InpColBullO  = C'180,205,250';      // Bullish OB colour
 input bool        InpShowBearO = true;                // Bearish OB
 input color       InpColBearO  = C'250,215,160';      // Bearish OB colour
+input ENUM_OB_RULE InpObRule   = OB_ORIGIN;           // Order block rule
 input int         InpObLook    = 20;                  // OB search (candles back from FVG)
 input ENUM_OB_MIT InpObMit     = OB_CLOSE;            // OB is invalidated when price...
 
@@ -274,31 +283,53 @@ bool Compute(datetime &lastDone)
       if(bullFvg && bOK)
         {
          AddZone(true, false, E[i].low, E[i - 2].high, E[i - 2].time, E[i].time, bRank);
-         for(int j = i - 2; j >= 0 && j >= i - 2 - InpObLook; j--)
-            if(E[j].close < E[j].open)
-              {
-               if(E[j].time != lastBObT)
-                 {
-                  AddZone(true, true, E[j].high, E[j].low, E[j].time, E[i].time, bRank);
-                  lastBObT = E[j].time;
-                 }
-               break;
-              }
+         int    ob = -1;
+         double obH = 0, obL = 0;
+         if(InpObRule == OB_ORIGIN && bRank >= 1 && i - bAncI <= 2 + InpObLook)
+           {
+            // swing-origin OB: the swing-low candle if it closed down, else the down-close candle just before it,
+            // stretched to the swing low so it covers the sweep wick
+            int o = bAncI;
+            ob = o;
+            if(!(E[o].close < E[o].open))
+               for(int j = o - 1; j >= 0 && j >= o - 3; j--)
+                  if(E[j].close < E[j].open) { ob = j; break; }
+            obH = E[ob].high; obL = MathMin(E[ob].low, E[o].low);
+           }
+         else
+            for(int j = i - 2; j >= 0 && j >= i - 2 - InpObLook; j--)
+               if(E[j].close < E[j].open) { ob = j; obH = E[j].high; obL = E[j].low; break; }
+         if(ob >= 0 && E[ob].time != lastBObT)
+           {
+            AddZone(true, true, obH, obL, E[ob].time, E[i].time, bRank);
+            lastBObT = E[ob].time;
+           }
         }
       // bearish FVG (+ OB)
       if(bearFvg && sOK)
         {
          AddZone(false, false, E[i - 2].low, E[i].high, E[i - 2].time, E[i].time, sRank);
-         for(int j = i - 2; j >= 0 && j >= i - 2 - InpObLook; j--)
-            if(E[j].close > E[j].open)
-              {
-               if(E[j].time != lastSObT)
-                 {
-                  AddZone(false, true, E[j].high, E[j].low, E[j].time, E[i].time, sRank);
-                  lastSObT = E[j].time;
-                 }
-               break;
-              }
+         int    ob = -1;
+         double obH = 0, obL = 0;
+         if(InpObRule == OB_ORIGIN && sRank >= 1 && i - sAncI <= 2 + InpObLook)
+           {
+            // swing-origin OB: the swing-high candle if it closed up, else the up-close candle just before it,
+            // stretched to the swing high so it covers the sweep wick
+            int o = sAncI;
+            ob = o;
+            if(!(E[o].close > E[o].open))
+               for(int j = o - 1; j >= 0 && j >= o - 3; j--)
+                  if(E[j].close > E[j].open) { ob = j; break; }
+            obH = MathMax(E[ob].high, E[o].high); obL = E[ob].low;
+           }
+         else
+            for(int j = i - 2; j >= 0 && j >= i - 2 - InpObLook; j--)
+               if(E[j].close > E[j].open) { ob = j; obH = E[j].high; obL = E[j].low; break; }
+         if(ob >= 0 && E[ob].time != lastSObT)
+           {
+            AddZone(false, true, obH, obL, E[ob].time, E[i].time, sRank);
+            lastSObT = E[ob].time;
+           }
         }
      }
    return true;

@@ -11,8 +11,11 @@
 //
 //   Bullish FVG : low[candle 3] > high[candle 1]       (box = high1 → low3)
 //   Bearish FVG : high[candle 3] < low[candle 1]       (box = high3 → low1)
-//   Bullish OB  : last DOWN-close candle at/before the bullish FVG's candle 1
-//   Bearish OB  : last UP-close candle at/before the bearish FVG's candle 1
+//   Bullish OB  : last DOWN-close candle at the swing low the up-move started from
+//                 (if the swing-low candle closed up: the down-close candle just before it,
+//                  stretched to the swing low). One OB per swing leg.
+//   Bearish OB  : mirror — last UP-close candle at the swing high the down-move started from
+//   (option: old rule = last opposite candle at/before the FVG's candle 1)
 //
 //  Zones come from the CHART timeframe by default (5m chart → 5m FVG/OB only,
 //  15m chart → 15m only, ...). Optionally a fixed zone timeframe (completed
@@ -47,6 +50,7 @@ showBullO = input.bool(true, "Bullish OB", inline = "bo", group = grpO)
 colBullO  = input.color(color.new(#4c8dff, 78), "", inline = "bo", group = grpO)
 showBearO = input.bool(true, "Bearish OB", inline = "so", group = grpO)
 colBearO  = input.color(color.new(#f5a442, 78), "", inline = "so", group = grpO)
+obMode    = input.string("Swing origin (ICT)", "Order block rule", options = ["Swing origin (ICT)", "Last opposite candle before FVG"], group = grpO, tooltip = "Swing origin (ICT): the OB is the last down-close (bullish) / up-close (bearish) candle at the swing low / high the displacement started from. If the swing candle itself closed the other way, the opposite candle right before it is the OB, stretched to cover the swing wick. One OB per swing leg. Last opposite candle: nearest opposite candle before each FVG (old rule; can pick a small candle inside the move).")
 obLook    = input.int(20, "OB search (candles back from FVG)", minval = 1, group = grpO)
 obMit     = input.string("Close through", "OB is invalidated when price…", options = ["Close through", "Wick through"], group = grpO)
 
@@ -190,28 +194,55 @@ zones(off) =>
     float sObH = na
     float sObL = na
     int   sObT = na
+    bool originMode = obMode == "Swing origin (ICT)"
     if bull
         bTop := low
         bBot := high[2]
         bT1  := time[2]
         bT3  := time
-        for i = 2 to 2 + obLook
-            if close[i] < open[i]
-                bObH := high[i]
-                bObL := low[i]
-                bObT := time[i]
-                break
+        int oOff = bar_index - nz(bAncBar, bar_index)       // offset of the swing-low candle the move started from
+        if originMode and bRank >= 1 and oOff >= 2 and oOff <= 2 + obLook
+            // swing-origin OB: the swing-low candle if it closed down, else the last down-close candle just before it
+            int ob = oOff
+            if not (close[oOff] < open[oOff])
+                for j = oOff + 1 to oOff + 3
+                    if close[j] < open[j]
+                        ob := j
+                        break
+            bObH := high[ob]
+            bObL := math.min(low[ob], low[oOff])          // cover the swing (sweep) wick
+            bObT := time[ob]
+        else
+            for i = 2 to 2 + obLook
+                if close[i] < open[i]
+                    bObH := high[i]
+                    bObL := low[i]
+                    bObT := time[i]
+                    break
     if bear
         sTop := low[2]
         sBot := high
         sT1  := time[2]
         sT3  := time
-        for i = 2 to 2 + obLook
-            if close[i] > open[i]
-                sObH := high[i]
-                sObL := low[i]
-                sObT := time[i]
-                break
+        int oOff = bar_index - nz(sAncBar, bar_index)       // offset of the swing-high candle the move started from
+        if originMode and sRank >= 1 and oOff >= 2 and oOff <= 2 + obLook
+            // swing-origin OB: the swing-high candle if it closed up, else the last up-close candle just before it
+            int ob = oOff
+            if not (close[oOff] > open[oOff])
+                for j = oOff + 1 to oOff + 3
+                    if close[j] > open[j]
+                        ob := j
+                        break
+            sObH := math.max(high[ob], high[oOff])        // cover the swing (sweep) wick
+            sObL := low[ob]
+            sObT := time[ob]
+        else
+            for i = 2 to 2 + obLook
+                if close[i] > open[i]
+                    sObH := high[i]
+                    sObL := low[i]
+                    sObT := time[i]
+                    break
     [bTop[off], bBot[off], bT1[off], bT3[off], bObH[off], bObL[off], bObT[off], bRank[off],
      sTop[off], sBot[off], sT1[off], sT3[off], sObH[off], sObL[off], sObT[off], sRank[off]]
 
