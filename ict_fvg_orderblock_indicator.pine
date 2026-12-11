@@ -14,8 +14,9 @@
 //   Bullish OB  : last DOWN-close candle at/before the bullish FVG's candle 1
 //   Bearish OB  : last UP-close candle at/before the bearish FVG's candle 1
 //
-//  Zones come from the "Zone timeframe" (default 15m, completed candles only,
-//  no repainting) and extend right until mitigated / invalidated.
+//  Zones come from the CHART timeframe by default (5m chart → 5m FVG/OB only,
+//  15m chart → 15m only, ...). Optionally a fixed zone timeframe (completed
+//  candles only, no repainting). Zones extend right until mitigated / invalidated.
 //  By default only the FIRST 2 FVGs (and their OBs) of each swing leg are shown:
 //  bullish = first 2 after the swing low the up-move started from,
 //  bearish = first 2 after the swing high the down-move started from.
@@ -29,7 +30,8 @@ indicator("ICT Sweep · MSS · FVG · OB Marker", shorttitle = "ICT Sweep/MSS/FV
 
 // ─────────────────────────────── Inputs ────────────────────────────────────
 grpTf    = "Timeframe"
-zoneTfIn = input.timeframe("15", "Zone timeframe", group = grpTf, tooltip = "Timeframe the FVGs and order blocks are detected on. Leave empty to use the chart timeframe. Must be >= chart timeframe.")
+useChart = input.bool(true, "FVG / OB from the chart timeframe only", group = grpTf, tooltip = "On: a 5m chart shows only 5m FVGs and OBs, a 15m chart only 15m, a 1H chart only 1H, and so on. Off: use the fixed zone timeframe below on every chart.")
+zoneTfIn = input.timeframe("15", "Fixed zone timeframe (when the box above is off)", group = grpTf, tooltip = "Timeframe the FVGs and order blocks are detected on when 'chart timeframe only' is off. Must be >= chart timeframe.")
 
 grpF      = "Fair value gaps"
 showBullF = input.bool(true, "Bullish FVG", inline = "bf", group = grpF)
@@ -92,7 +94,7 @@ weekEnd = time_close("W")
 extEndT = extUntil == "End of day" ? dayEnd : extUntil == "End of week" ? weekEnd : na
 
 // ───────────────────────────── Timeframe ───────────────────────────────────
-eTf   = zoneTfIn == "" ? timeframe.period : zoneTfIn
+eTf   = useChart or zoneTfIn == "" ? timeframe.period : zoneTfIn
 eSame = timeframe.in_seconds(eTf) == timeframe.in_seconds()
 eOff  = eSame ? 0 : 1
 eLook = eSame ? barmerge.lookahead_off : barmerge.lookahead_on

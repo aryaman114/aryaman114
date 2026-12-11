@@ -9,7 +9,8 @@
 //|   Bearish FVG : high[candle 3] < low[candle 1]                    |
 //|   Bullish OB  : last DOWN-close candle at/before FVG candle 1     |
 //|   Bearish OB  : last UP-close candle at/before FVG candle 1       |
-//|  Zones are detected on the Zone timeframe (default M15) and       |
+//|  Zones are detected on the CHART timeframe by default (5m chart = |
+//|  5m zones only); optionally on a fixed zone timeframe, and        |
 //|  extend right until mitigated / invalidated.                      |
 //|  Dashed line inside each FVG = 50% midpoint (EA entry level).     |
 //|  By default only the first 2 FVGs (+ OBs) of each swing leg show. |
@@ -18,7 +19,7 @@
 //+------------------------------------------------------------------+
 #property copyright   "ICT Sweep-MSS-FVG"
 #property version     "1.00"
-#property description "Marks ICT liquidity sweeps and MSS (chart timeframe), plus fair value gaps (with 50% line) and order blocks from a chosen timeframe (default M15)."
+#property description "Marks ICT liquidity sweeps and MSS (chart timeframe), plus fair value gaps (with 50% line) and order blocks from the chart timeframe (or a fixed timeframe)."
 #property indicator_chart_window
 #property indicator_buffers 0
 #property indicator_plots   0
@@ -44,7 +45,8 @@ enum ENUM_EXT_UNTIL
   };
 
 input group "Timeframe"
-input ENUM_TIMEFRAMES InpZoneTF  = PERIOD_M15;   // Zone timeframe (PERIOD_CURRENT = chart)
+input bool            InpUseChartTF = true;      // FVG / OB from the chart timeframe only (5m chart = 5m zones)
+input ENUM_TIMEFRAMES InpZoneTF  = PERIOD_M15;   // Fixed zone timeframe (when the option above is off)
 input int             InpBars    = 500;          // Zone-TF candles to scan
 
 input group "Fair value gaps"
@@ -775,7 +777,7 @@ void AlertStructure()
 //+------------------------------------------------------------------+
 int OnInit()
   {
-   g_etf = (InpZoneTF == PERIOD_CURRENT) ? (ENUM_TIMEFRAMES)_Period : InpZoneTF;
+   g_etf = (InpUseChartTF || InpZoneTF == PERIOD_CURRENT) ? (ENUM_TIMEFRAMES)_Period : InpZoneTF;
    if(PeriodSeconds(g_etf) < PeriodSeconds((ENUM_TIMEFRAMES)_Period))
       Print("Note: zone timeframe is lower than the chart timeframe; zones may look crowded.");
    g_tag = StringSubstr(EnumToString(g_etf), 7);

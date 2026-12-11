@@ -275,7 +275,7 @@ This is a separate indicator that marks every part of the setup on the chart: **
 - Each swing level can only be swept once. An MSS is only marked after a sweep, so a plain break of structure with no sweep before it isn't labelled as an MSS.
 - Optional **"Only mark in the HTF bias direction"**: with this on, it marks only SSL sweeps and bullish MSS while the 4H bias is bullish, and only BSL sweeps and bearish MSS while it's bearish. This is the same filter the strategy uses. It's **off by default**, so you see both sides.
 
-### FVG + order block (zone timeframe, default 15m)
+### FVG + order block (chart timeframe by default)
 | Zone | Definition | Box | Removed / greyed out when |
 |---|---|---|---|
 | Bullish FVG (green) | `low[candle 3] > high[candle 1]` | high of candle 1 → low of candle 3, with a dashed **50% line** (the entry level) | Price fills the gap (default). Can be set to "touches 50%" or "touches zone" |
@@ -283,18 +283,19 @@ This is a separate indicator that marks every part of the setup on the chart: **
 | Bullish OB (blue) | Last **down-close** candle at or before the bullish FVG's candle 1 | Candle high → low | A candle **closes** below the OB (default), or wicks below it |
 | Bearish OB (orange) | Last **up-close** candle at or before the bearish FVG's candle 1 | Candle high → low | A candle **closes** above the OB (default), or wicks above it |
 
-- **Zone timeframe: 15m by default.** It only uses completed candles, so the zones don't change after the fact. On a 1m, 3m or 5m chart you still see the 15m zones. Set the zone timeframe to the chart timeframe to mark chart-timeframe zones instead.
+- **FVG / OB from the chart timeframe only** (on by default). You only see the FVGs and OBs of the timeframe you have open: a 5m chart shows 5m zones, a 15m chart shows 15m zones, a 1H chart shows 1H zones, and so on. Switching the chart timeframe redraws the zones for the new timeframe.
+- To see one fixed timeframe's zones on every chart (for example 15m zones on a 5m chart, as the strategy uses for entries), turn the option off and set *Fixed zone timeframe*. A fixed timeframe only uses completed candles, so the zones don't change after the fact.
 - Active zones extend to the right until price mitigates them. By default it keeps the latest 8 zones of each type. Turn on *Keep mitigated zones* to see old zones in grey.
 
 ### Only the first 2 FVGs + OBs of each swing leg (default)
-After every swing, the indicator shows only the **first 2 FVGs** of the move away from it, plus their order blocks. FVGs that form later in the same move are hidden. Each zone is numbered, for example `15m FVG ▲ #1`, `15m FVG ▲ #2`, `15m OB ▲ #1`.
+After every swing, the indicator shows only the **first 2 FVGs** of the move away from it, plus their order blocks. FVGs that form later in the same move are hidden. Each zone is numbered and tagged with its timeframe, for example `15m FVG ▲ #1`, `15m FVG ▲ #2`, `15m OB ▲ #1`.
 
 | Side | The move (leg) starts at | Count restarts when |
 |---|---|---|
-| Bullish FVG / OB | The **swing low**: the lowest low since the last confirmed 15m swing high | A new swing high is confirmed (the next leg starts at the low after it), or price makes a lower low |
-| Bearish FVG / OB | The **swing high**: the highest high since the last confirmed 15m swing low | A new swing low is confirmed, or price makes a higher high |
+| Bullish FVG / OB | The **swing low**: the lowest low since the last confirmed swing high (zone timeframe) | A new swing high is confirmed (the next leg starts at the low after it), or price makes a lower low |
+| Bearish FVG / OB | The **swing high**: the highest high since the last confirmed swing low (zone timeframe) | A new swing low is confirmed, or price makes a higher high |
 
-- Swings are measured on the zone timeframe (15m), with 3 candles on each side by default (*Leg swing strength*).
+- Swings are measured on the zone timeframe (the chart timeframe by default), with 3 candles on each side by default (*Leg swing strength*).
 - A bullish FVG counts toward the leg only if its first candle is at or after the swing low. For bearish FVGs, the first candle must be at or after the swing high.
 - Change **N** to show more FVGs per leg (for example 3). Turn off *Only show the first N FVGs + OBs of each swing leg* to see every FVG again.
 - Rare edge case: a swing is only confirmed 3 candles later. If price turns and forms FVGs within those 3 candles, those first FVGs can be missed. The count is still correct for the FVGs that form after the swing is confirmed.
