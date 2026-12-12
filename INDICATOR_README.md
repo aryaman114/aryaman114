@@ -42,9 +42,9 @@ It only draws on the chart and does not place trades. The strategy (`ict_sweep_m
 - **Chart timeframe:** zones come from the timeframe you have open. A 5m chart shows 5m zones, a 15m chart shows 15m zones, and so on.
 - **When zones disappear:** an FVG is removed when price fills it (full fill by default). An OB is removed when a candle closes through it.
 
----
-
 ![Correct FVG marking](docs/fvg_rule.png)
+
+---
 
 ## 3. Settings
 
@@ -84,7 +84,7 @@ The MT5 inputs use the same names. MT5 also has *Zone-TF candles to scan* (500),
 ## 4. Reading a buy setup (a sell is the mirror image)
 
 1. **4H bias is bullish.** The 4H candle closed above the last 4H swing high. You can turn on *Only mark in the HTF bias direction* to filter for this.
-2. **SSL sweep** appears: liquidity below a swing low was taken.
+2. **SSL sweep** appears: liquidity below a swing low was taken. *(Sweep and MSS marks are off by default; turn them on in Liquidity sweep + MSS to see steps 2 and 3.)*
 3. **MSS ▲** appears: structure has shifted up.
 4. A green **FVG ▲ #1** appears, with the blue **OB ▲ #1** directly **below** it.
 5. Place a **buy limit at the FVG's 50% line**. Put the **SL at the OB low**, and the **TP at 1.5 × risk**.
@@ -101,7 +101,7 @@ The MT5 inputs use the same names. MT5 also has *Zone-TF candles to scan* (500),
 - New bullish or bearish order block
 - Price tapped the 50% of a bullish or bearish FVG
 
-**MT5:** turn on *Popup alert* or *Push notification* in the indicator inputs.
+**MT5:** turn on *Popup alert* or *Push notification* in the indicator inputs. Sweep and MSS alerts only fire when *Mark liquidity sweeps* / *Mark MSS* are turned on.
 
 ---
 
