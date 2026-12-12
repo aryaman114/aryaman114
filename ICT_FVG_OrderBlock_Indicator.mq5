@@ -47,6 +47,13 @@ enum ENUM_OB_RULE
    OB_LAST    = 2   // Last opposite candle before FVG
   };
 
+enum ENUM_LEG_MODE
+  {
+   LEG_FIRST_LAST = 0,  // First and last
+   LEG_FIRST_N    = 1,  // First N
+   LEG_ALL        = 2   // All
+  };
+
 enum ENUM_EXT_UNTIL
   {
    EXT_MITIGATION = 0,   // Mitigation (right edge)
@@ -94,8 +101,8 @@ input color           InpColMssUp    = clrSeaGreen;     // Bullish MSS colour
 input color           InpColMssDn    = clrCrimson;      // Bearish MSS colour
 
 input group "Swing legs"
-input bool  InpLegOnly = true;      // Only show the first N FVGs + OBs of each swing leg
-input int   InpLegN    = 2;         // N (FVGs per swing leg)
+input ENUM_LEG_MODE InpLegMode = LEG_FIRST_LAST;   // FVGs + OBs shown per swing leg
+input int   InpLegN    = 2;         // N (only for "First N")
 input int   InpLegLen  = 3;         // Leg swing strength (zone-TF bars each side)
 
 input group "Extended lines"
@@ -127,6 +134,8 @@ struct Zone
    datetime t3;      // candle that completed the pattern (zone exists after it)
    datetime tDead;   // time it was mitigated, 0 = still live
    int      rank;    // FVG number within its swing leg (1 = first), 0 = not ranked
+   int      leg;     // swing-leg id (per side)
+   bool     hide;    // "First and last": hidden because a newer FVG of the same leg exists
   };
 
 Zone            Z[];
@@ -168,12 +177,29 @@ bool            g_structFirst   = true;
 const string    SPREFIX = "ICTSTR_";
 
 //+------------------------------------------------------------------+
-void AddZone(bool bull, bool ob, double top, double bot, datetime t1, datetime t3, int rank = 0)
+void AddZone(bool bull, bool ob, double top, double bot, datetime t1, datetime t3, int rank = 0, int leg = 0)
   {
    int n = ArraySize(Z);
    ArrayResize(Z, n + 1);
    Z[n].bull = bull; Z[n].ob = ob; Z[n].top = top; Z[n].bot = bot;
    Z[n].t1 = t1; Z[n].t3 = t3; Z[n].tDead = 0; Z[n].rank = rank;
+   Z[n].leg = leg; Z[n].hide = false;
+  }
+
+// "First and last": hide every ranked zone that is neither rank 1 nor the highest rank of its leg
+void HideMiddle()
+  {
+   int n = ArraySize(Z);
+   for(int a = 0; a < n; a++)
+     {
+      if(Z[a].rank < 2) continue;
+      for(int b = 0; b < n; b++)
+         if(Z[b].bull == Z[a].bull && Z[b].leg == Z[a].leg && Z[b].rank > Z[a].rank)
+           {
+            Z[a].hide = true;
+            break;
+           }
+     }
   }
 
 bool IsDead(const Zone &z, const MqlRates &c, bool completed)
@@ -197,6 +223,7 @@ bool IsDead(const Zone &z, const MqlRates &c, bool completed)
 
 bool Shown(const Zone &z)
   {
+   if(z.hide) return false;
    if(z.ob) return z.bull ? InpShowBullO : InpShowBearO;
    return z.bull ? InpShowBullF : InpShowBearF;
   }
@@ -239,6 +266,7 @@ bool Compute(datetime &lastDone)
    int    L = InpLegLen;
    double bAncLow  = 0, sAncHigh = 0;
    int    bAncI = -1, sAncI = -1, bCount = 0, sCount = 0;
+   int    bLeg = 0, sLeg = 0;                                   // swing-leg ids
 
    for(int i = 0; i < n; i++)
      {
@@ -274,37 +302,37 @@ bool Compute(datetime &lastDone)
          int lk = i;
          for(int k = i - 1; k >= p + 1; k--)
             if(E[k].low < E[lk].low) lk = k;
-         bAncLow = E[lk].low; bAncI = lk; bCount = 0;
+         bAncLow = E[lk].low; bAncI = lk; bCount = 0; bLeg++;
          for(int c = lk + 2; c <= i - 1; c++)
             if(BullFvg(E, c)) bCount++;
         }
       else if(bAncI < 0 || E[i].low < bAncLow)
-        { bAncLow = E[i].low; bAncI = i; bCount = 0; }
+        { bAncLow = E[i].low; bAncI = i; bCount = 0; bLeg++; }
 
       if(pivL)
         {
          int hk = i;
          for(int k = i - 1; k >= p + 1; k--)
             if(E[k].high > E[hk].high) hk = k;
-         sAncHigh = E[hk].high; sAncI = hk; sCount = 0;
+         sAncHigh = E[hk].high; sAncI = hk; sCount = 0; sLeg++;
          for(int c = hk + 2; c <= i - 1; c++)
             if(BearFvg(E, c)) sCount++;
         }
       else if(sAncI < 0 || E[i].high > sAncHigh)
-        { sAncHigh = E[i].high; sAncI = i; sCount = 0; }
+        { sAncHigh = E[i].high; sAncI = i; sCount = 0; sLeg++; }
 
       bool bullFvg = BullFvg(E, i);
       bool bearFvg = BearFvg(E, i);
       int  bRank = 0, sRank = 0;
       if(bullFvg && bAncI >= 0 && i - 2 >= bAncI) { bCount++; bRank = bCount; }
       if(bearFvg && sAncI >= 0 && i - 2 >= sAncI) { sCount++; sRank = sCount; }
-      bool bOK = !InpLegOnly || (bRank >= 1 && bRank <= InpLegN);
-      bool sOK = !InpLegOnly || (sRank >= 1 && sRank <= InpLegN);
+      bool bOK = InpLegMode == LEG_ALL || (bRank >= 1 && (InpLegMode == LEG_FIRST_LAST || bRank <= InpLegN));
+      bool sOK = InpLegMode == LEG_ALL || (sRank >= 1 && (InpLegMode == LEG_FIRST_LAST || sRank <= InpLegN));
 
       // bullish FVG (+ OB)
       if(bullFvg && bOK)
         {
-         AddZone(true, false, E[i].low, E[i - 2].high, E[i - 2].time, E[i].time, bRank);
+         AddZone(true, false, E[i].low, E[i - 2].high, E[i - 2].time, E[i].time, bRank, bLeg);
          int    ob = -1;
          double obH = 0, obL = 0;
          if(InpObRule == OB_CANDLE1)
@@ -328,14 +356,14 @@ bool Compute(datetime &lastDone)
                if(E[j].close < E[j].open) { ob = j; obH = E[j].high; obL = E[j].low; break; }
          if(ob >= 0 && E[ob].time != lastBObT)
            {
-            AddZone(true, true, obH, obL, E[ob].time, E[i].time, bRank);
+            AddZone(true, true, obH, obL, E[ob].time, E[i].time, bRank, bLeg);
             lastBObT = E[ob].time;
            }
         }
       // bearish FVG (+ OB)
       if(bearFvg && sOK)
         {
-         AddZone(false, false, E[i - 2].low, E[i].high, E[i - 2].time, E[i].time, sRank);
+         AddZone(false, false, E[i - 2].low, E[i].high, E[i - 2].time, E[i].time, sRank, sLeg);
          int    ob = -1;
          double obH = 0, obL = 0;
          if(InpObRule == OB_CANDLE1)
@@ -359,11 +387,12 @@ bool Compute(datetime &lastDone)
                if(E[j].close > E[j].open) { ob = j; obH = E[j].high; obL = E[j].low; break; }
          if(ob >= 0 && E[ob].time != lastSObT)
            {
-            AddZone(false, true, obH, obL, E[ob].time, E[i].time, sRank);
+            AddZone(false, true, obH, obL, E[ob].time, E[i].time, sRank, sLeg);
             lastSObT = E[ob].time;
            }
         }
      }
+   if(InpLegMode == LEG_FIRST_LAST) HideMiddle();
    return true;
   }
 
@@ -530,7 +559,9 @@ void Redraw()
          if(InpShowText)
            {
             string txt = g_tag + (Z[k].ob ? " OB " : " FVG ") + (Z[k].bull ? "bull" : "bear") +
-                         (InpLegOnly && Z[k].rank > 0 ? " #" + IntegerToString(Z[k].rank) : "");
+                         (InpLegMode == LEG_ALL || Z[k].rank <= 0 ? "" :
+                          InpLegMode == LEG_FIRST_LAST ? (Z[k].rank == 1 ? " first" : " last") :
+                          " #" + IntegerToString(Z[k].rank));
             DrawText(nm + "_T", Z[k].t1, Z[k].top, txt, Darker(clr));
             ArrayResize(keep, nk + 1); keep[nk++] = nm + "_T";
            }

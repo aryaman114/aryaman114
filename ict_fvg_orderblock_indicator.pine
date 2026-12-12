@@ -23,9 +23,10 @@
 //  Zones come from the CHART timeframe by default (5m chart → 5m FVG/OB only,
 //  15m chart → 15m only, ...). Optionally a fixed zone timeframe (completed
 //  candles only, no repainting). Zones extend right until mitigated / invalidated.
-//  By default only the FIRST 2 FVGs (and their OBs) of each swing leg are shown:
-//  bullish = first 2 after the swing low the up-move started from,
-//  bearish = first 2 after the swing high the down-move started from.
+//  By default only the FIRST and the LAST FVG (and their OBs) of each swing leg are shown:
+//  bullish leg = from the swing low the up-move started from,
+//  bearish leg = from the swing high the down-move started from.
+//  When a newer FVG forms in the same leg it becomes the "last" and the previous "last" is removed.
 //  Dashed line inside each FVG = 50% midpoint (the strategy's entry level).
 //  Extended lines: top / bottom of every FVG and OB (+ OB 50% mean threshold)
 //  run to the right with price labels; optionally kept after mitigation.
@@ -73,8 +74,8 @@ colMssUp    = input.color(#26a69a, "MSS ▲", inline = "sc", group = grpS)
 colMssDn    = input.color(#ef5350, "MSS ▼", inline = "sc", group = grpS)
 
 grpL     = "Swing legs"
-legOnly  = input.bool(true, "Only show the first N FVGs + OBs of each swing leg", group = grpL, tooltip = "Bullish: counted from the swing low the up-move started from. Bearish: counted from the swing high the down-move started from. Count restarts at every new swing.")
-legN     = input.int(2, "N (FVGs per swing leg)", minval = 1, maxval = 10, group = grpL)
+legMode  = input.string("First and last", "FVGs + OBs shown per swing leg", options = ["First and last", "First N", "All"], group = grpL, tooltip = "First and last (default): only the FIRST FVG (+ its OB) of each swing leg and the LAST (most recent) one. When a newer FVG forms in the same leg, the previous 'last' is removed. First N: the first N FVGs of each leg. All: every FVG. Bullish legs are counted from the swing low the up-move started from, bearish legs from the swing high the down-move started from.")
+legN     = input.int(2, "N (only for 'First N')", minval = 1, maxval = 10, group = grpL)
 legLen   = input.int(3, "Leg swing strength (zone-TF bars each side)", minval = 1, group = grpL)
 
 grpX       = "Extended lines"
@@ -284,6 +285,7 @@ type Zone
     array<line>  xl        // extended edge lines (top, bottom, OB 50%)
     array<label> xp        // price labels for the extended lines
     int   endT             // end of day / week for the lines (na = run until mitigation)
+    bool  gone = false     // removed because a newer "last" FVG of the same leg replaced it
 
 var array<Zone> bullFz = array.new<Zone>()
 var array<Zone> bearFz = array.new<Zone>()
@@ -331,6 +333,11 @@ deleteZone(Zone z) =>
     for lb in z.xp
         label.delete(lb)
 
+// remove a zone that is no longer the "last" of its leg (updateZones drops it from its array)
+removeZone(Zone z) =>
+    z.gone := true
+    deleteZone(z)
+
 pushZone(array<Zone> arr, Zone z) =>
     array.push(arr, z)
     if array.size(arr) > maxZones
@@ -342,6 +349,9 @@ updateZones(array<Zone> arr) =>
     if array.size(arr) > 0
         for i = array.size(arr) - 1 to 0
             z   = array.get(arr, i)
+            if z.gone
+                array.remove(arr, i)
+                continue
             mid = (z.top + z.bot) / 2.0
             bool dead = false
             if z.isOb
@@ -402,32 +412,75 @@ bool newBearF = false
 bool newBullO = false
 bool newBearO = false
 
-bLegOK = not legOnly or (bRank >= 1 and bRank <= legN)
-sLegOK = not legOnly or (sRank >= 1 and sRank <= legN)
-bTagN  = legOnly ? " #" + str.tostring(bRank) : ""
-sTagN  = legOnly ? " #" + str.tostring(sRank) : ""
+firstLast = legMode == "First and last"
+bLegOK = legMode == "All" or (bRank >= 1 and (firstLast or bRank <= legN))
+sLegOK = legMode == "All" or (sRank >= 1 and (firstLast or sRank <= legN))
+bTagN  = legMode == "All" ? "" : firstLast ? (bRank == 1 ? " first" : " last") : " #" + str.tostring(bRank)
+sTagN  = legMode == "All" ? "" : firstLast ? (sRank == 1 ? " first" : " last") : " #" + str.tostring(sRank)
+
+// "First and last": the current leg's latest (non-first) FVG + OB, replaced when a newer one forms
+var Zone bLastF = na
+var Zone bLastO = na
+var Zone sLastF = na
+var Zone sLastO = na
 // on the chart timeframe, draw a new FVG / OB only when candle 3 has CLOSED (no flicker on the live candle)
 confOK = not eSame or barstate.isconfirmed
 
 if confOK and not na(bT3) and bT3 != nz(lastBT3) and bLegOK
     lastBT3 := bT3
+    if firstLast
+        if bRank == 1
+            // new leg: keep the previous leg's last FVG / OB on the chart
+            bLastF := na
+            bLastO := na
+        else
+            // newer FVG in the same leg: it becomes the "last", the previous "last" is removed
+            if not na(bLastF)
+                removeZone(bLastF)
+                bLastF := na
+            if not na(bLastO)
+                removeZone(bLastO)
+                bLastO := na
     if showBullF
         newBullF := true
-        pushZone(bullFz, newZone(bTop, bBot, bT1, true, false, colBullF, zoneTag + " FVG ▲" + bTagN))
+        zf = newZone(bTop, bBot, bT1, true, false, colBullF, zoneTag + " FVG ▲" + bTagN)
+        pushZone(bullFz, zf)
+        if firstLast and bRank >= 2
+            bLastF := zf
     if showBullO and not na(bObT) and bObT != nz(lastBObT)
         lastBObT := bObT
         newBullO := true
-        pushZone(bullOz, newZone(bObH, bObL, bObT, true, true, colBullO, zoneTag + " OB ▲" + bTagN))
+        zo = newZone(bObH, bObL, bObT, true, true, colBullO, zoneTag + " OB ▲" + bTagN)
+        pushZone(bullOz, zo)
+        if firstLast and bRank >= 2
+            bLastO := zo
 
 if confOK and not na(sT3) and sT3 != nz(lastST3) and sLegOK
     lastST3 := sT3
+    if firstLast
+        if sRank == 1
+            sLastF := na
+            sLastO := na
+        else
+            if not na(sLastF)
+                removeZone(sLastF)
+                sLastF := na
+            if not na(sLastO)
+                removeZone(sLastO)
+                sLastO := na
     if showBearF
         newBearF := true
-        pushZone(bearFz, newZone(sTop, sBot, sT1, false, false, colBearF, zoneTag + " FVG ▼" + sTagN))
+        zf = newZone(sTop, sBot, sT1, false, false, colBearF, zoneTag + " FVG ▼" + sTagN)
+        pushZone(bearFz, zf)
+        if firstLast and sRank >= 2
+            sLastF := zf
     if showBearO and not na(sObT) and sObT != nz(lastSObT)
         lastSObT := sObT
         newBearO := true
-        pushZone(bearOz, newZone(sObH, sObL, sObT, false, true, colBearO, zoneTag + " OB ▼" + sTagN))
+        zo = newZone(sObH, sObL, sObT, false, true, colBearO, zoneTag + " OB ▼" + sTagN)
+        pushZone(bearOz, zo)
+        if firstLast and sRank >= 2
+            sLastO := zo
 
 // ───────────────────────── Mitigation / extension ──────────────────────────
 tapBull = updateZones(bullFz)

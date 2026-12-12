@@ -300,16 +300,16 @@ This is a separate indicator that marks every part of the setup on the chart: **
 | Bullish OB (blue) | The candle **below** the bullish FVG (FVG candle 1) | Candle high → low | A candle **closes** below the OB (default), or wicks below it |
 | Bearish OB (orange) | The candle **above** the bearish FVG (FVG candle 1) | Candle high → low | A candle **closes** above the OB (default), or wicks above it |
 
-- **Order block rule: Candle below / above FVG** (default). Every FVG gets its own OB: the candle directly under a bullish FVG, or directly over a bearish FVG. FVG #1 has `OB ▲ #1`, FVG #2 has `OB ▲ #2`.
-- *Swing origin (ICT)*: one OB per swing leg, at the swing low / high where the move started. FVG #1 and #2 share it. If the swing candle is more than *OB search* candles before the FVG, the indicator falls back to the last opposite candle for that FVG.
+- **Order block rule: Candle below / above FVG** (default). Every FVG gets its own OB: the candle directly under a bullish FVG, or directly over a bearish FVG. The first FVG of a leg has `OB ▲ first`, the last one has `OB ▲ last`.
+- *Swing origin (ICT)*: one OB per swing leg, at the swing low / high where the move started. The first and last FVG of the leg share it. If the swing candle is more than *OB search* candles before the FVG, the indicator falls back to the last opposite candle for that FVG.
 - *Last opposite candle before FVG*: one OB for each FVG, the nearest opposite candle before it.
 
 - **FVG / OB from the chart timeframe only** (on by default). You only see the FVGs and OBs of the timeframe you have open: a 5m chart shows 5m zones, a 15m chart shows 15m zones, a 1H chart shows 1H zones, and so on. Switching the chart timeframe redraws the zones for the new timeframe.
 - To see one fixed timeframe's zones on every chart (for example 15m zones on a 5m chart, as the strategy uses for entries), turn the option off and set *Fixed zone timeframe*. A fixed timeframe only uses completed candles, so the zones don't change after the fact.
 - Active zones extend to the right until price mitigates them. By default it keeps the latest 8 zones of each type. Turn on *Keep mitigated zones* to see old zones in grey.
 
-### Only the first 2 FVGs + OBs of each swing leg (default)
-After every swing, the indicator shows only the **first 2 FVGs** of the move away from it, plus their order blocks. FVGs that form later in the same move are hidden. Each zone is numbered and tagged with its timeframe, for example `15m FVG ▲ #1`, `15m FVG ▲ #2`, `15m OB ▲ #1`.
+### Only the first and last FVG + OB of each swing leg (default)
+After every swing, the indicator shows only the **first FVG** of the move away from it and the **last (most recent) FVG** of that move, each with its order block. FVGs in between are hidden. When a newer FVG forms in the same move, it becomes the new "last" and the previous "last" is removed. Each zone is tagged with its timeframe, for example `15m FVG ▲ first`, `15m OB ▲ first`, `15m FVG ▲ last`, `15m OB ▲ last`.
 
 | Side | The move (leg) starts at | Count restarts when |
 |---|---|---|
@@ -318,7 +318,7 @@ After every swing, the indicator shows only the **first 2 FVGs** of the move awa
 
 - Swings are measured on the zone timeframe (the chart timeframe by default), with 3 candles on each side by default (*Leg swing strength*).
 - A bullish FVG counts toward the leg only if its first candle is at or after the swing low. For bearish FVGs, the first candle must be at or after the swing high.
-- Change **N** to show more FVGs per leg (for example 3). Turn off *Only show the first N FVGs + OBs of each swing leg* to see every FVG again.
+- Set *FVGs + OBs shown per swing leg* to **First N** to show the first N FVGs of each leg instead (N = 2 by default), or to **All** to see every FVG.
 - Rare edge case: a swing is only confirmed 3 candles later. If price turns and forms FVGs within those 3 candles, those first FVGs can be missed. The count is still correct for the FVGs that form after the swing is confirmed.
 - The strategy and EA don't use this filter. They trade the FVG that forms after the sweep and MSS.
 

@@ -37,7 +37,7 @@ It only draws on the chart and does not place trades. The strategy (`ict_sweep_m
 | **Bearish OB** | The candle **above** the bearish FVG (candle 1) | Orange box from the candle's high to its low. The dotted line is its 50% level |
 
 - **Stop loss:** at the OB **low** for a buy, and at the OB **high** for a sell.
-- **First 2 FVGs per swing:** by default only FVG #1 and #2 after each swing low or high are shown, each with its own OB (`FVG ▲ #1`, `OB ▲ #1`, ...).
+- **First and last FVG per swing (default):** for each swing leg only the **first** FVG + OB and the **last** (most recent) FVG + OB are shown, labelled `FVG ▲ first` / `OB ▲ first` and `FVG ▲ last` / `OB ▲ last`. When a newer FVG forms in the same leg, it becomes the new "last" and the previous "last" is removed.
 - **Default view:** only **FVGs and OBs** from the chart timeframe are shown. Sweep and MSS marks are off by default, and you can turn them on in *Liquidity sweep + MSS*.
 - **Chart timeframe:** zones come from the timeframe you have open. A 5m chart shows 5m zones, a 15m chart shows 15m zones, and so on.
 - **When zones disappear:** an FVG is removed when price fills it (full fill by default). An OB is removed when a candle closes through it.
@@ -66,7 +66,7 @@ It only draws on the chart and does not place trades. The strategy (`ict_sweep_m
 | | Sweep must close back inside | On | Strict ICT sweep |
 | | Max bars from sweep to MSS | 30 | |
 | | Only mark in the HTF bias direction | Off | On = only mark buys when the 4H bias is bullish and sells when it's bearish |
-| Swing legs | Only show the first N FVGs + OBs | On, N = 2 | Turn off to see every FVG |
+| Swing legs | FVGs + OBs shown per swing leg | First and last | Or *First N* (uses N, default 2), or *All* |
 | | Leg swing strength | 3 | Zone-timeframe candles on each side |
 | Extended lines | Extend lines from FVG / OB | On | Lines at the top, bottom and 50% of each zone, running to the right |
 | | Extend lines until | Mitigation | Or *End of day*, or *End of week* |
