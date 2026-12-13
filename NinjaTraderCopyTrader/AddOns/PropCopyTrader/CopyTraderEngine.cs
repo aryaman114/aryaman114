@@ -520,7 +520,28 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			rt.Config.Enabled = false;
 			rt.Config.Status = "HALTED: " + reason;
 			Log(rt.Config.AccountName + " HALTED: " + reason + ". Flattening.");
+			string positionBefore = rt.Account != null ? PositionSummary(rt.Account) : "unknown";
 			FlattenAccount(rt.Account, reason);
+			SendHaltAlert(rt, reason, positionBefore);
+		}
+
+		private void SendHaltAlert(FollowerRuntime rt, string reason, string positionBefore)
+		{
+			if (settings == null || !settings.TelegramEnabled)
+				return;
+
+			string text = string.Format(
+				"\u26D4 Prop Copy Trader: account HALTED\n\n" +
+				"Account: {0}\nReason: {1}\nPosition before flatten: {2}\nDay P&L: {3}\nLeader: {4}\nTime: {5:yyyy-MM-dd HH:mm:ss}\n\n" +
+				"The account was flattened and copying to it is off. Re-enable it in the Copy Trader window when you are ready.",
+				rt.Config.AccountName, reason, positionBefore, rt.Config.PnlText,
+				leader != null ? leader.Name : settings.LeaderAccountName, DateTime.Now);
+
+			string account = rt.Config.AccountName;
+			TelegramNotifier.Send(settings.TelegramBotToken, settings.TelegramChatId, text, error =>
+				Enqueue(() => Log(error == null
+					? "Telegram alert sent for " + account + "."
+					: "Telegram alert for " + account + " FAILED: " + error)));
 		}
 
 		private void CheckAutoFlatten()

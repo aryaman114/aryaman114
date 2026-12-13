@@ -71,6 +71,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			Grid root = new Grid { Margin = new Thickness(8) };
 			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // leader bar
 			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // options
+			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // telegram
 			root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(3, GridUnitType.Star) }); // followers
 			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // buttons
 			root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(2, GridUnitType.Star) }); // log
@@ -108,9 +109,23 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			Grid.SetRow(opts, 1);
 			root.Children.Add(opts);
 
+			// Row 2: Telegram alerts
+			WrapPanel tg = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+			tg.Children.Add(Check("Telegram alert when an account is halted", "TelegramEnabled",
+				"Sends a Telegram message whenever a follower is halted by its daily loss, profit target or equity floor rule."));
+			tg.Children.Add(Label("Bot token:"));
+			PasswordBox tokenBox = new PasswordBox { Width = 230, Password = settings.TelegramBotToken, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 4, 0) };
+			tokenBox.PasswordChanged += (s, e) => settings.TelegramBotToken = tokenBox.Password;
+			tg.Children.Add(tokenBox);
+			tg.Children.Add(Label("Chat ID:"));
+			tg.Children.Add(Text("TelegramChatId", 120));
+			tg.Children.Add(MakeButton("Send test", (s, e) => SendTelegramTest()));
+			Grid.SetRow(tg, 2);
+			root.Children.Add(tg);
+
 			// Row 2: follower grid
 			grid = BuildGrid();
-			Grid.SetRow(grid, 2);
+			Grid.SetRow(grid, 3);
 			root.Children.Add(grid);
 
 			// Row 3: buttons
@@ -131,12 +146,12 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				buttons.Children.Add(b);
 			lockWhileRunning.Add(addAll);
 			lockWhileRunning.Add(remove);
-			Grid.SetRow(buttons, 3);
+			Grid.SetRow(buttons, 4);
 			root.Children.Add(buttons);
 
 			// Row 4: log
 			ListBox log = new ListBox { ItemsSource = logLines, FontFamily = new FontFamily("Consolas"), FontSize = 11 };
-			Grid.SetRow(log, 4);
+			Grid.SetRow(log, 5);
 			root.Children.Add(log);
 
 			return root;
@@ -222,6 +237,14 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				return "Auto-flatten time must be HH:mm, e.g. 15:55.";
 
 			return null;
+		}
+
+		private void SendTelegramTest()
+		{
+			AddLog("Sending Telegram test message...");
+			TelegramNotifier.Send(settings.TelegramBotToken, settings.TelegramChatId,
+				"\u2705 Prop Copy Trader: test alert. Halt alerts will arrive in this chat.",
+				error => Dispatcher.InvokeAsync(() => AddLog(error == null ? "Telegram test sent. Check your chat." : "Telegram test FAILED: " + error)));
 		}
 
 		private void OnRunningChanged(bool isRunning)

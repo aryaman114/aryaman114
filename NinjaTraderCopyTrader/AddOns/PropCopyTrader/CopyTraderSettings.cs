@@ -84,6 +84,9 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		private bool autoFlattenEnabled;
 		private string autoFlattenTime = "15:55";
 		private bool autoFlattenLeader;
+		private bool telegramEnabled;
+		private string telegramBotToken = string.Empty;
+		private string telegramChatId = string.Empty;
 
 		public string LeaderAccountName { get { return leaderAccountName; } set { Set(ref leaderAccountName, value ?? string.Empty); } }
 
@@ -99,6 +102,15 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		public string AutoFlattenTime { get { return autoFlattenTime; } set { Set(ref autoFlattenTime, value ?? string.Empty); } }
 
 		public bool AutoFlattenLeader { get { return autoFlattenLeader; } set { Set(ref autoFlattenLeader, value); } }
+
+		/// <summary>Send a Telegram message when a follower account is halted by a risk rule.</summary>
+		public bool TelegramEnabled { get { return telegramEnabled; } set { Set(ref telegramEnabled, value); } }
+
+		/// <summary>Token from @BotFather, e.g. 123456789:AA... Stored in settings.xml in plain text.</summary>
+		public string TelegramBotToken { get { return telegramBotToken; } set { Set(ref telegramBotToken, value ?? string.Empty); } }
+
+		/// <summary>Your chat ID (a number; negative for groups).</summary>
+		public string TelegramChatId { get { return telegramChatId; } set { Set(ref telegramChatId, value ?? string.Empty); } }
 
 		public ObservableCollection<FollowerConfig> Followers { get; set; }
 

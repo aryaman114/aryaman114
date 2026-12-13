@@ -49,6 +49,33 @@ Settings are saved to `Documents\NinjaTrader 8\PropCopyTrader\settings.xml`, and
 - **⛔ KILL**: stop copying and flatten the leader **and** every follower.
 - **Enable all / Disable all**, **Refresh accounts**, **Save**.
 
+## Telegram alerts
+
+When a follower is halted by its **Daily loss**, **Profit target** or **Equity floor** rule, the copier flattens it and sends a message like this:
+
+```
+⛔ Prop Copy Trader: account HALTED
+
+Account: APEX-123456-03
+Reason: daily loss limit hit (-$1,250)
+Position before flatten: NQ +2
+Day P&L: -$1,250
+Leader: Sim101
+Time: 2026-12-14 10:42:07
+```
+
+Setup (about 2 minutes):
+
+1. In Telegram, message **@BotFather**, send `/newbot`, and follow the prompts. Copy the **bot token** it gives you (looks like `123456789:AAH...`).
+2. Open a chat with your new bot and press **Start** (or send it any message). A bot can't message you until you do.
+3. Get your **chat ID**: open `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates` in a browser and copy the number after `"chat":{"id":`. For a group, add the bot to the group, send a message there, and use the group's ID (it starts with `-`).
+4. In the Copy Trader window, tick **Telegram alert when an account is halted**, paste the token and chat ID, click **Send test**, and then **Save**.
+
+Notes:
+- The message is sent in the background, so a slow or failed send never delays copying. The result (sent / FAILED + reason) appears in the log.
+- The bot token is saved in plain text in `settings.xml`. Anyone with the token can send messages as your bot (not read your account), so don't share that file.
+- NinjaTrader's PC needs internet access to `api.telegram.org`.
+
 ## How it works
 
 - The add-on listens to the leader account's order events. A new leader order (market, limit, stop, stop-limit, MIT) is copied to each enabled follower with the same side, type, prices and time in force, at the scaled quantity. Copied orders are named `CT <original name>` and marked as automated.
@@ -69,5 +96,5 @@ Settings are saved to `Documents\NinjaTrader 8\PropCopyTrader\settings.xml`, and
 
 - Per-follower trading hours, or news blackout windows.
 - A "copy exits only" mode, or "copy entries without brackets" (follower uses its own ATM).
-- Sounds or Discord/Telegram alerts on halt, rejection or drift.
+- Telegram alerts for rejections, drift, disconnects and the kill switch (halts are already covered).
 - A trailing-drawdown tracker that moves the equity floor up automatically from the session high.
