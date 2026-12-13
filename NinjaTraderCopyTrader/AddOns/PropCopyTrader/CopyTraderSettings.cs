@@ -44,6 +44,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		private string status = "Idle";
 		private string positionText = string.Empty;
 		private string pnlText = string.Empty;
+		private double dayPnl;
+		private bool hasPnl;
 
 		/// <summary>Copy to this account.</summary>
 		public bool Enabled { get { return enabled; } set { Set(ref enabled, value); } }
@@ -72,6 +74,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		[XmlIgnore] public string Status { get { return status; } set { Set(ref status, value); } }
 		[XmlIgnore] public string PositionText { get { return positionText; } set { Set(ref positionText, value); } }
 		[XmlIgnore] public string PnlText { get { return pnlText; } set { Set(ref pnlText, value); } }
+		[XmlIgnore] public double DayPnl { get { return dayPnl; } set { Set(ref dayPnl, value); } }
+		[XmlIgnore] public bool HasPnl { get { return hasPnl; } set { Set(ref hasPnl, value); } }
 	}
 
 	public class CopyTraderSettings : ObservableObject

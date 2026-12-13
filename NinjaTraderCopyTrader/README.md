@@ -6,7 +6,7 @@ You trade the leader as usual (Chart Trader, SuperDOM, ATM strategies, hotkeys, 
 
 ![Prop Copy Trader window: leader account, 10 follower accounts with ratio and risk limits, Telegram alert options, buttons and log](images/copy-trader-window.png)
 
-<sub>Illustration of the add-on window with sample data (drawn from the add-on's layout; colors in NinjaTrader follow your skin).</sub>
+<sub>Illustration of the dashboard with sample data (drawn from the add-on's layout code; colors in NinjaTrader follow your skin).</sub>
 
 > **Check your prop firm's rules first.** Most firms let you copy trades between **your own** accounts at that firm. Many forbid copying to or from other people's accounts, hedging between accounts, or copying between some firms. Some cap how many accounts you may hold. Read your firm's current terms before you use this on evaluation or funded accounts.
 
@@ -44,27 +44,51 @@ Settings are saved to `Documents\NinjaTrader 8\PropCopyTrader\settings.xml`, and
 4. For each follower, set **Ratio**, **Max qty** and the risk limits (see below), then tick **On**.
 5. Click **Start copying**. Test on Sim accounts first: set a Sim account as leader, other Sim accounts as followers, and run a few brackets.
 
-## Follower columns
+## The dashboard
+
+**Top bar:** leader account, **Start / Stop copying**, and the actions you need fast, always visible: **⟲ Sync positions**, **Flatten followers** and **⛔ KILL** (stop copying and flatten the leader and every follower).
+
+**Summary tiles** (updated every second; the border turns green, orange or red when something needs your eye):
+
+| Tile | Shows |
+|---|---|
+| **Copying** | RUNNING (green) since when, or STOPPED |
+| **Leader** | Leader position, day P&L, connected or not |
+| **Followers active** | Active / enabled followers (orange if some enabled accounts aren't active) |
+| **Followers day P&L** | Total of all followers, with the best and worst account |
+| **Needs attention** | Count of drifting, halted, disconnected or rejected accounts (`0 ✓` when all is well) |
+| **Safety** | Auto-flatten time and countdown, Auto-sync and Telegram on/off |
+
+**Tabs:** **Accounts** (the follower grid; its tab shows `⚠ n` when accounts need attention), **Risk & automation**, **Telegram alerts**.
+
+**Activity log** at the bottom: red = problems (rejections, halts, failures, kill switch), orange = warnings (drift, sync, disconnects, flattens). Tick **Problems only** to hide normal lines. Drag the divider above it to resize.
+
+### Accounts tab: follower columns
+
+Status, position and P&L come first so you can scan them while trading; settings follow. Hover any column header for an explanation. Rows that are switched off (including halted accounts) are dimmed.
 
 | Column | What it does |
 |---|---|
 | **On** | Copy to this account. The copier turns it off itself when a risk rule halts the account. |
+| **Follower account** | The account orders are copied to. |
+| **Status** | ● green = Active; ● orange = `DRIFT` (position differs from leader × ratio), Disconnected, Account not found; ● red = `HALTED` or order rejected; ● grey = off/stopped. |
+| **Position / Day P&L** | Live read-outs; P&L is green or red. |
 | **Ratio ×** | Follower quantity = leader quantity × ratio. `1` = same size, `2` = double, `10` = 1 NQ → 10 MNQ. Whole-number ratios work best (see Limitations). |
 | **Max qty** | Hard cap on contracts per order **and** on net position. Set it to your firm's max contracts. `0` = no cap. |
 | **Daily loss $** | When today's P&L (realized + unrealized) reaches −value: flatten, halt, and stop copying to this account. |
 | **Profit target $** | When today's P&L reaches +value: flatten and halt. Use it to lock in an evaluation pass or respect daily consistency rules. |
 | **Equity floor $** | Flatten and halt when account equity falls to this value. Set it a buffer **above** your trailing drawdown liquidation level. |
 | **Symbol map** | Trade a different contract on this follower, e.g. `NQ=MNQ; ES=MES`. The expiry month is kept. |
-| Position / Day P&L / Status | Live read-outs. Status shows `DRIFT` when the follower's position differs from leader × ratio. |
 
-## Global options and buttons
+Below the grid: **+ Add follower**, **+ Add all connected**, **− Remove selected**, **⟳ Refresh accounts**, **Enable all / Disable all**, **💾 Save**.
 
-- **Auto-sync drift** (+ grace seconds): if a follower's position stays different from leader × ratio for longer than the grace period, the copier cancels that follower's leftover copied orders and corrects the position with a market order. Typical causes: a limit order filled on the leader but not on the follower, a rejection, or a disconnect. It is off by default, and the Status column flags drift either way.
+### Risk & automation and Telegram tabs
+
+![Risk & automation tab (Auto-sync, End of day auto-flatten, per-account limits) and Telegram alerts tab (connection and alert types)](images/copy-trader-tabs.png)
+
+- **Auto-sync drift** (+ seconds): if a follower's position stays different from leader × ratio for longer than this, the copier cancels that follower's leftover copied orders and corrects the position with a market order. Typical causes: a limit order filled on the leader but not on the follower, a rejection, or a disconnect. It is off by default, and the Status column flags drift either way.
 - **Auto-flatten at HH:mm**: at this time (this PC's clock), flatten all followers (and the leader if ticked) and stop copying new orders until tomorrow. Use it for the "flat by close" rule.
-- **Sync positions now**: one-off correction of every follower to leader × ratio.
-- **Flatten followers**: flatten every follower listed.
-- **⛔ KILL**: stop copying and flatten the leader **and** every follower.
-- **Enable all / Disable all**, **Refresh accounts**, **Save**.
+- **Telegram alerts**: the bot token, chat ID, **Send test**, and a switch for each alert type (below).
 
 ## Telegram alerts
 
@@ -141,7 +165,7 @@ Notes:
 | File | What it is |
 |---|---|
 | `CopyTraderAddOn.cs` | Adds **Prop Copy Trader** to Control Center → New |
-| `CopyTraderWindow.cs` | The window: leader, follower grid, options, buttons, log |
+| `CopyTraderWindow.cs` | The dashboard: top bar, summary tiles, Accounts / Risk / Telegram tabs, activity log |
 | `CopyTraderEngine.cs` | Copying, risk rules, drift/auto-sync, kill switch, alerts |
 | `CopyTraderSettings.cs` | Settings model, saved to `settings.xml` |
 | `TelegramNotifier.cs` | Sends Telegram messages in the background |

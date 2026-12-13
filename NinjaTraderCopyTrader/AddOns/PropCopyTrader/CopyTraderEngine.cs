@@ -143,9 +143,12 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 
 		public event Action<string> LogMessage;
 		public event Action<bool> RunningChanged;
-		public event Action<string> LeaderStatusChanged;
+		public event Action<LeaderInfo> LeaderUpdated;
 
 		public bool IsRunning { get { return running; } }
+
+		/// <summary>When copying was last started (null while stopped).</summary>
+		public DateTime? RunningSince { get; private set; }
 
 		public CopyTraderEngine()
 		{
@@ -294,6 +297,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			leader.ExecutionUpdate += OnLeaderExecution;
 			timer = new Timer(_ => Enqueue(OnTick), null, 1000, 1000);
 			running = true;
+			RunningSince = DateTime.Now;
 
 			int enabledCount = followers.Count(f => f.Config.Enabled && f.Account != null);
 			Log(string.Format("Started. Leader {0} -> {1} follower account(s). {2} pre-existing leader order(s) will not be copied.",
@@ -319,6 +323,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 
 			bool wasRunning = running;
 			running = false;
+			RunningSince = null;
 			foreach (FollowerRuntime rt in followers)
 				rt.Config.Status = rt.Halted ? rt.Config.Status : "Stopped";
 
@@ -808,7 +813,9 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				if (equity == 0)
 					equity = acct.Get(AccountItem.CashValue, Currency.UsDollar) + unrealized;
 
-				rt.Config.PnlText = dayPnl.ToString("C0", CultureInfo.GetCultureInfo("en-US"));
+				rt.Config.DayPnl = dayPnl;
+				rt.Config.HasPnl = true;
+				rt.Config.PnlText = Money(dayPnl);
 				rt.Config.PositionText = PositionSummary(acct);
 
 				if (!rt.Halted && rt.Config.Enabled)
@@ -835,8 +842,19 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			FlushAlerts(false);
 
 			if (leader != null)
-				RaiseLeaderStatus(leader.Name + "  |  " + PositionSummary(leader) + "  |  " +
-					(IsConnected(leader) ? "connected" : "DISCONNECTED"));
+			{
+				Account current = FindAccount(leader.Name) ?? leader;
+				double leaderPnl = current.Get(AccountItem.RealizedProfitLoss, Currency.UsDollar)
+					+ current.Get(AccountItem.UnrealizedProfitLoss, Currency.UsDollar);
+				RaiseLeaderUpdated(new LeaderInfo
+				{
+					Name = current.Name,
+					Position = PositionSummary(current),
+					DayPnl = leaderPnl,
+					DayPnlText = Money(leaderPnl),
+					Connected = IsConnected(current)
+				});
+			}
 		}
 
 		private void Halt(FollowerRuntime rt, string reason)
@@ -1454,14 +1472,24 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				handler(value);
 		}
 
-		private void RaiseLeaderStatus(string text)
+		private void RaiseLeaderUpdated(LeaderInfo info)
 		{
-			Action<string> handler = LeaderStatusChanged;
+			Action<LeaderInfo> handler = LeaderUpdated;
 			if (handler != null)
-				handler(text);
+				handler(info);
 		}
 
 		#endregion
+	}
+
+	/// <summary>Leader snapshot for the dashboard, raised once a second while copying.</summary>
+	public sealed class LeaderInfo
+	{
+		public string Name;
+		public string Position;
+		public double DayPnl;
+		public string DayPnlText;
+		public bool Connected;
 	}
 
 	/// <summary>Pure helpers, kept free of NinjaTrader types so they can be unit tested.</summary>
