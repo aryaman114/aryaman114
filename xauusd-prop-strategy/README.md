@@ -30,17 +30,17 @@ Only one position is open at a time, and every trade is closed before its sessio
 
 ---
 
-## 2. Entry rules step by step (M5)
+## 2. Entry rules step by step (M15)
 
 **Short setup** (a long is the mirror image: sell-side sweep, bullish MSS and FVG):
 
 1. **Buy-side liquidity is swept.** During the killzone, price trades **above** one of the session highs or the PDH. A level only counts the **first** time it is taken. A level already taken before the killzone opened is "spent" and ignored.
-2. **MSS.** Within **12 candles** of the sweep, a candle **closes below the last swing low** (a 2-bar swing point) that formed before the sweep.
+2. **MSS.** Within **6 candles (1.5 hours)** of the sweep, a candle **closes below the last swing low** (a 2-bar swing point) that formed before the sweep.
 3. **Displacement FVG.** The down-move from the sweep to the MSS leaves a **bearish FVG**: candle 1's low is above candle 3's high. The middle candle must be bearish with a **body ≥ 0.8 × ATR(14)**, and the gap must be at least 0.1 × ATR. The most recent such FVG is used (or the one formed right after the MSS candle).
 4. **Sell limit** at the **bottom edge of the FVG**, where price first touches it on a retrace. You can switch this to the **50% level (consequent encroachment)**.
 5. **Stop loss:** sweep high + 0.1 × ATR. If that's closer than 0.3 × ATR it is widened to 0.3 × ATR. The setup is skipped if the stop is wider than 4 × ATR.
 6. **Take profit:** 2R.
-7. **Cancel** the limit if it isn't filled within **12 candles**, if price reaches the target first, or when the killzone ends.
+7. **Cancel** the limit if it isn't filled within **8 candles (2 hours)**, if price reaches the target first, or when the killzone ends.
 
 **Optional filters (off by default):**
 - **Premium/discount:** sell only if the entry is in the upper half of the sweep leg, buy only in the lower half.
@@ -104,7 +104,7 @@ The EA saves its state (day start equity, high-water mark, halts) in terminal gl
 
 ## 6. Using the TradingView version
 
-1. Open **XAUUSD on a 5-minute chart** (OANDA, FOREXCOM or your broker's feed).
+1. Open **XAUUSD on a 15-minute chart** (OANDA, FOREXCOM or your broker's feed).
 2. **Pine Editor → paste `xauusd_session_prop.pine` → Add to chart.**
 3. Settings → Properties: set the initial capital to your challenge size. Commission is preset to $7 per lot ($0.07 per oz).
 

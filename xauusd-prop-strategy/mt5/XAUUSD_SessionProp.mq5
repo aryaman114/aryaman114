@@ -61,9 +61,9 @@ input int  InpNewsMinsAfter   = 30;   // Minutes after news
 input bool InpCloseBeforeNews = true; // Close open trades inside the news window
 
 input group "=== ICT 2022 model ==="
-input ENUM_TIMEFRAMES InpEntryTF        = PERIOD_M5;      // Entry timeframe
+input ENUM_TIMEFRAMES InpEntryTF        = PERIOD_M15;     // Entry timeframe
 input int             InpSwingStrength  = 2;              // Swing point strength (bars each side)
-input int             InpMaxBarsToMSS   = 12;             // Max bars from sweep to MSS
+input int             InpMaxBarsToMSS   = 6;              // Max bars from sweep to MSS (6 x M15 = 1.5 h)
 input double          InpDispBodyATR    = 0.8;            // Displacement candle body >= ATR x
 input double          InpMinFVGATR      = 0.1;            // Min FVG size (ATR x)
 input ENUM_FVG_ENTRY  InpFVGEntry       = FVG_ENTRY_EDGE; // Limit-order price inside the FVG
@@ -71,7 +71,7 @@ input double          InpSLBufferATR    = 0.1;            // SL buffer beyond th
 input double          InpMinSLATR       = 0.3;            // Min SL distance (ATR x), widened if smaller
 input double          InpMaxSLATR       = 4.0;            // Skip setup if SL distance > ATR x
 input double          InpRR             = 2.0;            // Reward:risk
-input int             InpFVGExpiryBars  = 12;             // Cancel unfilled limit after N bars
+input int             InpFVGExpiryBars  = 8;              // Cancel unfilled limit after N bars (8 x M15 = 2 h)
 input bool            InpUsePDLevels    = true;           // Previous-day high/low as liquidity
 input bool            InpPremiumDiscount = false;         // Sell only in premium / buy only in discount
 input bool            InpUseBias        = false;          // H1 EMA bias filter
