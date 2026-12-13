@@ -1,6 +1,6 @@
-# XAUUSD Session Strategy for Prop-Firm Accounts
+# XAUUSD ICT 2022 Model for Prop-Firm Accounts
 
-A rule-based gold (XAUUSD) strategy that **trades only the Asia and New York sessions**. Its risk controls are built to pass and keep prop-firm accounts (FTMO, FundedNext, The5ers and similar).
+A rule-based gold (XAUUSD) strategy built on the **ICT 2022 entry model** that **trades only the Asia and New York killzones**. Its risk controls are built to pass and keep prop-firm accounts (FTMO, FundedNext, The5ers and similar).
 
 | File | What it is |
 |---|---|
@@ -11,63 +11,53 @@ A rule-based gold (XAUUSD) strategy that **trades only the Asia and New York ses
 
 ---
 
-## 1. The idea
+## 1. The idea: ICT 2022 entry model
 
-Gold behaves very differently in each session, so each session uses its own module:
+Each trade follows the ICT 2022 mentorship entry model, and is only taken inside the **Asia or New York killzone**:
 
-| Session (New York time) | Typical gold behaviour | Module |
+1. **Liquidity sweep:** price trades through a level where stops sit (a session high/low or the previous day's high/low).
+2. **Market structure shift (MSS) with displacement:** price reverses hard and **closes through the last swing point** in the other direction. The move must leave a **fair value gap (FVG)**.
+3. **Entry:** a **limit order inside the FVG**, waiting for price to retrace into it.
+4. **Stop** beyond the sweep's extreme. **Target** at a fixed 2R.
+
+| Killzone (New York time) | Liquidity it hunts | Close all trades at |
 |---|---|---|
-| **Asia** 20:00 – 02:30 | Low volume, ranges, false breaks | **Mean reversion**: fade moves to the range edges |
-| London 02:30 – 08:00 | *Not traded* | Only observed. Its action sets up the NY range |
-| **New York** 08:00 – 13:30 | Data releases, COMEX open, highest volume, trends | **Range breakout**: trade the expansion out of the pre-open range |
+| **Asia** 20:00 – 00:00 | Prior NY session high/low (07:00–16:00), previous-day high/low | 02:00 |
+| London 02:00 – 05:00 | *Not traded.* Its range becomes liquidity for NY | — |
+| **New York** 07:00 – 11:00 | Asia range high/low (20:00–00:00), London range high/low (02:00–05:00), previous-day high/low | 13:30 |
 
 Only one position is open at a time, and every trade is closed before its session ends. **No overnight or weekend holding**, which many prop firms restrict.
 
 ---
 
-## 2. Asia module: mean reversion (M15)
+## 2. Entry rules step by step (M5)
 
-**Entry window:** 20:00 – 01:30 NY. **Hard close:** 02:30 NY, before the London open.
-The Sunday-evening week open is skipped by default because of gaps.
+**Short setup** (a long is the mirror image: sell-side sweep, bullish MSS and FVG):
 
-**Long setup** (short is the mirror image):
-1. The last closed candle's **wick went below the lower Bollinger Band (20, 2.0)**,
-2. the candle **closed back inside** the band, and it is a **bullish** candle,
-3. **RSI(14) ≤ 30** on this candle or the one before it.
+1. **Buy-side liquidity is swept.** During the killzone, price trades **above** one of the session highs or the PDH. A level only counts the **first** time it is taken. A level already taken before the killzone opened is "spent" and ignored.
+2. **MSS.** Within **12 candles** of the sweep, a candle **closes below the last swing low** (a 2-bar swing point) that formed before the sweep.
+3. **Displacement FVG.** The down-move from the sweep to the MSS leaves a **bearish FVG**: candle 1's low is above candle 3's high. The middle candle must be bearish with a **body ≥ 0.8 × ATR(14)**, and the gap must be at least 0.1 × ATR. The most recent such FVG is used (or the one formed right after the MSS candle).
+4. **Sell limit** at the **bottom edge of the FVG**, where price first touches it on a retrace. You can switch this to the **50% level (consequent encroachment)**.
+5. **Stop loss:** sweep high + 0.1 × ATR. If that's closer than 0.3 × ATR it is widened to 0.3 × ATR. The setup is skipped if the stop is wider than 4 × ATR.
+6. **Take profit:** 2R.
+7. **Cancel** the limit if it isn't filled within **12 candles**, if price reaches the target first, or when the killzone ends.
 
-**Orders:**
-- **Stop loss:** signal-candle low − 0.3 × ATR(14). Skipped if the stop is wider than 2 × ATR.
-- **Take profit:** the Bollinger **middle band**, the "mean" the price reverts to.
-- Skipped if the reward:risk to the middle band is **below 1.0**.
-
----
-
-## 3. New York module: range breakout (M5)
-
-**Range:** high and low from **08:00 to 09:30 NY**. This covers the COMEX open (08:20) and the 08:30 US data releases.
-**Entry window:** 09:30 – 11:30 NY. **Hard close:** 13:30 NY, around the COMEX close.
-
-**Filters:**
-- Range size must be between **0.5× and 2.5× the H1 ATR(14)**. Tiny ranges give fake breaks, and huge ranges mean the move already happened.
-- **Trend:** longs only when H1 EMA50 > EMA200 and the H1 close is above EMA200. Shorts are the opposite.
-- **No chasing:** the breakout candle must close within 0.5 × H1 ATR of the range edge.
-
-**Long setup:** the **first** M5 close above the range high + 0.1 × ATR buffer. Short is the mirror image.
-
-**Orders:**
-- **Stop loss:** range **midpoint** by default. You can switch it to the opposite side of the range.
-- **Take profit:** **2R**.
+**Optional filters (off by default):**
+- **Premium/discount:** sell only if the entry is in the upper half of the sweep leg, buy only in the lower half.
+- **H1 bias:** shorts only when H1 EMA50 < EMA200, longs only when EMA50 > EMA200.
+- The previous-day high/low as liquidity is on by default and can be turned off.
 
 ---
 
-## 4. Trade management (both modules)
+## 3. Trade management
 - **Break-even:** at +1R the stop moves to entry + 0.05R.
 - **Optional ATR trailing stop** after break-even. It is off by default.
-- **Session flatten:** anything still open at the session's hard-close time is closed at market.
+- **Session flatten:** anything still open at the session's close time is closed at market.
+- **Max 1 filled trade per session** and 2 per day. Unfilled or cancelled limit orders don't count.
 
 ---
 
-## 5. Prop-firm risk engine
+## 4. Prop-firm risk engine
 
 Every limit is set **below** the firm's limit, so spread spikes and slippage don't breach your account.
 
@@ -97,7 +87,7 @@ The daily limit resets at **server midnight**. For NY-close brokers (GMT+2/+3) t
 
 ---
 
-## 6. Installing the MT5 EA
+## 5. Installing the MT5 EA
 
 1. In MT5: **File → Open Data Folder → MQL5 → Experts**, then copy `XAUUSD_SessionProp.mq5` there.
 2. Open it in **MetaEditor** and press **Compile** (F7).
@@ -112,21 +102,22 @@ The daily limit resets at **server midnight**. For NY-close brokers (GMT+2/+3) t
 
 The EA saves its state (day start equity, high-water mark, halts) in terminal global variables, so a restart does not reset your limits. To fully reset after a new challenge, press **F3** in MT5 and delete the variables starting with `XSP_`.
 
-## 7. Using the TradingView version
+## 6. Using the TradingView version
 
-1. Open **XAUUSD on a 15-minute chart** (OANDA, FOREXCOM or your broker's feed).
+1. Open **XAUUSD on a 5-minute chart** (OANDA, FOREXCOM or your broker's feed).
 2. **Pine Editor → paste `xauusd_session_prop.pine` → Add to chart.**
 3. Settings → Properties: set the initial capital to your challenge size. Commission is preset to $7 per lot ($0.07 per oz).
 
-The Pine version runs both modules on the chart timeframe (15m). The MT5 EA runs the NY module on M5, so results will differ a little. The news filter exists only in the MT5 EA.
+The chart shows the liquidity levels during each killzone, triangles where liquidity was swept, a box on each FVG used for an entry, and the limit, stop and target lines. The Pine version follows the bars forward, while the EA re-scans the killzone on every new candle, so a few trades may differ. The news filter exists only in the MT5 EA.
 
 ---
 
-## 8. Checklist before a paid challenge
+## 7. Checklist before a paid challenge
 
 1. **Backtest** in the MT5 Strategy Tester. Use *Every tick based on real ticks*, 2+ years, your prop firm's broker data, and real commission. Look for:
    - Profit factor > 1.3, max drawdown well under 8%, worst losing day under 3%.
-   - Results that hold up **per module**. Test Asia only, then NY only (toggle `InpAsiaEnabled` / `InpNYEnabled`).
+   - Results that hold up **per session**. Test Asia only, then NY only (toggle `InpAsiaEnabled` / `InpNYEnabled`).
+   - Compare FVG edge vs 50% entry, and with/without the premium/discount and H1 bias filters.
 2. **Out-of-sample:** tune on e.g. 2023–2024, then confirm on 2025–2026 without changing anything. If it only works on the tuned period, it is curve-fit.
 3. **Forward test 2–4 weeks on a free trial or demo** from the same prop firm, to confirm their spreads, execution and server time.
 4. **Read your firm's rules.** Check news trading, minimum trading days, consistency rules, EA/copy-trading permissions and whether the daily loss counts from balance or equity. Then adjust the inputs.

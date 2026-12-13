@@ -1,15 +1,17 @@
 //+------------------------------------------------------------------+
 //|                                          XAUUSD_SessionProp.mq5  |
-//|  XAUUSD session strategy for prop-firm accounts.                 |
-//|   - Asia session : Bollinger/RSI mean reversion (ranging market) |
-//|   - NY session   : pre-open range breakout with H1 trend filter  |
+//|  XAUUSD ICT 2022 entry model for prop-firm accounts.             |
+//|  Trades ONLY the Asia and New York killzones:                    |
+//|   1. Liquidity sweep of a session high/low or PDH/PDL            |
+//|   2. Market structure shift (MSS) with displacement              |
+//|   3. Limit entry in the fair value gap (FVG) of the displacement |
 //|  Prop-firm guards: daily loss limit, max drawdown, profit target,|
 //|  news filter, spread filter, trade caps, session flattening.     |
 //+------------------------------------------------------------------+
 #property copyright "aryaman114"
-#property version   "1.00"
-#property description "XAUUSD Asia mean-reversion + New York range-breakout EA"
-#property description "built for prop-firm rules. Trades ONLY Asia and NY sessions."
+#property version   "2.00"
+#property description "XAUUSD ICT 2022 model EA (sweep -> MSS -> FVG entry)"
+#property description "built for prop-firm rules. Trades ONLY Asia and NY killzones."
 
 #include <Trade/Trade.mqh>
 
@@ -20,10 +22,10 @@ enum ENUM_TIME_MODE
    TIME_FIXED_GMT       = 1  // Server has fixed GMT offset (EA handles US DST)
   };
 
-enum ENUM_NY_SL_MODE
+enum ENUM_FVG_ENTRY
   {
-   NY_SL_RANGE_MID      = 0, // Range midpoint
-   NY_SL_RANGE_OPPOSITE = 1  // Opposite side of range
+   FVG_ENTRY_EDGE = 0, // FVG near edge (first touch)
+   FVG_ENTRY_CE   = 1  // FVG 50% (consequent encroachment)
   };
 
 //+------------------------------------------------------------------+
@@ -35,7 +37,7 @@ input ENUM_TIME_MODE InpTimeMode         = TIME_NY_CLOSE_SERVER; // How server t
 input int            InpServerMinusNY    = 7;                    // [NY-close mode] server hours minus NY hours
 input int            InpServerGMTOffset  = 0;                    // [Fixed-GMT mode] server GMT offset (hours)
 input int            InpSlippagePoints   = 30;                   // Max slippage (points)
-input int            InpMaxSpreadPoints  = 40;                   // Max spread to open a trade (points)
+input int            InpMaxSpreadPoints  = 40;                   // Max spread to place a trade (points)
 input bool           InpShowPanel        = true;                 // Show status panel on chart
 
 input group "=== Prop-firm risk ==="
@@ -48,8 +50,8 @@ input double InpInitialBalance      = 0.0;   // Account starting balance (0 = au
 input double InpMaxDrawdownPct      = 8.0;   // Max drawdown % (set BELOW the firm's limit)
 input bool   InpTrailingDrawdown    = false; // Drawdown trails equity high-water mark
 input double InpProfitTargetPct     = 0.0;   // Stop trading once reached (0 = off)
-input int    InpMaxTradesPerSession = 1;     // Max entries per session
-input int    InpMaxTradesPerDay     = 2;     // Max entries per server day
+input int    InpMaxTradesPerSession = 1;     // Max filled entries per session
+input int    InpMaxTradesPerDay     = 2;     // Max filled entries per server day
 input int    InpMaxLossesPerDay     = 2;     // Stop for the day after N losing trades (0 = off)
 
 input group "=== News filter (live/demo only, not in tester) ==="
@@ -58,39 +60,42 @@ input int  InpNewsMinsBefore  = 30;   // Minutes before news
 input int  InpNewsMinsAfter   = 30;   // Minutes after news
 input bool InpCloseBeforeNews = true; // Close open trades inside the news window
 
-input group "=== Asia session: mean reversion (times in New York, HHMM) ==="
-input bool            InpAsiaEnabled     = true;       // Enable Asia module
-input ENUM_TIMEFRAMES InpAsiaTF          = PERIOD_M15; // Signal timeframe
-input int             InpAsiaStart       = 2000;       // Entry window start (20:00 NY)
-input int             InpAsiaEnd         = 130;        // Entry window end (01:30 NY)
-input int             InpAsiaFlat        = 230;        // Close all Asia trades at (02:30 NY)
-input bool            InpAsiaSunday      = false;      // Trade the Sunday-night (week open) session
-input int             InpAsiaBBPeriod    = 20;         // Bollinger period
-input double          InpAsiaBBDev       = 2.0;        // Bollinger deviation
-input int             InpAsiaRSIPeriod   = 14;         // RSI period
-input double          InpAsiaRSILow      = 30.0;       // RSI oversold
-input double          InpAsiaRSIHigh     = 70.0;       // RSI overbought
-input int             InpAsiaATRPeriod   = 14;         // ATR period
-input double          InpAsiaSLBufferATR = 0.3;        // SL buffer beyond signal wick (ATR)
-input double          InpAsiaMaxSLATR    = 2.0;        // Skip if SL distance > this (ATR)
-input double          InpAsiaMinRR       = 1.0;        // Min reward:risk to the middle band
+input group "=== ICT 2022 model ==="
+input ENUM_TIMEFRAMES InpEntryTF        = PERIOD_M5;      // Entry timeframe
+input int             InpSwingStrength  = 2;              // Swing point strength (bars each side)
+input int             InpMaxBarsToMSS   = 12;             // Max bars from sweep to MSS
+input double          InpDispBodyATR    = 0.8;            // Displacement candle body >= ATR x
+input double          InpMinFVGATR      = 0.1;            // Min FVG size (ATR x)
+input ENUM_FVG_ENTRY  InpFVGEntry       = FVG_ENTRY_EDGE; // Limit-order price inside the FVG
+input double          InpSLBufferATR    = 0.1;            // SL buffer beyond the sweep extreme (ATR x)
+input double          InpMinSLATR       = 0.3;            // Min SL distance (ATR x), widened if smaller
+input double          InpMaxSLATR       = 4.0;            // Skip setup if SL distance > ATR x
+input double          InpRR             = 2.0;            // Reward:risk
+input int             InpFVGExpiryBars  = 12;             // Cancel unfilled limit after N bars
+input bool            InpUsePDLevels    = true;           // Previous-day high/low as liquidity
+input bool            InpPremiumDiscount = false;         // Sell only in premium / buy only in discount
+input bool            InpUseBias        = false;          // H1 EMA bias filter
+input int             InpBiasFastEMA    = 50;             // H1 bias fast EMA
+input int             InpBiasSlowEMA    = 200;            // H1 bias slow EMA
 
-input group "=== New York session: range breakout (times in New York, HHMM) ==="
-input bool            InpNYEnabled        = true;            // Enable NY module
-input ENUM_TIMEFRAMES InpNYTF             = PERIOD_M5;       // Signal timeframe
-input int             InpNYRangeStart     = 800;             // Range start (08:00 NY)
-input int             InpNYRangeEnd       = 930;             // Range end = entry start (09:30 NY)
-input int             InpNYEnd            = 1130;            // Entry window end (11:30 NY)
-input int             InpNYFlat           = 1330;            // Close all NY trades at (13:30 NY)
-input double          InpNYMinRangeATR    = 0.5;             // Min range size (H1 ATR multiples)
-input double          InpNYMaxRangeATR    = 2.5;             // Max range size (H1 ATR multiples)
-input double          InpNYBreakBufferATR = 0.1;             // Breakout buffer (signal-TF ATR)
-input double          InpNYMaxChaseATR    = 0.5;             // Skip if close is this far past range (H1 ATR)
-input ENUM_NY_SL_MODE InpNYSLMode         = NY_SL_RANGE_MID; // Stop-loss placement
-input double          InpNYRR             = 2.0;             // Reward:risk
-input bool            InpNYTrendFilter    = true;            // Require H1 EMA trend alignment
-input int             InpNYFastEMA        = 50;              // H1 fast EMA
-input int             InpNYSlowEMA        = 200;             // H1 slow EMA
+input group "=== Asia killzone (New York time, HHMM) ==="
+input bool InpAsiaEnabled  = true; // Enable Asia session
+input int  InpAsiaStart    = 2000; // Killzone start (20:00 NY)
+input int  InpAsiaEnd      = 0;    // Killzone end (00:00 NY)
+input int  InpAsiaFlat     = 200;  // Close all Asia trades at (02:00 NY)
+input bool InpAsiaSunday   = false;// Trade the Sunday-night (week open) session
+input int  InpAsiaRefStart = 700;  // Liquidity range start: prior NY session (07:00)
+input int  InpAsiaRefEnd   = 1600; // Liquidity range end (16:00)
+
+input group "=== New York killzone (New York time, HHMM) ==="
+input bool InpNYEnabled    = true; // Enable NY session
+input int  InpNYStart      = 700;  // Killzone start (07:00 NY)
+input int  InpNYEnd        = 1100; // Killzone end (11:00 NY)
+input int  InpNYFlat       = 1330; // Close all NY trades at (13:30 NY)
+input int  InpNYRef1Start  = 2000; // Liquidity range 1 start: Asia (20:00)
+input int  InpNYRef1End    = 0;    // Liquidity range 1 end (00:00)
+input int  InpNYRef2Start  = 200;  // Liquidity range 2 start: London (02:00)
+input int  InpNYRef2End    = 500;  // Liquidity range 2 end (05:00)
 
 input group "=== Trade management ==="
 input double InpBreakEvenR     = 1.0;  // Move SL to break-even at +R (0 = off)
@@ -98,19 +103,46 @@ input double InpBreakEvenLockR = 0.05; // R locked in when moving to break-even
 input double InpTrailATR       = 0.0;  // ATR trailing stop after break-even (0 = off)
 
 //+------------------------------------------------------------------+
-//| Globals                                                          |
+//| Types & globals                                                  |
 //+------------------------------------------------------------------+
+struct LiqLevel
+  {
+   double            price;   // liquidity price
+   datetime          from;    // level is live from this time (end of its range)
+   bool              isHigh;  // buy-side (true) or sell-side (false) liquidity
+   string            name;
+  };
+
+struct IctSetup
+  {
+   bool              valid;
+   int               dir;     // +1 long, -1 short
+   double            entry;
+   double            sl;
+   double            tp;
+   datetime          fvgTime;
+   string            name;
+  };
+
 CTrade   g_trade;
-int      hBands = INVALID_HANDLE, hRSI = INVALID_HANDLE;
-int      hAsiaATR = INVALID_HANDLE, hNYATR = INVALID_HANDLE, hH1ATR = INVALID_HANDLE;
-int      hFastEMA = INVALID_HANDLE, hSlowEMA = INVALID_HANDLE;
-datetime g_lastAsiaBar = 0, g_lastNYBar = 0;
+int      hATR = INVALID_HANDLE, hFastEMA = INVALID_HANDLE, hSlowEMA = INVALID_HANDLE;
+datetime g_lastBar[2] = {0, 0};
 string   g_gv     = "";   // global-variable prefix (state survives restarts)
 string   g_status = "";   // last status message for the panel
+
+#define MOD_ASIA 0
+#define MOD_NY   1
 
 ulong MagicAsia() { return InpMagic + 1; }
 ulong MagicNY()   { return InpMagic + 2; }
 bool  IsOurMagic(const ulong m) { return (m == MagicAsia() || m == MagicNY()); }
+
+ulong  ModMagic(const int mod)   { return mod == MOD_ASIA ? MagicAsia() : MagicNY(); }
+bool   ModEnabled(const int mod) { return mod == MOD_ASIA ? InpAsiaEnabled : InpNYEnabled; }
+int    ModStart(const int mod)   { return mod == MOD_ASIA ? InpAsiaStart : InpNYStart; }
+int    ModEnd(const int mod)     { return mod == MOD_ASIA ? InpAsiaEnd : InpNYEnd; }
+int    ModFlat(const int mod)    { return mod == MOD_ASIA ? InpAsiaFlat : InpNYFlat; }
+string ModName(const int mod)    { return mod == MOD_ASIA ? "ASIA" : "NY"; }
 
 //+------------------------------------------------------------------+
 //| Persistent state helpers (terminal global variables)             |
@@ -194,6 +226,25 @@ datetime WindowStartServer(const int startHHMM)
    if(nowMin < s)
       st -= 86400;
    return (datetime)(st + (long)ServerMinusNY() * 3600);
+  }
+
+// Most recent completed NY-time window [start, end) that ended at or before `before` (server time)
+bool RefWindowBefore(const int startHHMM, const int endHHMM, const datetime before,
+                     datetime &fromS, datetime &toS)
+  {
+   int sMin = HHMMToMin(startHHMM), eMin = HHMMToMin(endHHMM);
+   if(sMin == eMin)
+      return false;
+   long off      = (long)ServerMinusNY() * 3600;
+   long nyBefore = (long)before - off;
+   long nyMid    = nyBefore - nyBefore % 86400;
+   long end      = nyMid + (long)eMin * 60;
+   if(end > nyBefore)
+      end -= 86400;
+   long dur = (long)((eMin - sMin + 1440) % 1440) * 60;
+   fromS = (datetime)(end - dur + off);
+   toS   = (datetime)(end + off);
+   return true;
   }
 
 bool ValidHHMM(const int v) { return (v >= 0 && v <= 2359 && v % 100 < 60); }
@@ -281,8 +332,19 @@ double LotsForRisk(const ENUM_ORDER_TYPE type, const double entry, const double 
    return NormalizeDouble(lots, VolumeDigits(step));
   }
 
+bool BiasAllows(const int dir)
+  {
+   if(!InpUseBias)
+      return true;
+   double f = Buf(hFastEMA, 0, 1);
+   double s = Buf(hSlowEMA, 0, 1);
+   if(f == EMPTY_VALUE || s == EMPTY_VALUE)
+      return false;
+   return dir > 0 ? (f > s) : (f < s);
+  }
+
 //+------------------------------------------------------------------+
-//| Position / history helpers                                       |
+//| Position / order / history helpers                               |
 //+------------------------------------------------------------------+
 bool HasOpenPosition()
   {
@@ -298,8 +360,47 @@ bool HasOpenPosition()
    return false;
   }
 
+bool GetPending(const ulong magic, ulong &ticket, double &price, double &sl)
+  {
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+     {
+      ulong tk = OrderGetTicket(i);
+      if(tk == 0)
+         continue;
+      if(OrderGetString(ORDER_SYMBOL) != _Symbol)
+         continue;
+      if((ulong)OrderGetInteger(ORDER_MAGIC) != magic)
+         continue;
+      long type = OrderGetInteger(ORDER_TYPE);
+      if(type != ORDER_TYPE_BUY_LIMIT && type != ORDER_TYPE_SELL_LIMIT)
+         continue;
+      ticket = tk;
+      price  = OrderGetDouble(ORDER_PRICE_OPEN);
+      sl     = OrderGetDouble(ORDER_SL);
+      return true;
+     }
+   return false;
+  }
+
+void DeletePendings(const string why)
+  {
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+     {
+      ulong tk = OrderGetTicket(i);
+      if(tk == 0)
+         continue;
+      if(OrderGetString(ORDER_SYMBOL) != _Symbol)
+         continue;
+      if(!IsOurMagic((ulong)OrderGetInteger(ORDER_MAGIC)))
+         continue;
+      if(g_trade.OrderDelete(tk))
+         PrintFormat("Deleted pending #%I64u (%s)", tk, why);
+     }
+  }
+
 void CloseAll(const string why)
   {
+   DeletePendings(why);
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
       ulong tk = PositionGetTicket(i);
@@ -519,39 +620,313 @@ bool CanOpenNew()
   }
 
 //+------------------------------------------------------------------+
+//| ICT 2022 model: liquidity levels                                 |
+//+------------------------------------------------------------------+
+bool GetRange(const ENUM_TIMEFRAMES tf, const datetime from, const datetime to, double &hi, double &lo)
+  {
+   MqlRates r[];
+   int n = CopyRates(_Symbol, tf, from, to - 1, r);
+   int expected = (int)((to - from) / PeriodSeconds(tf));
+   if(n <= 0 || n < (int)(expected * 0.8))
+      return false; // missing data
+   hi = r[0].high;
+   lo = r[0].low;
+   for(int i = 1; i < n; i++)
+     {
+      hi = MathMax(hi, r[i].high);
+      lo = MathMin(lo, r[i].low);
+     }
+   return (hi > lo);
+  }
+
+void AddLevel(LiqLevel &lv[], const double price, const datetime from, const bool isHigh, const string name)
+  {
+   int n = ArraySize(lv);
+   ArrayResize(lv, n + 1);
+   lv[n].price  = price;
+   lv[n].from   = from;
+   lv[n].isHigh = isHigh;
+   lv[n].name   = name;
+  }
+
+void AddRangeLevels(LiqLevel &lv[], const int startHHMM, const int endHHMM, const datetime kzStart,
+                    const string nameHi, const string nameLo)
+  {
+   datetime f, t;
+   double   hi, lo;
+   if(RefWindowBefore(startHHMM, endHHMM, kzStart, f, t) && GetRange(InpEntryTF, f, t, hi, lo))
+     {
+      AddLevel(lv, hi, t, true, nameHi);
+      AddLevel(lv, lo, t, false, nameLo);
+     }
+  }
+
+int BuildLevels(const int mod, const datetime kzStart, LiqLevel &lv[])
+  {
+   ArrayResize(lv, 0);
+   if(mod == MOD_ASIA)
+      AddRangeLevels(lv, InpAsiaRefStart, InpAsiaRefEnd, kzStart, "NYH", "NYL");
+   else
+     {
+      AddRangeLevels(lv, InpNYRef1Start, InpNYRef1End, kzStart, "AsiaH", "AsiaL");
+      AddRangeLevels(lv, InpNYRef2Start, InpNYRef2End, kzStart, "LonH", "LonL");
+     }
+   if(InpUsePDLevels)
+     {
+      int sh = iBarShift(_Symbol, PERIOD_D1, kzStart, false);
+      if(sh >= 0)
+        {
+         double   pdh      = iHigh(_Symbol, PERIOD_D1, sh + 1);
+         double   pdl      = iLow(_Symbol, PERIOD_D1, sh + 1);
+         datetime dayStart = iTime(_Symbol, PERIOD_D1, sh);
+         if(pdh > 0 && pdl > 0 && dayStart > 0)
+           {
+            AddLevel(lv, pdh, dayStart, true, "PDH");
+            AddLevel(lv, pdl, dayStart, false, "PDL");
+           }
+        }
+     }
+   return ArraySize(lv);
+  }
+
+//+------------------------------------------------------------------+
+//| ICT 2022 model: sweep -> MSS -> FVG scan                         |
+//+------------------------------------------------------------------+
+bool IsPivotLow(const MqlRates &r[], const int p, const int k)
+  {
+   for(int i = 1; i <= k; i++)
+      if(!(r[p].low < r[p - i].low && r[p].low <= r[p + i].low))
+         return false;
+   return true;
+  }
+
+bool IsPivotHigh(const MqlRates &r[], const int p, const int k)
+  {
+   for(int i = 1; i <= k; i++)
+      if(!(r[p].high > r[p - i].high && r[p].high >= r[p + i].high))
+         return false;
+   return true;
+  }
+
+// Bearish FVG with 3rd candle at q (dir<0) or bullish (dir>0). Displacement = middle candle body.
+bool FVGAt(const MqlRates &r[], const int q, const int dir, const double atr, double &top, double &bot)
+  {
+   int c1 = q - 2, c2 = q - 1;
+   double body = MathAbs(r[c2].close - r[c2].open);
+   if(body < InpDispBodyATR * atr)
+      return false;
+   if(dir < 0)
+     {
+      if(r[c2].close < r[c2].open && r[c1].low > r[q].high && r[c1].low - r[q].high >= InpMinFVGATR * atr)
+        {
+         top = r[c1].low;
+         bot = r[q].high;
+         return true;
+        }
+     }
+   else
+     {
+      if(r[c2].close > r[c2].open && r[c1].high < r[q].low && r[q].low - r[c1].high >= InpMinFVGATR * atr)
+        {
+         top = r[q].low;
+         bot = r[c1].high;
+         return true;
+        }
+     }
+   return false;
+  }
+
+// Scans the current killzone (closed bars only) and returns the most recent valid,
+// still-untouched setup.
+bool FindSetup(const int mod, IctSetup &best)
+  {
+   best.valid = false;
+   datetime kzStart = WindowStartServer(ModStart(mod));
+   datetime t1      = iTime(_Symbol, InpEntryTF, 1);
+   if(t1 < kzStart)
+      return false;
+
+   LiqLevel lv[];
+   int nl = BuildLevels(mod, kzStart, lv);
+   if(nl == 0)
+     {
+      g_status = ModName(mod) + ": no liquidity levels (missing data?)";
+      return false;
+     }
+
+   int      k  = MathMax(1, InpSwingStrength);
+   datetime t0 = (datetime)((long)kzStart - (long)(40 + 2 * k) * PeriodSeconds(InpEntryTF));
+   for(int i = 0; i < nl; i++)
+      if(lv[i].from < t0)
+         t0 = lv[i].from;
+
+   MqlRates r[];
+   int n = CopyRates(_Symbol, InpEntryTF, t0, t1, r);
+   if(n < 2 * k + 5)
+      return false;
+   double atr = Buf(hATR, 0, 1);
+   if(atr == EMPTY_VALUE || atr <= 0)
+      return false;
+
+   for(int L = 0; L < nl; L++)
+     {
+      int dir = lv[L].isHigh ? -1 : +1; // buy-side sweep -> short, sell-side sweep -> long
+
+      // 1) first trade through the level since it formed; must be inside the killzone
+      int s = -1;
+      for(int i = 0; i < n; i++)
+        {
+         if(r[i].time < lv[L].from)
+            continue;
+         bool breach = lv[L].isHigh ? (r[i].high > lv[L].price) : (r[i].low < lv[L].price);
+         if(breach)
+           {
+            s = i;
+            break;
+           }
+        }
+      if(s < 0 || r[s].time < kzStart)
+         continue; // not swept yet, or already taken before the killzone (spent)
+
+      // 2) MSS reference: last swing point confirmed by the sweep bar
+      double swing = 0.0;
+      bool   found = false;
+      for(int p = s - k; p >= k; p--)
+        {
+         if(dir < 0 ? IsPivotLow(r, p, k) : IsPivotHigh(r, p, k))
+           {
+            swing = (dir < 0) ? r[p].low : r[p].high;
+            found = true;
+            break;
+           }
+        }
+      if(!found)
+         continue;
+
+      // 3) MSS: close through the swing within InpMaxBarsToMSS bars of the sweep
+      int m = -1;
+      for(int i = s + 1; i < n && i <= s + InpMaxBarsToMSS; i++)
+        {
+         if(dir < 0 ? (r[i].close < swing) : (r[i].close > swing))
+           {
+            m = i;
+            break;
+           }
+        }
+      if(m < 0)
+         continue;
+
+      // 4) FVG in the displacement leg (most recent one up to the MSS bar, else the bar after)
+      int    j   = -1;
+      double top = 0, bot = 0;
+      for(int q = m; q >= s + 2; q--)
+         if(FVGAt(r, q, dir, atr, top, bot))
+           {
+            j = q;
+            break;
+           }
+      if(j < 0 && m + 1 < n && FVGAt(r, m + 1, dir, atr, top, bot))
+         j = m + 1;
+      if(j < 0)
+         continue;
+
+      // sweep extreme and opposite end of the leg (sweep -> FVG)
+      double ext = (dir < 0) ? r[s].high : r[s].low;
+      double opp = (dir < 0) ? r[s].low : r[s].high;
+      for(int i = s; i <= MathMax(m, j); i++)
+        {
+         ext = (dir < 0) ? MathMax(ext, r[i].high) : MathMin(ext, r[i].low);
+         opp = (dir < 0) ? MathMin(opp, r[i].low) : MathMax(opp, r[i].high);
+        }
+
+      // 5) orders
+      double entry = (InpFVGEntry == FVG_ENTRY_CE) ? (top + bot) / 2.0 : (dir < 0 ? bot : top);
+      double buf   = InpSLBufferATR * atr;
+      double sl    = (dir < 0) ? ext + buf : ext - buf;
+      double risk  = (dir < 0) ? sl - entry : entry - sl;
+      if(risk <= 0)
+         continue;
+      if(risk < InpMinSLATR * atr)
+        {
+         risk = InpMinSLATR * atr;
+         sl   = (dir < 0) ? entry + risk : entry - risk;
+        }
+      if(risk > InpMaxSLATR * atr)
+         continue;
+      double tp = (dir < 0) ? entry - InpRR * risk : entry + InpRR * risk;
+
+      if(InpPremiumDiscount)
+        {
+         double eqm = (ext + opp) / 2.0;
+         if(dir < 0 ? (entry < eqm) : (entry > eqm))
+            continue;
+        }
+      if(!BiasAllows(dir))
+         continue;
+
+      // 6) still valid: not expired, FVG not yet retraced into, target not already hit
+      bool ok = (n - 1 - j) <= InpFVGExpiryBars;
+      for(int i = j + 1; i < n && ok; i++)
+        {
+         if(dir < 0 && (r[i].high >= entry || r[i].low <= tp))
+            ok = false;
+         if(dir > 0 && (r[i].low <= entry || r[i].high >= tp))
+            ok = false;
+        }
+      if(!ok)
+         continue;
+
+      if(!best.valid || r[j].time > best.fvgTime)
+        {
+         best.valid   = true;
+         best.dir     = dir;
+         best.entry   = entry;
+         best.sl      = sl;
+         best.tp      = tp;
+         best.fvgTime = r[j].time;
+         best.name    = lv[L].name;
+        }
+     }
+   return best.valid;
+  }
+
+//+------------------------------------------------------------------+
 //| Order placement                                                  |
 //+------------------------------------------------------------------+
-bool OpenTrade(const ulong magic, const ENUM_ORDER_TYPE type, double sl, double tp, const string tag)
+bool PlaceLimit(const ulong magic, const IctSetup &st, const string modName)
   {
    MqlTick tk;
    if(!SymbolInfoTick(_Symbol, tk))
       return false;
-   double price = (type == ORDER_TYPE_BUY) ? tk.ask : tk.bid;
-   sl = NormalizePrice(sl);
-   tp = NormalizePrice(tp);
+   string tag = StringFormat("ICT %s %s %s", modName, st.dir > 0 ? "BUY" : "SELL", st.name);
 
-   if(type == ORDER_TYPE_BUY && !(sl < price && tp > price))
-      return false;
-   if(type == ORDER_TYPE_SELL && !(sl > price && tp < price))
-      return false;
-
+   double entry   = NormalizePrice(st.entry);
+   double sl      = NormalizePrice(st.sl);
+   double tp      = NormalizePrice(st.tp);
    double minDist = MinStopDistance();
-   if(MathAbs(price - sl) < minDist || MathAbs(tp - price) < minDist)
+
+   // a limit must sit on the far side of the market
+   if(st.dir > 0 && entry > tk.ask - minDist)
+      return false;
+   if(st.dir < 0 && entry < tk.bid + minDist)
+      return false;
+   if(MathAbs(entry - sl) < minDist || MathAbs(tp - entry) < minDist)
      {
       g_status = tag + ": stop too close (broker stops level)";
       return false;
      }
 
-   double lots = LotsForRisk(type, price, sl);
+   ENUM_ORDER_TYPE calcType = (st.dir > 0) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+   double lots = LotsForRisk(calcType, entry, sl);
    if(lots <= 0)
      {
       g_status = tag + ": lot size below minimum for this risk";
       return false;
      }
 
-   // Make sure this trade's full risk still fits inside the daily-loss and drawdown buffers
+   // full risk of this trade must fit inside the daily-loss and drawdown buffers
    double lossAtSL = 0.0;
-   if(!OrderCalcProfit(type, _Symbol, lots, price, sl, lossAtSL))
+   if(!OrderCalcProfit(calcType, _Symbol, lots, entry, sl, lossAtSL))
       return false;
    double riskMoney = MathAbs(lossAtSL) + InpCommissionPerLot * lots;
    double eq        = AccountInfoDouble(ACCOUNT_EQUITY);
@@ -565,181 +940,77 @@ bool OpenTrade(const ulong magic, const ENUM_ORDER_TYPE type, double sl, double 
      }
 
    g_trade.SetExpertMagicNumber(magic);
-   bool ok = (type == ORDER_TYPE_BUY) ?
-             g_trade.Buy(lots, _Symbol, price, sl, tp, tag) :
-             g_trade.Sell(lots, _Symbol, price, sl, tp, tag);
+   bool ok = (st.dir > 0) ?
+             g_trade.BuyLimit(lots, entry, _Symbol, sl, tp, ORDER_TIME_GTC, 0, tag) :
+             g_trade.SellLimit(lots, entry, _Symbol, sl, tp, ORDER_TIME_GTC, 0, tag);
    uint rc = g_trade.ResultRetcode();
    if(!ok || (rc != TRADE_RETCODE_DONE && rc != TRADE_RETCODE_PLACED))
      {
       PrintFormat("%s order failed: retcode %u (%s)", tag, rc, g_trade.ResultRetcodeDescription());
       return false;
      }
-   PrintFormat("%s opened: %.2f lots @ %.2f SL %.2f TP %.2f risk %.2f", tag, lots, price, sl, tp, riskMoney);
-   g_status = tag + " opened";
+   PrintFormat("%s limit placed: %.2f lots @ %.2f SL %.2f TP %.2f risk %.2f", tag, lots, entry, sl, tp, riskMoney);
+   g_status = tag + " limit placed";
    return true;
   }
 
 //+------------------------------------------------------------------+
-//| Asia module: mean reversion inside the Asian range               |
+//| Session module: runs the ICT model inside one killzone           |
 //+------------------------------------------------------------------+
-void CheckAsia()
+void RunModule(const int mod)
   {
-   if(!InpAsiaEnabled)
+   if(!ModEnabled(mod))
       return;
-   if(!IsNewBar(InpAsiaTF, g_lastAsiaBar))
+   ulong  magic = ModMagic(mod);
+   ulong  pTicket = 0;
+   double pPrice = 0, pSL = 0;
+   bool   hasPending = GetPending(magic, pTicket, pPrice, pSL);
+
+   if(!InWindow(NYMinuteOfDay(), ModStart(mod), ModEnd(mod)))
+     {
+      if(hasPending && g_trade.OrderDelete(pTicket))
+         Print(ModName(mod), ": pending deleted, killzone ended");
       return;
-   if(!InWindow(NYMinuteOfDay(), InpAsiaStart, InpAsiaEnd))
+     }
+   datetime lastBar = g_lastBar[mod];
+   bool     newBar  = IsNewBar(InpEntryTF, lastBar);
+   g_lastBar[mod]   = lastBar;
+   if(!newBar)
       return;
 
-   datetime sessStart = WindowStartServer(InpAsiaStart);
-   if(!InpAsiaSunday)
+   datetime kzStart = WindowStartServer(ModStart(mod));
+   bool skip = false;
+   if(mod == MOD_ASIA && !InpAsiaSunday)
      {
       MqlDateTime t;
-      TimeToStruct((datetime)((long)sessStart - (long)ServerMinusNY() * 3600), t);
-      if(t.day_of_week == 0)
-         return; // Sunday-evening week open: gaps and thin liquidity
+      TimeToStruct((datetime)((long)kzStart - (long)ServerMinusNY() * 3600), t);
+      skip = (t.day_of_week == 0); // Sunday-evening week open
      }
-   if(CountEntriesSince(MagicAsia(), sessStart) >= InpMaxTradesPerSession)
+   if(!skip && CountEntriesSince(magic, kzStart) >= InpMaxTradesPerSession)
+      skip = true;
+   if(skip)
+     {
+      if(hasPending)
+         g_trade.OrderDelete(pTicket);
+      return;
+     }
+
+   IctSetup st;
+   bool found = FindSetup(mod, st);
+
+   if(hasPending)
+     {
+      if(found && MathAbs(NormalizePrice(st.entry) - pPrice) < _Point &&
+         MathAbs(NormalizePrice(st.sl) - pSL) < _Point)
+         return; // same setup, keep the order
+      if(g_trade.OrderDelete(pTicket))
+         Print(ModName(mod), found ? ": pending replaced by newer setup" : ": pending cancelled (expired/invalid)");
+     }
+   if(!found)
       return;
    if(!CanOpenNew())
       return;
-
-   double mid   = Buf(hBands, 0, 1);
-   double upper = Buf(hBands, 1, 1);
-   double lower = Buf(hBands, 2, 1);
-   double rsi1  = Buf(hRSI, 0, 1);
-   double rsi2  = Buf(hRSI, 0, 2);
-   double atr   = Buf(hAsiaATR, 0, 1);
-   if(mid == EMPTY_VALUE || upper == EMPTY_VALUE || lower == EMPTY_VALUE || rsi1 == EMPTY_VALUE ||
-      rsi2 == EMPTY_VALUE || atr == EMPTY_VALUE || atr <= 0)
-      return;
-
-   double o1 = iOpen(_Symbol, InpAsiaTF, 1);
-   double h1 = iHigh(_Symbol, InpAsiaTF, 1);
-   double l1 = iLow(_Symbol, InpAsiaTF, 1);
-   double c1 = iClose(_Symbol, InpAsiaTF, 1);
-   MqlTick tk;
-   if(!SymbolInfoTick(_Symbol, tk))
-      return;
-
-   // LONG: wick pierced the lower band, candle closed back inside & bullish, RSI oversold
-   if(l1 < lower && c1 > lower && c1 > o1 && MathMin(rsi1, rsi2) <= InpAsiaRSILow)
-     {
-      double entry = tk.ask;
-      double sl    = l1 - InpAsiaSLBufferATR * atr;
-      double risk  = entry - sl;
-      double tp    = mid;
-      if(risk > 0 && risk <= InpAsiaMaxSLATR * atr && (tp - entry) >= InpAsiaMinRR * risk)
-         OpenTrade(MagicAsia(), ORDER_TYPE_BUY, sl, tp, "ASIA MR BUY");
-      return;
-     }
-
-   // SHORT: wick pierced the upper band, candle closed back inside & bearish, RSI overbought
-   if(h1 > upper && c1 < upper && c1 < o1 && MathMax(rsi1, rsi2) >= InpAsiaRSIHigh)
-     {
-      double entry = tk.bid;
-      double sl    = h1 + InpAsiaSLBufferATR * atr;
-      double risk  = sl - entry;
-      double tp    = mid;
-      if(risk > 0 && risk <= InpAsiaMaxSLATR * atr && (entry - tp) >= InpAsiaMinRR * risk)
-         OpenTrade(MagicAsia(), ORDER_TYPE_SELL, sl, tp, "ASIA MR SELL");
-     }
-  }
-
-//+------------------------------------------------------------------+
-//| NY module: pre-open range breakout with H1 trend filter          |
-//+------------------------------------------------------------------+
-bool GetRange(const datetime from, const datetime to, double &hi, double &lo)
-  {
-   MqlRates r[];
-   int n = CopyRates(_Symbol, InpNYTF, from, to - 1, r);
-   int expected = (int)((to - from) / PeriodSeconds(InpNYTF));
-   if(n <= 0 || n < (int)(expected * 0.8))
-      return false; // missing data
-   hi = r[0].high;
-   lo = r[0].low;
-   for(int i = 1; i < n; i++)
-     {
-      hi = MathMax(hi, r[i].high);
-      lo = MathMin(lo, r[i].low);
-     }
-   return (hi > lo);
-  }
-
-void CheckNY()
-  {
-   if(!InpNYEnabled)
-      return;
-   if(!IsNewBar(InpNYTF, g_lastNYBar))
-      return;
-   if(!InWindow(NYMinuteOfDay(), InpNYRangeEnd, InpNYEnd))
-      return;
-
-   datetime rangeStart = WindowStartServer(InpNYRangeStart);
-   datetime rangeEnd   = WindowStartServer(InpNYRangeEnd);
-   if(rangeEnd <= rangeStart)
-      return;
-   if(CountEntriesSince(MagicNY(), rangeStart) >= InpMaxTradesPerSession)
-      return;
-
-   double hi, lo;
-   if(!GetRange(rangeStart, rangeEnd, hi, lo))
-      return;
-
-   double h1atr = Buf(hH1ATR, 0, 1);
-   double atr   = Buf(hNYATR, 0, 1);
-   if(h1atr == EMPTY_VALUE || atr == EMPTY_VALUE || h1atr <= 0 || atr <= 0)
-      return;
-
-   double size = hi - lo;
-   if(size < InpNYMinRangeATR * h1atr || size > InpNYMaxRangeATR * h1atr)
-     {
-      g_status = StringFormat("NY: range %.2f outside allowed size", size);
-      return;
-     }
-   if(!CanOpenNew())
-      return;
-
-   bool trendUp = true, trendDn = true;
-   if(InpNYTrendFilter)
-     {
-      double f  = Buf(hFastEMA, 0, 1);
-      double s  = Buf(hSlowEMA, 0, 1);
-      double hc = iClose(_Symbol, PERIOD_H1, 1);
-      if(f == EMPTY_VALUE || s == EMPTY_VALUE)
-         return;
-      trendUp = (f > s && hc > s);
-      trendDn = (f < s && hc < s);
-     }
-
-   double c1  = iClose(_Symbol, InpNYTF, 1);
-   double c2  = iClose(_Symbol, InpNYTF, 2);
-   double buf = InpNYBreakBufferATR * atr;
-   double mid = (hi + lo) / 2.0;
-   MqlTick tk;
-   if(!SymbolInfoTick(_Symbol, tk))
-      return;
-
-   // LONG: first close above range high (+buffer), not over-extended, trend up
-   if(trendUp && c1 > hi + buf && c2 <= hi + buf && (c1 - hi) <= InpNYMaxChaseATR * h1atr)
-     {
-      double entry = tk.ask;
-      double sl    = (InpNYSLMode == NY_SL_RANGE_MID) ? mid : lo;
-      double risk  = entry - sl;
-      if(risk > 0)
-         OpenTrade(MagicNY(), ORDER_TYPE_BUY, sl, entry + InpNYRR * risk, "NY BO BUY");
-      return;
-     }
-
-   // SHORT: first close below range low (-buffer), not over-extended, trend down
-   if(trendDn && c1 < lo - buf && c2 >= lo - buf && (lo - c1) <= InpNYMaxChaseATR * h1atr)
-     {
-      double entry = tk.bid;
-      double sl    = (InpNYSLMode == NY_SL_RANGE_MID) ? mid : hi;
-      double risk  = sl - entry;
-      if(risk > 0)
-         OpenTrade(MagicNY(), ORDER_TYPE_SELL, sl, entry - InpNYRR * risk, "NY BO SELL");
-     }
+   PlaceLimit(magic, st, ModName(mod));
   }
 
 //+------------------------------------------------------------------+
@@ -763,12 +1034,10 @@ void ManagePositions()
       ulong mg = (ulong)PositionGetInteger(POSITION_MAGIC);
       if(!IsOurMagic(mg))
          continue;
-      bool isAsia = (mg == MagicAsia());
+      int mod = (mg == MagicAsia()) ? MOD_ASIA : MOD_NY;
 
       // 1) never hold outside the module's session
-      bool hold = isAsia ? InWindow(nowMin, InpAsiaStart, InpAsiaFlat)
-                         : InWindow(nowMin, InpNYRangeStart, InpNYFlat);
-      if(!hold)
+      if(!InWindow(nowMin, ModStart(mod), ModFlat(mod)))
         {
          if(g_trade.PositionClose(ticket))
             PrintFormat("Closed #%I64u at session end", ticket);
@@ -795,7 +1064,7 @@ void ManagePositions()
          else
             if(InpTrailATR > 0)
               {
-               double atr = Buf(isAsia ? hAsiaATR : hNYATR, 0, 1);
+               double atr = Buf(hATR, 0, 1);
                if(atr != EMPTY_VALUE)
                   newSL = MathMax(sl, px - InpTrailATR * atr);
               }
@@ -815,7 +1084,7 @@ void ManagePositions()
          else
             if(InpTrailATR > 0)
               {
-               double atr = Buf(isAsia ? hAsiaATR : hNYATR, 0, 1);
+               double atr = Buf(hATR, 0, 1);
                if(atr != EMPTY_VALUE)
                   newSL = MathMin(sl, px + InpTrailATR * atr);
               }
@@ -833,14 +1102,12 @@ string SessionName()
   {
    int m = NYMinuteOfDay();
    if(InWindow(m, InpAsiaStart, InpAsiaEnd))
-      return "ASIA (entries open)";
+      return "ASIA killzone";
    if(InWindow(m, InpAsiaStart, InpAsiaFlat))
       return "ASIA (manage only)";
-   if(InWindow(m, InpNYRangeStart, InpNYRangeEnd))
-      return "NY (building range)";
-   if(InWindow(m, InpNYRangeEnd, InpNYEnd))
-      return "NY (entries open)";
-   if(InWindow(m, InpNYRangeStart, InpNYFlat))
+   if(InWindow(m, InpNYStart, InpNYEnd))
+      return "NY killzone";
+   if(InWindow(m, InpNYStart, InpNYFlat))
       return "NY (manage only)";
    return "OUT OF SESSION";
   }
@@ -855,7 +1122,7 @@ void DrawPanel(const bool allowed)
    double eq    = AccountInfoDouble(ACCOUNT_EQUITY);
    double dayEq = GVGet("dayEq", eq);
    double dayPL = (dayEq > 0) ? (eq - dayEq) / dayEq * 100.0 : 0.0;
-   string s = "XAUUSD Session Prop EA\n";
+   string s = "XAUUSD ICT 2022 Prop EA\n";
    s += StringFormat("NY time %s | %s\n", TimeToString(NYTime(), TIME_MINUTES), SessionName());
    s += StringFormat("Day start %.2f | Day P/L %.2f%% (limit -%.2f%%)\n", dayEq, dayPL, InpDailyLossPct);
    s += StringFormat("Equity %.2f | DD floor %.2f\n", eq, DrawdownFloor());
@@ -872,16 +1139,18 @@ int OnInit()
    if(StringFind(_Symbol, "XAU") < 0 && StringFind(_Symbol, "GOLD") < 0)
       Print("Warning: this EA is designed for XAUUSD, current symbol is ", _Symbol);
 
-   if(InpRiskPct <= 0 || InpRiskPct > 5 || InpDailyLossPct <= 0 || InpMaxDrawdownPct <= 0)
+   if(InpRiskPct <= 0 || InpRiskPct > 5 || InpDailyLossPct <= 0 || InpMaxDrawdownPct <= 0 || InpRR <= 0)
      {
       Print("Invalid risk inputs");
       return INIT_PARAMETERS_INCORRECT;
      }
    if(!ValidHHMM(InpAsiaStart) || !ValidHHMM(InpAsiaEnd) || !ValidHHMM(InpAsiaFlat) ||
-      !ValidHHMM(InpNYRangeStart) || !ValidHHMM(InpNYRangeEnd) || !ValidHHMM(InpNYEnd) ||
-      !ValidHHMM(InpNYFlat))
+      !ValidHHMM(InpAsiaRefStart) || !ValidHHMM(InpAsiaRefEnd) ||
+      !ValidHHMM(InpNYStart) || !ValidHHMM(InpNYEnd) || !ValidHHMM(InpNYFlat) ||
+      !ValidHHMM(InpNYRef1Start) || !ValidHHMM(InpNYRef1End) ||
+      !ValidHHMM(InpNYRef2Start) || !ValidHHMM(InpNYRef2End))
      {
-      Print("Invalid session time input (use HHMM, e.g. 930 for 09:30)");
+      Print("Invalid session time input (use HHMM, e.g. 930 for 09:30, 0 for 00:00)");
       return INIT_PARAMETERS_INCORRECT;
      }
 
@@ -892,16 +1161,10 @@ int OnInit()
    g_trade.SetDeviationInPoints(InpSlippagePoints);
    g_trade.SetTypeFillingBySymbol(_Symbol);
 
-   hBands   = iBands(_Symbol, InpAsiaTF, InpAsiaBBPeriod, 0, InpAsiaBBDev, PRICE_CLOSE);
-   hRSI     = iRSI(_Symbol, InpAsiaTF, InpAsiaRSIPeriod, PRICE_CLOSE);
-   hAsiaATR = iATR(_Symbol, InpAsiaTF, InpAsiaATRPeriod);
-   hNYATR   = iATR(_Symbol, InpNYTF, 14);
-   hH1ATR   = iATR(_Symbol, PERIOD_H1, 14);
-   hFastEMA = iMA(_Symbol, PERIOD_H1, InpNYFastEMA, 0, MODE_EMA, PRICE_CLOSE);
-   hSlowEMA = iMA(_Symbol, PERIOD_H1, InpNYSlowEMA, 0, MODE_EMA, PRICE_CLOSE);
-   if(hBands == INVALID_HANDLE || hRSI == INVALID_HANDLE ||
-      hAsiaATR == INVALID_HANDLE || hNYATR == INVALID_HANDLE || hH1ATR == INVALID_HANDLE ||
-      hFastEMA == INVALID_HANDLE || hSlowEMA == INVALID_HANDLE)
+   hATR     = iATR(_Symbol, InpEntryTF, 14);
+   hFastEMA = iMA(_Symbol, PERIOD_H1, InpBiasFastEMA, 0, MODE_EMA, PRICE_CLOSE);
+   hSlowEMA = iMA(_Symbol, PERIOD_H1, InpBiasSlowEMA, 0, MODE_EMA, PRICE_CLOSE);
+   if(hATR == INVALID_HANDLE || hFastEMA == INVALID_HANDLE || hSlowEMA == INVALID_HANDLE)
      {
       Print("Failed to create indicator handles");
       return INIT_FAILED;
@@ -917,18 +1180,14 @@ int OnInit()
       GVSet("hwm", GVGet("init", AccountInfoDouble(ACCOUNT_BALANCE)));
 
    UpdateDay();
-   PrintFormat("XAUUSD Session Prop EA ready. Server-NY offset now %d h, start balance %.2f",
+   PrintFormat("XAUUSD ICT 2022 Prop EA ready. Server-NY offset now %d h, start balance %.2f",
                ServerMinusNY(), GVGet("init", 0));
    return INIT_SUCCEEDED;
   }
 
 void OnDeinit(const int reason)
   {
-   IndicatorRelease(hBands);
-   IndicatorRelease(hRSI);
-   IndicatorRelease(hAsiaATR);
-   IndicatorRelease(hNYATR);
-   IndicatorRelease(hH1ATR);
+   IndicatorRelease(hATR);
    IndicatorRelease(hFastEMA);
    IndicatorRelease(hSlowEMA);
    Comment("");
@@ -940,14 +1199,21 @@ void OnTick()
    bool allowed = RiskGuards();
 
    ManagePositions();
-   if(InpCloseBeforeNews && HasOpenPosition() && NewsWindow())
-      CloseAll("high-impact news");
+   if(NewsWindow())
+     {
+      DeletePendings("high-impact news");
+      if(InpCloseBeforeNews && HasOpenPosition())
+         CloseAll("high-impact news");
+     }
 
    if(allowed)
      {
-      CheckAsia();
-      CheckNY();
+      RunModule(MOD_ASIA);
+      RunModule(MOD_NY);
      }
+   else
+      DeletePendings("trading blocked");
+
    if(InpShowPanel)
       DrawPanel(allowed);
   }
