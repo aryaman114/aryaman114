@@ -1,0 +1,935 @@
+#region Using declarations
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using NinjaTrader.Cbi;
+#endregion
+
+namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
+{
+	/// <summary>Live numbers for one follower, handed to the window.</summary>
+	public class FollowerSnapshot
+	{
+		public string	Status;
+		public string	Position;
+		public double	Equity;
+		public double	DayPnl;
+		public double	Floor;
+	}
+
+	/// <summary>
+	/// Copies trades from one leader account to any number of follower accounts.
+	///
+	/// Threading: NinjaTrader raises account events on its own threads. Every handler here only
+	/// captures the event data and queues it; a single worker thread does all the copying work in
+	/// order, so the engine's state never needs locks and events are never processed out of order.
+	/// </summary>
+	public sealed class CopyEngine
+	{
+		private const string OrderTag = "PCT";
+
+		#region Inner types
+		private sealed class FollowerState
+		{
+			public FollowerConfig						Config;
+			public Account								Account;
+			public Dictionary<string, string>			SymbolMap;
+			// Follower instrument full name -> net position we expect once our orders are done.
+			public readonly Dictionary<string, int>		Intended		= new Dictionary<string, int>();
+			// Leader instrument full name -> follower instrument (null if it could not be resolved).
+			public readonly Dictionary<string, Instrument> InstrumentMap = new Dictionary<string, Instrument>();
+			// Follower instrument full name -> when its position first stopped matching the leader.
+			public readonly Dictionary<string, DateTime> MismatchSince	= new Dictionary<string, DateTime>();
+			public bool									WasConnected	= true;
+			public string								LastStatus		= string.Empty;
+		}
+
+		private sealed class CopierOrder
+		{
+			public FollowerState	Follower;
+			public Order			Order;
+			public Order			LeaderOrder;	// null for position copies and syncs
+			public Instrument		Instrument;
+			public int				SignedQuantity;
+			public bool				IsMarket;
+			public bool				Done;
+		}
+
+		private sealed class MirrorSnapshot
+		{
+			public double	LimitPrice;
+			public double	StopPrice;
+			public int		Quantity;
+			public bool		Terminal;
+			public readonly List<CopierOrder> Copies = new List<CopierOrder>();
+		}
+
+		/// <summary>NinjaTrader Order objects are matched by reference, never by value.</summary>
+		private sealed class ReferenceComparer<T> : IEqualityComparer<T> where T : class
+		{
+			public bool Equals(T x, T y)		{ return ReferenceEquals(x, y); }
+			public int GetHashCode(T obj)	{ return RuntimeHelpers.GetHashCode(obj); }
+		}
+		#endregion
+
+		private readonly CopierSettings									settings;
+		private readonly BlockingCollection<Action>						queue			= new BlockingCollection<Action>();
+		private readonly List<FollowerState>							followers		= new List<FollowerState>();
+		private readonly Dictionary<string, int>						leaderPositions	= new Dictionary<string, int>();
+		private readonly Dictionary<string, Instrument>					leaderInstruments = new Dictionary<string, Instrument>();
+		private readonly HashSet<string>								seenExecutions	= new HashSet<string>();
+		private readonly Dictionary<Order, CopierOrder>					copierOrders	= new Dictionary<Order, CopierOrder>(new ReferenceComparer<Order>());
+		private readonly Dictionary<Order, MirrorSnapshot>				mirrored		= new Dictionary<Order, MirrorSnapshot>(new ReferenceComparer<Order>());
+		private readonly Dictionary<FollowerConfig, FollowerSnapshot>	snapshots		= new Dictionary<FollowerConfig, FollowerSnapshot>();
+		private readonly object											snapshotLock	= new object();
+
+		private Account		leader;
+		private Thread		worker;
+		private Timer		timer;
+		private int			tickQueued;
+		private string		currentDay;
+		private volatile bool running;
+
+		public event Action<string> LogMessage;
+
+		public CopyEngine(CopierSettings settings)
+		{
+			this.settings = settings;
+		}
+
+		public bool IsRunning { get { return running; } }
+
+		#region Start / stop
+		/// <summary>Resolves accounts and starts copying. Returns null on success, otherwise the reason it could not start.</summary>
+		public string Start()
+		{
+			if (running)
+				return "Already running.";
+			if (queue.IsAddingCompleted)
+				return "This engine was stopped; create a new one to start again.";
+
+			leader = FindAccount(settings.LeaderAccountName);
+			if (leader == null)
+				return "Choose a leader account that is connected.";
+
+			HashSet<string> used = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { leader.Name };
+			foreach (FollowerConfig config in settings.Followers)
+			{
+				if (string.IsNullOrWhiteSpace(config.AccountName))
+					continue;
+				if (!used.Add(config.AccountName))
+					return "Account " + config.AccountName + " is listed twice, or is also the leader.";
+
+				Account account = FindAccount(config.AccountName);
+				if (account == null)
+				{
+					Log("Follower " + config.AccountName + " was not found, it is skipped until the next Start.");
+					continue;
+				}
+				followers.Add(new FollowerState { Config = config, Account = account, SymbolMap = config.ParseSymbolMap() });
+			}
+
+			if (followers.Count == 0)
+				return "Add at least one follower account.";
+
+			currentDay = settings.GetTradingDay(DateTime.Now);
+
+			// Remember where the leader starts, so fills are measured from here.
+			lock (leader.Positions)
+				foreach (Position p in leader.Positions)
+				{
+					int signed = Signed(p);
+					if (signed == 0)
+						continue;
+					leaderPositions[p.Instrument.FullName]		= signed;
+					leaderInstruments[p.Instrument.FullName]	= p.Instrument;
+				}
+
+			running	= true;
+			worker	= new Thread(WorkerLoop) { IsBackground = true, Name = "PropCopyTrader" };
+			worker.Start();
+
+			leader.ExecutionUpdate	+= OnLeaderExecutionUpdate;
+			leader.OrderUpdate		+= OnLeaderOrderUpdate;
+			foreach (FollowerState f in followers)
+				f.Account.OrderUpdate += OnFollowerOrderUpdate;
+
+			timer = new Timer(OnTimer, null, 1000, 1000);
+
+			Log(string.Format("Started. Leader {0}, mode {1}, {2} follower(s): {3}", leader.Name, settings.Mode,
+				followers.Count, string.Join(", ", followers.Select(f => f.Account.Name + " x" + f.Config.Ratio))));
+
+			if (settings.SyncOnStart)
+				Enqueue(delegate { SyncAll(true, true); });
+
+			return null;
+		}
+
+		/// <summary>Stops copying. Orders already placed on followers are left in place, so their stops keep protecting them.</summary>
+		public void Stop()
+		{
+			if (!running)
+				return;
+			running = false;
+
+			if (timer != null)
+			{
+				timer.Dispose();
+				timer = null;
+			}
+
+			if (leader != null)
+			{
+				leader.ExecutionUpdate	-= OnLeaderExecutionUpdate;
+				leader.OrderUpdate		-= OnLeaderOrderUpdate;
+			}
+			foreach (FollowerState f in followers)
+				f.Account.OrderUpdate -= OnFollowerOrderUpdate;
+
+			queue.CompleteAdding();
+			if (worker != null && worker != Thread.CurrentThread)
+				worker.Join(3000);
+
+			lock (snapshotLock)
+				snapshots.Clear();
+
+			Log("Stopped. Working orders on follower accounts were left in place.");
+		}
+		#endregion
+
+		#region Commands from the window
+		/// <summary>Brings every follower in line with the leader now, without waiting for the grace period.</summary>
+		public void SyncNow()
+		{
+			Enqueue(delegate { SyncAll(true, true); });
+		}
+
+		public void FlattenAll(string reason)
+		{
+			Enqueue(delegate
+			{
+				foreach (FollowerState f in followers)
+					FlattenFollower(f, reason);
+			});
+		}
+
+		public Dictionary<FollowerConfig, FollowerSnapshot> GetSnapshots()
+		{
+			lock (snapshotLock)
+				return new Dictionary<FollowerConfig, FollowerSnapshot>(snapshots);
+		}
+
+		/// <summary>Flattens accounts by name without a running engine (used by the window's Flatten button).</summary>
+		public static void FlattenAccounts(IEnumerable<string> accountNames, Action<string> log)
+		{
+			foreach (string name in accountNames)
+			{
+				Account account = FindAccount(name);
+				if (account == null)
+					continue;
+				List<Instrument> instruments = InstrumentsInUse(account);
+				if (instruments.Count > 0)
+					account.Flatten(instruments);
+				if (log != null)
+					log("Flatten sent to " + account.Name + " (" + instruments.Count + " instrument(s)).");
+			}
+		}
+		#endregion
+
+		#region Event handlers (NinjaTrader threads: capture and queue only)
+		private void OnLeaderExecutionUpdate(object sender, ExecutionEventArgs e)
+		{
+			Execution execution = e.Execution;
+			if (execution == null)
+				return;
+			Enqueue(delegate { HandleLeaderExecution(execution); });
+		}
+
+		private void OnLeaderOrderUpdate(object sender, OrderEventArgs e)
+		{
+			Order order			= e.Order;
+			OrderState state	= e.OrderState;
+			int filled			= e.Filled;
+			if (order == null)
+				return;
+			Enqueue(delegate { HandleLeaderOrder(order, state, filled); });
+		}
+
+		private void OnFollowerOrderUpdate(object sender, OrderEventArgs e)
+		{
+			Order order			= e.Order;
+			OrderState state	= e.OrderState;
+			int filled			= e.Filled;
+			string error		= e.Error.ToString();
+			string comment		= e.NativeError;
+			if (order == null)
+				return;
+			Enqueue(delegate { HandleFollowerOrder(order, state, filled, error, comment); });
+		}
+
+		private void OnTimer(object state)
+		{
+			// Never let ticks pile up if the worker is busy.
+			if (Interlocked.CompareExchange(ref tickQueued, 1, 0) != 0)
+				return;
+			Enqueue(delegate
+			{
+				Interlocked.Exchange(ref tickQueued, 0);
+				Tick();
+			});
+		}
+		#endregion
+
+		#region Worker
+		private void Enqueue(Action action)
+		{
+			if (!running)
+				return;
+			try
+			{
+				queue.Add(action);
+			}
+			catch (InvalidOperationException)
+			{
+				// Stopped while the event was in flight.
+			}
+		}
+
+		private void WorkerLoop()
+		{
+			foreach (Action action in queue.GetConsumingEnumerable())
+			{
+				try
+				{
+					action();
+				}
+				catch (Exception ex)
+				{
+					Log("ERROR: " + ex);
+				}
+			}
+		}
+		#endregion
+
+		#region Leader handling
+		private void HandleLeaderExecution(Execution execution)
+		{
+			if (!string.IsNullOrEmpty(execution.ExecutionId) && !seenExecutions.Add(execution.ExecutionId))
+				return;	// some connections report the same fill twice
+
+			Instrument instrument	= execution.Instrument;
+			string key				= instrument.FullName;
+			int signed				= execution.MarketPosition == MarketPosition.Long ? execution.Quantity : -execution.Quantity;
+
+			int position;
+			leaderPositions.TryGetValue(key, out position);
+			position += signed;
+			leaderPositions[key]	= position;
+			leaderInstruments[key]	= instrument;
+
+			Log(string.Format("Leader {0} {1} {2} @ {3} -> position {4}",
+				signed > 0 ? "BOUGHT" : "SOLD", Math.Abs(signed), key, execution.Price, position));
+
+			foreach (FollowerState f in followers)
+				if (CopiesByPosition(f))
+					CopyPosition(f, instrument);
+		}
+
+		private void HandleLeaderOrder(Order order, OrderState state, int filled)
+		{
+			if (settings.Mode != CopyMode.Orders)
+				return;
+
+			MirrorSnapshot snapshot;
+			if (!mirrored.TryGetValue(order, out snapshot))
+			{
+				if (state == OrderState.Initialized || state == OrderState.Cancelled || state == OrderState.Rejected
+					|| state == OrderState.Unknown || state == OrderState.CancelPending || state == OrderState.CancelSubmitted)
+					return;
+
+				if (state == OrderState.Filled)
+				{
+					// Filled before we ever saw it working: copy what filled as a market order.
+					MirrorOrder(order, true, filled);
+					mirrored[order].Terminal = true;
+				}
+				else
+					MirrorOrder(order, false, 0);
+				return;
+			}
+
+			if (snapshot.Terminal)
+				return;
+
+			if (state == OrderState.Cancelled || state == OrderState.Rejected)
+			{
+				snapshot.Terminal = true;
+				foreach (CopierOrder copy in snapshot.Copies)
+					CancelCopy(copy);
+				return;
+			}
+
+			if (state == OrderState.Filled)
+			{
+				// Each follower's copy fills on its own; AutoSync cleans up any copy that never fills.
+				snapshot.Terminal = true;
+				return;
+			}
+
+			if (state == OrderState.Accepted || state == OrderState.Working || state == OrderState.TriggerPending
+				|| state == OrderState.PartFilled || state == OrderState.ChangeSubmitted)
+			{
+				bool quantityChanged = order.Quantity != snapshot.Quantity;
+				if (quantityChanged || order.LimitPrice != snapshot.LimitPrice || order.StopPrice != snapshot.StopPrice)
+				{
+					snapshot.LimitPrice	= order.LimitPrice;
+					snapshot.StopPrice	= order.StopPrice;
+					snapshot.Quantity	= order.Quantity;
+					foreach (CopierOrder copy in snapshot.Copies)
+						ChangeCopy(copy, order, quantityChanged);
+				}
+			}
+		}
+
+		/// <summary>Places a copy of a leader order on every follower that copies orders.</summary>
+		private void MirrorOrder(Order leaderOrder, bool asMarketForFilled, int filledQuantity)
+		{
+			MirrorSnapshot snapshot = new MirrorSnapshot
+			{
+				LimitPrice	= leaderOrder.LimitPrice,
+				StopPrice	= leaderOrder.StopPrice,
+				Quantity	= leaderOrder.Quantity
+			};
+			mirrored[leaderOrder] = snapshot;
+
+			bool isBuy			= leaderOrder.OrderAction == OrderAction.Buy || leaderOrder.OrderAction == OrderAction.BuyToCover;
+			OrderType type		= asMarketForFilled ? OrderType.Market : leaderOrder.OrderType;
+			int leaderQuantity	= asMarketForFilled ? filledQuantity : leaderOrder.Quantity;
+
+			foreach (FollowerState f in followers)
+			{
+				if (CopiesByPosition(f) || !CanTrade(f))
+					continue;
+
+				Instrument instrument = MapInstrument(f, leaderOrder.Instrument);
+				if (instrument == null)
+					continue;
+
+				int quantity = ScaleQuantity(f, leaderQuantity);
+				if (quantity <= 0)
+					continue;
+
+				string oco = string.IsNullOrEmpty(leaderOrder.Oco) ? string.Empty : leaderOrder.Oco + "_" + f.Account.Name;
+				double limit = type == OrderType.Limit || type == OrderType.StopLimit
+					? instrument.MasterInstrument.RoundToTickSize(leaderOrder.LimitPrice) : 0;
+				double stop = type == OrderType.StopMarket || type == OrderType.StopLimit || type == OrderType.MIT
+					? instrument.MasterInstrument.RoundToTickSize(leaderOrder.StopPrice) : 0;
+
+				Order order = f.Account.CreateOrder(instrument, isBuy ? OrderAction.Buy : OrderAction.Sell, type, OrderEntry.Automated,
+					leaderOrder.TimeInForce, quantity, limit, stop, oco, OrderTag, NinjaTrader.Core.Globals.MaxDate, null);
+
+				CopierOrder copy = new CopierOrder
+				{
+					Follower		= f,
+					Order			= order,
+					LeaderOrder		= leaderOrder,
+					Instrument		= instrument,
+					SignedQuantity	= isBuy ? quantity : -quantity,
+					IsMarket		= type == OrderType.Market
+				};
+				copierOrders[order] = copy;
+				snapshot.Copies.Add(copy);
+				if (copy.IsMarket)
+					AdjustIntended(f, instrument, copy.SignedQuantity);
+
+				f.Account.Submit(new[] { order });
+				Log(string.Format("{0}: copied {1} {2} {3} {4}{5}", f.Account.Name, type, isBuy ? "BUY" : "SELL", quantity,
+					instrument.FullName, limit > 0 ? " lmt " + limit : stop > 0 ? " stp " + stop : string.Empty));
+			}
+		}
+
+		private void ChangeCopy(CopierOrder copy, Order leaderOrder, bool quantityChanged)
+		{
+			if (copy.Done || IsTerminal(copy.Order.OrderState))
+				return;
+
+			MasterInstrument master	= copy.Instrument.MasterInstrument;
+			bool changed			= false;
+
+			if (copy.Order.LimitPrice > 0 && leaderOrder.LimitPrice > 0)
+			{
+				double limit = master.RoundToTickSize(leaderOrder.LimitPrice);
+				if (limit != copy.Order.LimitPrice)
+				{
+					copy.Order.LimitPriceChanged = limit;
+					changed = true;
+				}
+			}
+			if (copy.Order.StopPrice > 0 && leaderOrder.StopPrice > 0)
+			{
+				double stop = master.RoundToTickSize(leaderOrder.StopPrice);
+				if (stop != copy.Order.StopPrice)
+				{
+					copy.Order.StopPriceChanged = stop;
+					changed = true;
+				}
+			}
+			if (quantityChanged)
+			{
+				int quantity = Math.Max(ScaleQuantity(copy.Follower, leaderOrder.Quantity), copy.Order.Filled + 1);
+				if (quantity != copy.Order.Quantity)
+				{
+					copy.Order.QuantityChanged = quantity;
+					changed = true;
+				}
+			}
+
+			if (changed)
+			{
+				copy.Follower.Account.Change(new[] { copy.Order });
+				Log(copy.Follower.Account.Name + ": changed copy of " + leaderOrder.Name + " " + copy.Instrument.FullName);
+			}
+		}
+
+		private void CancelCopy(CopierOrder copy)
+		{
+			if (copy.Done || IsTerminal(copy.Order.OrderState))
+				return;
+			copy.Follower.Account.Cancel(new[] { copy.Order });
+			Log(copy.Follower.Account.Name + ": cancelled copy on " + copy.Instrument.FullName);
+		}
+		#endregion
+
+		#region Follower handling
+		/// <summary>Executions mode (and inverted followers): make the follower's position match the leader's scaled position.</summary>
+		private void CopyPosition(FollowerState f, Instrument leaderInstrument)
+		{
+			if (!CanTrade(f))
+				return;
+
+			Instrument instrument = MapInstrument(f, leaderInstrument);
+			if (instrument == null)
+				return;
+
+			int leaderPosition;
+			leaderPositions.TryGetValue(leaderInstrument.FullName, out leaderPosition);
+
+			int target	= TargetPosition(f, leaderPosition);
+			int current	= GetIntended(f, instrument);
+			int delta	= target - current;
+			if (delta != 0)
+				SubmitMarket(f, instrument, delta, "copy");
+		}
+
+		private void SubmitMarket(FollowerState f, Instrument instrument, int delta, string reason)
+		{
+			Order order = f.Account.CreateOrder(instrument, delta > 0 ? OrderAction.Buy : OrderAction.Sell, OrderType.Market,
+				OrderEntry.Automated, TimeInForce.Day, Math.Abs(delta), 0, 0, string.Empty, OrderTag, NinjaTrader.Core.Globals.MaxDate, null);
+
+			copierOrders[order] = new CopierOrder
+			{
+				Follower		= f,
+				Order			= order,
+				Instrument		= instrument,
+				SignedQuantity	= delta,
+				IsMarket		= true
+			};
+			AdjustIntended(f, instrument, delta);
+
+			f.Account.Submit(new[] { order });
+			Log(string.Format("{0}: {1} {2} {3} market ({4}) -> target {5}", f.Account.Name, delta > 0 ? "BUY" : "SELL",
+				Math.Abs(delta), instrument.FullName, reason, GetIntended(f, instrument)));
+		}
+
+		private void HandleFollowerOrder(Order order, OrderState state, int filled, string error, string comment)
+		{
+			CopierOrder copy;
+			if (!copierOrders.TryGetValue(order, out copy) || copy.Done)
+				return;
+
+			if (state == OrderState.Rejected)
+				Log(string.Format("{0}: order REJECTED on {1} ({2} {3})", copy.Follower.Account.Name, copy.Instrument.FullName, error, comment));
+
+			if (!IsTerminal(state))
+				return;
+
+			copy.Done = true;
+			copierOrders.Remove(order);
+
+			// A market order that did not fully fill never moved the position as far as we expected.
+			if (copy.IsMarket)
+			{
+				int unfilled = Math.Abs(copy.SignedQuantity) - filled;
+				if (unfilled > 0)
+					AdjustIntended(copy.Follower, copy.Instrument, -Math.Sign(copy.SignedQuantity) * unfilled);
+			}
+		}
+
+		private void FlattenFollower(FollowerState f, string reason)
+		{
+			foreach (CopierOrder copy in copierOrders.Values.Where(c => c.Follower == f).ToList())
+				CancelCopy(copy);
+
+			List<Instrument> instruments = InstrumentsInUse(f.Account);
+			if (instruments.Count > 0)
+				f.Account.Flatten(instruments);
+
+			f.Intended.Clear();
+			f.MismatchSince.Clear();
+			Log(f.Account.Name + ": FLATTEN (" + reason + ")");
+		}
+		#endregion
+
+		#region Timer: risk rules, daily reset, auto flatten, auto sync
+		private void Tick()
+		{
+			DateTime now	= DateTime.Now;
+			string day		= settings.GetTradingDay(now);
+
+			if (day != currentDay)
+			{
+				currentDay = day;
+				seenExecutions.Clear();
+				foreach (FollowerState f in followers)
+					if (f.Config.Halted && f.Config.HaltIsDaily)
+					{
+						f.Config.ClearHalt();
+						Log(f.Account.Name + ": new trading day " + day + ", copying resumes.");
+					}
+			}
+
+			TimeSpan? flattenAt	= CopierSettings.ParseTime(settings.AutoFlattenTime);
+			TimeSpan? resetAt	= CopierSettings.ParseTime(settings.SessionResetTime);
+			bool pastFlattenTime = flattenAt.HasValue && now.TimeOfDay >= flattenAt.Value
+				&& (!resetAt.HasValue || resetAt.Value <= flattenAt.Value || now.TimeOfDay < resetAt.Value);
+
+			foreach (FollowerState f in followers)
+			{
+				bool connected = IsConnected(f.Account);
+				if (connected != f.WasConnected)
+				{
+					f.WasConnected = connected;
+					Log(f.Account.Name + (connected ? ": connection restored." : ": DISCONNECTED, copying to it is paused."));
+				}
+
+				double equity, dayPnl, floor;
+				CheckRisk(f, day, connected, out equity, out dayPnl, out floor);
+
+				if (pastFlattenTime && connected && f.Config.Enabled && !f.Config.Halted)
+					Halt(f, "Auto-flatten time " + settings.AutoFlattenTime, true, day);
+
+				UpdateSnapshot(f, equity, dayPnl, floor, connected);
+			}
+
+			// Without AutoSync this only flags followers as "Out of sync".
+			SyncAll(false, settings.AutoSync);
+		}
+
+		private void CheckRisk(FollowerState f, string day, bool connected, out double equity, out double dayPnl, out double floor)
+		{
+			FollowerConfig c	= f.Config;
+			Currency currency	= Currency.UsDollar;
+			double realized		= f.Account.Get(AccountItem.RealizedProfitLoss, currency);
+			double unrealized	= f.Account.Get(AccountItem.UnrealizedProfitLoss, currency);
+			double netLiq		= f.Account.Get(AccountItem.NetLiquidation, currency);
+
+			equity	= netLiq != 0 ? netLiq : f.Account.Get(AccountItem.CashValue, currency) + unrealized;
+			dayPnl	= realized + unrealized;
+			floor	= 0;
+
+			if (!connected || equity <= 0)
+				return;
+
+			// Trailing drawdown high-water mark.
+			if (c.TrailingMode != TrailingMode.None && c.TrailingDrawdown > 0)
+			{
+				if (c.HighWaterMark <= 0)
+					c.HighWaterMark = equity;
+
+				if (c.TrailingMode == TrailingMode.Intraday && equity > c.HighWaterMark)
+					c.HighWaterMark = equity;
+				else if (c.TrailingMode == TrailingMode.EndOfDay && !string.IsNullOrEmpty(c.LastEquityDay)
+					&& c.LastEquityDay != day && c.LastEquity > c.HighWaterMark)
+					c.HighWaterMark = c.LastEquity;	// yesterday's closing equity
+
+				floor = c.HighWaterMark - c.TrailingDrawdown;
+				if (c.DrawdownLockLevel > 0)
+					floor = Math.Min(floor, c.DrawdownLockLevel);
+			}
+			c.LastEquity	= equity;
+			c.LastEquityDay	= day;
+
+			if (!c.Enabled || c.Halted)
+				return;
+
+			if (floor > 0 && equity <= floor + c.SafetyBuffer)
+				Halt(f, string.Format("Trailing drawdown: equity {0:N2} reached floor {1:N2} (+{2:N0} buffer)", equity, floor, c.SafetyBuffer), false, day);
+			else if (c.DailyLossLimit > 0 && dayPnl <= -(c.DailyLossLimit - c.SafetyBuffer))
+				Halt(f, string.Format("Daily loss limit: day P&L {0:N2}", dayPnl), true, day);
+			else if (c.DailyProfitTarget > 0 && dayPnl >= c.DailyProfitTarget)
+				Halt(f, string.Format("Daily profit target reached: day P&L {0:N2}", dayPnl), true, day);
+		}
+
+		private void Halt(FollowerState f, string reason, bool daily, string day)
+		{
+			f.Config.Halted			= true;
+			f.Config.HaltIsDaily	= daily;
+			f.Config.HaltReason		= reason;
+			f.Config.HaltDay		= day;
+			FlattenFollower(f, reason);
+			Log(f.Account.Name + ": HALTED - " + reason + (daily ? " (resumes next trading day)" : " (press Reset Halt to resume)"));
+		}
+
+		/// <summary>Keeps followers' positions in line with the leader's actual positions.</summary>
+		/// <param name="immediate">Act now instead of waiting for the grace period.</param>
+		/// <param name="act">False only records mismatches for the status column.</param>
+		private void SyncAll(bool immediate, bool act)
+		{
+			// Leader's real positions win over our running count once they have settled.
+			Dictionary<string, int> actualLeader = new Dictionary<string, int>();
+			lock (leader.Positions)
+				foreach (Position p in leader.Positions)
+				{
+					actualLeader[p.Instrument.FullName]			= Signed(p);
+					leaderInstruments[p.Instrument.FullName]	= p.Instrument;
+				}
+
+			foreach (string key in leaderInstruments.Keys.ToList())
+			{
+				int actual;
+				actualLeader.TryGetValue(key, out actual);
+				leaderPositions[key] = actual;
+			}
+
+			DateTime now = DateTime.Now;
+			foreach (FollowerState f in followers)
+			{
+				if (!CanTrade(f))
+				{
+					f.MismatchSince.Clear();
+					continue;
+				}
+
+				foreach (KeyValuePair<string, Instrument> pair in leaderInstruments.ToList())
+				{
+					Instrument instrument = MapInstrument(f, pair.Value);
+					if (instrument == null)
+						continue;
+
+					string fKey		= instrument.FullName;
+					int target		= TargetPosition(f, leaderPositions[pair.Key]);
+					int actual		= ActualPosition(f.Account, instrument);
+
+					if (target == actual)
+					{
+						f.MismatchSince.Remove(fKey);
+						continue;
+					}
+
+					DateTime since;
+					if (!f.MismatchSince.TryGetValue(fKey, out since))
+					{
+						since = now;
+						f.MismatchSince[fKey] = now;
+					}
+					if (!act || (!immediate && (now - since).TotalSeconds < settings.SyncGraceSeconds))
+						continue;
+
+					List<CopierOrder> live = copierOrders.Values
+						.Where(c => c.Follower == f && !c.Done && c.Instrument.FullName == fKey).ToList();
+
+					// Wait for our market orders to finish, and for leader orders that are part way filled,
+					// before judging the position.
+					if (live.Any(c => c.IsMarket || (c.LeaderOrder != null && c.LeaderOrder.OrderState == OrderState.PartFilled)))
+						continue;
+
+					// Copies whose leader order is already finished would change the position later: cancel them first.
+					List<CopierOrder> orphans = live.Where(c => c.LeaderOrder == null || IsLeaderOrderFinished(c.LeaderOrder)).ToList();
+					if (orphans.Count > 0)
+					{
+						foreach (CopierOrder orphan in orphans)
+							CancelCopy(orphan);
+						continue;
+					}
+
+					f.Intended[fKey] = actual;
+					SubmitMarket(f, instrument, target - actual, "sync, was " + actual);
+					f.MismatchSince.Remove(fKey);
+				}
+			}
+		}
+
+		private bool IsLeaderOrderFinished(Order leaderOrder)
+		{
+			MirrorSnapshot snapshot;
+			if (mirrored.TryGetValue(leaderOrder, out snapshot) && snapshot.Terminal)
+				return true;
+			return IsTerminal(leaderOrder.OrderState);
+		}
+
+		private void UpdateSnapshot(FollowerState f, double equity, double dayPnl, double floor, bool connected)
+		{
+			string status;
+			if (!f.Config.Enabled)				status = "Disabled";
+			else if (f.Config.Halted)			status = "HALTED: " + f.Config.HaltReason;
+			else if (!connected)				status = "Disconnected";
+			else if (f.MismatchSince.Count > 0)	status = "Out of sync";
+			else								status = "Copying";
+
+			List<string> positions = new List<string>();
+			lock (f.Account.Positions)
+				foreach (Position p in f.Account.Positions)
+				{
+					int signed = Signed(p);
+					if (signed != 0)
+						positions.Add((signed > 0 ? "+" : string.Empty) + signed + " " + p.Instrument.FullName);
+				}
+
+			lock (snapshotLock)
+				snapshots[f.Config] = new FollowerSnapshot
+				{
+					Status		= status,
+					Position	= positions.Count == 0 ? "Flat" : string.Join(", ", positions),
+					Equity		= equity,
+					DayPnl		= dayPnl,
+					Floor		= floor
+				};
+		}
+		#endregion
+
+		#region Helpers
+		private bool CopiesByPosition(FollowerState f)
+		{
+			return settings.Mode == CopyMode.Executions || f.Config.Invert;
+		}
+
+		private bool CanTrade(FollowerState f)
+		{
+			return f.Config.Enabled && !f.Config.Halted && IsConnected(f.Account);
+		}
+
+		private static bool IsConnected(Account account)
+		{
+			return account.Connection != null && account.Connection.Status == ConnectionStatus.Connected;
+		}
+
+		private int TargetPosition(FollowerState f, int leaderPosition)
+		{
+			int target = (int)Math.Round(leaderPosition * f.Config.Ratio, MidpointRounding.AwayFromZero);
+			if (f.Config.Invert)
+				target = -target;
+			if (f.Config.MaxContracts > 0)
+				target = Math.Max(-f.Config.MaxContracts, Math.Min(f.Config.MaxContracts, target));
+			return target;
+		}
+
+		private int ScaleQuantity(FollowerState f, int leaderQuantity)
+		{
+			if (leaderQuantity <= 0 || f.Config.Ratio <= 0)
+				return 0;
+			int quantity = Math.Max(1, (int)Math.Round(leaderQuantity * f.Config.Ratio, MidpointRounding.AwayFromZero));
+			if (f.Config.MaxContracts > 0)
+				quantity = Math.Min(quantity, f.Config.MaxContracts);
+			return quantity;
+		}
+
+		private int GetIntended(FollowerState f, Instrument instrument)
+		{
+			int value;
+			if (!f.Intended.TryGetValue(instrument.FullName, out value))
+			{
+				value = ActualPosition(f.Account, instrument);
+				f.Intended[instrument.FullName] = value;
+			}
+			return value;
+		}
+
+		private void AdjustIntended(FollowerState f, Instrument instrument, int delta)
+		{
+			f.Intended[instrument.FullName] = GetIntended(f, instrument) + delta;
+		}
+
+		/// <summary>The follower's instrument for a leader instrument, applying its symbol map (e.g. NQ 12-26 to MNQ 12-26).</summary>
+		private Instrument MapInstrument(FollowerState f, Instrument leaderInstrument)
+		{
+			Instrument result;
+			if (f.InstrumentMap.TryGetValue(leaderInstrument.FullName, out result))
+				return result;
+
+			result = leaderInstrument;
+			string master = leaderInstrument.MasterInstrument.Name;
+			string mapped;
+			if (f.SymbolMap.TryGetValue(master, out mapped))
+			{
+				string full		= leaderInstrument.FullName;
+				string suffix	= full.Length > master.Length ? full.Substring(master.Length) : string.Empty;
+				result			= Instrument.GetInstrument(mapped + suffix);
+				if (result == null)
+					Log(f.Account.Name + ": could not find instrument " + mapped + suffix + ", " + full + " is not copied to this account.");
+			}
+			f.InstrumentMap[leaderInstrument.FullName] = result;
+			return result;
+		}
+
+		private static int ActualPosition(Account account, Instrument instrument)
+		{
+			lock (account.Positions)
+				foreach (Position p in account.Positions)
+					if (p.Instrument.FullName == instrument.FullName)
+						return Signed(p);
+			return 0;
+		}
+
+		private static int Signed(Position p)
+		{
+			if (p.MarketPosition == MarketPosition.Long)	return p.Quantity;
+			if (p.MarketPosition == MarketPosition.Short)	return -p.Quantity;
+			return 0;
+		}
+
+		private static bool IsTerminal(OrderState state)
+		{
+			return state == OrderState.Filled || state == OrderState.Cancelled || state == OrderState.Rejected || state == OrderState.Unknown;
+		}
+
+		private static List<Instrument> InstrumentsInUse(Account account)
+		{
+			Dictionary<string, Instrument> result = new Dictionary<string, Instrument>();
+			lock (account.Positions)
+				foreach (Position p in account.Positions)
+					if (p.MarketPosition != MarketPosition.Flat)
+						result[p.Instrument.FullName] = p.Instrument;
+			lock (account.Orders)
+				foreach (Order o in account.Orders)
+					if (!IsTerminal(o.OrderState))
+						result[o.Instrument.FullName] = o.Instrument;
+			return result.Values.ToList();
+		}
+
+		public static Account FindAccount(string name)
+		{
+			if (string.IsNullOrWhiteSpace(name))
+				return null;
+			lock (Account.All)
+				return Account.All.FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase));
+		}
+
+		public static List<string> AccountNames()
+		{
+			lock (Account.All)
+				return Account.All.Select(a => a.Name).OrderBy(n => n).ToList();
+		}
+
+		private void Log(string message)
+		{
+			SettingsStore.WriteLog(message);
+			Action<string> handler = LogMessage;
+			if (handler != null)
+				handler(message);
+		}
+		#endregion
+	}
+}

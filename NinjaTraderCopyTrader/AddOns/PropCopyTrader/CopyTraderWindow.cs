@@ -1,0 +1,442 @@
+#region Using declarations
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Media;
+using System.Windows.Threading;
+using NinjaTrader.Gui.Tools;
+#endregion
+
+namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
+{
+	/// <summary>The copier window. Built in code so the add-on is plain .cs files with no XAML to import.</summary>
+	public class CopyTraderWindow : NTWindow
+	{
+		private const int MaxLogLines = 500;
+
+		private readonly CopierSettings					settings;
+		private readonly ObservableCollection<string>	accountNames	= new ObservableCollection<string>();
+		private readonly ObservableCollection<string>	logLines		= new ObservableCollection<string>();
+		private readonly DispatcherTimer				refreshTimer;
+		private readonly List<UIElement>				lockedWhileRunning = new List<UIElement>();
+
+		private DataGrid				grid;
+		private DataGridComboBoxColumn	accountColumn;
+		private Button					startButton;
+		private TextBlock				statusText;
+		private ListBox					logList;
+
+		public CopyTraderWindow()
+		{
+			settings	= CopyTraderHost.Settings;
+			Caption		= "Prop Copy Trader";
+			Width		= 1400;
+			Height		= 720;
+
+			RefreshAccounts();
+			Content = BuildLayout();
+
+			CopyTraderHost.LogMessage += OnLog;
+			refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };
+			refreshTimer.Tick += delegate { RefreshStats(); };
+			refreshTimer.Start();
+
+			Closed += OnClosed;
+			UpdateRunningState();
+		}
+
+		#region Layout
+		private UIElement BuildLayout()
+		{
+			Grid root = new Grid { Margin = new Thickness(8) };
+			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+			root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+			root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(170) });
+
+			AddRow(root, 0, BuildLeaderBar());
+			AddRow(root, 1, BuildOptionsBar());
+			AddRow(root, 2, BuildGrid());
+			AddRow(root, 3, BuildButtonBar());
+
+			logList = new ListBox { ItemsSource = logLines, Margin = new Thickness(0, 6, 0, 0), FontFamily = new FontFamily("Consolas") };
+			AddRow(root, 4, logList);
+			return root;
+		}
+
+		private static void AddRow(Grid grid, int row, UIElement element)
+		{
+			Grid.SetRow(element, row);
+			grid.Children.Add(element);
+		}
+
+		private UIElement BuildLeaderBar()
+		{
+			StackPanel bar = Bar();
+
+			bar.Children.Add(Label("Leader account:"));
+			ComboBox leader = new ComboBox { ItemsSource = accountNames, Width = 200, Margin = new Thickness(4, 0, 16, 0) };
+			leader.SetBinding(ComboBox.SelectedItemProperty, new Binding("LeaderAccountName") { Source = settings, Mode = BindingMode.TwoWay });
+			leader.DropDownOpened += delegate { RefreshAccounts(); };
+			bar.Children.Add(leader);
+			lockedWhileRunning.Add(leader);
+
+			bar.Children.Add(Label("Copy mode:"));
+			ComboBox mode = new ComboBox { ItemsSource = Enum.GetValues(typeof(CopyMode)), Width = 110, Margin = new Thickness(4, 0, 16, 0) };
+			mode.SetBinding(ComboBox.SelectedItemProperty, new Binding("Mode") { Source = settings, Mode = BindingMode.TwoWay });
+			mode.ToolTip = "Executions: followers mirror the leader's position with market orders on every leader fill (most robust).\n"
+				+ "Orders: leader orders (limit, stop, brackets) are mirrored with their prices, changes and cancels.";
+			bar.Children.Add(mode);
+			lockedWhileRunning.Add(mode);
+
+			startButton = new Button { Width = 120, Height = 28, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 16, 0) };
+			startButton.Click += OnStartStop;
+			bar.Children.Add(startButton);
+
+			statusText = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.Bold };
+			bar.Children.Add(statusText);
+			return bar;
+		}
+
+		private UIElement BuildOptionsBar()
+		{
+			StackPanel bar = Bar();
+
+			CheckBox autoSync = new CheckBox { Content = "Auto-sync positions", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0),
+				ToolTip = "If a follower's position stays different from the leader's (scaled) position, correct it with a market order." };
+			autoSync.SetBinding(CheckBox.IsCheckedProperty, new Binding("AutoSync") { Source = settings, Mode = BindingMode.TwoWay });
+			bar.Children.Add(autoSync);
+
+			bar.Children.Add(Label("after (s):"));
+			bar.Children.Add(BoundTextBox("SyncGraceSeconds", 40, "Seconds a mismatch must last before auto-sync acts."));
+
+			CheckBox syncOnStart = new CheckBox { Content = "Sync on start", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0),
+				ToolTip = "When you press Start, immediately put followers into the leader's open positions." };
+			syncOnStart.SetBinding(CheckBox.IsCheckedProperty, new Binding("SyncOnStart") { Source = settings, Mode = BindingMode.TwoWay });
+			bar.Children.Add(syncOnStart);
+			lockedWhileRunning.Add(syncOnStart);
+
+			bar.Children.Add(Label("Auto-flatten at (HH:mm):"));
+			bar.Children.Add(BoundTextBox("AutoFlattenTime", 60, "Local time to flatten every follower and pause until the next session. Empty = off."));
+
+			bar.Children.Add(Label("New day at (HH:mm):"));
+			bar.Children.Add(BoundTextBox("SessionResetTime", 60, "Local time when a new trading day starts (daily limits reset). CME: 17:00 Central."));
+			return bar;
+		}
+
+		private UIElement BuildGrid()
+		{
+			grid = new DataGrid
+			{
+				ItemsSource				= settings.Followers,
+				AutoGenerateColumns		= false,
+				CanUserAddRows			= false,
+				CanUserDeleteRows		= false,
+				SelectionMode			= DataGridSelectionMode.Single,
+				HeadersVisibility		= DataGridHeadersVisibility.Column,
+				RowHeight				= 24,
+				Margin					= new Thickness(0, 6, 0, 0)
+			};
+
+			grid.Columns.Add(CheckColumn("On", "Enabled", "Copy to this account."));
+
+			accountColumn = new DataGridComboBoxColumn
+			{
+				Header				= "Follower account",
+				ItemsSource			= accountNames,
+				SelectedItemBinding	= new Binding("AccountName") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged },
+				Width				= 170
+			};
+			grid.Columns.Add(accountColumn);
+
+			grid.Columns.Add(TextColumn("Ratio", "Ratio", 55, false, null, "Size multiplier. 1 = same size, 0.5 = half, 10 = NQ to MNQ equivalent."));
+			grid.Columns.Add(CheckColumn("Invert", "Invert", "Trade the opposite direction of the leader."));
+			grid.Columns.Add(TextColumn("Max qty", "MaxContracts", 60, false, null, "Largest position allowed. 0 = no cap."));
+			grid.Columns.Add(TextColumn("Symbol map", "SymbolMap", 110, false, null, "e.g. NQ=MNQ; ES=MES. Empty = same instrument."));
+			grid.Columns.Add(TextColumn("Daily loss", "DailyLossLimit", 75, false, "N0", "Flatten and stop for the day at this loss. 0 = off."));
+			grid.Columns.Add(TextColumn("Profit target", "DailyProfitTarget", 80, false, "N0", "Flatten and stop for the day at this profit. 0 = off."));
+
+			grid.Columns.Add(new DataGridComboBoxColumn
+			{
+				Header				= "Trailing",
+				ItemsSource			= Enum.GetValues(typeof(TrailingMode)),
+				SelectedItemBinding	= new Binding("TrailingMode") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged },
+				Width				= 85
+			});
+			grid.Columns.Add(TextColumn("Trail DD", "TrailingDrawdown", 70, false, "N0", "Trailing drawdown amount, e.g. 2500."));
+			grid.Columns.Add(TextColumn("Stop trail at", "DrawdownLockLevel", 85, false, "N0", "Floor stops trailing at this balance (e.g. start balance + 100). 0 = never."));
+			grid.Columns.Add(TextColumn("Buffer", "SafetyBuffer", 55, false, "N0", "Act this many dollars before a limit is hit."));
+			grid.Columns.Add(TextColumn("High water", "HighWaterMark", 85, false, "N2", "Peak balance used for the trailing drawdown. Set it to match your prop firm dashboard."));
+
+			grid.Columns.Add(TextColumn("Equity", "DisplayEquity", 85, true, "N2", null));
+			grid.Columns.Add(TextColumn("Day P&L", "DisplayDayPnl", 75, true, "N2", null));
+			grid.Columns.Add(TextColumn("DD floor", "DisplayFloor", 85, true, "N2", "Liquidation floor from the trailing drawdown."));
+			grid.Columns.Add(TextColumn("Position", "DisplayPosition", 120, true, null, null));
+			grid.Columns.Add(new DataGridTextColumn
+			{
+				Header		= "Status",
+				Binding		= new Binding("DisplayStatus"),
+				IsReadOnly	= true,
+				Width		= new DataGridLength(1, DataGridLengthUnitType.Star),
+				MinWidth	= 160
+			});
+			return grid;
+		}
+
+		private UIElement BuildButtonBar()
+		{
+			StackPanel bar = Bar();
+			bar.Margin = new Thickness(0, 6, 0, 0);
+
+			Button add = ActionButton("Add follower", "Add a follower account row.");
+			add.Click += delegate
+			{
+				settings.Followers.Add(new FollowerConfig());
+				grid.SelectedIndex = settings.Followers.Count - 1;
+			};
+			bar.Children.Add(add);
+			lockedWhileRunning.Add(add);
+
+			Button remove = ActionButton("Remove selected", "Remove the selected follower row.");
+			remove.Click += delegate
+			{
+				FollowerConfig selected = grid.SelectedItem as FollowerConfig;
+				if (selected != null)
+					settings.Followers.Remove(selected);
+			};
+			bar.Children.Add(remove);
+			lockedWhileRunning.Add(remove);
+
+			Button resetHalt = ActionButton("Reset halt", "Allow copying again to the selected follower after a risk halt.");
+			resetHalt.Click += OnResetHalt;
+			bar.Children.Add(resetHalt);
+
+			Button sync = ActionButton("Sync now", "Bring every follower into line with the leader's open positions now.");
+			sync.Click += delegate
+			{
+				if (CopyTraderHost.IsRunning)
+					CopyTraderHost.Engine.SyncNow();
+				else
+					AddLog("Start the copier first.");
+			};
+			bar.Children.Add(sync);
+
+			Button flatten = ActionButton("FLATTEN FOLLOWERS", "Close every position and cancel every working order on all follower accounts.");
+			flatten.Foreground = Brushes.OrangeRed;
+			flatten.FontWeight = FontWeights.Bold;
+			flatten.Click += OnFlattenAll;
+			bar.Children.Add(flatten);
+
+			Button save = ActionButton("Save", "Save settings now (they are also saved on Start, Stop and when the window closes).");
+			save.Click += delegate
+			{
+				CopyTraderHost.Save();
+				AddLog("Settings saved to " + SettingsStore.Folder);
+			};
+			bar.Children.Add(save);
+			return bar;
+		}
+
+		private static StackPanel Bar()
+		{
+			return new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+		}
+
+		private static TextBlock Label(string text)
+		{
+			return new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
+		}
+
+		private TextBox BoundTextBox(string path, double width, string tooltip)
+		{
+			TextBox box = new TextBox { Width = width, Margin = new Thickness(0, 0, 16, 0), VerticalContentAlignment = VerticalAlignment.Center, ToolTip = tooltip };
+			box.SetBinding(TextBox.TextProperty, new Binding(path) { Source = settings, Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.LostFocus });
+			return box;
+		}
+
+		private static Button ActionButton(string text, string tooltip)
+		{
+			return new Button { Content = text, ToolTip = tooltip, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(0, 0, 8, 0) };
+		}
+
+		private static DataGridCheckBoxColumn CheckColumn(string header, string path, string tooltip)
+		{
+			DataGridCheckBoxColumn column = new DataGridCheckBoxColumn
+			{
+				Header	= header,
+				Binding	= new Binding(path) { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged },
+				Width	= 50
+			};
+			SetHeaderTooltip(column, tooltip);
+			return column;
+		}
+
+		private static DataGridTextColumn TextColumn(string header, string path, double width, bool readOnly, string format, string tooltip)
+		{
+			Binding binding = new Binding(path) { Mode = readOnly ? BindingMode.OneWay : BindingMode.TwoWay };
+			if (format != null)
+				binding.StringFormat = format;
+			DataGridTextColumn column = new DataGridTextColumn { Header = header, Binding = binding, IsReadOnly = readOnly, Width = width };
+			SetHeaderTooltip(column, tooltip);
+			return column;
+		}
+
+		private static void SetHeaderTooltip(DataGridColumn column, string tooltip)
+		{
+			if (string.IsNullOrEmpty(tooltip))
+				return;
+			Style style = new Style(typeof(System.Windows.Controls.Primitives.DataGridColumnHeader));
+			style.Setters.Add(new Setter(ToolTipProperty, tooltip));
+			column.HeaderStyle = style;
+		}
+		#endregion
+
+		#region Actions
+		private void OnStartStop(object sender, RoutedEventArgs e)
+		{
+			grid.CommitEdit(DataGridEditingUnit.Row, true);
+
+			if (CopyTraderHost.IsRunning)
+			{
+				CopyTraderHost.Stop();
+			}
+			else
+			{
+				string warning = Validate();
+				if (warning != null)
+				{
+					AddLog(warning);
+					return;
+				}
+				string error = CopyTraderHost.Start();
+				if (error != null)
+					AddLog("Could not start: " + error);
+			}
+			UpdateRunningState();
+		}
+
+		/// <summary>Catches settings that would make the copier trade in a way you did not intend.</summary>
+		private string Validate()
+		{
+			foreach (FollowerConfig f in settings.Followers)
+			{
+				if (!f.Enabled || string.IsNullOrWhiteSpace(f.AccountName))
+					continue;
+				if (f.Ratio <= 0)
+					return f.AccountName + ": ratio must be above 0.";
+				if (f.TrailingMode != TrailingMode.None && f.TrailingDrawdown <= 0)
+					return f.AccountName + ": set Trail DD, or set Trailing to None.";
+			}
+			return null;
+		}
+
+		private void OnResetHalt(object sender, RoutedEventArgs e)
+		{
+			FollowerConfig selected = grid.SelectedItem as FollowerConfig;
+			if (selected == null)
+			{
+				AddLog("Select a follower row first.");
+				return;
+			}
+			if (!selected.Halted)
+				return;
+			string reason = selected.HaltReason;
+			selected.ClearHalt();
+			CopyTraderHost.Save();
+			AddLog(selected.AccountName + ": halt cleared (" + reason + "). Copying resumes with the next leader trade.");
+		}
+
+		private void OnFlattenAll(object sender, RoutedEventArgs e)
+		{
+			MessageBoxResult answer = MessageBox.Show(this,
+				"Close every position and cancel every working order on all follower accounts?\n\nThe leader account is not touched.",
+				"Flatten followers", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+			if (answer != MessageBoxResult.Yes)
+				return;
+
+			if (CopyTraderHost.IsRunning)
+				CopyTraderHost.Engine.FlattenAll("Flatten button");
+			else
+				CopyEngine.FlattenAccounts(settings.Followers.Select(f => f.AccountName).Where(n => !string.IsNullOrWhiteSpace(n)).ToList(), AddLog);
+		}
+
+		private void UpdateRunningState()
+		{
+			bool running = CopyTraderHost.IsRunning;
+			startButton.Content		= running ? "STOP" : "START";
+			startButton.Foreground	= running ? Brushes.OrangeRed : Brushes.LimeGreen;
+			statusText.Text			= running ? "Copying from " + settings.LeaderAccountName : "Stopped";
+			statusText.Foreground	= running ? Brushes.LimeGreen : Brushes.Gray;
+			accountColumn.IsReadOnly = running;
+			foreach (UIElement element in lockedWhileRunning)
+				element.IsEnabled = !running;
+		}
+		#endregion
+
+		#region Refresh
+		private void RefreshAccounts()
+		{
+			List<string> names = CopyEngine.AccountNames();
+			foreach (string name in names)
+				if (!accountNames.Contains(name))
+					accountNames.Add(name);
+		}
+
+		private void RefreshStats()
+		{
+			if (startButton != null && ((string)startButton.Content == "STOP") != CopyTraderHost.IsRunning)
+				UpdateRunningState();
+
+			Dictionary<FollowerConfig, FollowerSnapshot> snapshots = CopyTraderHost.IsRunning
+				? CopyTraderHost.Engine.GetSnapshots()
+				: new Dictionary<FollowerConfig, FollowerSnapshot>();
+
+			foreach (FollowerConfig f in settings.Followers)
+			{
+				FollowerSnapshot s;
+				if (snapshots.TryGetValue(f, out s))
+				{
+					f.DisplayStatus		= s.Status;
+					f.DisplayPosition	= s.Position;
+					f.DisplayEquity		= s.Equity;
+					f.DisplayDayPnl		= s.DayPnl;
+					f.DisplayFloor		= s.Floor;
+				}
+				else
+				{
+					f.DisplayStatus = f.Halted ? "HALTED: " + f.HaltReason
+						: CopyTraderHost.IsRunning ? "Not copying (account not found at Start)" : "Stopped";
+				}
+			}
+		}
+
+		private void OnLog(string message)
+		{
+			Dispatcher.BeginInvoke(new Action(() => AddLog(message)));
+		}
+
+		private void AddLog(string message)
+		{
+			logLines.Add(DateTime.Now.ToString("HH:mm:ss") + "  " + message);
+			while (logLines.Count > MaxLogLines)
+				logLines.RemoveAt(0);
+			logList.ScrollIntoView(logLines[logLines.Count - 1]);
+		}
+
+		private void OnClosed(object sender, EventArgs e)
+		{
+			refreshTimer.Stop();
+			CopyTraderHost.LogMessage -= OnLog;
+			grid.CommitEdit(DataGridEditingUnit.Row, true);
+			CopyTraderHost.Save();
+			if (CopyTraderHost.IsRunning)
+				CopyTraderHost.RaiseLog("Window closed, copying continues in the background. Reopen from New > Prop Copy Trader to stop it.");
+		}
+		#endregion
+	}
+}
