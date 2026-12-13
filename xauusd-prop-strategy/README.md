@@ -17,7 +17,7 @@ A rule-based gold (XAUUSD) strategy built on the **ICT 2022 entry model** that *
 
 Each trade follows the ICT 2022 mentorship entry model, and is only taken inside the **Asia or New York killzone**:
 
-1. **Daily bias:** only trade in the direction of the higher-timeframe draw (bullish day → buys only, bearish day → sells only).
+1. **Bias (EMA 14 on M15):** price **above** the 15-minute EMA 14 → **buy trades only**. Price **below** it → **sell trades only**.
 2. **Liquidity sweep:** price trades through a level where stops sit (a session high/low or the previous day's high/low).
 3. **Market structure shift (MSS) with displacement:** price reverses hard and **closes through the last swing point** in the other direction. The move must leave a **fair value gap (FVG)**.
 4. **Entry:** a **limit order inside the FVG**, waiting for price to retrace into it.
@@ -35,9 +35,28 @@ Only one position is open at a time, at most **2 trades per day**, and every tra
 
 ## 2. Entry rules (M15): sell setup and buy setup
 
-The model trades **both directions**. Which side depends on which liquidity gets swept, filtered by the daily bias.
+The model trades **both directions**. Which side depends on which liquidity gets swept, filtered by the bias.
 
-### Daily bias (decides which setups are allowed)
+### Bias: EMA 14 on the 15-minute chart (default)
+
+The bias is checked on the **M15 candle that confirms the setup** (the later of the MSS candle and the FVG candle):
+
+| Bias | Rule | Allowed setups |
+|---|---|---|
+| **Bullish** | That candle **closed above** the EMA 14 | **Buy setups only** |
+| **Bearish** | That candle **closed below** the EMA 14 | **Sell setups only** |
+| **Neutral** | Closed exactly on the EMA | No trade |
+
+- **Settings:** `InpBiasMode = BIAS_M15_EMA` and `InpBiasEMA = 14` (EA), or *Bias filter = M15 EMA* and *M15 bias EMA length = 14* (TradingView).
+- **On the chart:**
+  - The EMA is drawn as a line: light blue in TradingView, or MT5's MA indicator for the EA.
+  - The panel (EA) and the killzone box (TradingView) show the current state, e.g. `EMA14: price above -> BUY only`.
+- **How it fits the model:**
+  - After a sell-side sweep and a bullish MSS, the displacement candle usually closes back above the EMA 14, so buy setups pass.
+  - A weak reaction that stays below the EMA is skipped.
+- **Other modes:** daily bias (yesterday's candle), H1 EMA 50/200, or off.
+
+<details><summary>Daily bias mode (optional)</summary>
 
 Read from **yesterday's daily candle**:
 
@@ -47,9 +66,9 @@ Read from **yesterday's daily candle**:
 | **Bearish** | Yesterday closed below the day before's low, **or** closed down in the lower half of its range | **Sell setups only** |
 | **Neutral** | Anything else | No trade (set `InpTradeNeutral = true` to allow both) |
 
-You can switch the bias filter to H1 EMA 50/200 or turn it off. The killzone box on the chart shows the day's bias.
+</details>
 
-### Sell setup (bearish bias)
+### Sell setup (price below EMA 14)
 
 ![ICT 2022 sell setup](images/ict2022-sell-setup.png)
 *Illustration, made-up prices.*
@@ -63,7 +82,7 @@ You can switch the bias filter to H1 EMA 50/200 or turn it off. The killzone box
    - **50% partial at 1R**, then the stop moves to break-even.
    - **Runner** goes to the **nearest untaken sell-side liquidity** below (Asia L, London L, NY L or PDL) if that is at least 1.5R away. Beyond 5R it is capped at 5R. If no level qualifies it uses a fixed 2R.
 
-### Buy setup (bullish bias)
+### Buy setup (price above EMA 14)
 
 ![ICT 2022 buy setup](images/ict2022-buy-setup.png)
 *Illustration, made-up prices.*
@@ -162,7 +181,8 @@ Both the EA and the TradingView script draw every step of the model:
 | **OB box** (purple = bearish, blue = bullish) | The order block: the last opposite candle before the displacement. A marker, or the entry zone with *Entry zone = Order block*, see 7a |
 | **Entry / SL / TP lines** (orange / red / green) | The limit order, stop and final target with its liquidity name and R:R |
 | **Partial line** (green dotted) | Where 50% is taken at 1R and the stop moves to break-even |
-| **Bias** (in the killzone box title) | BULLISH / BEARISH / NEUTRAL for that day |
+| **Bias** (killzone box title / EA panel) | EMA 14 mode: `price above -> BUY only` or `price below -> SELL only`. Daily mode: BULLISH / BEARISH / NEUTRAL |
+| **EMA 14 line** (light blue) | The M15 bias EMA |
 
 ### 7a. How FVG and OB are marked
 
@@ -256,7 +276,7 @@ Other drawing settings:
 1. **Backtest** in the MT5 Strategy Tester. Use *Every tick based on real ticks*, 2+ years, your prop firm's broker data, and real commission. Look for:
    - Profit factor > 1.3, max drawdown well under 8%, worst losing day under 3%.
    - Results that hold up **per session**. Test Asia only, then NY only (toggle `InpAsiaEnabled` / `InpNYEnabled`).
-   - Compare different large-FVG thresholds ($3 / $5 / $8) FVG vs order-block entry, edge vs always-50% entry, liquidity target vs fixed 2R, partial on/off, and daily bias vs off.
+   - Compare different large-FVG thresholds ($3 / $5 / $8) FVG vs order-block entry, edge vs always-50% entry, liquidity target vs fixed 2R, partial on/off, and EMA 14 bias vs daily bias vs off.
 2. **Out-of-sample:** tune on e.g. 2023–2024, then confirm on 2025–2026 without changing anything. If it only works on the tuned period, it is curve-fit.
 3. **Forward test 2–4 weeks on a free trial or demo** from the same prop firm, to confirm their spreads, execution and server time.
 4. **Read your firm's rules.** Check news trading, minimum trading days, consistency rules, EA/copy-trading permissions and whether the daily loss counts from balance or equity. Then adjust the inputs.
@@ -271,7 +291,7 @@ Ranked by expected impact for a prop account. Backtest each change on its own be
 ✅ **Ideas 1–3 are now built in** and on by default. Each one can be switched off in the inputs to compare.
 
 1. ✅ **Target the opposite liquidity, with a partial** (`InpTargetMode`, `InpPartialR`, `InpPartialPct`). Take 50% at 1R and move the stop to break-even. Run the rest to the next opposing liquidity (e.g. Asia low or PDL) instead of a fixed 2R. ICT entries often reach the opposite pool, and the partial makes prop-firm drawdown much smoother.
-2. ✅ **Daily bias filter** (`InpBiasMode`, `InpTradeNeutral`). Only take setups in the direction of the higher-timeframe "draw on liquidity", e.g. the H4/daily market structure or which side of the previous day's range price is heading to. Counter-bias sweeps are where most ICT losses come from.
+2. ✅ **Bias filter** (`InpBiasMode`: M15 EMA 14 by default, or daily / H1 EMA). Only take setups in the direction of the higher-timeframe "draw on liquidity", e.g. the H4/daily market structure or which side of the previous day's range price is heading to. Counter-bias sweeps are where most ICT losses come from.
 3. ✅ **Dynamic risk** (`InpRiskAfterLossPct`). Drop to 0.25% after a losing trade and go back to 0.5% after a win or a new equity high. Two bad days then cost much less of the daily and max-loss buffers.
 4. **Silver Bullet window.** Test NY entries restricted to **10:00–11:00 NY** (and 08:30–11:00) versus the full 07:00–11:00. The narrower windows often have cleaner displacement on gold.
 5. **Range and ADR filters.** Skip NY when the Asia + London range is already more than about 1.5× the H1 ATR. Skip a trade if gold has already moved over about 80% of its average daily range, because there is little room left to 2R.

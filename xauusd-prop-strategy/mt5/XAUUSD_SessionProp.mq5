@@ -32,9 +32,10 @@ enum ENUM_TARGET_MODE
 
 enum ENUM_BIAS_MODE
   {
-   BIAS_DAILY  = 0, // Daily bias (previous day's candle)
-   BIAS_H1_EMA = 1, // H1 EMA fast/slow
-   BIAS_OFF    = 2  // Off
+   BIAS_DAILY   = 0, // Daily bias (previous day's candle)
+   BIAS_H1_EMA  = 1, // H1 EMA fast/slow
+   BIAS_OFF     = 2, // Off
+   BIAS_M15_EMA = 3  // M15 EMA: close above EMA = buys only, below = sells only
   };
 
 enum ENUM_FVG_ENTRY
@@ -102,7 +103,9 @@ input double          InpTargetBufATR   = 0.05;           // Liquidity target: e
 input int             InpFVGExpiryBars  = 8;              // Cancel unfilled limit after N bars (8 x M15 = 2 h)
 input bool            InpUsePDLevels    = true;           // Previous-day high/low as liquidity
 input bool            InpPremiumDiscount = false;         // Sell only in premium / buy only in discount
-input ENUM_BIAS_MODE  InpBiasMode       = BIAS_DAILY;     // Bias filter
+input ENUM_BIAS_MODE  InpBiasMode       = BIAS_M15_EMA;   // Bias filter
+input int             InpBiasEMA        = 14;             // M15 bias EMA period (price above = buy, below = sell)
+input bool            InpShowBiasEMA    = true;           // Show the M15 bias EMA on the chart
 input bool            InpTradeNeutral   = false;          // Daily bias neutral: trade both directions
 input int             InpBiasFastEMA    = 50;             // H1 bias fast EMA
 input int             InpBiasSlowEMA    = 200;            // H1 bias slow EMA
@@ -176,7 +179,8 @@ struct IctSetup
   };
 
 CTrade   g_trade;
-int      hATR = INVALID_HANDLE, hFastEMA = INVALID_HANDLE, hSlowEMA = INVALID_HANDLE;
+int      hATR = INVALID_HANDLE, hFastEMA = INVALID_HANDLE, hSlowEMA = INVALID_HANDLE, hBiasEMA = INVALID_HANDLE;
+string   g_emaName = "";
 datetime g_lastBar[2] = {0, 0};
 string   g_gv     = "";   // global-variable prefix (state survives restarts)
 string   g_status = "";   // last status message for the panel
@@ -464,8 +468,24 @@ int DailyBias(const datetime kzStart)
    return 0;
   }
 
+// M15 EMA bias of the closed M15 bar that opens at t: +1 close above EMA, -1 below, 0 equal / no data
+int EmaBiasAt(const datetime t)
+  {
+   int sh = iBarShift(_Symbol, PERIOD_M15, t, false);
+   if(sh < 0)
+      return 0;
+   double c = iClose(_Symbol, PERIOD_M15, sh);
+   double e = Buf(hBiasEMA, 0, sh);
+   if(c == 0 || e == EMPTY_VALUE)
+      return 0;
+   return c > e ? 1 : (c < e ? -1 : 0);
+  }
+
 int CurrentBias(const datetime kzStart)
   {
+   if(InpBiasMode == BIAS_M15_EMA)
+      return EmaBiasAt(iTime(_Symbol, PERIOD_M15, 1)); // last closed M15 bar
+
    if(InpBiasMode == BIAS_DAILY)
       return DailyBias(kzStart);
    if(InpBiasMode == BIAS_H1_EMA)
@@ -484,14 +504,19 @@ string BiasText(const datetime kzStart)
   {
    if(InpBiasMode == BIAS_OFF)
       return "bias off";
+   if(InpBiasMode == BIAS_M15_EMA)
+      return StringFormat("bias M15 EMA%d", InpBiasEMA);
    int b = CurrentBias(kzStart);
    return b > 0 ? "bias BULLISH" : (b < 0 ? "bias BEARISH" : "bias NEUTRAL");
   }
 
-bool BiasAllows(const int dir, const datetime kzStart)
+// barTime = the setup's confirmation bar (later of MSS and FVG), used by the M15 EMA bias
+bool BiasAllows(const int dir, const datetime kzStart, const datetime barTime)
   {
    if(InpBiasMode == BIAS_OFF)
       return true;
+   if(InpBiasMode == BIAS_M15_EMA)
+      return EmaBiasAt(barTime) == dir;   // above EMA -> buys only, below -> sells only
    int b = CurrentBias(kzStart);
    if(b == 0)
       return InpTradeNeutral;
@@ -1265,7 +1290,7 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
          if(dir < 0 ? (entry < eqm) : (entry > eqm))
             continue;
         }
-      if(!BiasAllows(dir, kzStart))
+      if(!BiasAllows(dir, kzStart, r[MathMax(m, j)].time))
          continue;
 
       if(draw)
@@ -1621,7 +1646,15 @@ void DrawPanel(const bool allowed)
    s += StringFormat("NY time %s | %s\n", TimeToString(NYTime(), TIME_MINUTES), SessionName());
    s += StringFormat("Day start %.2f | Day P/L %.2f%% (limit -%.2f%%)\n", dayEq, dayPL, InpDailyLossPct);
    s += StringFormat("Equity %.2f | DD floor %.2f\n", eq, DrawdownFloor());
-   s += StringFormat("Risk next trade %.2f%% | %s (today)\n", CurrentRiskPct(), BiasText(TimeCurrent()));
+   string bt = BiasText(TimeCurrent());
+   if(InpBiasMode == BIAS_M15_EMA)
+     {
+      int cb = CurrentBias(TimeCurrent());
+      bt += cb > 0 ? ": price above -> BUY only" : (cb < 0 ? ": price below -> SELL only" : ": on the EMA -> no trade");
+     }
+   else
+      bt += " (today)";
+   s += StringFormat("Risk next trade %.2f%% | %s\n", CurrentRiskPct(), bt);
    s += StringFormat("Spread %.0f pts | Trading %s\n", SpreadPoints(), allowed ? "ENABLED" : "BLOCKED");
    s += "Status: " + g_status;
    Comment(s);
@@ -1662,7 +1695,8 @@ int OnInit()
    hATR     = iATR(_Symbol, InpEntryTF, 14);
    hFastEMA = iMA(_Symbol, PERIOD_H1, InpBiasFastEMA, 0, MODE_EMA, PRICE_CLOSE);
    hSlowEMA = iMA(_Symbol, PERIOD_H1, InpBiasSlowEMA, 0, MODE_EMA, PRICE_CLOSE);
-   if(hATR == INVALID_HANDLE || hFastEMA == INVALID_HANDLE || hSlowEMA == INVALID_HANDLE)
+   hBiasEMA = iMA(_Symbol, PERIOD_M15, InpBiasEMA, 0, MODE_EMA, PRICE_CLOSE);
+   if(hATR == INVALID_HANDLE || hFastEMA == INVALID_HANDLE || hSlowEMA == INVALID_HANDLE || hBiasEMA == INVALID_HANDLE)
      {
       Print("Failed to create indicator handles");
       return INIT_FAILED;
@@ -1679,6 +1713,13 @@ int OnInit()
    if(!GlobalVariableCheck(g_gv + "bhwm"))
       GVSet("bhwm", MathMax(GVGet("init", 0), AccountInfoDouble(ACCOUNT_BALANCE)));
 
+   // show the bias EMA on the chart (live only; the tester shows the EA's indicators by itself)
+   if(InpBiasMode == BIAS_M15_EMA && InpShowBiasEMA && !MQLInfoInteger(MQL_TESTER) && _Period == PERIOD_M15)
+     {
+      if(ChartIndicatorAdd(0, 0, hBiasEMA))
+         g_emaName = ChartIndicatorName(0, 0, ChartIndicatorsTotal(0, 0) - 1);
+     }
+
    UpdateDay();
    PrintFormat("XAUUSD ICT 2022 Prop EA ready. Server-NY offset now %d h, start balance %.2f",
                ServerMinusNY(), GVGet("init", 0));
@@ -1690,6 +1731,10 @@ void OnDeinit(const int reason)
    IndicatorRelease(hATR);
    IndicatorRelease(hFastEMA);
    IndicatorRelease(hSlowEMA);
+   if(g_emaName != "")
+      ChartIndicatorDelete(0, 0, g_emaName);
+   g_emaName = "";
+   IndicatorRelease(hBiasEMA);
    if(!MQLInfoInteger(MQL_TESTER))
       ObjectsDeleteAll(0, g_obj);
    Comment("");

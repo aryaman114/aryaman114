@@ -4,7 +4,7 @@
 //  2. MSS             : a close through the last swing point, with displacement
 //  3. Entry           : limit order in the displacement FVG, or in the order block (OB) - see "Entry zone"
 //  4. Exits           : 50% partial at 1R (stop to break-even), runner to the opposite liquidity
-//  Filters: daily bias. Risk drops after a losing trade. Max 2 trades per day.
+//  Filters: bias (default: 15-minute close above EMA 14 = buys only, below = sells only). Risk drops after a losing trade. Max 2 trades per day.
 // Use on XAUUSD, 15-minute chart. All session times are New York time.
 strategy("XAUUSD ICT 2022 Model - Asia + NY (Prop)", shorttitle = "XAU ICT2022 Prop", overlay = true,
      initial_capital = 100000, currency = currency.USD, pyramiding = 0,
@@ -45,7 +45,9 @@ tgtBuf    = input.float(0.05, "Liquidity target: exit before the level (ATR x)",
 fvgExpiry = input.int(8, "Cancel unfilled limit after N bars", minval = 1, group = grpI)
 usePD     = input.bool(true, "Previous-day high/low as liquidity", group = grpI)
 premDisc  = input.bool(false, "Premium/discount filter", group = grpI)
-biasMode  = input.string("Daily", "Bias filter", options = ["Daily", "H1 EMA", "Off"], group = grpI)
+biasMode  = input.string("M15 EMA", "Bias filter", options = ["M15 EMA", "Daily", "H1 EMA", "Off"], group = grpI, tooltip = "M15 EMA: 15-minute close above the EMA = buy trades only, below = sell trades only.")
+biasEmaLen = input.int(14, "M15 bias EMA length", minval = 1, group = grpI)
+showEma   = input.bool(true, "Show the M15 bias EMA", group = grpI)
 tradeNeut = input.bool(false, "Daily bias neutral: trade both directions", group = grpI)
 emaFast   = input.int(50, "H1 bias fast EMA", group = grpI)
 emaSlow   = input.int(200, "H1 bias slow EMA", group = grpI)
@@ -265,8 +267,12 @@ dMid = (dH + dL) / 2
 dailyBias = dC > dH2 or (dC > dO and dC > dMid) ? 1 : dC < dL2 or (dC < dO and dC < dMid) ? -1 : 0
 h1Fast = request.security(syminfo.tickerid, "60", ta.ema(close, emaFast)[1], lookahead = barmerge.lookahead_on)
 h1Slow = request.security(syminfo.tickerid, "60", ta.ema(close, emaSlow)[1], lookahead = barmerge.lookahead_on)
-biasNow = biasMode == "Daily" ? dailyBias : biasMode == "H1 EMA" ? (h1Fast > h1Slow ? 1 : h1Fast < h1Slow ? -1 : 0) : 0
-biasTxt = biasMode == "Off" ? "bias off" : biasNow > 0 ? "bias BULLISH" : biasNow < 0 ? "bias BEARISH" : "bias NEUTRAL"
+// M15 EMA bias: 15-minute close vs EMA (same values as the chart on a 15m chart)
+[c15, ema15] = request.security(syminfo.tickerid, "15", [close, ta.ema(close, biasEmaLen)])
+emaBias = c15 > ema15 ? 1 : c15 < ema15 ? -1 : 0
+biasNow = biasMode == "M15 EMA" ? emaBias : biasMode == "Daily" ? dailyBias : biasMode == "H1 EMA" ? (h1Fast > h1Slow ? 1 : h1Fast < h1Slow ? -1 : 0) : 0
+biasTxt = biasMode == "Off" ? "bias off" : biasMode == "M15 EMA" ? ("EMA" + str.tostring(biasEmaLen) + (biasNow > 0 ? ": price above -> BUY only" : biasNow < 0 ? ": price below -> SELL only" : ": on the EMA -> no trade")) : biasNow > 0 ? "bias BULLISH" : biasNow < 0 ? "bias BEARISH" : "bias NEUTRAL"
+plot(showEma and biasMode == "M15 EMA" ? ema15 : na, "M15 bias EMA", color = color.new(#38bdf8, 0), linewidth = 2)
 
 // ---------------------------------------------------------------- Killzone drawings
 var box   kzBox = na
