@@ -57,6 +57,10 @@ blow an evaluation or funded account.
 
 To remove it, delete that folder and compile again.
 
+**Single-file option:** `PropCopyTrader.cs` in this folder is the same add-on in one file. Copy it to
+`Documents\NinjaTrader 8\bin\Custom\AddOns\PropCopyTrader.cs` and press F5. Use either the single file
+or the folder, never both: the same classes twice will not compile.
+
 ## Set up
 
 1. **Leader account**: the account you trade by hand.

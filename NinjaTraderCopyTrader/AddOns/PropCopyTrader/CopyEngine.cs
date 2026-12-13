@@ -129,7 +129,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		private Account		leader;
 		private Thread		worker;
 		private Thread		logThread;
-		private Timer		timer;
+		private System.Threading.Timer timer;
 		private int			tickQueued;
 		private bool		leaderWasConnected = true;
 		private DateTime	leaderDownSince;
@@ -238,7 +238,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 					MapInstrument(f, instrument);
 			}
 
-			timer = new Timer(OnTimer, null, 1000, 1000);
+			timer = new System.Threading.Timer(OnTimer, null, 1000, 1000);
 
 			Log(string.Format("Started. Leader {0}, mode {1}, {2} follower(s): {3}", leader.Name, settings.Mode,
 				followers.Count, string.Join(", ", followers.Select(f => f.Account.Name + " x" + f.Config.Ratio))));
