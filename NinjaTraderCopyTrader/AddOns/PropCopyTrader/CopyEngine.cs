@@ -18,6 +18,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		public double	Equity;
 		public double	DayPnl;
 		public double	Floor;
+		public string	Progress;
+		public string	Consistency;
 	}
 
 	/// <summary>
@@ -52,6 +54,15 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			public readonly HashSet<string>				SittingOut		= new HashSet<string>();
 			public EventHandler<PositionEventArgs>		PositionHandler;
 			public bool									WasConnected	= true;
+		}
+
+		/// <summary>Where an account stands against its pass target and consistency rule.</summary>
+		private sealed class Standing
+		{
+			public string	ProgressText		= string.Empty;
+			public string	ConsistencyText		= string.Empty;
+			public bool		ConsistencyOk		= true;
+			public double	DayCap;				// most today may make without breaking consistency; 0 = no cap
 		}
 
 		private sealed class Bracket
@@ -634,6 +645,9 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			if (!copierOrders.TryGetValue(order, out copy) || copy.Done)
 				return;
 
+			if (filled > 0)
+				MarkTraded(copy.Follower);
+
 			if (state == OrderState.Rejected)
 				Log(string.Format("{0}: order REJECTED on {1} ({2} {3})", copy.Follower.Account.Name, copy.Instrument.FullName, error, comment));
 
@@ -711,7 +725,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				}
 
 				double equity, dayPnl, floor;
-				CheckRisk(f, day, connected, out equity, out dayPnl, out floor);
+				Standing standing;
+				CheckRisk(f, day, connected, out equity, out dayPnl, out floor, out standing);
 
 				if (pastFlattenTime && connected && f.Config.Enabled && !f.Config.Halted)
 					Halt(f, "Auto-flatten time " + settings.AutoFlattenTime, true, day);
@@ -720,14 +735,14 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 					foreach (Instrument instrument in BracketInstruments(f))
 						EnsureBracket(f, instrument);
 
-				UpdateSnapshot(f, equity, dayPnl, floor, connected);
+				UpdateSnapshot(f, equity, dayPnl, floor, connected, standing);
 			}
 
 			// Without AutoSync this only flags followers as "Out of sync".
 			SyncAll(false, settings.AutoSync);
 		}
 
-		private void CheckRisk(FollowerState f, string day, bool connected, out double equity, out double dayPnl, out double floor)
+		private void CheckRisk(FollowerState f, string day, bool connected, out double equity, out double dayPnl, out double floor, out Standing standing)
 		{
 			FollowerConfig c	= f.Config;
 			Currency currency	= Currency.UsDollar;
@@ -736,11 +751,15 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			double netLiq		= f.Account.Get(AccountItem.NetLiquidation, currency);
 
 			equity	= netLiq != 0 ? netLiq : f.Account.Get(AccountItem.CashValue, currency) + unrealized;
-			dayPnl	= realized + unrealized;
-			floor	= 0;
+			dayPnl		= realized + unrealized;
+			floor		= 0;
+			standing	= new Standing();
 
 			if (!connected || equity <= 0)
 				return;
+
+			TrackDay(f, day, dayPnl);
+			standing = Evaluate(c, equity, dayPnl);
 
 			// Trailing drawdown high-water mark.
 			if (c.TrailingMode != TrailingMode.None && c.TrailingDrawdown > 0)
@@ -768,8 +787,126 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				Halt(f, string.Format("Trailing drawdown: equity {0:N2} reached floor {1:N2} (+{2:N0} buffer)", equity, floor, c.SafetyBuffer), false, day);
 			else if (c.DailyLossLimit > 0 && dayPnl <= -(c.DailyLossLimit - c.SafetyBuffer))
 				Halt(f, string.Format("Daily loss limit: day P&L {0:N2}", dayPnl), true, day);
+			else if (CheckPassTarget(f, day, equity, dayPnl, standing))
+				return;
+			else if (c.CapDayForConsistency && standing.DayCap > 0 && dayPnl > 0
+				&& dayPnl >= (standing.DayCap - c.SafetyBuffer > 0 ? standing.DayCap - c.SafetyBuffer : standing.DayCap))
+				Halt(f, string.Format("Consistency cap: day P&L {0:N2}, today may make at most {1:N0} ({2}% rule)",
+					dayPnl, standing.DayCap, c.ConsistencyPercent), true, day);
 			else if (c.DailyProfitTarget > 0 && dayPnl >= c.DailyProfitTarget)
 				Halt(f, string.Format("Daily profit target reached: day P&L {0:N2}", dayPnl), true, day);
+		}
+
+		/// <summary>Records each day's result so the best day is known; the last value seen in a day is its close.</summary>
+		private void TrackDay(FollowerState f, string day, double dayPnl)
+		{
+			FollowerConfig c = f.Config;
+			if (c.TodayDay != day)
+			{
+				if (!string.IsNullOrEmpty(c.TodayDay) && c.TodayPnl > c.BestDayPnl)
+				{
+					c.BestDayPnl	= c.TodayPnl;
+					c.BestDay		= c.TodayDay;
+					Log(string.Format("{0}: new best day {1:N2} on {2}", f.Account.Name, c.TodayPnl, c.TodayDay));
+				}
+				c.TodayDay = day;
+			}
+			c.TodayPnl = dayPnl;
+		}
+
+		private void MarkTraded(FollowerState f)
+		{
+			if (f.Config.LastTradedDay == currentDay)
+				return;
+			f.Config.LastTradedDay	= currentDay;
+			f.Config.TradingDays	= f.Config.TradingDays + 1;
+		}
+
+		/// <summary>Works out pass-target progress and the consistency rule for one account.</summary>
+		private static Standing Evaluate(FollowerConfig c, double equity, double dayPnl)
+		{
+			Standing result	= new Standing();
+			bool hasStart	= c.StartingBalance > 0;
+			double total	= equity - c.StartingBalance;
+			double best		= Math.Max(c.BestDayPnl, dayPnl);
+
+			if (c.EvalProfitTarget > 0)
+			{
+				result.ProgressText = !hasStart ? "Set Start bal"
+					: string.Format("{0:N0} / {1:N0} ({2:N0}%)", total, c.EvalProfitTarget, Math.Max(0, total) / c.EvalProfitTarget * 100);
+				if (c.MinTradingDays > 0)
+					result.ProgressText += string.Format(", days {0}/{1}", c.TradingDays, c.MinTradingDays);
+			}
+			else if (c.MinTradingDays > 0)
+				result.ProgressText = string.Format("days {0}/{1}", c.TradingDays, c.MinTradingDays);
+
+			if (c.ConsistencyPercent <= 0)
+				return result;
+
+			double share = c.ConsistencyPercent / 100.0;
+			if (c.ConsistencyBasis == ConsistencyBasis.ProfitTarget)
+			{
+				if (c.EvalProfitTarget <= 0)
+				{
+					result.ConsistencyText = "Set Pass target";
+					return result;
+				}
+				double maxDay			= share * c.EvalProfitTarget;
+				result.DayCap			= maxDay;
+				result.ConsistencyOk	= best <= maxDay;
+				result.ConsistencyText	= string.Format("Best day {0:N0} / max {1:N0}", Math.Max(0, best), maxDay)
+					+ (result.ConsistencyOk ? string.Empty : " - TOO BIG");
+				return result;
+			}
+
+			if (!hasStart)
+			{
+				result.ConsistencyText = "Set Start bal";
+				return result;
+			}
+
+			result.ConsistencyOk = best <= 0 || (total > 0 && best <= share * total + 0.005);
+			if (best <= 0)
+				result.ConsistencyText = "No winning day yet";
+			else if (result.ConsistencyOk)
+				result.ConsistencyText = string.Format("OK: best {0:N0} = {1:N0}% of {2:N0}", best, best / total * 100, total);
+			else
+				result.ConsistencyText = string.Format("Best {0:N0} = {1}% of {2:N0} (max {3}%), need {4:N0} total",
+					best, total > 0 ? (best / total * 100).ToString("N0") : "-", total, c.ConsistencyPercent, best / share);
+
+			// Today can only break the rule by becoming the best day: today <= share * (earlier profit + today).
+			double earlier = total - dayPnl;
+			if (share < 1 && earlier > 0)
+				result.DayCap = Math.Max(c.BestDayPnl, share / (1 - share) * earlier);
+			else if (c.BestDayPnl > 0)
+				result.DayCap = c.BestDayPnl;
+			return result;
+		}
+
+		/// <summary>
+		/// Once the account is at its pass target, lock any green day: stop for good when every requirement is met,
+		/// otherwise stop for the day (the next day trades until it is green, then stops again).
+		/// </summary>
+		private bool CheckPassTarget(FollowerState f, string day, double equity, double dayPnl, Standing standing)
+		{
+			FollowerConfig c = f.Config;
+			if (c.EvalProfitTarget <= 0 || c.StartingBalance <= 0 || dayPnl <= 0)
+				return false;
+			double profit = equity - c.StartingBalance;
+			if (profit < c.EvalProfitTarget)
+				return false;
+
+			List<string> missing = new List<string>();
+			if (c.MinTradingDays > c.TradingDays)
+				missing.Add((c.MinTradingDays - c.TradingDays) + " more trading day(s)");
+			if (!standing.ConsistencyOk)
+				missing.Add("consistency (" + standing.ConsistencyText + ")");
+
+			if (missing.Count == 0)
+				Halt(f, string.Format("EVALUATION PASSED: profit {0:N2} of {1:N0} target. Copying stopped so it is not given back", profit, c.EvalProfitTarget), false, day);
+			else
+				Halt(f, string.Format("Pass target reached ({0:N2}) but still needs {1}. Locked for today", profit, string.Join(" and ", missing)), true, day);
+			return true;
 		}
 
 		private void Halt(FollowerState f, string reason, bool daily, string day)
@@ -880,7 +1017,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			return IsTerminal(leaderOrder.OrderState);
 		}
 
-		private void UpdateSnapshot(FollowerState f, double equity, double dayPnl, double floor, bool connected)
+		private void UpdateSnapshot(FollowerState f, double equity, double dayPnl, double floor, bool connected, Standing standing)
 		{
 			string status;
 			if (!f.Config.Enabled)				status = "Disabled";
@@ -907,7 +1044,9 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 					Position	= positions.Count == 0 ? "Flat" : string.Join(", ", positions),
 					Equity		= equity,
 					DayPnl		= dayPnl,
-					Floor		= floor
+					Floor		= floor,
+					Progress	= standing.ProgressText,
+					Consistency	= standing.ConsistencyText
 				};
 		}
 		#endregion

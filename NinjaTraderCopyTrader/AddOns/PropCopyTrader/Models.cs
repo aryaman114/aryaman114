@@ -30,6 +30,15 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		EndOfDay
 	}
 
+	/// <summary>What a consistency rule measures the best day against.</summary>
+	public enum ConsistencyBasis
+	{
+		/// <summary>Best day must be at most X% of total profit (typical payout rule on funded accounts).</summary>
+		TotalProfit,
+		/// <summary>Best day must be at most X% of the profit target (typical evaluation rule).</summary>
+		ProfitTarget
+	}
+
 	public abstract class NotifyBase : INotifyPropertyChanged
 	{
 		public event PropertyChangedEventHandler PropertyChanged;
@@ -68,6 +77,20 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		private double			safetyBuffer;
 		private int				stopLossTicks;
 		private int				takeProfitTicks;
+		private double			startingBalance;
+		private double			evalProfitTarget;
+		private int				minTradingDays;
+		private double			consistencyPercent;
+		private ConsistencyBasis consistencyBasis	= ConsistencyBasis.TotalProfit;
+		private bool			capDayForConsistency;
+		private int				tradingDays;
+		private string			lastTradedDay		= string.Empty;
+		private double			bestDayPnl;
+		private string			bestDay				= string.Empty;
+		private double			todayPnl;
+		private string			todayDay			= string.Empty;
+		private string			displayProgress		= string.Empty;
+		private string			displayConsistency	= string.Empty;
 		private double			highWaterMark;
 		private double			lastEquity;
 		private string			lastEquityDay		= string.Empty;
@@ -124,6 +147,23 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 
 		/// <summary>Profit target this many ticks from the follower's average entry price. 0 = none. Executions mode only.</summary>
 		public int TakeProfitTicks { get { return takeProfitTicks; } set { SetField(ref takeProfitTicks, Math.Max(0, value)); } }
+
+		/// <summary>Balance profit is measured from: the evaluation's start balance, or the balance after the last payout.</summary>
+		public double StartingBalance { get { return startingBalance; } set { SetField(ref startingBalance, Math.Abs(value)); } }
+
+		/// <summary>Profit needed to pass the evaluation, e.g. 3000. Reaching it locks the account. 0 = off.</summary>
+		public double EvalProfitTarget { get { return evalProfitTarget; } set { SetField(ref evalProfitTarget, Math.Abs(value)); } }
+
+		/// <summary>Trading days the firm requires before the evaluation counts as passed. 0 = none.</summary>
+		public int MinTradingDays { get { return minTradingDays; } set { SetField(ref minTradingDays, Math.Max(0, value)); } }
+
+		/// <summary>Largest share of profit one day may make, e.g. 30 or 50. 0 = off.</summary>
+		public double ConsistencyPercent { get { return consistencyPercent; } set { SetField(ref consistencyPercent, Math.Max(0, Math.Min(100, value))); } }
+
+		public ConsistencyBasis ConsistencyBasis { get { return consistencyBasis; } set { SetField(ref consistencyBasis, value); } }
+
+		/// <summary>Flatten and stop for the day before today's profit breaks the consistency rule.</summary>
+		public bool CapDayForConsistency { get { return capDayForConsistency; } set { SetField(ref capDayForConsistency, value); } }
 		#endregion
 
 		#region Persisted risk state
@@ -142,6 +182,20 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		public string HaltReason { get { return haltReason; } set { SetField(ref haltReason, value ?? string.Empty); } }
 
 		public string HaltDay { get { return haltDay; } set { SetField(ref haltDay, value ?? string.Empty); } }
+
+		/// <summary>Days with at least one copied fill. Editable so it can match the firm's count.</summary>
+		public int TradingDays { get { return tradingDays; } set { SetField(ref tradingDays, Math.Max(0, value)); } }
+
+		public string LastTradedDay { get { return lastTradedDay; } set { SetField(ref lastTradedDay, value ?? string.Empty); } }
+
+		/// <summary>Largest closed day P&amp;L in the current period. Editable so it can match the firm's dashboard.</summary>
+		public double BestDayPnl { get { return bestDayPnl; } set { SetField(ref bestDayPnl, value); } }
+
+		public string BestDay { get { return bestDay; } set { SetField(ref bestDay, value ?? string.Empty); } }
+
+		public double TodayPnl { get { return todayPnl; } set { SetField(ref todayPnl, value); } }
+
+		public string TodayDay { get { return todayDay; } set { SetField(ref todayDay, value ?? string.Empty); } }
 		#endregion
 
 		#region Display only
@@ -150,6 +204,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		[XmlIgnore] public double DisplayEquity { get { return displayEquity; } set { SetField(ref displayEquity, value); } }
 		[XmlIgnore] public double DisplayDayPnl { get { return displayDayPnl; } set { SetField(ref displayDayPnl, value); } }
 		[XmlIgnore] public double DisplayFloor { get { return displayFloor; } set { SetField(ref displayFloor, value); } }
+		[XmlIgnore] public string DisplayProgress { get { return displayProgress; } set { SetField(ref displayProgress, value); } }
+		[XmlIgnore] public string DisplayConsistency { get { return displayConsistency; } set { SetField(ref displayConsistency, value); } }
 		#endregion
 
 		/// <summary>
@@ -172,6 +228,23 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			SafetyBuffer		= source.SafetyBuffer;
 			StopLossTicks		= source.StopLossTicks;
 			TakeProfitTicks		= source.TakeProfitTicks;
+			StartingBalance		= source.StartingBalance;
+			EvalProfitTarget	= source.EvalProfitTarget;
+			MinTradingDays		= source.MinTradingDays;
+			ConsistencyPercent	= source.ConsistencyPercent;
+			ConsistencyBasis	= source.ConsistencyBasis;
+			CapDayForConsistency = source.CapDayForConsistency;
+		}
+
+		/// <summary>Starts a new consistency / profit period, e.g. after a payout: profit is measured from this balance.</summary>
+		public void StartNewPeriod(double balance)
+		{
+			if (balance > 0)
+				StartingBalance = balance;
+			BestDayPnl		= 0;
+			BestDay			= string.Empty;
+			TradingDays		= 0;
+			LastTradedDay	= string.Empty;
 		}
 
 		public void ClearHalt()

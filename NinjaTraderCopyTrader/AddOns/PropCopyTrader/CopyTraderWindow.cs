@@ -145,6 +145,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				SelectionMode			= DataGridSelectionMode.Extended,
 				HeadersVisibility		= DataGridHeadersVisibility.Column,
 				RowHeight				= 24,
+				FrozenColumnCount		= 2,	// keep On + account visible while scrolling sideways
 				Margin					= new Thickness(0, 6, 0, 0)
 			};
 
@@ -182,9 +183,30 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			grid.Columns.Add(TextColumn("Buffer", "SafetyBuffer", 55, false, "N0", "Act this many dollars before a limit is hit."));
 			grid.Columns.Add(TextColumn("High water", "HighWaterMark", 85, false, "N2", "Peak balance used for the trailing drawdown. Set it to match your prop firm dashboard."));
 
+			grid.Columns.Add(TextColumn("Start bal", "StartingBalance", 80, false, "N0",
+				"Balance profit is measured from: the evaluation's start balance, or the balance after your last payout."));
+			grid.Columns.Add(TextColumn("Pass target", "EvalProfitTarget", 80, false, "N0",
+				"Evaluation profit target, e.g. 3000. When reached on a green day the account is locked so the profit is not given back. 0 = off."));
+			grid.Columns.Add(TextColumn("Min days", "MinTradingDays", 60, false, null, "Trading days the firm requires to pass. 0 = none."));
+			grid.Columns.Add(TextColumn("Days", "TradingDays", 45, false, null, "Days traded so far (counted from copied fills). Edit to match the firm."));
+			grid.Columns.Add(TextColumn("Consist. %", "ConsistencyPercent", 70, false, null,
+				"Largest share of profit one day may make, e.g. 30 or 50. 0 = off."));
+			grid.Columns.Add(new DataGridComboBoxColumn
+			{
+				Header				= "Consist. of",
+				ItemsSource			= Enum.GetValues(typeof(ConsistencyBasis)),
+				SelectedItemBinding	= new Binding("ConsistencyBasis") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged },
+				Width				= 95
+			});
+			grid.Columns.Add(CheckColumn("Cap day", "CapDayForConsistency",
+				"Flatten and stop for the day before today's profit breaks the consistency rule."));
+			grid.Columns.Add(TextColumn("Best day", "BestDayPnl", 75, false, "N2", "Best closed day this period. Edit to match the firm's dashboard."));
+
 			grid.Columns.Add(TextColumn("Equity", "DisplayEquity", 85, true, "N2", null));
 			grid.Columns.Add(TextColumn("Day P&L", "DisplayDayPnl", 75, true, "N2", null));
 			grid.Columns.Add(TextColumn("DD floor", "DisplayFloor", 85, true, "N2", "Liquidation floor from the trailing drawdown."));
+			grid.Columns.Add(TextColumn("Pass progress", "DisplayProgress", 150, true, null, "Profit since Start bal against the pass target."));
+			grid.Columns.Add(TextColumn("Consistency", "DisplayConsistency", 210, true, null, "Best day against the consistency rule."));
 			grid.Columns.Add(TextColumn("Position", "DisplayPosition", 120, true, null, null));
 			grid.Columns.Add(new DataGridTextColumn
 			{
@@ -349,6 +371,12 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 					return f.AccountName + ": ratio must be above 0.";
 				if (f.TrailingMode != TrailingMode.None && f.TrailingDrawdown <= 0)
 					return f.AccountName + ": set Trail DD, or set Trailing to None.";
+				if (f.EvalProfitTarget > 0 && f.StartingBalance <= 0)
+					return f.AccountName + ": set Start bal so the pass target can be measured.";
+				if (f.ConsistencyPercent > 0 && f.ConsistencyBasis == ConsistencyBasis.TotalProfit && f.StartingBalance <= 0)
+					return f.AccountName + ": set Start bal so the consistency rule can be measured.";
+				if (f.ConsistencyPercent > 0 && f.ConsistencyBasis == ConsistencyBasis.ProfitTarget && f.EvalProfitTarget <= 0)
+					return f.AccountName + ": set Pass target, or measure consistency against TotalProfit.";
 			}
 			return null;
 		}
@@ -363,6 +391,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			menu.Items.Add(MakeMenuItem("Paste rules to selected", OnPasteRules));
 			menu.Items.Add(new Separator());
 			menu.Items.Add(MakeMenuItem("Reset halt on selected", OnResetHalt));
+			menu.Items.Add(MakeMenuItem("Start new period on selected (after a payout)", OnNewPeriod));
 			menu.Items.Add(MakeMenuItem("Select all", delegate { grid.SelectAll(); }));
 			return menu;
 		}
@@ -377,6 +406,24 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		private List<FollowerConfig> SelectedFollowers()
 		{
 			return grid.SelectedItems.OfType<FollowerConfig>().ToList();
+		}
+
+		private void OnNewPeriod(object sender, RoutedEventArgs e)
+		{
+			List<FollowerConfig> targets = SelectedFollowers();
+			if (targets.Count == 0)
+				return;
+			if (MessageBox.Show(this, "Start a new profit period on " + targets.Count + " follower(s)?\n\n"
+					+ "Start bal becomes the current equity, and Best day and Days go back to 0.", "New period",
+					MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+				return;
+			foreach (FollowerConfig f in targets)
+			{
+				f.StartNewPeriod(f.DisplayEquity);
+				AddLog(f.AccountName + ": new period from " + f.StartingBalance.ToString("N2")
+					+ (f.DisplayEquity > 0 ? string.Empty : " (equity not known yet, Start bal unchanged)"));
+			}
+			CopyTraderHost.Save();
 		}
 
 		private void OnAddAccounts(object sender, RoutedEventArgs e)
@@ -449,7 +496,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			if (targets.Count == 0)
 				return;
 			if (MessageBox.Show(this, "Apply the copied ratio and risk rules to " + targets.Count + " follower(s)?\n\n"
-					+ "Account, on/off, high water and halt state are kept.", "Paste rules",
+					+ "Account, on/off, high water, halt state, days traded and best day are kept.", "Paste rules",
 					MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
 				return;
 			foreach (FollowerConfig f in targets)
@@ -546,6 +593,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 					f.DisplayEquity		= s.Equity;
 					f.DisplayDayPnl		= s.DayPnl;
 					f.DisplayFloor		= s.Floor;
+					f.DisplayProgress	= s.Progress;
+					f.DisplayConsistency = s.Consistency;
 				}
 				else
 				{

@@ -29,6 +29,10 @@ blow an evaluation or funded account.
 - **Own stop and target on every follower**: in ticks from that account's own average entry,
   held at the broker as an OCO pair. They follow scale-ins and partial exits, and keep protecting the
   account if NinjaTrader, the PC or the internet goes down.
+- **Evaluation pass target**: once an evaluation reaches its profit target on a green day, it is locked
+  (flattened, copying stopped) so the pass is not given back. Minimum trading days are respected.
+- **Consistency rule tracker**: best day against total profit or against the profit target, with an
+  optional daily cap that stops an account before one day gets too big.
 - **Leader disconnect protection**: if the leader account loses its connection for longer than a
   set time, every follower's copied positions are closed.
 - **Auto-sync**: if a follower's position stays different from the leader's (because of a rejected
@@ -76,6 +80,15 @@ To remove it, delete that folder and compile again.
 | Stop trail at | Balance where the floor stops trailing, e.g. 50100. 0 = keeps trailing |
 | Buffer | Dollars of margin kept before any limit |
 | High water | Peak balance the trailing drawdown is measured from. **Set it to match your firm's dashboard** before the first start, otherwise it starts at the current balance |
+| Start bal | Balance profit is measured from: the evaluation's start balance (e.g. 50000), or the balance after your last payout |
+| Pass target | Evaluation profit target, e.g. 3000. 0 = off |
+| Min days | Trading days the firm requires to pass. 0 = none |
+| Days | Days traded so far, counted from copied fills. Edit it to match the firm |
+| Consist. % | Largest share one day may make, e.g. 30 or 50. 0 = off |
+| Consist. of | `TotalProfit` (best day vs all profit since Start bal) or `ProfitTarget` (best day vs the pass target) |
+| Cap day | Stop for the day before today's profit breaks the consistency rule |
+| Best day | Best closed day this period. Edit it to match the firm's dashboard |
+| Pass progress, Consistency | Live: profit against target and days, and where the best day stands |
 
 4. Optional settings:
    - **Auto-sync positions after (s)**: on by default, 5 s grace period.
@@ -106,6 +119,37 @@ Set **Stop ticks** and/or **Target ticks** on a follower (Executions mode, or an
 - Stopping the copier leaves the stops and targets in place. When you start it again, it replaces them with fresh ones.
 - They are *Day* orders, so they expire at the end of the session like most prop firm orders.
 - In **Orders** mode these columns are ignored, because followers copy the leader's own stops and targets.
+
+## Evaluation pass target
+
+Set **Start bal** and **Pass target** (and **Min days** if your firm has one) on an evaluation account:
+
+- **Pass progress** shows profit since Start bal against the target, e.g. `2,150 / 3,000 (72%), days 3/5`.
+- On a **green day** where profit reaches the target:
+  - if every requirement is met (enough trading days, consistency OK), the account is **flattened and
+    locked for good**: `EVALUATION PASSED`. You don't give the profit back on the next leader trade.
+  - if trading days or consistency are still missing, it is locked **for today only**. Each later day it trades
+    until it is green, then locks again, so it builds the remaining days without risking the pass.
+- A trading day is counted when a copied order fills on that account. Manual trades are not counted,
+  so fix the **Days** column if the firm's count differs.
+- To use the account again after a pass (e.g. it becomes funded), press **Reset halt** and set new numbers.
+
+## Consistency rule
+
+Set **Consist. %** and choose what it is measured against:
+
+- **TotalProfit**, typical for payouts: the best day may be at most X% of all profit since *Start bal*.
+  The Consistency column shows e.g. `Best 1,500 = 75% of 2,000 (max 30%), need 5,000 total`: keep trading normal
+  days until total profit reaches 5,000.
+- **ProfitTarget**, typical for evaluations: the best day may be at most X% of the pass target
+  (50% of 3,000 means no day above 1,500).
+- With **Cap day** ticked, the account is flattened and stopped for the day once today's profit reaches
+  the most it may make without breaking the rule (minus *Buffer*). It resumes the next trading day.
+- Each day's P&L is recorded at the end of the day (the last value seen before *New day at*), and the
+  largest becomes **Best day**. If NinjaTrader wasn't running on a trading day, enter the firm's best
+  day yourself.
+- **After a payout**: select the accounts, right-click, then **Start new period**. Start bal becomes the current
+  equity, and Best day and Days go back to 0.
 
 ## Leader disconnect protection
 
