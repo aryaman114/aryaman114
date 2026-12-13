@@ -35,6 +35,8 @@ blow an evaluation or funded account.
   optional daily cap that stops an account before one day gets too big.
 - **Leader disconnect protection**: if the leader account loses its connection for longer than a
   set time, every follower's copied positions are closed.
+- **Telegram alerts** to your phone for halts (including evaluation passed), disconnects and reconnects
+  of the leader or any follower, and optionally rejected orders.
 - **Auto-sync**: if a follower's position stays different from the leader's (because of a rejected
   order, a manual trade, a disconnect or a limit that never filled), the copier corrects it after
   a grace period. It cancels leftover copied orders first so the position is never doubled.
@@ -163,6 +165,32 @@ If the leader account's connection is down for longer than **Close followers if 
 - If a follower account is disconnected too, nothing can be sent to it. Its broker-side stop
   (*Stop ticks*) is what protects it, which is why setting one is worth it.
 
+## Telegram alerts
+
+1. In Telegram, message **@BotFather**, send `/newbot` and follow the steps. It gives you a **bot token**
+   like `123456789:AAH...`.
+2. Open a chat with your new bot and send it any message. A bot can't message you first.
+3. Get your **chat ID**: open `https://api.telegram.org/bot<your token>/getUpdates` in a browser and copy the
+   number after `"chat":{"id":`. For a group, add the bot to the group, send a message there, and use the
+   group's ID, which starts with `-`.
+4. In the copier's Telegram row, tick **Telegram alerts**, paste the token and chat ID, choose what to send
+   and press **Send test**. The log confirms it, or says what is wrong.
+
+What is sent:
+
+| Option | Alerts |
+|---|---|
+| Halts | Trailing drawdown halt, daily loss, daily profit target, consistency cap, auto-flatten time, pass target reached, **EVALUATION PASSED** |
+| Disconnects | Leader or follower down for **10 s or more** (short blips stay quiet), the reconnect, positions closed because the leader went offline, copier started/stopped |
+| Rejected orders | Any order rejected on a follower, including a rejected stop and the market close that follows it |
+
+- Alerts are sent from a background thread, so they never slow down copying.
+- Alerts that happen together are combined into one message. If 30 accounts halt at once, you get one
+  message, not 30. Telegram's rate limits are respected.
+- Alerts come from NinjaTrader itself. If the PC or NinjaTrader is down, nothing can be sent.
+  Stop ticks at the broker still protect the accounts.
+- The bot token is hidden in the window but saved in plain text in `settings.xml`. Treat that file as private.
+
 ## Managing many accounts
 
 There is no limit on followers. With many accounts:
@@ -212,6 +240,7 @@ There is no limit on followers. With many accounts:
 | `CopyEngine.cs` | Copying, order mirroring, auto-sync and the risk guard |
 | `CopyTraderWindow.cs` | The window, built in code with no XAML |
 | `AddAccountsWindow.cs` | The *Add accounts* picker for adding many followers at once |
+| `TelegramNotifier.cs` | Telegram alerts: background sending, batching, rate limits |
 | `Models.cs` | Settings for the copier and each follower |
 | `SettingsStore.cs` | Saves settings and writes the log file |
 

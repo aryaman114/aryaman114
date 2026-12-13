@@ -34,6 +34,14 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		private const string OrderTag		= "PCT";
 		private const string StopName		= "PCT-SL";
 		private const string TargetName		= "PCT-TP";
+		// A connection must be down this long before an alert is sent, so short blips stay quiet.
+		private const int AlertAfterSeconds	= 10;
+
+		private const string IconStop		= "\uD83D\uDED1";
+		private const string IconOk			= "\u2705";
+		private const string IconWarning	= "\u26A0\uFE0F";
+		private const string IconPlug		= "\uD83D\uDD0C";
+		private const string IconInfo		= "\u2139\uFE0F";
 
 		#region Inner types
 		private sealed class FollowerState
@@ -54,6 +62,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			public readonly HashSet<string>				SittingOut		= new HashSet<string>();
 			public EventHandler<PositionEventArgs>		PositionHandler;
 			public bool									WasConnected	= true;
+			public DateTime								DownSince;
+			public bool									DownAlerted;
 		}
 
 		/// <summary>Where an account stands against its pass target and consistency rule.</summary>
@@ -124,14 +134,21 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		private bool		leaderWasConnected = true;
 		private DateTime	leaderDownSince;
 		private bool		leaderDownHandled;
+		private bool		leaderDownAlerted;
+		private readonly TelegramNotifier notifier;
 		private string		currentDay;
 		private volatile bool running;
 
 		public event Action<string> LogMessage;
 
-		public CopyEngine(CopierSettings settings)
+		public CopyEngine(CopierSettings settings) : this(settings, null)
 		{
-			this.settings = settings;
+		}
+
+		public CopyEngine(CopierSettings settings, TelegramNotifier notifier)
+		{
+			this.settings	= settings;
+			this.notifier	= notifier;
 		}
 
 		public bool IsRunning { get { return running; } }
@@ -232,6 +249,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			if (settings.SyncOnStart)
 				Enqueue(delegate { SyncAll(true, true); });
 
+			Alert(AlertKind.Connection, IconInfo + " Copier started: leader " + leader.Name + ", " + followers.Count + " follower(s).");
 			return null;
 		}
 
@@ -268,6 +286,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				snapshots.Clear();
 
 			Log("Stopped. Working orders on follower accounts, including their stops and targets, were left in place.");
+			Alert(AlertKind.Connection, IconInfo + " Copier stopped. Followers' working orders, stops and targets were left in place.");
 			StopLogger();
 		}
 
@@ -649,7 +668,13 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				MarkTraded(copy.Follower);
 
 			if (state == OrderState.Rejected)
-				Log(string.Format("{0}: order REJECTED on {1} ({2} {3})", copy.Follower.Account.Name, copy.Instrument.FullName, error, comment));
+			{
+				string what = copy.IsProtective ? (copy.IsStop ? "STOP order" : "target order") : "order";
+				Log(string.Format("{0}: {1} REJECTED on {2} ({3} {4})", copy.Follower.Account.Name, what, copy.Instrument.FullName, error, comment));
+				Alert(AlertKind.Reject, string.Format("{0} {1}: {2} rejected on {3} ({4})", IconWarning, copy.Follower.Account.Name, what,
+					copy.Instrument.FullName, string.IsNullOrEmpty(comment) ? error : comment)
+					+ (copy.IsProtective && copy.IsStop ? ". Position is being closed at market." : string.Empty));
+			}
 
 			if (copy.IsProtective)
 				HandleProtectiveUpdate(copy, state, filled);
@@ -722,6 +747,22 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				{
 					f.WasConnected = connected;
 					Log(f.Account.Name + (connected ? ": connection restored." : ": DISCONNECTED, copying to it is paused."));
+					if (!connected)
+						f.DownSince = now;
+					else if (f.DownAlerted)
+					{
+						f.DownAlerted = false;
+						Alert(AlertKind.Connection, IconOk + " " + f.Account.Name + " reconnected after " + Duration(now - f.DownSince)
+							+ ". Copying resumes" + (settings.AutoSync ? " and auto-sync will line its position up with the leader." : "."));
+					}
+				}
+				if (!connected && !f.DownAlerted && (now - f.DownSince).TotalSeconds >= AlertAfterSeconds)
+				{
+					f.DownAlerted = true;
+					string position = LastKnownPosition(f);
+					Alert(AlertKind.Connection, IconPlug + " " + f.Account.Name + " DISCONNECTED for " + Duration(now - f.DownSince)
+						+ ". Nothing can be sent to it" + (position == "Flat" ? "." : "; last known position " + position
+						+ (f.Brackets.Count > 0 ? ", protected by its stop at the broker." : ". It has no copier stop: check it at the broker.")));
 				}
 
 				double equity, dayPnl, floor;
@@ -917,6 +958,9 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			f.Config.HaltDay		= day;
 			FlattenFollower(f, reason);
 			Log(f.Account.Name + ": HALTED - " + reason + (daily ? " (resumes next trading day)" : " (press Reset Halt to resume)"));
+			bool passed = reason.StartsWith("EVALUATION PASSED");
+			Alert(AlertKind.Halt, (passed ? IconOk : IconStop) + " " + f.Account.Name + (daily ? " stopped for today: " : passed ? ": " : " HALTED: ") + reason
+				+ (passed ? "." : daily ? ". Positions closed, resumes next trading day." : ". Positions closed. Press Reset halt to resume."));
 		}
 
 		/// <summary>Keeps followers' positions in line with the leader's actual positions.</summary>
@@ -1270,8 +1314,12 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				if (!leaderWasConnected)
 				{
 					leaderWasConnected	= true;
-					leaderDownHandled	= false;
 					Log("Leader " + leader.Name + " reconnected. Copying resumes; followers that were closed stay out of those trades until the leader is flat.");
+					if (leaderDownAlerted)
+						Alert(AlertKind.Connection, IconOk + " Leader " + leader.Name + " reconnected after " + Duration(now - leaderDownSince)
+							+ ". Copying resumes" + (leaderDownHandled ? "; closed followers rejoin from the leader's next trade after it is flat." : "."));
+					leaderDownHandled	= false;
+					leaderDownAlerted	= false;
 				}
 				return;
 			}
@@ -1285,21 +1333,61 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 					: " Leader disconnect protection is off."));
 			}
 
-			if (leaderDownHandled || settings.LeaderDisconnectSeconds <= 0 || (now - leaderDownSince).TotalSeconds < settings.LeaderDisconnectSeconds)
+			double downSeconds = (now - leaderDownSince).TotalSeconds;
+			if (leaderDownHandled || settings.LeaderDisconnectSeconds <= 0 || downSeconds < settings.LeaderDisconnectSeconds)
+			{
+				if (!leaderDownAlerted && !leaderDownHandled && downSeconds >= AlertAfterSeconds)
+				{
+					leaderDownAlerted = true;
+					Alert(AlertKind.Connection, IconPlug + " Leader " + leader.Name + " DISCONNECTED for " + Duration(now - leaderDownSince) + ". "
+						+ (settings.LeaderDisconnectSeconds > 0
+							? "Followers' copied positions will be closed at " + settings.LeaderDisconnectSeconds + " s."
+							: "Disconnect protection is off: followers keep their positions."));
+				}
 				return;
+			}
 
 			leaderDownHandled = true;
+			List<string> closed = new List<string>();
 			foreach (FollowerState f in followers)
-				CloseCopiedPositions(f, "leader disconnected");
+				if (CloseCopiedPositions(f, "leader disconnected"))
+					closed.Add(f.Account.Name);
+
+			leaderDownAlerted = true;
+			Alert(AlertKind.Connection, IconPlug + " Leader " + leader.Name + " offline for " + Duration(now - leaderDownSince) + ". "
+				+ (closed.Count > 0 ? "Closed copied positions on " + closed.Count + " follower(s): " + string.Join(", ", closed) + "."
+					: "No follower had a copied position to close."));
 		}
 
-		/// <summary>Closes only the instruments copied from the leader; anything else on the account is left alone.</summary>
-		private void CloseCopiedPositions(FollowerState f, string reason)
+		private static string Duration(TimeSpan span)
+		{
+			return span.TotalMinutes >= 1 ? ((int)span.TotalMinutes) + " min " + span.Seconds + " s" : ((int)span.TotalSeconds) + " s";
+		}
+
+		private string LastKnownPosition(FollowerState f)
+		{
+			FollowerSnapshot snapshot;
+			lock (snapshotLock)
+				if (snapshots.TryGetValue(f.Config, out snapshot) && !string.IsNullOrEmpty(snapshot.Position))
+					return snapshot.Position;
+			return "Flat";
+		}
+
+		private void Alert(AlertKind kind, string text)
+		{
+			if (notifier != null)
+				notifier.Notify(kind, text);
+		}
+
+		/// <summary>Closes only the instruments copied from the leader; anything else on the account is left alone. True if a position was closed.</summary>
+		private bool CloseCopiedPositions(FollowerState f, string reason)
 		{
 			if (!IsConnected(f.Account))
 			{
 				Log(f.Account.Name + ": cannot close copied positions (" + reason + "), the account is disconnected too. Its broker-side stops still apply.");
-				return;
+				Alert(AlertKind.Connection, IconWarning + " " + f.Account.Name + ": could not close its copied position (" + reason
+					+ "), it is disconnected too. Check it at the broker.");
+				return false;
 			}
 
 			List<Instrument> toFlatten = new List<Instrument>();
@@ -1326,11 +1414,11 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 					toFlatten.Add(instrument);
 			}
 
-			if (toFlatten.Count > 0)
-			{
-				f.Account.Flatten(toFlatten);
-				Log(f.Account.Name + ": closed " + string.Join(", ", toFlatten.Select(i => i.FullName)) + " (" + reason + ")");
-			}
+			if (toFlatten.Count == 0)
+				return false;
+			f.Account.Flatten(toFlatten);
+			Log(f.Account.Name + ": closed " + string.Join(", ", toFlatten.Select(i => i.FullName)) + " (" + reason + ")");
+			return true;
 		}
 		#endregion
 

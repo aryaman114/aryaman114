@@ -287,6 +287,12 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		private string	autoFlattenTime		= string.Empty;
 		private string	sessionResetTime	= "17:00";
 		private int		leaderDisconnectSeconds = 10;
+		private bool	telegramEnabled;
+		private string	telegramBotToken	= string.Empty;
+		private string	telegramChatId		= string.Empty;
+		private bool	telegramHalts		= true;
+		private bool	telegramDisconnects	= true;
+		private bool	telegramRejects;
 		private ObservableCollection<FollowerConfig> followers = new ObservableCollection<FollowerConfig>();
 
 		public string LeaderAccountName { get { return leaderAccountName; } set { SetField(ref leaderAccountName, value ?? string.Empty); } }
@@ -313,6 +319,21 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		/// they sit out until the leader is flat again. 0 = off.
 		/// </summary>
 		public int LeaderDisconnectSeconds { get { return leaderDisconnectSeconds; } set { SetField(ref leaderDisconnectSeconds, Math.Max(0, value)); } }
+
+		/// <summary>Send alerts to Telegram.</summary>
+		public bool TelegramEnabled { get { return telegramEnabled; } set { SetField(ref telegramEnabled, value); } }
+
+		/// <summary>Bot token from @BotFather. Stored in settings.xml in plain text.</summary>
+		public string TelegramBotToken { get { return telegramBotToken; } set { SetField(ref telegramBotToken, (value ?? string.Empty).Trim()); } }
+
+		/// <summary>Your chat ID (or a group's, which starts with -).</summary>
+		public string TelegramChatId { get { return telegramChatId; } set { SetField(ref telegramChatId, (value ?? string.Empty).Trim()); } }
+
+		public bool TelegramHalts { get { return telegramHalts; } set { SetField(ref telegramHalts, value); } }
+
+		public bool TelegramDisconnects { get { return telegramDisconnects; } set { SetField(ref telegramDisconnects, value); } }
+
+		public bool TelegramRejects { get { return telegramRejects; } set { SetField(ref telegramRejects, value); } }
 
 		public ObservableCollection<FollowerConfig> Followers
 		{

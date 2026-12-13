@@ -13,6 +13,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 	{
 		private static CopierSettings settings;
 		private static CopyEngine engine;
+		private static TelegramNotifier telegram;
 
 		public static event Action<string> LogMessage;
 
@@ -26,6 +27,32 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			}
 		}
 
+		/// <summary>Telegram alerts; lives as long as NinjaTrader so alerts also work after Stop.</summary>
+		public static TelegramNotifier Telegram
+		{
+			get
+			{
+				if (telegram == null)
+				{
+					telegram = new TelegramNotifier(Settings);
+					telegram.Info += RaiseLog;
+				}
+				return telegram;
+			}
+		}
+
+		/// <summary>Called when NinjaTrader closes or recompiles.</summary>
+		public static void Shutdown()
+		{
+			Stop();
+			if (telegram != null)
+			{
+				telegram.Shutdown();
+				telegram.Info -= RaiseLog;
+				telegram = null;
+			}
+		}
+
 		public static bool IsRunning { get { return engine != null && engine.IsRunning; } }
 
 		public static CopyEngine Engine { get { return engine; } }
@@ -35,7 +62,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			if (IsRunning)
 				return null;
 			Save();
-			CopyEngine newEngine = new CopyEngine(Settings);
+			CopyEngine newEngine = new CopyEngine(Settings, Telegram);
 			newEngine.LogMessage += RaiseLog;
 			string error = newEngine.Start();
 			if (error != null)
@@ -100,7 +127,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			{
 				// NinjaTrader also creates short-lived instances (for example while compiling): only the live one stops the engine.
 				if (active)
-					CopyTraderHost.Stop();
+					CopyTraderHost.Shutdown();
 			}
 		}
 

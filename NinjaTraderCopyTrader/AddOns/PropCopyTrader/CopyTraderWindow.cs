@@ -56,17 +56,19 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			Grid root = new Grid { Margin = new Thickness(8) };
 			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 			root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 			root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(170) });
 
 			AddRow(root, 0, BuildLeaderBar());
 			AddRow(root, 1, BuildOptionsBar());
-			AddRow(root, 2, BuildGrid());
-			AddRow(root, 3, BuildButtonBar());
+			AddRow(root, 2, BuildTelegramBar());
+			AddRow(root, 3, BuildGrid());
+			AddRow(root, 4, BuildButtonBar());
 
 			logList = new ListBox { ItemsSource = logLines, Margin = new Thickness(0, 6, 0, 0), FontFamily = new FontFamily("Consolas") };
-			AddRow(root, 4, logList);
+			AddRow(root, 5, logList);
 			return root;
 		}
 
@@ -132,6 +134,51 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			bar.Children.Add(Label("New day at (HH:mm):"));
 			bar.Children.Add(BoundTextBox("SessionResetTime", 60, "Local time when a new trading day starts (daily limits reset). CME: 17:00 Central."));
 			return bar;
+		}
+
+		private UIElement BuildTelegramBar()
+		{
+			StackPanel bar = Bar();
+
+			bar.Children.Add(BoundCheckBox("Telegram alerts", "TelegramEnabled", "Send alerts to your phone through a Telegram bot."));
+
+			bar.Children.Add(Label("Bot token:"));
+			PasswordBox token = new PasswordBox
+			{
+				Width			= 170,
+				Margin			= new Thickness(0, 0, 12, 0),
+				Password		= settings.TelegramBotToken,
+				VerticalContentAlignment = VerticalAlignment.Center,
+				ToolTip			= "From @BotFather, e.g. 123456789:AA... Hidden here, but saved in settings.xml in plain text."
+			};
+			token.PasswordChanged += delegate { settings.TelegramBotToken = token.Password; };
+			bar.Children.Add(token);
+
+			bar.Children.Add(Label("Chat ID:"));
+			bar.Children.Add(BoundTextBox("TelegramChatId", 110, "Your chat ID, or a group's (starts with -). See the README for how to find it."));
+
+			bar.Children.Add(Label("Send:"));
+			bar.Children.Add(BoundCheckBox("Halts", "TelegramHalts", "Risk halts, daily stops, consistency caps, evaluation passed."));
+			bar.Children.Add(BoundCheckBox("Disconnects", "TelegramDisconnects",
+				"Leader or follower down for 10 s or more, reconnects, positions closed because the leader went offline, copier start/stop."));
+			bar.Children.Add(BoundCheckBox("Rejected orders", "TelegramRejects", "Any order rejected on a follower account."));
+
+			Button test = ActionButton("Send test", "Send a test message now.");
+			test.Click += delegate
+			{
+				CopyTraderHost.Save();
+				CopyTraderHost.Telegram.SendTest();
+				AddLog("Sending a Telegram test message...");
+			};
+			bar.Children.Add(test);
+			return bar;
+		}
+
+		private CheckBox BoundCheckBox(string text, string path, string tooltip)
+		{
+			CheckBox box = new CheckBox { Content = text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0), ToolTip = tooltip };
+			box.SetBinding(CheckBox.IsCheckedProperty, new Binding(path) { Source = settings, Mode = BindingMode.TwoWay });
+			return box;
 		}
 
 		private UIElement BuildGrid()
