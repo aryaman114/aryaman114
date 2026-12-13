@@ -1,0 +1,212 @@
+//@version=6
+// XAUUSD Asia + New York session strategy for prop-firm accounts.
+//  - Asia session : Bollinger/RSI mean reversion while the market ranges (ADX filter)
+//  - NY session   : 08:00-09:30 NY range breakout with H1 EMA trend filter
+// Use on XAUUSD, 15-minute chart. All session times are New York time.
+strategy("XAUUSD Asia + NY Session Strategy (Prop)", shorttitle = "XAU Session Prop", overlay = true,
+     initial_capital = 100000, currency = currency.USD, pyramiding = 0,
+     default_qty_type = strategy.fixed, default_qty_value = 1,
+     commission_type = strategy.commission.cash_per_contract, commission_value = 0.07,
+     slippage = 2, margin_long = 1, margin_short = 1, process_orders_on_close = false)
+
+TZ = "America/New_York"
+
+// ---------------------------------------------------------------- Inputs
+grpR = "Prop-firm risk"
+riskPct       = input.float(0.5, "Risk per trade (% of balance)", minval = 0.05, maxval = 5.0, step = 0.05, group = grpR)
+dailyLossPct  = input.float(3.0, "Daily loss limit % (stop for the day)", minval = 0.5, step = 0.5, group = grpR)
+maxDDPct      = input.float(8.0, "Max drawdown % (stop strategy)", minval = 1.0, step = 0.5, group = grpR)
+targetPct     = input.float(0.0, "Profit target % (0 = off)", minval = 0.0, step = 0.5, group = grpR)
+maxPerSession = input.int(1, "Max trades per session", minval = 1, maxval = 3, group = grpR)
+qtyStep       = input.float(1.0, "Quantity step (ounces)", minval = 0.0001, group = grpR)
+
+grpA = "Asia session - mean reversion"
+useAsia    = input.bool(true, "Enable Asia module", group = grpA)
+asiaEntry  = input.session("2000-0130", "Entry window (NY time)", group = grpA)
+asiaHold   = input.session("2000-0230", "Hold window (flat outside)", group = grpA)
+asiaSunday = input.bool(false, "Trade Sunday-night (week open) session", group = grpA)
+bbLen      = input.int(20, "Bollinger length", group = grpA)
+bbMult     = input.float(2.0, "Bollinger deviation", group = grpA)
+rsiLen     = input.int(14, "RSI length", group = grpA)
+rsiLow     = input.float(30, "RSI oversold", group = grpA)
+rsiHigh    = input.float(70, "RSI overbought", group = grpA)
+adxLen     = input.int(14, "ADX length", group = grpA)
+adxMax     = input.float(25, "Max ADX (ranging filter)", group = grpA)
+asiaSlBuf  = input.float(0.3, "SL buffer beyond wick (ATR)", group = grpA)
+asiaMaxSl  = input.float(2.0, "Max SL distance (ATR)", group = grpA)
+asiaMinRR  = input.float(1.0, "Min reward:risk to middle band", group = grpA)
+
+grpN = "New York session - range breakout"
+useNY      = input.bool(true, "Enable NY module", group = grpN)
+nyRange    = input.session("0800-0930", "Range window (NY time)", group = grpN)
+nyEntry    = input.session("0930-1130", "Entry window (NY time)", group = grpN)
+nyHold     = input.session("0800-1330", "Hold window (flat outside)", group = grpN)
+nyMinRange = input.float(0.5, "Min range size (H1 ATR)", group = grpN)
+nyMaxRange = input.float(2.5, "Max range size (H1 ATR)", group = grpN)
+nyBuf      = input.float(0.1, "Breakout buffer (chart ATR)", group = grpN)
+nyMaxChase = input.float(0.5, "Max close beyond range (H1 ATR)", group = grpN)
+nySlMode   = input.string("Range mid", "Stop placement", options = ["Range mid", "Range opposite"], group = grpN)
+nyRR       = input.float(2.0, "Reward:risk", group = grpN)
+nyTrend    = input.bool(true, "H1 EMA trend filter", group = grpN)
+emaFast    = input.int(50, "H1 fast EMA", group = grpN)
+emaSlow    = input.int(200, "H1 slow EMA", group = grpN)
+
+grpM = "Trade management"
+beR     = input.float(1.0, "Move SL to break-even at +R (0 = off)", group = grpM)
+beLockR = input.float(0.05, "R locked at break-even", group = grpM)
+
+// ---------------------------------------------------------------- Prop-firm guards
+strategy.risk.max_intraday_loss(dailyLossPct, strategy.percent_of_equity)
+strategy.risk.max_drawdown(maxDDPct, strategy.percent_of_equity)
+targetHit = targetPct > 0 and strategy.netprofit >= strategy.initial_capital * targetPct / 100
+
+balance = strategy.initial_capital + strategy.netprofit
+
+qtyFor(dist) =>
+    riskCash = balance * riskPct / 100
+    raw = riskCash / (dist * syminfo.pointvalue)
+    math.floor(raw / qtyStep) * qtyStep
+
+// ---------------------------------------------------------------- Sessions
+inSess(s) => not na(time(timeframe.period, s, TZ))
+
+inAsiaEntry = inSess(asiaEntry)
+inAsiaHold  = inSess(asiaHold)
+inNYRange   = inSess(nyRange)
+inNYEntry   = inSess(nyEntry)
+inNYHold    = inSess(nyHold)
+
+// ---------------------------------------------------------------- Indicators
+[bbMid, bbUp, bbLo] = ta.bb(close, bbLen, bbMult)
+rsi = ta.rsi(close, rsiLen)
+[diPlus, diMinus, adx] = ta.dmi(adxLen, adxLen)
+atr = ta.atr(14)
+
+// H1 values from the last CLOSED hour (no repainting)
+h1Atr  = request.security(syminfo.tickerid, "60", ta.atr(14)[1], lookahead = barmerge.lookahead_on)
+h1Fast = request.security(syminfo.tickerid, "60", ta.ema(close, emaFast)[1], lookahead = barmerge.lookahead_on)
+h1Slow = request.security(syminfo.tickerid, "60", ta.ema(close, emaSlow)[1], lookahead = barmerge.lookahead_on)
+h1Cls  = request.security(syminfo.tickerid, "60", close[1], lookahead = barmerge.lookahead_on)
+
+// ---------------------------------------------------------------- Session state
+var int   asiaCount = 0
+var int   nyCount   = 0
+var bool  asiaSkip  = false
+var float rHi = na
+var float rLo = na
+
+if inAsiaHold and not inAsiaHold[1]
+    asiaCount := 0
+    asiaSkip := not asiaSunday and dayofweek(time, TZ) == dayofweek.sunday
+
+if inNYRange and not inNYRange[1]
+    nyCount := 0
+    rHi := high
+    rLo := low
+else if inNYRange
+    rHi := math.max(rHi, high)
+    rLo := math.min(rLo, low)
+
+// ---------------------------------------------------------------- Position state
+var string curId  = ""
+var string curMod = ""
+var float  stopPx = na
+var float  tgtPx  = na
+var float  riskPx = na
+
+flat = strategy.position_size == 0
+
+// ---------------------------------------------------------------- Asia: mean reversion
+asiaBase  = useAsia and inAsiaEntry and not asiaSkip and asiaCount < maxPerSession and flat and not targetHit and adx < adxMax
+asiaLong  = asiaBase and low < bbLo and close > bbLo and close > open and math.min(rsi, rsi[1]) <= rsiLow
+asiaShort = asiaBase and high > bbUp and close < bbUp and close < open and math.max(rsi, rsi[1]) >= rsiHigh
+
+if asiaLong
+    sl = low - asiaSlBuf * atr
+    risk = close - sl
+    if risk > 0 and risk <= asiaMaxSl * atr and (bbMid - close) >= asiaMinRR * risk
+        q = qtyFor(risk)
+        if q > 0
+            strategy.entry("Asia L", strategy.long, qty = q)
+            curId := "Asia L"
+            curMod := "ASIA"
+            stopPx := sl
+            tgtPx := bbMid
+            riskPx := risk
+            asiaCount += 1
+else if asiaShort
+    sl = high + asiaSlBuf * atr
+    risk = sl - close
+    if risk > 0 and risk <= asiaMaxSl * atr and (close - bbMid) >= asiaMinRR * risk
+        q = qtyFor(risk)
+        if q > 0
+            strategy.entry("Asia S", strategy.short, qty = q)
+            curId := "Asia S"
+            curMod := "ASIA"
+            stopPx := sl
+            tgtPx := bbMid
+            riskPx := risk
+            asiaCount += 1
+
+// ---------------------------------------------------------------- NY: range breakout
+nyBufPx = nyBuf * atr
+rangeOk = not na(rHi) and not na(h1Atr) and (rHi - rLo) >= nyMinRange * h1Atr and (rHi - rLo) <= nyMaxRange * h1Atr
+trendUp = not nyTrend or (h1Fast > h1Slow and h1Cls > h1Slow)
+trendDn = not nyTrend or (h1Fast < h1Slow and h1Cls < h1Slow)
+nyBase  = useNY and inNYEntry and nyCount < maxPerSession and flat and not targetHit and rangeOk
+nyLong  = nyBase and trendUp and close > rHi + nyBufPx and close[1] <= rHi + nyBufPx and (close - rHi) <= nyMaxChase * h1Atr
+nyShort = nyBase and trendDn and close < rLo - nyBufPx and close[1] >= rLo - nyBufPx and (rLo - close) <= nyMaxChase * h1Atr
+rMid = (rHi + rLo) / 2
+
+if nyLong
+    sl = nySlMode == "Range mid" ? rMid : rLo
+    risk = close - sl
+    if risk > 0
+        q = qtyFor(risk)
+        if q > 0
+            strategy.entry("NY L", strategy.long, qty = q)
+            curId := "NY L"
+            curMod := "NY"
+            stopPx := sl
+            tgtPx := close + nyRR * risk
+            riskPx := risk
+            nyCount += 1
+else if nyShort
+    sl = nySlMode == "Range mid" ? rMid : rHi
+    risk = sl - close
+    if risk > 0
+        q = qtyFor(risk)
+        if q > 0
+            strategy.entry("NY S", strategy.short, qty = q)
+            curId := "NY S"
+            curMod := "NY"
+            stopPx := sl
+            tgtPx := close - nyRR * risk
+            riskPx := risk
+            nyCount += 1
+
+// ---------------------------------------------------------------- Management
+if not flat
+    isLong  = strategy.position_size > 0
+    entryPx = strategy.position_avg_price
+    if beR > 0 and not na(riskPx)
+        if isLong and stopPx < entryPx and high >= entryPx + beR * riskPx
+            stopPx := entryPx + beLockR * riskPx
+        if not isLong and stopPx > entryPx and low <= entryPx - beR * riskPx
+            stopPx := entryPx - beLockR * riskPx
+    holdOk = curMod == "ASIA" ? inAsiaHold : inNYHold
+    if not holdOk
+        strategy.close_all(comment = "Session end")
+
+if curId != ""
+    strategy.exit(curId + " exit", curId, stop = stopPx, limit = tgtPx)
+
+// ---------------------------------------------------------------- Visuals
+plot(useAsia ? bbUp : na, "BB upper", color.new(color.gray, 40))
+plot(useAsia ? bbLo : na, "BB lower", color.new(color.gray, 40))
+plot(useAsia ? bbMid : na, "BB mid", color.new(color.gray, 70))
+plot(useNY and (inNYRange or inNYEntry) ? rHi : na, "NY range high", color.orange, 2, plot.style_linebr)
+plot(useNY and (inNYRange or inNYEntry) ? rLo : na, "NY range low", color.orange, 2, plot.style_linebr)
+plot(not flat ? stopPx : na, "Stop", color.red, 1, plot.style_linebr)
+plot(not flat ? tgtPx : na, "Target", color.green, 1, plot.style_linebr)
+bgcolor(inAsiaEntry ? color.new(color.blue, 92) : inNYRange ? color.new(color.orange, 94) : inNYEntry ? color.new(color.orange, 88) : na)
