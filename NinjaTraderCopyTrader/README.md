@@ -96,6 +96,8 @@ Setup (about 2 minutes). The picture walks through it with example values:
 
 1. In Telegram, message **@BotFather**, send `/newbot`, and follow the prompts. Copy the **bot token** it gives you (looks like `123456789:AAH...`).
 2. Open a chat with your new bot and press **Start** (or send it any message). A bot can't message you until you do.
+![Getting the chat ID: message your bot, open the getUpdates address with your token, and read the number after "chat":{"id":](images/telegram-get-chat-id.png)
+
 3. Get your **chat ID**: open `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates` in a browser and copy the number after `"chat":{"id":`. For a group, add the bot to the group, send a message there, and use the group's ID (it starts with `-`).
 4. In the Copy Trader window, tick **Telegram alerts** and the alert types you want, paste the token and chat ID, click **Send test**, and then **Save**.
 
