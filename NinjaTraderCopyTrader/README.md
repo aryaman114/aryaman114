@@ -21,6 +21,10 @@ You trade the leader as usual (Chart Trader, SuperDOM, ATM strategies, hotkeys, 
 3. In NinjaTrader, open **New → NinjaScript Editor** and press **F5** to compile. Fix any errors it reports before you continue.
 4. Restart NinjaTrader. Then open **Control Center → New → Prop Copy Trader**.
 
+The menu entry and the window use the add-on's own icon (drawn in code, so there are no image files to copy):
+
+<img src="images/icon-preview.png" alt="Prop Copy Trader icon in the Control Center New menu and at 16, 32 and 64 px" width="560">
+
 Settings are saved to `Documents\NinjaTrader 8\PropCopyTrader\settings.xml`, and daily logs go to `...\PropCopyTrader\logs\`.
 
 ## Quick start

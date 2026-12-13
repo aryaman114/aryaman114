@@ -36,6 +36,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			menuItem = new NTMenuItem
 			{
 				Header = "Prop Copy Trader",
+				Icon = CopyTraderIcon.CreateMenuImage(),
 				Style = Application.Current.TryFindResource("MainMenuItem") as Style
 			};
 			menuItem.Click += OnMenuItemClick;

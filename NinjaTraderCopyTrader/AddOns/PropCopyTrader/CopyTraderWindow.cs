@@ -35,6 +35,14 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			Caption = "Prop Copy Trader";
 			Width = 1250;
 			Height = 720;
+			try
+			{
+				Icon = CopyTraderIcon.CreateBitmap(64);
+			}
+			catch (Exception)
+			{
+				// cosmetic only: never let the icon stop the window from opening
+			}
 
 			settings = CopyTraderSettings.Load();
 			RefreshAccounts();
