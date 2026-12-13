@@ -4,6 +4,10 @@ A NinjaScript AddOn that copies every order from one **leader** account to any n
 
 You trade the leader as usual (Chart Trader, SuperDOM, ATM strategies, hotkeys, or a strategy). Each follower gets the same order, scaled by its own ratio. When you move or cancel an order on the leader, the copier does the same on every follower.
 
+![Prop Copy Trader window: leader account, 10 follower accounts with ratio and risk limits, Telegram alert options, buttons and log](images/copy-trader-window.png)
+
+<sub>Illustration of the add-on window with sample data (drawn from the add-on's layout; colors in NinjaTrader follow your skin).</sub>
+
 > **Check your prop firm's rules first.** Most firms let you copy trades between **your own** accounts at that firm. Many forbid copying to or from other people's accounts, hedging between accounts, or copying between some firms. Some cap how many accounts you may hold. Read your firm's current terms before you use this on evaluation or funded accounts.
 
 ---
@@ -66,6 +70,8 @@ How they behave:
 - **Points and $** are for the leader, before commissions ($ = points × contracts × the instrument's point value).
 - Alerts that happen together are combined into one message (at most one every 2 s), so a connection drop that takes 10 accounts with it is one message.
 - Connection blips shorter than 10 s are ignored.
+
+<img src="images/telegram-alerts.png" alt="Example Telegram alerts: entry with SL/TP, rejected order, take profit, stop loss, halted account, disconnect" width="380">
 
 Setup (about 2 minutes):
 
