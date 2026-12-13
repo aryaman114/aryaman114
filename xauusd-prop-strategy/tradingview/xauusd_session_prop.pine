@@ -20,11 +20,12 @@ grpR = "Prop-firm risk"
 riskPct       = input.float(0.5, "Risk per trade (% of balance)", minval = 0.05, maxval = 5.0, step = 0.05, group = grpR)
 riskAfterLoss = input.float(0.25, "Risk after a losing trade % (0 = off)", minval = 0.0, maxval = 5.0, step = 0.05, group = grpR, tooltip = "Used after a losing trade until a win or a new balance high.")
 dailyLossPct  = input.float(3.0, "Daily loss limit % (stop for the day)", minval = 0.5, step = 0.5, group = grpR)
-maxDDPct      = input.float(8.0, "Max drawdown % (stop strategy)", minval = 1.0, step = 0.5, group = grpR)
+maxDDPct      = input.float(8.0, "Max drawdown %", minval = 1.0, step = 0.5, group = grpR)
+stopAtDD      = input.bool(false, "Stop trading for good after max drawdown", group = grpR, tooltip = "Prop rule. OFF = keep trading in the backtest so every entry stays visible; the panel and a chart label still show when the max drawdown was reached.")
 targetPct     = input.float(0.0, "Profit target % (0 = off)", minval = 0.0, step = 0.5, group = grpR)
 maxPerSession = input.int(1, "Max trades per session", minval = 1, maxval = 3, group = grpR)
 maxPerDay     = input.int(2, "Max trades per day", minval = 1, maxval = 6, group = grpR)
-qtyStep       = input.float(1.0, "Quantity step (ounces)", minval = 0.0001, group = grpR)
+qtyStep       = input.float(0.01, "Quantity step (ounces / contracts)", minval = 0.0001, group = grpR)
 
 grpI = "Sweep + MSS + EMA model"
 swingK    = input.int(2, "Swing strength (bars each side)", minval = 1, group = grpI)
@@ -77,6 +78,7 @@ showDraw   = input.bool(true, "Show drawings", group = grpV)
 extendDraw = input.bool(false, "Extended: levels, FVGs and trade lines continue to the right", group = grpV)
 showRanges = input.bool(true, "Show liquidity source ranges (Asia / London / NY)", group = grpV)
 showBg     = input.bool(false, "Shade full killzone background", group = grpV)
+showDiag   = input.bool(true, "Show diagnostics panel", group = grpV)
 colAsia    = input.color(color.new(#1e40af, 88), "Asia killzone", group = grpV)
 colNY      = input.color(color.new(#b45309, 88), "NY killzone", group = grpV)
 colRange   = input.color(color.new(#94a3b8, 0), "Liquidity source range", group = grpV)
@@ -98,7 +100,7 @@ noFill = color.new(color.white, 100)
 
 // ---------------------------------------------------------------- Prop-firm guards
 strategy.risk.max_intraday_loss(dailyLossPct, strategy.percent_of_equity)
-strategy.risk.max_drawdown(maxDDPct, strategy.percent_of_equity)
+strategy.risk.max_drawdown(stopAtDD ? maxDDPct : 100, strategy.percent_of_equity)
 targetHit = targetPct > 0 and strategy.netprofit >= strategy.initial_capital * targetPct / 100
 
 balance = strategy.initial_capital + strategy.netprofit
@@ -194,6 +196,20 @@ var float  netAtEntry = 0.0
 var bool   lastLoss  = false
 var float  peakBal   = strategy.initial_capital
 var string tgtName   = ""
+// diagnostics counters
+var int dSweep   = 0
+var int dMss     = 0
+var int dEmaSide = 0
+var int dBias    = 0
+var int dWide    = 0
+var int dQty     = 0
+var int dOther   = 0
+var int dPlaced  = 0
+var int dFilled  = 0
+var int dExpired = 0
+var bool  ddHit  = false
+var int   ddTime = 0
+var float peakEq = strategy.initial_capital
 
 // ---------------------------------------------------------------- Sessions & trade counters
 inAsiaKZ   = useAsia and inSess(asiaKZ)
@@ -217,6 +233,10 @@ tradeCount = strategy.opentrades + strategy.closedtrades
 justFilled = ta.change(tradeCount) > 0
 closedNow = ta.change(strategy.closedtrades) > 0
 if justFilled and orderLive
+    dFilled += 1
+    if showDraw and strategy.position_size != 0
+        isL = strategy.position_size > 0
+        label.new(bar_index, isL ? low : high, (isL ? "BUY " : "SELL ") + str.tostring(strategy.position_avg_price, format.mintick), style = isL ? label.style_label_up : label.style_label_down, color = isL ? color.new(#16a34a, 0) : color.new(#dc2626, 0), textcolor = color.white, size = size.small)
     orderLive := false
     setDir := 0
     curMod := ordMod
@@ -401,6 +421,7 @@ if orderLive and strategy.position_size == 0
         strategy.cancel(ordId)
         orderLive := false
         setDir := 0
+        dExpired += 1
 
 flat = strategy.position_size == 0
 
@@ -436,6 +457,7 @@ if setDir != 0 and not orderLive and bar_index > sweepBar
         if setDir < 0 ? close < mssLvl : close > mssLvl
             mssOk := true
             mssBar := bar_index
+            dMss += 1
             if showDraw
                 line.new(mssPivBar, mssLvl, bar_index, mssLvl, color = colMSS, width = 2)
                 label.new(mssPivBar, mssLvl, "MSS", style = setDir < 0 ? label.style_label_upper_left : label.style_label_lower_left, color = noFill, textcolor = colMSS, size = size.tiny)
@@ -458,6 +480,7 @@ if flat and not orderLive and (armShort or armLong)
     mssPivBar := armShort ? lastSwLBar : lastSwHBar
     setMod := inNYKZ ? "NY" : "ASIA"
     sweepBar := bar_index
+    dSweep += 1
     [b0, h0, l0] = setOB(setDir)
     obBar := b0
     obHi := h0
@@ -526,6 +549,8 @@ if setDir != 0 and flat and mssOk and (emaEntry ? true : (fvgBar > 0 and not ord
     kzOn = setMod == "ASIA" ? asiaOk : nyOk
     if not na(entry) and emaSideOk and risk > 0 and risk <= maxSl * atr and pdOk and biasOk and untouched and priceOk and q > 0 and kzOn and bar_index - cBar <= fvgExpiry
         ordId := isShort ? "ICT S" : "ICT L"
+        if firstPlace
+            dPlaced += 1
         strategy.entry(ordId, isShort ? strategy.short : strategy.long, qty = q, limit = entry)   // same id -> order is re-priced
         orderLive := true
         confBar := cBar
@@ -563,6 +588,19 @@ if setDir != 0 and flat and mssOk and (emaEntry ? true : (fvgBar > 0 and not ord
                     label.set_y(tradeLabels.get(i), prices.get(i))
                     label.set_text(tradeLabels.get(i), texts.get(i))
     else
+        // diagnostics: first reason the setup was dropped
+        if not emaSideOk
+            dEmaSide += 1
+        else if not biasOk
+            dBias += 1
+        else if not (risk > 0 and risk <= maxSl * atr)
+            dWide += 1
+        else if q <= 0
+            dQty += 1
+        else if orderLive
+            dExpired += 1
+        else
+            dOther += 1
         if orderLive
             strategy.cancel(ordId)
             orderLive := false
@@ -596,3 +634,23 @@ if showDraw and not extendDraw and (orderLive or not flat)
         line.set_x2(l, bar_index)
 
 bgcolor(showBg and inAsiaKZ ? colAsia : showBg and inNYKZ ? colNY : na, title = "Killzone shading")
+
+// ---------------------------------------------------------------- Max drawdown marker + diagnostics panel
+peakEq := math.max(peakEq, strategy.equity)
+if not ddHit and (peakEq - strategy.equity) / peakEq * 100 >= maxDDPct
+    ddHit := true
+    ddTime := time
+    if showDraw
+        label.new(bar_index, high, "Max drawdown " + str.tostring(maxDDPct) + "% reached" + (stopAtDD ? " - trading stopped" : ""), style = label.style_label_down, color = color.new(#7c3aed, 0), textcolor = color.white, size = size.small)
+
+if showDiag and barstate.islast
+    var table tb = table.new(position.top_right, 2, 14, bgcolor = color.new(#0b1220, 10), border_color = color.new(#334155, 0), border_width = 1, frame_color = color.new(#334155, 0), frame_width = 1)
+    tfOk = timeframe.period == "15"
+    rows = array.from("Chart timeframe", "Point value", "Liquidity sweeps", "MSS confirmed", "Skip: MSS not beyond EMA", "Skip: bias", "Skip: stop > max SL", "Skip: size rounds to 0", "Skip: other", "Orders placed", "Filled (trades)", "No EMA touch / cancelled", "Max drawdown")
+    vals = array.from(timeframe.period + (tfOk ? " OK" : "  -> use 15"), str.tostring(syminfo.pointvalue), str.tostring(dSweep), str.tostring(dMss), str.tostring(dEmaSide), str.tostring(dBias), str.tostring(dWide), str.tostring(dQty), str.tostring(dOther), str.tostring(dPlaced), str.tostring(dFilled), str.tostring(dExpired), ddHit ? ("hit " + str.format_time(ddTime, "yyyy-MM-dd", TZ) + (stopAtDD ? " (stopped)" : "")) : "not hit")
+    table.cell(tb, 0, 0, "Diagnostics", text_color = color.white, text_size = size.small)
+    table.cell(tb, 1, 0, "", text_size = size.small)
+    for i = 0 to rows.size() - 1
+        bad = (i == 0 and not tfOk) or (i == 7 and dQty > 0) or (i == 12 and ddHit and stopAtDD)
+        table.cell(tb, 0, i + 1, rows.get(i), text_color = color.new(#cbd5e1, 0), text_size = size.small, text_halign = text.align_left)
+        table.cell(tb, 1, i + 1, vals.get(i), text_color = bad ? color.new(#f87171, 0) : color.white, text_size = size.small, text_halign = text.align_right)

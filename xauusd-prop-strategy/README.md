@@ -168,6 +168,23 @@ The EA saves its state (day start equity, high-water mark, halts) in terminal gl
 
 The Pine version follows the bars forward, while the EA re-scans the killzone on every new candle, so a few trades may differ. The news filter exists only in the MT5 EA.
 
+### No entries on the chart? Check the diagnostics panel
+
+The script shows a **Diagnostics** panel (top right) that counts every step. Each fill is marked with a green **BUY** or red **SELL** label.
+
+| Panel row | If it shows a problem | Fix |
+|---|---|---|
+| Chart timeframe | Red, not 15 | Switch the chart to **15 minutes** |
+| Point value / Skip: size rounds to 0 | Size-0 count above 0 (common on futures like `GC1!`) | Lower *Quantity step* (default 0.01) or use a spot XAUUSD symbol |
+| Liquidity sweeps = 0 | No sweeps found | Check the session times; the chart needs data covering the Asia and NY sessions |
+| MSS confirmed much lower than sweeps | Most sweeps get no MSS | Raise *Max bars from sweep to MSS* (default 6) |
+| Skip: MSS not beyond EMA | MSS candles close on the wrong side of the EMA 14 | Expected; this is the EMA filter |
+| Skip: stop > max SL | The EMA is too far from the sweep | Raise *Max SL distance* (default 4 ATR) |
+| No EMA touch / cancelled | Price never pulled back to the EMA within 8 candles | Raise *Cancel unfilled limit after N bars* |
+| Max drawdown | "hit … (stopped)" | The 8% drawdown was reached and trading stopped. *Stop trading for good after max drawdown* is **off** by default in TradingView so later entries stay visible |
+
+Also make sure trade markers are on: strategy settings → **Style** → tick **Trades on chart**.
+
 ---
 
 ## 7. What's drawn on the chart
