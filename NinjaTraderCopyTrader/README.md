@@ -14,12 +14,21 @@ You trade the leader as usual (Chart Trader, SuperDOM, ATM strategies, hotkeys, 
 
 ## Install
 
+**Download:** [`dist/PropCopyTrader_NT8.zip`](dist/PropCopyTrader_NT8.zip)
+
+**Option A: import (easiest)**
+1. In NinjaTrader: **Control Center → Tools → Import → NinjaScript Add-On…**
+2. Pick `PropCopyTrader_NT8.zip`. NinjaTrader copies the files and compiles them.
+3. Restart NinjaTrader, then open **Control Center → New → Prop Copy Trader**.
+
+**Option B: copy by hand** (if the import complains)
 1. Close any NinjaScript Editor windows.
-2. Copy the `AddOns/PropCopyTrader` folder into
-   `Documents\NinjaTrader 8\bin\Custom\AddOns\`
-   so that you end up with `...\bin\Custom\AddOns\PropCopyTrader\CopyTraderEngine.cs` and the other `.cs` files.
-3. In NinjaTrader, open **New → NinjaScript Editor** and press **F5** to compile. Fix any errors it reports before you continue.
-4. Restart NinjaTrader. Then open **Control Center → New → Prop Copy Trader**.
+2. Extract the zip and copy its `AddOns\PropCopyTrader` folder into `Documents\NinjaTrader 8\bin\Custom\AddOns\`.
+   You should end up with `...\bin\Custom\AddOns\PropCopyTrader\CopyTraderEngine.cs` and the other `.cs` files. Ignore `Info.xml`.
+3. Open **New → NinjaScript Editor** and press **F5** to compile. Fix any errors it reports before you continue.
+4. Restart NinjaTrader, then open **Control Center → New → Prop Copy Trader**.
+
+**Updating:** import the new zip and allow it to overwrite the files (or copy the folder over the old one), then restart. Your settings are kept.
 
 The menu entry and the window use the add-on's own icon (drawn in code, so there are no image files to copy):
 
@@ -67,6 +76,8 @@ Tick **Telegram alerts**, then choose which events to send:
 | **SL / TP exits** | A leader exit fills | `🛑 STOP LOSS hit`, `🎯 TAKE PROFIT hit`, `🟡 STOP hit in profit / breakeven` or `⚪ EXIT`, with fill price, points, $ result, what's left, and follower status |
 | **halts** | A risk rule halts a follower | `⛔ account HALTED` · account, reason, position before flatten, day P&L |
 | **rejected orders** | A copied order, a sync order or a leader order is rejected | `⚠️ order REJECTED` · account, order, broker message |
+| **drift / sync** | A follower stays out of line with leader × ratio for 15 s or more (longer if your grace is longer), auto-sync or **Sync positions now** sends market orders, and when it's back in line | `⚠️ DRIFT` · `• PROP-05: NQ 03-27 have 0, want 2 (for 16 s)` / `🔧 AUTO-SYNC market orders sent` / `✅ DRIFT resolved` |
+| **kill switch** | The ⛔ KILL button is used, then a check ~5 s later | `🚨 KILL SWITCH used` · every account's position before the flatten · then `✅ all flat` or `🚨 still OPEN after 5 s: PROP-02: NQ +4` |
 | **disconnects** | The leader or an enabled follower is down for 10+ seconds, and again when it's back | `🔌 DISCONNECTED` / `✅ RECONNECTED` · accounts, time down |
 
 How they behave:
@@ -109,5 +120,5 @@ Notes:
 
 - Per-follower trading hours, or news blackout windows.
 - A "copy exits only" mode, or "copy entries without brackets" (follower uses its own ATM).
-- Telegram alerts for drift and the kill switch, or when the leader moves its stop (e.g. to breakeven).
+- A Telegram alert when the leader moves its stop (e.g. to breakeven).
 - A trailing-drawdown tracker that moves the equity floor up automatically from the session high.

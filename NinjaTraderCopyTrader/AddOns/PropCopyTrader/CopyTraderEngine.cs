@@ -96,11 +96,17 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		// Telegram alerts: queued, then sent as one combined message at most every AlertBatchSeconds.
 		private const int AlertBatchSeconds = 2;
 		private const int DisconnectAlertSeconds = 10;   // ignore connection blips shorter than this
+		private const int KillCheckSeconds = 5;          // follow-up check after the kill switch
 		private readonly List<string> pendingAlerts = new List<string>();
 		private DateTime lastAlertSent = DateTime.MinValue;
 		private readonly Dictionary<Order, FollowerRuntime> syncOrders = new Dictionary<Order, FollowerRuntime>(RefComparer<Order>.Instance);
 		private readonly Dictionary<string, DateTime> disconnectedSince = new Dictionary<string, DateTime>();
 		private readonly HashSet<string> disconnectAlerted = new HashSet<string>();
+
+		// Drift alerts: key "account|instrument". Alert once a mismatch lasts DriftAlertSeconds, then again when resolved.
+		private readonly Dictionary<string, DateTime> driftFirstSeen = new Dictionary<string, DateTime>();
+		private readonly HashSet<string> driftAlerted = new HashSet<string>();
+		private Timer killCheckTimer;
 
 		// Trade alerts (entry / SL / TP) follow the LEADER's fills; each message summarises the followers.
 		private const double EntryAlertDelaySeconds = 1.5;  // wait for the ATM bracket so SL/TP prices are known
@@ -165,10 +171,37 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				List<FollowerRuntime> toFlatten = ActiveFollowersForFlatten();
 				Account leaderAccount = leader ?? FindAccount(settings != null ? settings.LeaderAccountName : null);
 				StopInternal("KILL SWITCH");
+
+				List<Account> accounts = new List<Account>();
+				List<string> lines = new List<string>();
 				if (leaderAccount != null)
-					FlattenAccount(leaderAccount, "kill switch");
+				{
+					accounts.Add(leaderAccount);
+					lines.Add("\u2022 Leader " + leaderAccount.Name + ": " + AccountState(leaderAccount));
+				}
 				foreach (FollowerRuntime rt in toFlatten)
-					FlattenAccount(rt.Account, "kill switch");
+					if (!accounts.Contains(rt.Account))
+					{
+						accounts.Add(rt.Account);
+						lines.Add("\u2022 " + rt.Account.Name + ": " + AccountState(rt.Account));
+					}
+
+				foreach (Account acct in accounts)
+					FlattenAccount(acct, "kill switch");
+
+				if (settings != null && settings.TelegramEnabled && settings.AlertOnKill)
+				{
+					QueueAlert(string.Format(
+						"\uD83D\uDEA8 Prop Copy Trader: KILL SWITCH used\n\n" +
+						"Copying stopped. Flatten sent to {0} account(s). Before flatten:\n{1}\nTime: {2:yyyy-MM-dd HH:mm:ss}\n\n" +
+						"A follow-up in ~{3} s will confirm whether everything is flat.",
+						accounts.Count, string.Join("\n", lines), DateTime.Now, KillCheckSeconds));
+					FlushAlerts(true);
+
+					if (killCheckTimer != null)
+						killCheckTimer.Dispose();
+					killCheckTimer = new Timer(_ => Enqueue(() => KillFollowUp(accounts)), null, KillCheckSeconds * 1000, Timeout.Infinite);
+				}
 			});
 		}
 
@@ -198,6 +231,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			if (disposed)
 				return;
 			Enqueue(() => StopInternal(null));
+			if (killCheckTimer != null)
+				killCheckTimer.Dispose();
 			disposed = true;
 			queue.CompleteAdding();
 		}
@@ -226,6 +261,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			syncOrders.Clear();
 			disconnectedSince.Clear();
 			disconnectAlerted.Clear();
+			driftFirstSeen.Clear();
+			driftAlerted.Clear();
 			pendingAlerts.Clear();
 			pendingEntries.Clear();
 			pendingExits.Clear();
@@ -967,6 +1004,11 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			if (leader == null)
 				return;
 
+			List<string> driftLines = new List<string>();
+			List<string> resolvedLines = new List<string>();
+			List<string> syncLines = new List<string>();
+			HashSet<string> driftingNow = new HashSet<string>();
+
 			Dictionary<string, KeyValuePair<Instrument, int>> leaderPositions = new Dictionary<string, KeyValuePair<Instrument, int>>();
 			lock (leader.Positions)
 				foreach (Position p in leader.Positions)
@@ -1002,6 +1044,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 						continue;
 
 					int have = NetPosition(rt.Account, inst);
+					TrackDrift(rt, inst, have, want, driftingNow, driftLines, resolvedLines);
 					List<FollowerCopy> orphans = CopiesWithFinishedLeader(rt, fullName, force ? 0 : settings.SyncGraceSeconds);
 
 					if (have == want)
@@ -1042,6 +1085,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 
 					Log(string.Format("{0}: SYNC {1} have {2} want {3} -> market {4} {5}", rt.Config.AccountName,
 						inst.FullName, have, want, diff > 0 ? "BUY" : "SELL", Math.Abs(diff)));
+					syncLines.Add(string.Format("\u2022 {0}: {1} have {2}, want {3} \u2192 market {4} {5}", rt.Config.AccountName,
+						inst.FullName, have, want, diff > 0 ? "BUY" : "SELL", Math.Abs(diff)));
 
 					List<Order> orders = new List<Order>();
 					if (closeQty > 0)
@@ -1062,6 +1107,98 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 					rt.DriftSince.Remove(fullName);
 				}
 			}
+
+			foreach (string key in driftFirstSeen.Keys.Where(k => !driftingNow.Contains(k)).ToList())
+				driftFirstSeen.Remove(key);
+			QueueDriftAlerts(driftLines, resolvedLines, syncLines, force);
+		}
+
+		private int DriftAlertSeconds
+		{
+			get { return Math.Max(15, (settings != null ? settings.SyncGraceSeconds : 5) + 10); }
+		}
+
+		private void TrackDrift(FollowerRuntime rt, Instrument inst, int have, int want,
+			HashSet<string> driftingNow, List<string> driftLines, List<string> resolvedLines)
+		{
+			string key = rt.Config.AccountName + "|" + inst.FullName;
+			if (have == want)
+			{
+				driftFirstSeen.Remove(key);
+				if (driftAlerted.Remove(key))
+					resolvedLines.Add(string.Format("\u2022 {0}: {1} back in line ({2})", rt.Config.AccountName, inst.FullName,
+						want == 0 ? "flat" : (want > 0 ? "+" : string.Empty) + want));
+				return;
+			}
+
+			driftingNow.Add(key);
+			DateTime first;
+			if (!driftFirstSeen.TryGetValue(key, out first))
+				driftFirstSeen[key] = DateTime.Now;
+			else if (!driftAlerted.Contains(key) && (DateTime.Now - first).TotalSeconds >= DriftAlertSeconds)
+			{
+				driftAlerted.Add(key);
+				driftLines.Add(string.Format("\u2022 {0}: {1} have {2}, want {3} (for {4:0} s)", rt.Config.AccountName, inst.FullName,
+					have, want, (DateTime.Now - first).TotalSeconds));
+			}
+		}
+
+		private void QueueDriftAlerts(List<string> driftLines, List<string> resolvedLines, List<string> syncLines, bool manual)
+		{
+			if (settings == null || !settings.TelegramEnabled || !settings.AlertOnDrift)
+				return;
+
+			if (driftLines.Count > 0)
+				QueueAlert("\u26A0\uFE0F Prop Copy Trader: DRIFT (follower position differs from leader \u00D7 ratio)\n\n" +
+					string.Join("\n", driftLines) + string.Format("\nTime: {0:yyyy-MM-dd HH:mm:ss}\n\n", DateTime.Now) +
+					(settings.AutoSync
+						? "Auto-sync is ON but has not fixed it yet (leader orders pending, sync rejected, or a halted/disconnected account). Check NinjaTrader."
+						: "Auto-sync is OFF. Fix it with \"Sync positions now\" or by hand. Working stops on the follower stay as they are."));
+
+			if (syncLines.Count > 0)
+				QueueAlert("\uD83D\uDD27 Prop Copy Trader: " + (manual ? "MANUAL SYNC" : "AUTO-SYNC") + " market orders sent\n\n" +
+					string.Join("\n", syncLines) + string.Format("\nTime: {0:yyyy-MM-dd HH:mm:ss}", DateTime.Now));
+
+			if (resolvedLines.Count > 0)
+				QueueAlert("\u2705 Prop Copy Trader: DRIFT resolved\n\n" + string.Join("\n", resolvedLines) +
+					string.Format("\nTime: {0:yyyy-MM-dd HH:mm:ss}", DateTime.Now));
+		}
+
+		private void KillFollowUp(List<Account> accounts)
+		{
+			List<string> open = new List<string>();
+			foreach (Account acct in accounts)
+				if (PositionSummary(acct) != "Flat" || WorkingOrderCount(acct) > 0)
+					open.Add("\u2022 " + acct.Name + ": " + AccountState(acct));
+
+			if (open.Count == 0)
+			{
+				Log("Kill switch check: all accounts flat, no working orders.");
+				QueueAlert(string.Format("\u2705 KILL SWITCH check: all {0} account(s) are flat with no working orders.", accounts.Count));
+			}
+			else
+			{
+				Log("Kill switch check: still open on " + open.Count + " account(s)!");
+				QueueAlert(string.Format("\uD83D\uDEA8 KILL SWITCH check: still OPEN after {0} s\n\n{1}\n\nCheck these accounts in NinjaTrader NOW.",
+					KillCheckSeconds, string.Join("\n", open)));
+			}
+			FlushAlerts(true);
+		}
+
+		private static int WorkingOrderCount(Account acct)
+		{
+			int n = 0;
+			lock (acct.Orders)
+				foreach (Order o in acct.Orders)
+					if (!IsTerminal(o.OrderState))
+						n++;
+			return n;
+		}
+
+		private static string AccountState(Account acct)
+		{
+			int working = WorkingOrderCount(acct);
+			return PositionSummary(acct) + (working > 0 ? ", " + working + " working order" + (working == 1 ? string.Empty : "s") : string.Empty);
 		}
 
 		private List<FollowerCopy> CopiesWithFinishedLeader(FollowerRuntime rt, string instrumentFullName, int minAgeSeconds)

@@ -125,6 +125,9 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			tg.Children.Add(Check("SL / TP exits", "AlertOnExit", "The leader's stop loss, take profit or other exit fills: result in points and $, and follower status."));
 			tg.Children.Add(Check("halts", "AlertOnHalt", "A follower is halted by its daily loss, profit target or equity floor rule."));
 			tg.Children.Add(Check("rejected orders", "AlertOnReject", "A copied order, a sync order, or a leader order is rejected."));
+			tg.Children.Add(Check("drift / sync", "AlertOnDrift",
+				"A follower's position stays different from leader x ratio, auto-sync or manual sync sends market orders, and when it is back in line."));
+			tg.Children.Add(Check("kill switch", "AlertOnKill", "The kill switch is used, plus a follow-up ~5 s later confirming every account is flat."));
 			tg.Children.Add(Check("disconnects", "AlertOnDisconnect",
 				"The leader or an enabled follower is disconnected for 10+ seconds, and again when it reconnects."));
 			tg.Children.Add(new Separator { Width = 12, Visibility = Visibility.Hidden });

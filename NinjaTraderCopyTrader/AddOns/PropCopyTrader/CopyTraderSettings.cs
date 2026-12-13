@@ -92,6 +92,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		private bool alertOnDisconnect = true;
 		private bool alertOnEntry = true;
 		private bool alertOnExit = true;
+		private bool alertOnDrift = true;
+		private bool alertOnKill = true;
 
 		public string LeaderAccountName { get { return leaderAccountName; } set { Set(ref leaderAccountName, value ?? string.Empty); } }
 
@@ -131,6 +133,12 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 
 		/// <summary>Alert when the leader's stop loss, take profit or another exit fills.</summary>
 		public bool AlertOnExit { get { return alertOnExit; } set { Set(ref alertOnExit, value); } }
+
+		/// <summary>Alert when a follower stays out of line with leader x ratio, when sync orders are sent, and when it is resolved.</summary>
+		public bool AlertOnDrift { get { return alertOnDrift; } set { Set(ref alertOnDrift, value); } }
+
+		/// <summary>Alert when the kill switch is used, plus a follow-up check that everything is flat.</summary>
+		public bool AlertOnKill { get { return alertOnKill; } set { Set(ref alertOnKill, value); } }
 
 		public ObservableCollection<FollowerConfig> Followers { get; set; }
 
