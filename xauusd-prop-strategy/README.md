@@ -9,6 +9,10 @@ A rule-based gold (XAUUSD) strategy built on the **ICT 2022 entry model** that *
 
 > ⚠️ **Not financial advice.** Nothing here has been backtested on your broker's data yet. Before risking a paid challenge, run the backtest and forward-test steps in the checklist at the bottom.
 
+![ICT 2022 model: NY killzone short, as drawn on the chart](images/ict2022-setup.png)
+
+*Illustration with made-up prices. It shows one NY killzone short and the drawings the EA and TradingView script put on the chart.*
+
 ---
 
 ## 1. The idea: ICT 2022 entry model
@@ -53,7 +57,7 @@ Only one position is open at a time, and every trade is closed before its sessio
 - **Break-even:** at +1R the stop moves to entry + 0.05R.
 - **Optional ATR trailing stop** after break-even. It is off by default.
 - **Session flatten:** anything still open at the session's close time is closed at market.
-- **Max 1 filled trade per session** and 2 per day. Unfilled or cancelled limit orders don't count.
+- **Maximum 2 trades per day:** 1 filled trade per session (Asia + New York). Unfilled or cancelled limit orders don't count.
 
 ---
 
@@ -70,7 +74,7 @@ Every limit is set **below** the firm's limit, so spread spikes and slippage don
 | Max drawdown | **8%** of start balance (firm usually 10%). Trailing mode available | Hard stop of the EA |
 | Profit target | off. Set e.g. 10 for a Phase 1 challenge | Closes everything and stops once passed |
 | Daily profit cap | off | Helps with "consistency" rules on some firms |
-| Max trades | 1 per session, 2 per day | No overtrading or revenge trading |
+| Max trades | **2 per day** (1 per session) | No overtrading or revenge trading |
 | Max losses per day | 2 | Stop after two losses |
 | Spread filter | 40 points ($0.40) | Avoids rollover and news spreads |
 | News filter | 30 min before and after **high-impact USD** news (MT5 calendar). Open trades are closed | Many firms ban news trading. Gold reacts hard to CPI, NFP and FOMC |
@@ -108,11 +112,36 @@ The EA saves its state (day start equity, high-water mark, halts) in terminal gl
 2. **Pine Editor → paste `xauusd_session_prop.pine` → Add to chart.**
 3. Settings → Properties: set the initial capital to your challenge size. Commission is preset to $7 per lot ($0.07 per oz).
 
-The chart shows the liquidity levels during each killzone, triangles where liquidity was swept, a box on each FVG used for an entry, and the limit, stop and target lines. The Pine version follows the bars forward, while the EA re-scans the killzone on every new candle, so a few trades may differ. The news filter exists only in the MT5 EA.
+The Pine version follows the bars forward, while the EA re-scans the killzone on every new candle, so a few trades may differ. The news filter exists only in the MT5 EA.
 
 ---
 
-## 7. Checklist before a paid challenge
+## 7. What's drawn on the chart
+
+Both the EA and the TradingView script draw every step of the model:
+
+| Drawing | Meaning |
+|---|---|
+| **Killzone box** (blue = Asia, orange = NY) | The killzone's time span and its high/low |
+| **Liquidity source ranges** (grey dashed boxes) | Asia range, London range, prior NY session: where the levels come from |
+| **Liquidity lines** (red = highs, green = lows) | Session highs/lows and PDH/PDL. Solid = live, dashed + arrow/label = swept in the killzone, grey dotted = already taken before the killzone |
+| **MSS line** (gold) | From the swing point to the candle that closed through it |
+| **FVG box** (red = bearish, green = bullish) | The displacement gap used for the entry |
+| **Entry / SL / TP lines** (orange / red / green) | The limit order, stop and 2R target, with prices |
+
+**Display mode:**
+- **Session only (default):** every drawing stops at the end of its session (liquidity and FVG at the killzone end, trade lines at session close). The chart stays clean.
+- **Extended:** set `InpDrawExtended = true` (EA) or tick *Extended* (TradingView). Liquidity lines, FVG boxes and trade lines then continue to the right, so you can see later reactions to those levels.
+
+Other drawing settings:
+- Liquidity source ranges can be turned off (`InpDrawRanges` / *Show liquidity source ranges*).
+- Every color can be changed.
+- The EA keeps and redraws the last `InpDrawDays` (5) days when it starts. In the Strategy Tester, drawings only appear in **visual mode**.
+- The EA draws every setup the model finds, but it trades at most 2 a day.
+
+---
+
+## 8. Checklist before a paid challenge
 
 1. **Backtest** in the MT5 Strategy Tester. Use *Every tick based on real ticks*, 2+ years, your prop firm's broker data, and real commission. Look for:
    - Profit factor > 1.3, max drawdown well under 8%, worst losing day under 3%.
@@ -122,3 +151,21 @@ The chart shows the liquidity levels during each killzone, triangles where liqui
 3. **Forward test 2–4 weeks on a free trial or demo** from the same prop firm, to confirm their spreads, execution and server time.
 4. **Read your firm's rules.** Check news trading, minimum trading days, consistency rules, EA/copy-trading permissions and whether the daily loss counts from balance or equity. Then adjust the inputs.
 5. Gold moves fast. Never raise risk above 1% per trade on a prop account.
+
+---
+
+## 9. Ideas to improve the strategy
+
+Ranked by expected impact for a prop account. Backtest each change on its own before keeping it.
+
+1. **Target the opposite liquidity, with a partial.** Take 50% at 1R and move the stop to break-even. Run the rest to the next opposing liquidity (e.g. Asia low or PDL) instead of a fixed 2R. ICT entries often reach the opposite pool, and the partial makes prop-firm drawdown much smoother.
+2. **Daily bias filter.** Only take setups in the direction of the higher-timeframe "draw on liquidity", e.g. the H4/daily market structure or which side of the previous day's range price is heading to. Counter-bias sweeps are where most ICT losses come from.
+3. **Dynamic risk.** Drop to 0.25% after a losing trade and go back to 0.5% after a win or a new equity high. Two bad days then cost much less of the daily and max-loss buffers.
+4. **Silver Bullet window.** Test NY entries restricted to **10:00–11:00 NY** (and 08:30–11:00) versus the full 07:00–11:00. The narrower windows often have cleaner displacement on gold.
+5. **Range and ADR filters.** Skip NY when the Asia + London range is already more than about 1.5× the H1 ATR. Skip a trade if gold has already moved over about 80% of its average daily range, because there is little room left to 2R.
+6. **OTE entry.** Require the FVG to sit in the 62–79% retracement of the sweep-to-MSS leg (a stricter premium/discount filter). Expect fewer trades but a higher win rate.
+7. **SMT divergence.** Confirm the sweep with silver (XAGUSD) or DXY. For example, gold makes a higher high but silver doesn't.
+8. **Time stop.** Close the trade if it hasn't reached +0.5R within about 6 candles (1.5 h). Stalled ICT trades usually fail.
+9. **Day-of-week and news-day filters.** Check results by weekday. Consider skipping CPI, NFP and FOMC days entirely, not just the 30-minute window.
+10. **Lower-timeframe entry.** Find the setup on M15, then refine the entry to an M5 or M1 FVG inside it for a tighter stop and better reward:risk.
+

@@ -3,14 +3,14 @@
 //  1. Liquidity sweep : price trades through a session high/low or previous-day high/low
 //  2. MSS             : a close through the last swing point, with displacement
 //  3. Entry           : limit order in the fair value gap (FVG) left by the displacement
-//  Stop beyond the sweep extreme, target = fixed reward:risk.
+//  Stop beyond the sweep extreme, target = fixed reward:risk. Max 2 trades per day.
 // Use on XAUUSD, 15-minute chart. All session times are New York time.
 strategy("XAUUSD ICT 2022 Model - Asia + NY (Prop)", shorttitle = "XAU ICT2022 Prop", overlay = true,
      initial_capital = 100000, currency = currency.USD, pyramiding = 0,
      default_qty_type = strategy.fixed, default_qty_value = 1,
      commission_type = strategy.commission.cash_per_contract, commission_value = 0.07,
      slippage = 2, margin_long = 1, margin_short = 1, process_orders_on_close = false,
-     max_boxes_count = 200)
+     max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
 
 TZ = "America/New_York"
 
@@ -21,6 +21,7 @@ dailyLossPct  = input.float(3.0, "Daily loss limit % (stop for the day)", minval
 maxDDPct      = input.float(8.0, "Max drawdown % (stop strategy)", minval = 1.0, step = 0.5, group = grpR)
 targetPct     = input.float(0.0, "Profit target % (0 = off)", minval = 0.0, step = 0.5, group = grpR)
 maxPerSession = input.int(1, "Max trades per session", minval = 1, maxval = 3, group = grpR)
+maxPerDay     = input.int(2, "Max trades per day", minval = 1, maxval = 6, group = grpR)
 qtyStep       = input.float(1.0, "Quantity step (ounces)", minval = 0.0001, group = grpR)
 
 grpI = "ICT 2022 model"
@@ -58,6 +59,26 @@ grpM = "Trade management"
 beR     = input.float(1.0, "Move SL to break-even at +R (0 = off)", group = grpM)
 beLockR = input.float(0.05, "R locked at break-even", group = grpM)
 
+grpV = "Chart drawings"
+showDraw   = input.bool(true, "Show drawings", group = grpV)
+extendDraw = input.bool(false, "Extended: levels, FVGs and trade lines continue to the right", group = grpV)
+showRanges = input.bool(true, "Show liquidity source ranges (Asia / London / NY)", group = grpV)
+showBg     = input.bool(false, "Shade full killzone background", group = grpV)
+colAsia    = input.color(color.new(#1e40af, 88), "Asia killzone", group = grpV)
+colNY      = input.color(color.new(#b45309, 88), "NY killzone", group = grpV)
+colRange   = input.color(color.new(#94a3b8, 0), "Liquidity source range", group = grpV)
+colBSL     = input.color(color.new(#ef4444, 0), "Buy-side liquidity (highs)", group = grpV)
+colSSL     = input.color(color.new(#22c55e, 0), "Sell-side liquidity (lows)", group = grpV)
+colMSS     = input.color(color.new(#eab308, 0), "Market structure shift", group = grpV)
+colFvgBear = input.color(color.new(#ef4444, 80), "Bearish FVG", group = grpV)
+colFvgBull = input.color(color.new(#22c55e, 80), "Bullish FVG", group = grpV)
+colEntry   = input.color(color.orange, "Entry", group = grpV)
+colSL      = input.color(color.red, "Stop loss", group = grpV)
+colTP      = input.color(color.lime, "Take profit", group = grpV)
+
+ext    = extendDraw ? extend.right : extend.none
+noFill = color.new(color.white, 100)
+
 // ---------------------------------------------------------------- Prop-firm guards
 strategy.risk.max_intraday_loss(dailyLossPct, strategy.percent_of_equity)
 strategy.risk.max_drawdown(maxDDPct, strategy.percent_of_equity)
@@ -75,12 +96,13 @@ inSess(s) => not na(time(timeframe.period, s, TZ))
 
 // High/low of a session window, and the FIRST trade through each side after the window closed.
 // A side that was already taken is "spent" liquidity and does not fire again.
-refLevel(sessStr) =>
+refLevel(sessStr, drawIt, title) =>
     inW = inSess(sessStr)
     var float hi = na
     var float lo = na
     var bool hiTaken = true
     var bool loTaken = true
+    var box bx = na
     bool sweptHi = false
     bool sweptLo = false
     if inW and not inW[1]
@@ -88,9 +110,15 @@ refLevel(sessStr) =>
         lo := low
         hiTaken := false
         loTaken := false
+        if drawIt
+            bx := box.new(bar_index, high, bar_index, low, border_color = colRange, border_style = line.style_dashed, bgcolor = color.new(colRange, 94), text = title, text_size = size.tiny, text_color = colRange, text_halign = text.align_left, text_valign = text.align_top)
     else if inW
         hi := math.max(hi, high)
         lo := math.min(lo, low)
+        if drawIt and not na(bx)
+            box.set_top(bx, hi)
+            box.set_bottom(bx, lo)
+            box.set_right(bx, bar_index)
     else
         if not hiTaken and high > hi
             hiTaken := true
@@ -98,66 +126,22 @@ refLevel(sessStr) =>
         if not loTaken and low < lo
             loTaken := true
             sweptLo := true
-    [hi, lo, sweptHi, sweptLo]
+    [hi, lo, sweptHi, sweptLo, hiTaken and not sweptHi, loTaken and not sweptLo]
 
-// ---------------------------------------------------------------- Sessions
-inAsiaKZ   = useAsia and inSess(asiaKZ)
-inNYKZ     = useNY and inSess(nyKZ)
-inAsiaHold = inSess(asiaHold)
-inNYHold   = inSess(nyHold)
+// Liquidity line for the current killzone (grey dotted if already taken before the killzone)
+mkLevel(float price, string txt, bool isHigh, bool taken) =>
+    line l = na
+    if showDraw and not na(price)
+        c = taken ? color.gray : isHigh ? colBSL : colSSL
+        l := line.new(bar_index, price, bar_index, price, color = c, style = taken ? line.style_dotted : line.style_solid, extend = ext)
+        label.new(bar_index, price, txt + (taken ? " (taken)" : ""), style = isHigh ? label.style_label_lower_left : label.style_label_upper_left, color = noFill, textcolor = c, size = size.tiny)
+    l
 
-var int  asiaCount = 0
-var int  nyCount   = 0
-var bool asiaSkip  = false
-if inAsiaKZ and not inAsiaKZ[1]
-    asiaCount := 0
-    asiaSkip := not asiaSunday and dayofweek(time, TZ) == dayofweek.sunday
-if inNYKZ and not inNYKZ[1]
-    nyCount := 0
-
-asiaOk = inAsiaKZ and not asiaSkip and asiaCount < maxPerSession and not targetHit
-nyOk   = inNYKZ and nyCount < maxPerSession and not targetHit
-
-// ---------------------------------------------------------------- Liquidity
-[arHi, arLo, arSwH, arSwL] = refLevel(asiaRef)   // prior NY session  -> Asia killzone
-[n1Hi, n1Lo, n1SwH, n1SwL] = refLevel(nyRef1)    // Asia range        -> NY killzone
-[n2Hi, n2Lo, n2SwH, n2SwL] = refLevel(nyRef2)    // London range      -> NY killzone
-
-pdh = request.security(syminfo.tickerid, "D", high[1], lookahead = barmerge.lookahead_on)
-pdl = request.security(syminfo.tickerid, "D", low[1], lookahead = barmerge.lookahead_on)
-var bool pdhTaken = true
-var bool pdlTaken = true
-if timeframe.change("D")
-    pdhTaken := false
-    pdlTaken := false
-bool pdhSw = false
-bool pdlSw = false
-if not pdhTaken and high > pdh
-    pdhTaken := true
-    pdhSw := true
-if not pdlTaken and low < pdl
-    pdlTaken := true
-    pdlSw := true
-
-bslSweep = (asiaOk and (arSwH or (usePD and pdhSw))) or (nyOk and (n1SwH or n2SwH or (usePD and pdhSw)))
-sslSweep = (asiaOk and (arSwL or (usePD and pdlSw))) or (nyOk and (n1SwL or n2SwL or (usePD and pdlSw)))
-
-// ---------------------------------------------------------------- Structure
-atr = ta.atr(14)
-pl  = ta.pivotlow(low, swingK, swingK)
-ph  = ta.pivothigh(high, swingK, swingK)
-var float lastSwL = na
-var float lastSwH = na
-if not na(pl)
-    lastSwL := pl
-if not na(ph)
-    lastSwH := ph
-
-h1Fast = request.security(syminfo.tickerid, "60", ta.ema(close, emaFast)[1], lookahead = barmerge.lookahead_on)
-h1Slow = request.security(syminfo.tickerid, "60", ta.ema(close, emaSlow)[1], lookahead = barmerge.lookahead_on)
-
-bearFvg = low[2] > high and (low[2] - high) >= minFvg * atr and close[1] < open[1] and math.abs(close[1] - open[1]) >= dispBody * atr
-bullFvg = high[2] < low and (low - high[2]) >= minFvg * atr and close[1] > open[1] and math.abs(close[1] - open[1]) >= dispBody * atr
+markSweep(line l, bool isHigh, string txt) =>
+    if showDraw
+        if not na(l)
+            line.set_style(l, line.style_dashed)
+        label.new(bar_index, isHigh ? high : low, txt + " swept", style = isHigh ? label.style_label_down : label.style_label_up, color = isHigh ? colBSL : colSSL, textcolor = color.white, size = size.tiny)
 
 // ---------------------------------------------------------------- State
 var int    setDir    = 0       // -1 short setup (buy-side swept), +1 long setup (sell-side swept)
@@ -166,6 +150,7 @@ var float  sweepExt  = na
 var float  legOpp    = na
 var int    sweepBar  = 0
 var float  mssLvl    = na
+var int    mssPivBar = 0
 var bool   mssOk     = false
 var int    mssBar    = 0
 var float  fvgTop    = na
@@ -181,21 +166,164 @@ var float  stopPx    = na
 var float  tgtPx     = na
 var float  riskPx    = na
 var float  entryPx   = na
+var int    asiaCount = 0
+var int    nyCount   = 0
+var int    dayCount  = 0
+var bool   asiaSkip  = false
 
+// ---------------------------------------------------------------- Sessions & trade counters
+inAsiaKZ   = useAsia and inSess(asiaKZ)
+inNYKZ     = useNY and inSess(nyKZ)
+inAsiaHold = inSess(asiaHold)
+inNYHold   = inSess(nyHold)
+asiaStart  = inAsiaKZ and not inAsiaKZ[1]
+nyStart    = inNYKZ and not inNYKZ[1]
+newDay     = timeframe.change("D")
+
+if asiaStart
+    asiaCount := 0
+    asiaSkip := not asiaSunday and dayofweek(time, TZ) == dayofweek.sunday
+if nyStart
+    nyCount := 0
+if newDay
+    dayCount := 0
+
+// limit order filled -> counts toward the session and the daily cap
 tradeCount = strategy.opentrades + strategy.closedtrades
 justFilled = ta.change(tradeCount) > 0
-
-// 1) limit order filled
 if justFilled and orderLive
     orderLive := false
     setDir := 0
     curMod := ordMod
+    dayCount += 1
     if ordMod == "ASIA"
         asiaCount += 1
     else
         nyCount += 1
 
-// 2) cancel an unfilled limit: expired, target reached first, or killzone over
+dayOk  = dayCount < maxPerDay
+asiaOk = inAsiaKZ and not asiaSkip and asiaCount < maxPerSession and dayOk and not targetHit
+nyOk   = inNYKZ and nyCount < maxPerSession and dayOk and not targetHit
+
+// ---------------------------------------------------------------- Liquidity
+[arHi, arLo, arSwH, arSwL, arTkH, arTkL] = refLevel(asiaRef, showDraw and showRanges and useAsia, "NY session")
+[n1Hi, n1Lo, n1SwH, n1SwL, n1TkH, n1TkL] = refLevel(nyRef1, showDraw and showRanges and useNY, "Asia range")
+[n2Hi, n2Lo, n2SwH, n2SwL, n2TkH, n2TkL] = refLevel(nyRef2, showDraw and showRanges and useNY, "London range")
+
+pdh = request.security(syminfo.tickerid, "D", high[1], lookahead = barmerge.lookahead_on)
+pdl = request.security(syminfo.tickerid, "D", low[1], lookahead = barmerge.lookahead_on)
+var bool pdhTaken = true
+var bool pdlTaken = true
+if newDay
+    pdhTaken := false
+    pdlTaken := false
+bool pdhSw = false
+bool pdlSw = false
+if not pdhTaken and high > pdh
+    pdhTaken := true
+    pdhSw := true
+if not pdlTaken and low < pdl
+    pdlTaken := true
+    pdlSw := true
+
+bslSweep = (asiaOk and (arSwH or (usePD and pdhSw))) or (nyOk and (n1SwH or n2SwH or (usePD and pdhSw)))
+sslSweep = (asiaOk and (arSwL or (usePD and pdlSw))) or (nyOk and (n1SwL or n2SwL or (usePD and pdlSw)))
+
+// ---------------------------------------------------------------- Killzone drawings
+var box   kzBox = na
+var float kzHi  = na
+var float kzLo  = na
+var line  lv1H  = na
+var line  lv1L  = na
+var line  lv2H  = na
+var line  lv2L  = na
+var line  lvPDH = na
+var line  lvPDL = na
+var array<line> liveLines  = array.new<line>()
+var array<box>  liveBoxes  = array.new<box>()
+var array<line> tradeLines = array.new<line>()
+
+inAnyKZ = inAsiaKZ or inNYKZ
+if asiaStart or nyStart
+    kzHi := high
+    kzLo := low
+    liveLines.clear()
+    liveBoxes.clear()
+    if showDraw
+        kzBox := box.new(bar_index, high, bar_index, low, border_color = color.new(asiaStart ? colAsia : colNY, 50), bgcolor = asiaStart ? colAsia : colNY, text = asiaStart ? "ASIA KILLZONE" : "NY KILLZONE", text_size = size.small, text_color = color.new(color.gray, 0), text_halign = text.align_left, text_valign = text.align_top)
+        if asiaStart
+            lv1H := mkLevel(arHi, "NY H", true, arTkH)
+            lv1L := mkLevel(arLo, "NY L", false, arTkL)
+            lv2H := na
+            lv2L := na
+        else
+            lv1H := mkLevel(n1Hi, "Asia H", true, n1TkH)
+            lv1L := mkLevel(n1Lo, "Asia L", false, n1TkL)
+            lv2H := mkLevel(n2Hi, "London H", true, n2TkH)
+            lv2L := mkLevel(n2Lo, "London L", false, n2TkL)
+        lvPDH := usePD ? mkLevel(pdh, "PDH", true, pdhTaken and not pdhSw) : na
+        lvPDL := usePD ? mkLevel(pdl, "PDL", false, pdlTaken and not pdlSw) : na
+        for l in array.from(lv1H, lv1L, lv2H, lv2L, lvPDH, lvPDL)
+            if not na(l)
+                liveLines.push(l)
+else if inAnyKZ
+    kzHi := math.max(kzHi, high)
+    kzLo := math.min(kzLo, low)
+
+if showDraw and inAnyKZ and not na(kzBox)
+    box.set_top(kzBox, kzHi)
+    box.set_bottom(kzBox, kzLo)
+    box.set_right(kzBox, bar_index)
+    if not extendDraw
+        for l in liveLines
+            line.set_x2(l, bar_index)
+        for b in liveBoxes
+            box.set_right(b, bar_index)
+
+// sweep markers (every level taken inside a killzone)
+if inAsiaKZ
+    if arSwH
+        markSweep(lv1H, true, "NY H")
+    if arSwL
+        markSweep(lv1L, false, "NY L")
+if inNYKZ
+    if n1SwH
+        markSweep(lv1H, true, "Asia H")
+    if n1SwL
+        markSweep(lv1L, false, "Asia L")
+    if n2SwH
+        markSweep(lv2H, true, "London H")
+    if n2SwL
+        markSweep(lv2L, false, "London L")
+if inAnyKZ and usePD
+    if pdhSw
+        markSweep(lvPDH, true, "PDH")
+    if pdlSw
+        markSweep(lvPDL, false, "PDL")
+
+// ---------------------------------------------------------------- Structure
+atr = ta.atr(14)
+pl  = ta.pivotlow(low, swingK, swingK)
+ph  = ta.pivothigh(high, swingK, swingK)
+var float lastSwL    = na
+var float lastSwH    = na
+var int   lastSwLBar = 0
+var int   lastSwHBar = 0
+if not na(pl)
+    lastSwL := pl
+    lastSwLBar := bar_index - swingK
+if not na(ph)
+    lastSwH := ph
+    lastSwHBar := bar_index - swingK
+
+h1Fast = request.security(syminfo.tickerid, "60", ta.ema(close, emaFast)[1], lookahead = barmerge.lookahead_on)
+h1Slow = request.security(syminfo.tickerid, "60", ta.ema(close, emaSlow)[1], lookahead = barmerge.lookahead_on)
+
+bearFvg = low[2] > high and (low[2] - high) >= minFvg * atr and close[1] < open[1] and math.abs(close[1] - open[1]) >= dispBody * atr
+bullFvg = high[2] < low and (low - high[2]) >= minFvg * atr and close[1] > open[1] and math.abs(close[1] - open[1]) >= dispBody * atr
+
+// ---------------------------------------------------------------- Model
+// 1) cancel an unfilled limit: expired, target reached first, or killzone over
 if orderLive and strategy.position_size == 0
     kzOn = ordMod == "ASIA" ? inAsiaKZ : inNYKZ
     ranAway = ordId == "ICT S" ? low <= tgtPx : high >= tgtPx
@@ -206,9 +334,9 @@ if orderLive and strategy.position_size == 0
 
 flat = strategy.position_size == 0
 
-// 3) progress an armed setup (before arming, so the sweep bar itself is not used for MSS)
+// 2) progress an armed setup (before arming, so the sweep bar itself is not used for MSS)
 if setDir != 0 and not orderLive and bar_index > sweepBar
-    if not na(fvgBar) and fvgBar > 0
+    if fvgBar > 0
         postHi := na(postHi) ? high : math.max(postHi, high)
         postLo := na(postLo) ? low : math.min(postLo, low)
     if setDir < 0
@@ -219,28 +347,29 @@ if setDir != 0 and not orderLive and bar_index > sweepBar
         legOpp := math.max(legOpp, high)
     // FVG in the displacement leg: up to the MSS bar, or the bar right after it
     canFvg = bar_index - 2 >= sweepBar and (not mssOk or (bar_index == mssBar + 1 and fvgBar == 0))
-    if canFvg and setDir < 0 and bearFvg
-        fvgTop := low[2]
-        fvgBot := high
+    newFvg = canFvg and (setDir < 0 ? bearFvg : bullFvg)
+    if newFvg
+        fvgTop := setDir < 0 ? low[2] : low
+        fvgBot := setDir < 0 ? high : high[2]
         fvgBar := bar_index
         postHi := na
         postLo := na
-    if canFvg and setDir > 0 and bullFvg
-        fvgTop := low
-        fvgBot := high[2]
-        fvgBar := bar_index
-        postHi := na
-        postLo := na
+        if showDraw
+            fb = box.new(bar_index - 2, fvgTop, bar_index, fvgBot, border_color = noFill, bgcolor = setDir < 0 ? colFvgBear : colFvgBull, extend = ext, text = setDir < 0 ? "Bearish FVG" : "Bullish FVG", text_size = size.tiny, text_color = color.gray, text_halign = text.align_left)
+            liveBoxes.push(fb)
     if not mssOk
         if setDir < 0 ? close < mssLvl : close > mssLvl
             mssOk := true
             mssBar := bar_index
+            if showDraw
+                line.new(mssPivBar, mssLvl, bar_index, mssLvl, color = colMSS, width = 2)
+                label.new(mssPivBar, mssLvl, "MSS", style = setDir < 0 ? label.style_label_upper_left : label.style_label_lower_left, color = noFill, textcolor = colMSS, size = size.tiny)
         else if bar_index - sweepBar >= maxToMSS
             setDir := 0
     if setDir != 0 and mssOk and fvgBar == 0 and bar_index > mssBar + 1
         setDir := 0     // MSS without displacement FVG -> no trade
 
-// 4) arm a new setup on a fresh liquidity sweep
+// 3) arm a new setup on a fresh liquidity sweep
 armShort = bslSweep and not sslSweep and not na(lastSwL)
 armLong  = sslSweep and not bslSweep and not na(lastSwH)
 if flat and not orderLive and (armShort or armLong)
@@ -248,6 +377,7 @@ if flat and not orderLive and (armShort or armLong)
     sweepExt := armShort ? high : low
     legOpp := armShort ? low : high
     mssLvl := armShort ? lastSwL : lastSwH
+    mssPivBar := armShort ? lastSwLBar : lastSwHBar
     setMod := inNYKZ ? "NY" : "ASIA"
     sweepBar := bar_index
     mssOk := false
@@ -258,7 +388,7 @@ if flat and not orderLive and (armShort or armLong)
     postHi := na
     postLo := na
 
-// 5) place the limit order once sweep + MSS + FVG are all in
+// 4) place the limit order once sweep + MSS + FVG are all in
 if setDir != 0 and not orderLive and flat and mssOk and fvgBar > 0
     isShort = setDir < 0
     entry = entryMode == "FVG edge" ? (isShort ? fvgBot : fvgTop) : (fvgTop + fvgBot) / 2
@@ -284,11 +414,18 @@ if setDir != 0 and not orderLive and flat and mssOk and fvgBar > 0
         stopPx := sl
         tgtPx := tp
         riskPx := risk
-        box.new(fvgBar - 2, fvgTop, bar_index + fvgExpiry, fvgBot, border_color = color.new(isShort ? color.red : color.green, 40), bgcolor = color.new(isShort ? color.red : color.green, 85))
+        if showDraw
+            tradeLines.clear()
+            tradeLines.push(line.new(fvgBar, entry, bar_index, entry, color = colEntry, width = 2, extend = ext))
+            tradeLines.push(line.new(fvgBar, sl, bar_index, sl, color = colSL, extend = ext))
+            tradeLines.push(line.new(fvgBar, tp, bar_index, tp, color = colTP, extend = ext))
+            label.new(fvgBar, entry, (isShort ? "SELL limit " : "BUY limit ") + str.tostring(entry, format.mintick), style = isShort ? label.style_label_upper_left : label.style_label_lower_left, color = noFill, textcolor = colEntry, size = size.tiny)
+            label.new(fvgBar, sl, "SL " + str.tostring(sl, format.mintick), style = isShort ? label.style_label_lower_left : label.style_label_upper_left, color = noFill, textcolor = colSL, size = size.tiny)
+            label.new(fvgBar, tp, "TP " + str.tostring(rr) + "R " + str.tostring(tp, format.mintick), style = isShort ? label.style_label_upper_left : label.style_label_lower_left, color = noFill, textcolor = colTP, size = size.tiny)
     else
         setDir := 0
 
-// 6) manage the open position
+// 5) manage the open position
 if not flat
     isLong = strategy.position_size > 0
     avgPx  = strategy.position_avg_price
@@ -304,18 +441,9 @@ if not flat
 if ordId != ""
     strategy.exit(ordId + " exit", ordId, stop = stopPx, limit = tgtPx)
 
-// ---------------------------------------------------------------- Visuals
-plot(inAsiaKZ ? arHi : na, "Liquidity: NY high", color.new(color.teal, 0), 1, plot.style_linebr)
-plot(inAsiaKZ ? arLo : na, "Liquidity: NY low", color.new(color.teal, 0), 1, plot.style_linebr)
-plot(inNYKZ ? n1Hi : na, "Liquidity: Asia high", color.new(color.blue, 0), 1, plot.style_linebr)
-plot(inNYKZ ? n1Lo : na, "Liquidity: Asia low", color.new(color.blue, 0), 1, plot.style_linebr)
-plot(inNYKZ ? n2Hi : na, "Liquidity: London high", color.new(color.purple, 0), 1, plot.style_linebr)
-plot(inNYKZ ? n2Lo : na, "Liquidity: London low", color.new(color.purple, 0), 1, plot.style_linebr)
-plot(usePD and (inAsiaKZ or inNYKZ) ? pdh : na, "PDH", color.new(color.gray, 20), 1, plot.style_linebr)
-plot(usePD and (inAsiaKZ or inNYKZ) ? pdl : na, "PDL", color.new(color.gray, 20), 1, plot.style_linebr)
-plot(orderLive or not flat ? stopPx : na, "Stop", color.red, 1, plot.style_linebr)
-plot(orderLive or not flat ? tgtPx : na, "Target", color.green, 1, plot.style_linebr)
-plot(orderLive ? entryPx : na, "Limit entry", color.orange, 1, plot.style_linebr)
-plotshape(bslSweep, "Buy-side sweep", shape.triangledown, location.abovebar, color.red, size = size.tiny)
-plotshape(sslSweep, "Sell-side sweep", shape.triangleup, location.belowbar, color.green, size = size.tiny)
-bgcolor(inAsiaKZ ? color.new(color.blue, 93) : inNYKZ ? color.new(color.orange, 92) : na)
+// trade lines follow the order/position and stop when it is gone (session-only mode)
+if showDraw and not extendDraw and (orderLive or not flat)
+    for l in tradeLines
+        line.set_x2(l, bar_index)
+
+bgcolor(showBg and inAsiaKZ ? colAsia : showBg and inNYKZ ? colNY : na, title = "Killzone shading")

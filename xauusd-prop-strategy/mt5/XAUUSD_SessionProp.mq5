@@ -51,7 +51,7 @@ input double InpMaxDrawdownPct      = 8.0;   // Max drawdown % (set BELOW the fi
 input bool   InpTrailingDrawdown    = false; // Drawdown trails equity high-water mark
 input double InpProfitTargetPct     = 0.0;   // Stop trading once reached (0 = off)
 input int    InpMaxTradesPerSession = 1;     // Max filled entries per session
-input int    InpMaxTradesPerDay     = 2;     // Max filled entries per server day
+input int    InpMaxTradesPerDay     = 2;     // Max filled entries per day (all sessions)
 input int    InpMaxLossesPerDay     = 2;     // Stop for the day after N losing trades (0 = off)
 
 input group "=== News filter (live/demo only, not in tester) ==="
@@ -97,6 +97,23 @@ input int  InpNYRef1End    = 0;    // Liquidity range 1 end (00:00)
 input int  InpNYRef2Start  = 200;  // Liquidity range 2 start: London (02:00)
 input int  InpNYRef2End    = 500;  // Liquidity range 2 end (05:00)
 
+input group "=== Chart drawings ==="
+input bool  InpDraw         = true;              // Draw killzones, liquidity, sweeps, MSS, FVG, trade levels
+input bool  InpDrawExtended = false;             // Extended: levels, FVGs and trade lines continue to the right
+input bool  InpDrawRanges   = true;              // Draw liquidity source ranges (Asia / London / NY session)
+input int   InpDrawDays     = 5;                 // Days of drawings to keep (and redraw on start)
+input color InpColAsia      = C'20,35,70';       // Asia killzone box
+input color InpColNY        = C'70,45,10';       // NY killzone box
+input color InpColRange     = clrSlateGray;      // Liquidity source range
+input color InpColBSL       = clrTomato;         // Buy-side liquidity (highs)
+input color InpColSSL       = clrMediumSeaGreen; // Sell-side liquidity (lows)
+input color InpColMSS       = clrGold;           // Market structure shift
+input color InpColFVGBear   = C'110,30,30';      // Bearish FVG
+input color InpColFVGBull   = C'20,90,45';       // Bullish FVG
+input color InpColEntry     = clrOrange;         // Entry line
+input color InpColSL        = clrRed;            // Stop-loss line
+input color InpColTP        = clrLime;           // Take-profit line
+
 input group "=== Trade management ==="
 input double InpBreakEvenR     = 1.0;  // Move SL to break-even at +R (0 = off)
 input double InpBreakEvenLockR = 0.05; // R locked in when moving to break-even
@@ -129,6 +146,7 @@ int      hATR = INVALID_HANDLE, hFastEMA = INVALID_HANDLE, hSlowEMA = INVALID_HA
 datetime g_lastBar[2] = {0, 0};
 string   g_gv     = "";   // global-variable prefix (state survives restarts)
 string   g_status = "";   // last status message for the panel
+string   g_obj    = "";   // chart-object name prefix
 
 #define MOD_ASIA 0
 #define MOD_NY   1
@@ -143,6 +161,7 @@ int    ModStart(const int mod)   { return mod == MOD_ASIA ? InpAsiaStart : InpNY
 int    ModEnd(const int mod)     { return mod == MOD_ASIA ? InpAsiaEnd : InpNYEnd; }
 int    ModFlat(const int mod)    { return mod == MOD_ASIA ? InpAsiaFlat : InpNYFlat; }
 string ModName(const int mod)    { return mod == MOD_ASIA ? "ASIA" : "NY"; }
+color  ModColor(const int mod)   { return mod == MOD_ASIA ? InpColAsia : InpColNY; }
 
 //+------------------------------------------------------------------+
 //| Persistent state helpers (terminal global variables)             |
@@ -248,6 +267,12 @@ bool RefWindowBefore(const int startHHMM, const int endHHMM, const datetime befo
   }
 
 bool ValidHHMM(const int v) { return (v >= 0 && v <= 2359 && v % 100 < 60); }
+
+// Length in seconds of the NY-time window [start, end) (handles midnight)
+long WinSeconds(const int startHHMM, const int endHHMM)
+  {
+   return (long)((HHMMToMin(endHHMM) - HHMMToMin(startHHMM) + 1440) % 1440) * 60;
+  }
 
 //+------------------------------------------------------------------+
 //| Market helpers                                                   |
@@ -518,6 +543,8 @@ void UpdateDay()
       // conservative: higher of balance/equity at the daily reset
       GVSet("dayEq", MathMax(AccountInfoDouble(ACCOUNT_BALANCE), AccountInfoDouble(ACCOUNT_EQUITY)));
       GVSet("dayHalt", 0);
+      if(InpDraw)
+         CleanupDrawings();
      }
   }
 
@@ -620,6 +647,110 @@ bool CanOpenNew()
   }
 
 //+------------------------------------------------------------------+
+//| Chart drawing helpers                                            |
+//+------------------------------------------------------------------+
+bool DrawOn() { return InpDraw && (!MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_VISUAL_MODE)); }
+
+string ObjKey(const string kind, const datetime key, const string extra)
+  {
+   return g_obj + kind + "_" + IntegerToString((long)key) + "_" + extra;
+  }
+
+datetime FarRight(const datetime t) { return (datetime)((long)t + 86400L * 30); }
+
+void ObjBase(const string name)
+  {
+   ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
+   ObjectSetInteger(0, name, OBJPROP_HIDDEN, true);
+  }
+
+void DrawRect(const string name, const datetime t1, const double p1, const datetime t2, const double p2,
+              const color clr, const bool fill)
+  {
+   if(ObjectFind(0, name) < 0)
+     {
+      if(!ObjectCreate(0, name, OBJ_RECTANGLE, 0, t1, p1, t2, p2))
+         return;
+      ObjBase(name);
+      ObjectSetInteger(0, name, OBJPROP_BACK, true);
+     }
+   ObjectSetInteger(0, name, OBJPROP_TIME, 0, t1);
+   ObjectSetDouble(0, name, OBJPROP_PRICE, 0, p1);
+   ObjectSetInteger(0, name, OBJPROP_TIME, 1, t2);
+   ObjectSetDouble(0, name, OBJPROP_PRICE, 1, p2);
+   ObjectSetInteger(0, name, OBJPROP_COLOR, clr);
+   ObjectSetInteger(0, name, OBJPROP_FILL, fill);
+  }
+
+void DrawLine(const string name, const datetime t1, const datetime t2, const double price,
+              const color clr, const ENUM_LINE_STYLE style, const int width, const bool ray)
+  {
+   if(ObjectFind(0, name) < 0)
+     {
+      if(!ObjectCreate(0, name, OBJ_TREND, 0, t1, price, t2, price))
+         return;
+      ObjBase(name);
+     }
+   ObjectSetInteger(0, name, OBJPROP_TIME, 0, t1);
+   ObjectSetDouble(0, name, OBJPROP_PRICE, 0, price);
+   ObjectSetInteger(0, name, OBJPROP_TIME, 1, t2);
+   ObjectSetDouble(0, name, OBJPROP_PRICE, 1, price);
+   ObjectSetInteger(0, name, OBJPROP_COLOR, clr);
+   ObjectSetInteger(0, name, OBJPROP_STYLE, style);
+   ObjectSetInteger(0, name, OBJPROP_WIDTH, width);
+   ObjectSetInteger(0, name, OBJPROP_RAY_RIGHT, ray);
+   ObjectSetInteger(0, name, OBJPROP_RAY_LEFT, false);
+  }
+
+void DrawText(const string name, const datetime t, const double price, const string text,
+              const color clr, const ENUM_ANCHOR_POINT anchor)
+  {
+   if(ObjectFind(0, name) < 0)
+     {
+      if(!ObjectCreate(0, name, OBJ_TEXT, 0, t, price))
+         return;
+      ObjBase(name);
+      ObjectSetString(0, name, OBJPROP_FONT, "Arial");
+      ObjectSetInteger(0, name, OBJPROP_FONTSIZE, 8);
+     }
+   ObjectSetInteger(0, name, OBJPROP_TIME, 0, t);
+   ObjectSetDouble(0, name, OBJPROP_PRICE, 0, price);
+   ObjectSetString(0, name, OBJPROP_TEXT, text);
+   ObjectSetInteger(0, name, OBJPROP_COLOR, clr);
+   ObjectSetInteger(0, name, OBJPROP_ANCHOR, anchor);
+  }
+
+void DrawArrow(const string name, const datetime t, const double price, const int code,
+               const color clr, const bool above)
+  {
+   if(ObjectFind(0, name) < 0)
+     {
+      if(!ObjectCreate(0, name, OBJ_ARROW, 0, t, price))
+         return;
+      ObjBase(name);
+     }
+   ObjectSetInteger(0, name, OBJPROP_TIME, 0, t);
+   ObjectSetDouble(0, name, OBJPROP_PRICE, 0, price);
+   ObjectSetInteger(0, name, OBJPROP_ARROWCODE, code);
+   ObjectSetInteger(0, name, OBJPROP_COLOR, clr);
+   ObjectSetInteger(0, name, OBJPROP_WIDTH, 2);
+   ObjectSetInteger(0, name, OBJPROP_ANCHOR, above ? ANCHOR_BOTTOM : ANCHOR_TOP);
+  }
+
+void CleanupDrawings()
+  {
+   datetime limit = (datetime)((long)TimeCurrent() - (long)(InpDrawDays + 1) * 86400);
+   for(int i = ObjectsTotal(0, -1, -1) - 1; i >= 0; i--)
+     {
+      string n = ObjectName(0, i, -1, -1);
+      if(StringFind(n, g_obj) != 0)
+         continue;
+      if((datetime)ObjectGetInteger(0, n, OBJPROP_TIME, 0) < limit)
+         ObjectDelete(0, n);
+     }
+  }
+
+//+------------------------------------------------------------------+
 //| ICT 2022 model: liquidity levels                                 |
 //+------------------------------------------------------------------+
 bool GetRange(const ENUM_TIMEFRAMES tf, const datetime from, const datetime to, double &hi, double &lo)
@@ -650,7 +781,7 @@ void AddLevel(LiqLevel &lv[], const double price, const datetime from, const boo
   }
 
 void AddRangeLevels(LiqLevel &lv[], const int startHHMM, const int endHHMM, const datetime kzStart,
-                    const string nameHi, const string nameLo)
+                    const string nameHi, const string nameLo, const string rangeName, const bool draw)
   {
    datetime f, t;
    double   hi, lo;
@@ -658,18 +789,24 @@ void AddRangeLevels(LiqLevel &lv[], const int startHHMM, const int endHHMM, cons
      {
       AddLevel(lv, hi, t, true, nameHi);
       AddLevel(lv, lo, t, false, nameLo);
+      if(draw && InpDrawRanges)
+        {
+         string n = ObjKey("RG", f, rangeName);
+         DrawRect(n, f, hi, t, lo, InpColRange, false);
+         DrawText(n + "_t", f, hi, rangeName, InpColRange, ANCHOR_LEFT_LOWER);
+        }
      }
   }
 
-int BuildLevels(const int mod, const datetime kzStart, LiqLevel &lv[])
+int BuildLevels(const int mod, const datetime kzStart, LiqLevel &lv[], const bool draw)
   {
    ArrayResize(lv, 0);
    if(mod == MOD_ASIA)
-      AddRangeLevels(lv, InpAsiaRefStart, InpAsiaRefEnd, kzStart, "NYH", "NYL");
+      AddRangeLevels(lv, InpAsiaRefStart, InpAsiaRefEnd, kzStart, "NY H", "NY L", "NY session", draw);
    else
      {
-      AddRangeLevels(lv, InpNYRef1Start, InpNYRef1End, kzStart, "AsiaH", "AsiaL");
-      AddRangeLevels(lv, InpNYRef2Start, InpNYRef2End, kzStart, "LonH", "LonL");
+      AddRangeLevels(lv, InpNYRef1Start, InpNYRef1End, kzStart, "Asia H", "Asia L", "Asia range", draw);
+      AddRangeLevels(lv, InpNYRef2Start, InpNYRef2End, kzStart, "London H", "London L", "London range", draw);
      }
    if(InpUsePDLevels)
      {
@@ -736,26 +873,29 @@ bool FVGAt(const MqlRates &r[], const int q, const int dir, const double atr, do
    return false;
   }
 
-// Scans the current killzone (closed bars only) and returns the most recent valid,
-// still-untouched setup.
-bool FindSetup(const int mod, IctSetup &best)
+// Scans one killzone (closed bars only), draws every stage it finds, and returns the most
+// recent valid, still-untouched setup.
+bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
   {
    best.valid = false;
-   datetime kzStart = WindowStartServer(ModStart(mod));
+   bool     draw    = DrawOn();
+   string   mn      = ModName(mod);
+   datetime kzEnd   = (datetime)((long)kzStart + WinSeconds(ModStart(mod), ModEnd(mod)));
+   datetime flatEnd = (datetime)((long)kzStart + WinSeconds(ModStart(mod), ModFlat(mod)));
+   int      per     = PeriodSeconds(InpEntryTF);
    datetime t1      = iTime(_Symbol, InpEntryTF, 1);
+   if((long)t1 > (long)kzEnd - per)
+      t1 = (datetime)((long)kzEnd - per);
    if(t1 < kzStart)
       return false;
 
    LiqLevel lv[];
-   int nl = BuildLevels(mod, kzStart, lv);
+   int nl = BuildLevels(mod, kzStart, lv, draw);
    if(nl == 0)
-     {
-      g_status = ModName(mod) + ": no liquidity levels (missing data?)";
       return false;
-     }
 
    int      k  = MathMax(1, InpSwingStrength);
-   datetime t0 = (datetime)((long)kzStart - (long)(40 + 2 * k) * PeriodSeconds(InpEntryTF));
+   datetime t0 = (datetime)((long)kzStart - (long)(40 + 2 * k) * per);
    for(int i = 0; i < nl; i++)
       if(lv[i].from < t0)
          t0 = lv[i].from;
@@ -764,13 +904,32 @@ bool FindSetup(const int mod, IctSetup &best)
    int n = CopyRates(_Symbol, InpEntryTF, t0, t1, r);
    if(n < 2 * k + 5)
       return false;
-   double atr = Buf(hATR, 0, 1);
+   double atr = Buf(hATR, 0, iBarShift(_Symbol, InpEntryTF, t1, false));
    if(atr == EMPTY_VALUE || atr <= 0)
       return false;
 
+   // killzone box
+   if(draw)
+     {
+      double hi = -DBL_MAX, lo = DBL_MAX;
+      for(int i = 0; i < n; i++)
+         if(r[i].time >= kzStart)
+           {
+            hi = MathMax(hi, r[i].high);
+            lo = MathMin(lo, r[i].low);
+           }
+      if(hi > lo)
+        {
+         string bn = ObjKey("KZ", kzStart, mn);
+         DrawRect(bn, kzStart, hi, kzEnd, lo, ModColor(mod), true);
+         DrawText(bn + "_t", kzStart, hi, mn + " KILLZONE", clrSilver, ANCHOR_LEFT_LOWER);
+        }
+     }
+
    for(int L = 0; L < nl; L++)
      {
-      int dir = lv[L].isHigh ? -1 : +1; // buy-side sweep -> short, sell-side sweep -> long
+      int    dir = lv[L].isHigh ? -1 : +1; // buy-side sweep -> short, sell-side sweep -> long
+      string tag = mn + "_" + lv[L].name;
 
       // 1) first trade through the level since it formed; must be inside the killzone
       int s = -1;
@@ -785,22 +944,38 @@ bool FindSetup(const int mod, IctSetup &best)
             break;
            }
         }
-      if(s < 0 || r[s].time < kzStart)
-         continue; // not swept yet, or already taken before the killzone (spent)
+      bool spent = (s >= 0 && r[s].time < kzStart); // taken before the killzone
+      bool swept = (s >= 0 && !spent);
+
+      if(draw)
+        {
+         string          ln  = ObjKey("LV", kzStart, tag);
+         color           c   = spent ? clrDimGray : (lv[L].isHigh ? InpColBSL : InpColSSL);
+         datetime        a   = InpDrawExtended ? lv[L].from : kzStart;
+         ENUM_LINE_STYLE sty = spent ? STYLE_DOT : (swept ? STYLE_DASH : STYLE_SOLID);
+         DrawLine(ln, a, kzEnd, lv[L].price, c, sty, 1, InpDrawExtended);
+         DrawText(ln + "_t", a, lv[L].price, lv[L].name + (spent ? " (taken)" : (swept ? " swept" : "")), c,
+                  lv[L].isHigh ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
+         if(swept)
+            DrawArrow(ln + "_a", r[s].time, lv[L].isHigh ? r[s].high : r[s].low,
+                      lv[L].isHigh ? 234 : 233, c, lv[L].isHigh);
+        }
+      if(!swept)
+         continue;
 
       // 2) MSS reference: last swing point confirmed by the sweep bar
       double swing = 0.0;
-      bool   found = false;
+      int    pIdx  = -1;
       for(int p = s - k; p >= k; p--)
         {
          if(dir < 0 ? IsPivotLow(r, p, k) : IsPivotHigh(r, p, k))
            {
             swing = (dir < 0) ? r[p].low : r[p].high;
-            found = true;
+            pIdx  = p;
             break;
            }
         }
-      if(!found)
+      if(pIdx < 0)
          continue;
 
       // 3) MSS: close through the swing within InpMaxBarsToMSS bars of the sweep
@@ -815,6 +990,12 @@ bool FindSetup(const int mod, IctSetup &best)
         }
       if(m < 0)
          continue;
+      if(draw)
+        {
+         string mnm = ObjKey("MSS", kzStart, tag);
+         DrawLine(mnm, r[pIdx].time, r[m].time, swing, InpColMSS, STYLE_SOLID, 2, false);
+         DrawText(mnm + "_t", r[pIdx].time, swing, "MSS", InpColMSS, dir < 0 ? ANCHOR_LEFT_UPPER : ANCHOR_LEFT_LOWER);
+        }
 
       // 4) FVG in the displacement leg (most recent one up to the MSS bar, else the bar after)
       int    j   = -1;
@@ -829,6 +1010,13 @@ bool FindSetup(const int mod, IctSetup &best)
          j = m + 1;
       if(j < 0)
          continue;
+      if(draw)
+        {
+         string fn = ObjKey("FVG", kzStart, tag);
+         DrawRect(fn, r[j - 2].time, top, InpDrawExtended ? FarRight(kzEnd) : kzEnd, bot,
+                  dir < 0 ? InpColFVGBear : InpColFVGBull, true);
+         DrawText(fn + "_t", r[j - 2].time, top, dir < 0 ? "Bearish FVG" : "Bullish FVG", clrSilver, ANCHOR_LEFT_LOWER);
+        }
 
       // sweep extreme and opposite end of the leg (sweep -> FVG)
       double ext = (dir < 0) ? r[s].high : r[s].low;
@@ -863,6 +1051,23 @@ bool FindSetup(const int mod, IctSetup &best)
         }
       if(!BiasAllows(dir))
          continue;
+
+      if(draw)
+        {
+         datetime a  = r[j].time;
+         string   en = ObjKey("EN", kzStart, tag);
+         string   sn = ObjKey("SL", kzStart, tag);
+         string   tn = ObjKey("TP", kzStart, tag);
+         DrawLine(en, a, flatEnd, entry, InpColEntry, STYLE_SOLID, 1, InpDrawExtended);
+         DrawLine(sn, a, flatEnd, sl, InpColSL, STYLE_SOLID, 1, InpDrawExtended);
+         DrawLine(tn, a, flatEnd, tp, InpColTP, STYLE_SOLID, 1, InpDrawExtended);
+         DrawText(en + "_t", a, entry, (dir > 0 ? "BUY limit " : "SELL limit ") + DoubleToString(entry, _Digits),
+                  InpColEntry, dir > 0 ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
+         DrawText(sn + "_t", a, sl, "SL " + DoubleToString(sl, _Digits), InpColSL,
+                  dir > 0 ? ANCHOR_LEFT_UPPER : ANCHOR_LEFT_LOWER);
+         DrawText(tn + "_t", a, tp, StringFormat("TP %.1fR ", InpRR) + DoubleToString(tp, _Digits), InpColTP,
+                  dir > 0 ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
+        }
 
       // 6) still valid: not expired, FVG not yet retraced into, target not already hit
       bool ok = (n - 1 - j) <= InpFVGExpiryBars;
@@ -957,21 +1162,27 @@ bool PlaceLimit(const ulong magic, const IctSetup &st, const string modName)
 //+------------------------------------------------------------------+
 //| Session module: runs the ICT model inside one killzone           |
 //+------------------------------------------------------------------+
-void RunModule(const int mod)
+void RunModule(const int mod, const bool allowed)
   {
    if(!ModEnabled(mod))
       return;
-   ulong  magic = ModMagic(mod);
+   ulong  magic   = ModMagic(mod);
    ulong  pTicket = 0;
-   double pPrice = 0, pSL = 0;
+   double pPrice  = 0, pSL = 0;
    bool   hasPending = GetPending(magic, pTicket, pPrice, pSL);
+   int    nowMin  = NYMinuteOfDay();
+   bool   inKZ    = InWindow(nowMin, ModStart(mod), ModEnd(mod));
+   bool   inHold  = InWindow(nowMin, ModStart(mod), ModFlat(mod));
 
-   if(!InWindow(NYMinuteOfDay(), ModStart(mod), ModEnd(mod)))
+   if(!inKZ && hasPending)
      {
-      if(hasPending && g_trade.OrderDelete(pTicket))
+      if(g_trade.OrderDelete(pTicket))
          Print(ModName(mod), ": pending deleted, killzone ended");
-      return;
+      hasPending = false;
      }
+   if(!inHold)
+      return;
+
    datetime lastBar = g_lastBar[mod];
    bool     newBar  = IsNewBar(InpEntryTF, lastBar);
    g_lastBar[mod]   = lastBar;
@@ -979,6 +1190,13 @@ void RunModule(const int mod)
       return;
 
    datetime kzStart = WindowStartServer(ModStart(mod));
+   IctSetup st;
+   bool found = FindSetup(mod, kzStart, st); // also updates the chart drawings
+   if(DrawOn())
+      ChartRedraw();
+   if(!inKZ || !allowed)
+      return;
+
    bool skip = false;
    if(mod == MOD_ASIA && !InpAsiaSunday)
      {
@@ -995,9 +1213,6 @@ void RunModule(const int mod)
       return;
      }
 
-   IctSetup st;
-   bool found = FindSetup(mod, st);
-
    if(hasPending)
      {
       if(found && MathAbs(NormalizePrice(st.entry) - pPrice) < _Point &&
@@ -1011,6 +1226,25 @@ void RunModule(const int mod)
    if(!CanOpenNew())
       return;
    PlaceLimit(magic, st, ModName(mod));
+  }
+
+// Draw the last InpDrawDays sessions when the EA starts (live charts only)
+void DrawHistory()
+  {
+   if(!DrawOn() || MQLInfoInteger(MQL_TESTER))
+      return;
+   for(int mod = 0; mod < 2; mod++)
+     {
+      if(!ModEnabled(mod))
+         continue;
+      datetime cur = WindowStartServer(ModStart(mod));
+      for(int d = 0; d <= InpDrawDays; d++)
+        {
+         IctSetup st;
+         FindSetup(mod, (datetime)((long)cur - (long)d * 86400), st);
+        }
+     }
+   ChartRedraw();
   }
 
 //+------------------------------------------------------------------+
@@ -1154,7 +1388,8 @@ int OnInit()
       return INIT_PARAMETERS_INCORRECT;
      }
 
-   g_gv = "XSP_" + (string)InpMagic + "_" + _Symbol + "_";
+   g_gv  = "XSP_" + (string)InpMagic + "_" + _Symbol + "_";
+   g_obj = "XSPD_" + (string)InpMagic + "_";
    if(MQLInfoInteger(MQL_TESTER))
       GlobalVariablesDeleteAll(g_gv);
 
@@ -1190,12 +1425,20 @@ void OnDeinit(const int reason)
    IndicatorRelease(hATR);
    IndicatorRelease(hFastEMA);
    IndicatorRelease(hSlowEMA);
+   if(!MQLInfoInteger(MQL_TESTER))
+      ObjectsDeleteAll(0, g_obj);
    Comment("");
   }
 
 void OnTick()
   {
+   static bool historyDrawn = false;
    UpdateDay();
+   if(!historyDrawn)
+     {
+      DrawHistory();
+      historyDrawn = true;
+     }
    bool allowed = RiskGuards();
 
    ManagePositions();
@@ -1206,12 +1449,9 @@ void OnTick()
          CloseAll("high-impact news");
      }
 
-   if(allowed)
-     {
-      RunModule(MOD_ASIA);
-      RunModule(MOD_NY);
-     }
-   else
+   RunModule(MOD_ASIA, allowed);
+   RunModule(MOD_NY, allowed);
+   if(!allowed)
       DeletePendings("trading blocked");
 
    if(InpShowPanel)
