@@ -92,6 +92,8 @@ Setup (about 2 minutes). The picture walks through it with example values:
 
 ![Telegram setup example: create a bot with BotFather to get the bot token, press Start in your bot, open getUpdates to find the chat ID, paste both into the add-on and click Send test](images/telegram-setup-example.png)
 
+![Creating a bot in BotFather: search BotFather with the verified tick, tap START, send /newbot, a name and a username ending in bot, then copy the token](images/botfather-create-bot.png)
+
 1. In Telegram, message **@BotFather**, send `/newbot`, and follow the prompts. Copy the **bot token** it gives you (looks like `123456789:AAH...`).
 2. Open a chat with your new bot and press **Start** (or send it any message). A bot can't message you until you do.
 3. Get your **chat ID**: open `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates` in a browser and copy the number after `"chat":{"id":`. For a group, add the bot to the group, send a message there, and use the group's ID (it starts with `-`).
