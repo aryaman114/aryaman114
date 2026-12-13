@@ -48,18 +48,32 @@ blow an evaluation or funded account.
 
 ## Install
 
-1. Close any open NinjaScript Editor.
-2. Copy the `AddOns/PropCopyTrader` folder to
-   `Documents\NinjaTrader 8\bin\Custom\AddOns\PropCopyTrader`.
-3. In NinjaTrader open **New > NinjaScript Editor** and press **F5** to compile.
-   The editor's bottom panel should show no errors.
-4. In the Control Center, open **New > Prop Copy Trader**.
+### Option 1 (easiest): import the NinjaScript add-on file
 
-To remove it, delete that folder and compile again.
+1. Download **`PropCopyTrader_NT8_Import.zip`** from this folder. Do **not** unzip it.
+2. In NinjaTrader's Control Center choose **Tools > Import > NinjaScript Add-On...** and pick the zip.
+3. NinjaTrader copies the add-on in and compiles it. Click **OK** on the message that it was imported.
+4. Open **New > Prop Copy Trader**. If the menu item is not there, restart NinjaTrader.
 
-**Single-file option:** `PropCopyTrader.cs` in this folder is the same add-on in one file. Copy it to
-`Documents\NinjaTrader 8\bin\Custom\AddOns\PropCopyTrader.cs` and press F5. Use either the single file
-or the folder, never both: the same classes twice will not compile.
+### Option 2: copy the source by hand
+
+- **One file:** copy `PropCopyTrader.cs` to `Documents\NinjaTrader 8\bin\Custom\AddOns\`, or
+- **Separate files:** copy the `AddOns/PropCopyTrader` folder to `Documents\NinjaTrader 8\bin\Custom\AddOns\PropCopyTrader`,
+
+then open **New > NinjaScript Editor**, press **F5** to compile, and open **New > Prop Copy Trader**.
+
+**Install it only one way.** The import zip and `PropCopyTrader.cs` both create
+`AddOns\PropCopyTrader.cs`, so importing again just updates it. But having that file *and* the
+`PropCopyTrader` folder means the same classes twice, and nothing will compile. To switch methods, delete
+the other copy first.
+
+### Update or remove
+
+- **Update:** import the new zip and allow it to replace the old file. Your settings are kept, because
+  they are saved separately in `Documents\NinjaTrader 8\PropCopyTrader`.
+- **Remove:** **Tools > Remove NinjaScript Assembly** does not apply to source add-ons. Instead, delete
+  `Documents\NinjaTrader 8\bin\Custom\AddOns\PropCopyTrader.cs` (or the folder) and press F5 in the
+  NinjaScript Editor.
 
 ## Set up
 
