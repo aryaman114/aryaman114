@@ -43,6 +43,13 @@ Settings are saved to `Documents\NinjaTrader 8\PropCopyTrader\settings.xml`, and
 3. Fill the follower rows. There are **10 slots by default**, and you can add as many more as you like. **+ Add all connected accounts** fills them in one click.
 4. For each follower, set **Ratio**, **Max qty** and the risk limits (see below), then tick **On**.
 5. Click **Start copying**. Test on Sim accounts first: set a Sim account as leader, other Sim accounts as followers, and run a few brackets.
+6. Trade **only on the leader account** (in Chart Trader or SuperDOM, set the account to the leader). Don't trade the followers by hand while copying is running.
+
+### Master (leader) and follower positions
+
+Each follower holds **leader position × Ratio**, capped at **Max qty**, with the symbol changed by **Symbol map** if you set one (for example `NQ=MNQ`). The **Leader** tile shows the master's position. In the follower grid, the **Position** and **Status** columns show each follower: **Active** means it matches, **DRIFT** means it doesn't (click **Sync positions** or turn on **Auto-sync**), and **HALTED** means a risk limit flattened it and switched it off.
+
+![Master (leader) and follower accounts: how positions are copied with ratio, symbol map and max qty, how to set it up, and how to read positions on the dashboard](images/leader-and-follower-positions.png)
 
 ## The dashboard
 
