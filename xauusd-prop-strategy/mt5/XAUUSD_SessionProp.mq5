@@ -83,6 +83,7 @@ input int             InpMaxBarsToMSS   = 6;              // Max bars from sweep
 input double          InpDispBodyATR    = 0.8;            // Displacement candle body >= ATR x
 input double          InpMinFVGATR      = 0.1;            // Min FVG size (ATR x)
 input ENUM_FVG_ENTRY  InpFVGEntry       = FVG_ENTRY_EDGE; // Limit-order price inside the FVG
+input double          InpLargeFVG       = 5.0;            // FVG larger than this ($ price) -> enter at its 50% (0 = off)
 input double          InpSLBufferATR    = 0.1;            // SL buffer beyond the sweep extreme (ATR x)
 input double          InpMinSLATR       = 0.3;            // Min SL distance (ATR x), widened if smaller
 input double          InpMaxSLATR       = 4.0;            // Skip setup if SL distance > ATR x
@@ -1198,7 +1199,9 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
         }
 
       // 5) orders
-      double entry = (InpFVGEntry == FVG_ENTRY_CE) ? (top + bot) / 2.0 : (dir < 0 ? bot : top);
+      // large FVG (> InpLargeFVG in price, e.g. $5) -> 50% (consequent encroachment), else the chosen mode
+      bool   useCE = (InpFVGEntry == FVG_ENTRY_CE) || (InpLargeFVG > 0 && top - bot > InpLargeFVG);
+      double entry = useCE ? (top + bot) / 2.0 : (dir < 0 ? bot : top);
       double buf   = InpSLBufferATR * atr;
       double sl    = (dir < 0) ? ext + buf : ext - buf;
       double risk  = (dir < 0) ? sl - entry : entry - sl;
@@ -1232,7 +1235,7 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
          DrawLine(en, a, flatEnd, entry, InpColEntry, STYLE_SOLID, 1, InpDrawExtended);
          DrawLine(sn, a, flatEnd, sl, InpColSL, STYLE_SOLID, 1, InpDrawExtended);
          DrawLine(tn, a, flatEnd, tp, InpColTP, STYLE_SOLID, 1, InpDrawExtended);
-         DrawText(en + "_t", a, entry, (dir > 0 ? "BUY limit " : "SELL limit ") + DoubleToString(entry, _Digits),
+         DrawText(en + "_t", a, entry, (dir > 0 ? "BUY limit " : "SELL limit ") + (useCE ? "FVG 50% " : "FVG edge ") + DoubleToString(entry, _Digits),
                   InpColEntry, dir > 0 ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
          DrawText(sn + "_t", a, sl, "SL " + DoubleToString(sl, _Digits), InpColSL,
                   dir > 0 ? ANCHOR_LEFT_UPPER : ANCHOR_LEFT_LOWER);
