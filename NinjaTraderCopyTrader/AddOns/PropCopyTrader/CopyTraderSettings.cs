@@ -87,6 +87,11 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		private bool telegramEnabled;
 		private string telegramBotToken = string.Empty;
 		private string telegramChatId = string.Empty;
+		private bool alertOnHalt = true;
+		private bool alertOnReject = true;
+		private bool alertOnDisconnect = true;
+		private bool alertOnEntry = true;
+		private bool alertOnExit = true;
 
 		public string LeaderAccountName { get { return leaderAccountName; } set { Set(ref leaderAccountName, value ?? string.Empty); } }
 
@@ -111,6 +116,21 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 
 		/// <summary>Your chat ID (a number; negative for groups).</summary>
 		public string TelegramChatId { get { return telegramChatId; } set { Set(ref telegramChatId, value ?? string.Empty); } }
+
+		/// <summary>Alert when a risk rule halts a follower.</summary>
+		public bool AlertOnHalt { get { return alertOnHalt; } set { Set(ref alertOnHalt, value); } }
+
+		/// <summary>Alert when a copied order, a sync order, or a leader order is rejected.</summary>
+		public bool AlertOnReject { get { return alertOnReject; } set { Set(ref alertOnReject, value); } }
+
+		/// <summary>Alert when the leader or a follower stays disconnected for 10+ seconds, and when it reconnects.</summary>
+		public bool AlertOnDisconnect { get { return alertOnDisconnect; } set { Set(ref alertOnDisconnect, value); } }
+
+		/// <summary>Alert when the leader enters a position, with its SL / TP levels and the followers' status.</summary>
+		public bool AlertOnEntry { get { return alertOnEntry; } set { Set(ref alertOnEntry, value); } }
+
+		/// <summary>Alert when the leader's stop loss, take profit or another exit fills.</summary>
+		public bool AlertOnExit { get { return alertOnExit; } set { Set(ref alertOnExit, value); } }
 
 		public ObservableCollection<FollowerConfig> Followers { get; set; }
 

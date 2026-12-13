@@ -51,28 +51,31 @@ Settings are saved to `Documents\NinjaTrader 8\PropCopyTrader\settings.xml`, and
 
 ## Telegram alerts
 
-When a follower is halted by its **Daily loss**, **Profit target** or **Equity floor** rule, the copier flattens it and sends a message like this:
+Tick **Telegram alerts**, then choose which events to send:
 
-```
-⛔ Prop Copy Trader: account HALTED
+| Alert | When | Example |
+|---|---|---|
+| **entries** | The leader opens (or reverses) a position | `🟢 ENTRY: LONG 2 NQ 03-27 @ 21500.00` · `SL: 21480.00 (-20.00 pts, -$800)` · `TP: 21540.00 (+40.00 pts, +$1,600)` · `Followers matching leader: 9/10` · `⚠️ Not matching: APEX-3 (have 0, want 2)` |
+| **SL / TP exits** | A leader exit fills | `🛑 STOP LOSS hit`, `🎯 TAKE PROFIT hit`, `🟡 STOP hit in profit / breakeven` or `⚪ EXIT`, with fill price, points, $ result, what's left, and follower status |
+| **halts** | A risk rule halts a follower | `⛔ account HALTED` · account, reason, position before flatten, day P&L |
+| **rejected orders** | A copied order, a sync order or a leader order is rejected | `⚠️ order REJECTED` · account, order, broker message |
+| **disconnects** | The leader or an enabled follower is down for 10+ seconds, and again when it's back | `🔌 DISCONNECTED` / `✅ RECONNECTED` · accounts, time down |
 
-Account: APEX-123456-03
-Reason: daily loss limit hit (-$1,250)
-Position before flatten: NQ +2
-Day P&L: -$1,250
-Leader: Sim101
-Time: 2026-12-14 10:42:07
-```
+How they behave:
+- **Entry, SL and TP alerts follow the leader's trade**, so with 10 followers you get one message per entry or exit, not ten. Each message says how many followers match the leader and names any that don't. The entry alert waits ~1.5 s so the ATM bracket's SL/TP prices are included. Exit alerts wait ~3 s to combine partial fills.
+- **Points and $** are for the leader, before commissions ($ = points × contracts × the instrument's point value).
+- Alerts that happen together are combined into one message (at most one every 2 s), so a connection drop that takes 10 accounts with it is one message.
+- Connection blips shorter than 10 s are ignored.
 
 Setup (about 2 minutes):
 
 1. In Telegram, message **@BotFather**, send `/newbot`, and follow the prompts. Copy the **bot token** it gives you (looks like `123456789:AAH...`).
 2. Open a chat with your new bot and press **Start** (or send it any message). A bot can't message you until you do.
 3. Get your **chat ID**: open `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates` in a browser and copy the number after `"chat":{"id":`. For a group, add the bot to the group, send a message there, and use the group's ID (it starts with `-`).
-4. In the Copy Trader window, tick **Telegram alert when an account is halted**, paste the token and chat ID, click **Send test**, and then **Save**.
+4. In the Copy Trader window, tick **Telegram alerts** and the alert types you want, paste the token and chat ID, click **Send test**, and then **Save**.
 
 Notes:
-- The message is sent in the background, so a slow or failed send never delays copying. The result (sent / FAILED + reason) appears in the log.
+- Messages are sent in the background, so a slow or failed send never delays copying. The result (sent / FAILED + reason) appears in the log.
 - The bot token is saved in plain text in `settings.xml`. Anyone with the token can send messages as your bot (not read your account), so don't share that file.
 - NinjaTrader's PC needs internet access to `api.telegram.org`.
 
@@ -96,5 +99,5 @@ Notes:
 
 - Per-follower trading hours, or news blackout windows.
 - A "copy exits only" mode, or "copy entries without brackets" (follower uses its own ATM).
-- Telegram alerts for rejections, drift, disconnects and the kill switch (halts are already covered).
+- Telegram alerts for drift and the kill switch, or when the leader moves its stop (e.g. to breakeven).
 - A trailing-drawdown tracker that moves the equity floor up automatically from the session high.

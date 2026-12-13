@@ -40,6 +40,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			public double LimitPrice;
 			public double StopPrice;
 			public int Quantity;
+			public string Error;
+			public string Comment;
 		}
 
 		private sealed class FollowerCopy
@@ -90,6 +92,48 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		private volatile bool running;
 		private DateTime autoFlattenDoneDate = DateTime.MinValue;
 		private bool disposed;
+
+		// Telegram alerts: queued, then sent as one combined message at most every AlertBatchSeconds.
+		private const int AlertBatchSeconds = 2;
+		private const int DisconnectAlertSeconds = 10;   // ignore connection blips shorter than this
+		private readonly List<string> pendingAlerts = new List<string>();
+		private DateTime lastAlertSent = DateTime.MinValue;
+		private readonly Dictionary<Order, FollowerRuntime> syncOrders = new Dictionary<Order, FollowerRuntime>(RefComparer<Order>.Instance);
+		private readonly Dictionary<string, DateTime> disconnectedSince = new Dictionary<string, DateTime>();
+		private readonly HashSet<string> disconnectAlerted = new HashSet<string>();
+
+		// Trade alerts (entry / SL / TP) follow the LEADER's fills; each message summarises the followers.
+		private const double EntryAlertDelaySeconds = 1.5;  // wait for the ATM bracket so SL/TP prices are known
+		private const double ExitAlertDelaySeconds = 3.0;   // wait for partial fills and for followers to fill
+		private readonly Dictionary<string, LeaderTrade> leaderTrades = new Dictionary<string, LeaderTrade>();
+		private readonly List<PendingEntry> pendingEntries = new List<PendingEntry>();
+		private readonly List<PendingExit> pendingExits = new List<PendingExit>();
+
+		private sealed class LeaderTrade
+		{
+			public int Net;          // signed position
+			public double AvgPrice;
+		}
+
+		private sealed class PendingEntry
+		{
+			public Instrument Instrument;
+			public DateTime At;
+			public bool Reversal;
+		}
+
+		private sealed class PendingExit
+		{
+			public Order Order;
+			public Instrument Instrument;
+			public bool StopType;
+			public bool LimitType;
+			public int Quantity;
+			public double PriceTimesQty;
+			public double Points;     // summed over contracts
+			public double Dollars;
+			public DateTime LastFill;
+		}
 
 		public event Action<string> LogMessage;
 		public event Action<bool> RunningChanged;
@@ -179,6 +223,12 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			links.Clear();
 			ignoredLeaderOrders.Clear();
 			copiesByOrder.Clear();
+			syncOrders.Clear();
+			disconnectedSince.Clear();
+			disconnectAlerted.Clear();
+			pendingAlerts.Clear();
+			pendingEntries.Clear();
+			pendingExits.Clear();
 
 			foreach (FollowerConfig cfg in settings.Followers)
 			{
@@ -197,7 +247,14 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 					if (!IsTerminal(o.OrderState))
 						ignoredLeaderOrders.Add(o);
 
+			leaderTrades.Clear();
+			lock (leader.Positions)
+				foreach (Position p in leader.Positions)
+					if (p.MarketPosition != MarketPosition.Flat)
+						leaderTrades[p.Instrument.FullName] = new LeaderTrade { Net = Signed(p), AvgPrice = p.AveragePrice };
+
 			leader.OrderUpdate += OnLeaderOrderUpdate;
+			leader.ExecutionUpdate += OnLeaderExecution;
 			timer = new Timer(_ => Enqueue(OnTick), null, 1000, 1000);
 			running = true;
 
@@ -215,7 +272,10 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				timer = null;
 			}
 			if (leader != null)
+			{
 				leader.OrderUpdate -= OnLeaderOrderUpdate;
+				leader.ExecutionUpdate -= OnLeaderExecution;
+			}
 			foreach (Account acct in subscribedFollowerAccounts)
 				acct.OrderUpdate -= OnFollowerOrderUpdate;
 			subscribedFollowerAccounts.Clear();
@@ -227,6 +287,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 
 			if (wasRunning && reason != null)
 				Log("Copying stopped (" + reason + "). Orders already placed on follower accounts were left as they are.");
+			ProcessTradeAlerts(true);
+			FlushAlerts(true);
 			RaiseRunning(false);
 		}
 
@@ -248,14 +310,23 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				State = e.OrderState,
 				LimitPrice = e.LimitPrice,
 				StopPrice = e.StopPrice,
-				Quantity = e.Quantity
+				Quantity = e.Quantity,
+				Error = e.Error.ToString(),
+				Comment = e.Comment
 			};
 			Enqueue(() => ProcessLeaderOrder(snap));
 		}
 
 		private void ProcessLeaderOrder(OrderSnapshot snap)
 		{
-			if (!running || ignoredLeaderOrders.Contains(snap.Order))
+			if (!running)
+				return;
+
+			if (snap.State == OrderState.Rejected)
+				QueueRejectAlert(leader != null ? leader.Name : settings.LeaderAccountName, "LEADER order (followers get nothing)",
+					DescribeOrder(snap.Order, snap.Quantity, snap.LimitPrice, snap.StopPrice), snap.Error, snap.Comment);
+
+			if (ignoredLeaderOrders.Contains(snap.Order))
 				return;
 
 			LeaderLink link;
@@ -437,6 +508,211 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 
 		#endregion
 
+		#region Leader fills -> entry / SL / TP alerts
+
+		private void OnLeaderExecution(object sender, ExecutionEventArgs e)
+		{
+			Execution ex = e.Execution;
+			if (ex == null)
+				return;
+			Order order = ex.Order;
+			Instrument inst = ex.Instrument;
+			bool buy = order != null
+				? order.OrderAction == OrderAction.Buy || order.OrderAction == OrderAction.BuyToCover
+				: e.MarketPosition == MarketPosition.Long;
+			int qty = e.Quantity;
+			double price = e.Price;
+			OrderType type = order != null ? order.OrderType : OrderType.Market;
+			string name = order != null ? order.Name ?? string.Empty : string.Empty;
+			Enqueue(() => ProcessLeaderFill(order, inst, buy, qty, price, type, name));
+		}
+
+		private void ProcessLeaderFill(Order order, Instrument inst, bool buy, int qty, double price, OrderType type, string name)
+		{
+			if (!running || inst == null || qty <= 0)
+				return;
+
+			LeaderTrade t;
+			if (!leaderTrades.TryGetValue(inst.FullName, out t))
+			{
+				t = new LeaderTrade();
+				leaderTrades[inst.FullName] = t;
+			}
+
+			int signed = buy ? qty : -qty;
+			int before = t.Net;
+
+			// Entry or add-on
+			if (before == 0 || Math.Sign(before) == Math.Sign(signed))
+			{
+				t.AvgPrice = (t.AvgPrice * Math.Abs(before) + price * qty) / (Math.Abs(before) + qty);
+				t.Net += signed;
+				if (before == 0)
+					QueueEntryAlert(inst, false);
+				return;
+			}
+
+			// Exit (full, partial, or reversal)
+			int closed = Math.Min(qty, Math.Abs(before));
+			double points = (price - t.AvgPrice) * Math.Sign(before);
+			bool stopType = type == OrderType.StopMarket || type == OrderType.StopLimit || name.StartsWith("Stop", StringComparison.OrdinalIgnoreCase);
+			bool limitType = !stopType && (type == OrderType.Limit || type == OrderType.MIT || name.StartsWith("Target", StringComparison.OrdinalIgnoreCase));
+
+			PendingExit pe = order == null ? null : pendingExits.FirstOrDefault(x => ReferenceEquals(x.Order, order));
+			if (pe == null)
+			{
+				pe = new PendingExit { Order = order, Instrument = inst, StopType = stopType, LimitType = limitType };
+				pendingExits.Add(pe);
+			}
+			pe.Quantity += closed;
+			pe.PriceTimesQty += price * closed;
+			pe.Points += points * closed;
+			pe.Dollars += points * closed * inst.MasterInstrument.PointValue;
+			pe.LastFill = DateTime.Now;
+
+			t.Net += signed;
+			if (qty > closed)
+			{
+				t.AvgPrice = price;            // reversed: the rest opened a new position
+				QueueEntryAlert(inst, true);
+			}
+			else if (t.Net == 0)
+				t.AvgPrice = 0;
+		}
+
+		private void QueueEntryAlert(Instrument inst, bool reversal)
+		{
+			if (settings.TelegramEnabled && settings.AlertOnEntry)
+				pendingEntries.Add(new PendingEntry { Instrument = inst, At = DateTime.Now, Reversal = reversal });
+		}
+
+		private void ProcessTradeAlerts(bool force)
+		{
+			if (settings == null)
+				return;
+
+			foreach (PendingExit pe in pendingExits.Where(x => force || (DateTime.Now - x.LastFill).TotalSeconds >= ExitAlertDelaySeconds).ToList())
+			{
+				pendingExits.Remove(pe);
+				if (settings.TelegramEnabled && settings.AlertOnExit)
+					QueueAlert(ComposeExitAlert(pe));
+			}
+
+			foreach (PendingEntry en in pendingEntries.Where(x => force || (DateTime.Now - x.At).TotalSeconds >= EntryAlertDelaySeconds).ToList())
+			{
+				pendingEntries.Remove(en);
+				string text = ComposeEntryAlert(en);
+				if (text != null)
+					QueueAlert(text);
+			}
+		}
+
+		private string ComposeEntryAlert(PendingEntry en)
+		{
+			LeaderTrade t;
+			if (leader == null || !leaderTrades.TryGetValue(en.Instrument.FullName, out t) || t.Net == 0)
+				return null; // already out again; the exit alert covers it
+
+			Instrument inst = en.Instrument;
+			double pointValue = inst.MasterInstrument.PointValue;
+			int dir = Math.Sign(t.Net);
+			List<string> stops = new List<string>();
+			List<string> targets = new List<string>();
+
+			lock (leader.Orders)
+				foreach (Order o in leader.Orders)
+				{
+					if (IsTerminal(o.OrderState) || o.Instrument == null || o.Instrument.FullName != inst.FullName)
+						continue;
+					bool buy = o.OrderAction == OrderAction.Buy || o.OrderAction == OrderAction.BuyToCover;
+					if ((buy ? 1 : -1) == dir)
+						continue; // same side as the position: not an exit order
+					int remaining = o.Quantity - o.Filled;
+					if (o.OrderType == OrderType.StopMarket || o.OrderType == OrderType.StopLimit)
+						stops.Add(Level(o.StopPrice, t.AvgPrice, dir, remaining, pointValue));
+					else if (o.OrderType == OrderType.Limit || o.OrderType == OrderType.MIT)
+						targets.Add(Level(o.LimitPrice > 0 ? o.LimitPrice : o.StopPrice, t.AvgPrice, dir, remaining, pointValue));
+				}
+
+			return string.Format(
+				"{0} {1}: {2} {3} {4} @ {5}\n\n" +
+				"SL: {6}\nTP: {7}\nLeader: {8}\n{9}\nTime: {10:yyyy-MM-dd HH:mm:ss}",
+				dir > 0 ? "\uD83D\uDFE2" : "\uD83D\uDD34",
+				en.Reversal ? "REVERSAL ENTRY" : "ENTRY",
+				dir > 0 ? "LONG" : "SHORT", Math.Abs(t.Net), inst.FullName, Price(t.AvgPrice),
+				stops.Count > 0 ? string.Join(" | ", stops) : "\u26A0\uFE0F none",
+				targets.Count > 0 ? string.Join(" | ", targets) : "none",
+				leader.Name, FollowerSummary(inst, t.Net), DateTime.Now);
+		}
+
+		private string ComposeExitAlert(PendingExit pe)
+		{
+			string icon, title;
+			if (pe.StopType && pe.Dollars < 0) { icon = "\uD83D\uDED1"; title = "STOP LOSS hit"; }
+			else if (pe.StopType) { icon = "\uD83D\uDFE1"; title = "STOP hit in profit / breakeven"; }
+			else if (pe.LimitType && pe.Dollars >= 0) { icon = "\uD83C\uDFAF"; title = "TAKE PROFIT hit"; }
+			else { icon = "\u26AA"; title = "EXIT"; }
+
+			LeaderTrade t;
+			int net = leaderTrades.TryGetValue(pe.Instrument.FullName, out t) ? t.Net : 0;
+			string left = net == 0 ? "flat" : (net > 0 ? "still LONG " : "still SHORT ") + Math.Abs(net);
+
+			return string.Format(
+				"{0} {1}: {2}\n\n" +
+				"Closed {3} @ {4}{5}\nResult: {6} pts, {7} (leader, before commissions)\nLeader now: {8}\n{9}\nTime: {10:yyyy-MM-dd HH:mm:ss}",
+				icon, title, pe.Instrument.FullName,
+				pe.Quantity, Price(pe.PriceTimesQty / pe.Quantity), pe.Quantity > 1 ? " (avg)" : string.Empty,
+				(pe.Points / pe.Quantity).ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture), Money(pe.Dollars),
+				left, FollowerSummary(pe.Instrument, net), DateTime.Now);
+		}
+
+		/// <summary>"Followers matching leader: 9/10" plus the ones that are not.</summary>
+		private string FollowerSummary(Instrument leaderInstrument, int leaderNet)
+		{
+			int total = 0, matching = 0;
+			List<string> off = new List<string>();
+			foreach (FollowerRuntime rt in followers)
+			{
+				if (!rt.Config.Enabled || rt.Halted || rt.Account == null)
+					continue;
+				total++;
+				Instrument fi = MapInstrument(rt, leaderInstrument);
+				if (fi == null)
+					continue;
+				int want = (int)Math.Round(leaderNet * rt.Config.Ratio, MidpointRounding.AwayFromZero);
+				if (rt.Config.MaxQty > 0)
+					want = Math.Max(-rt.Config.MaxQty, Math.Min(rt.Config.MaxQty, want));
+				int have = NetPosition(rt.Account, fi);
+				if (have == want)
+					matching++;
+				else
+					off.Add(string.Format("{0} (have {1}, want {2})", rt.Config.AccountName, have, want));
+			}
+			string text = "Followers matching leader: " + matching + "/" + total;
+			if (off.Count > 0)
+				text += "\n\u26A0\uFE0F Not matching: " + string.Join(", ", off);
+			return text;
+		}
+
+		private static string Level(double level, double avg, int dir, int qty, double pointValue)
+		{
+			double points = (level - avg) * dir;
+			return string.Format("{0} ({1} pts, {2})", Price(level),
+				points.ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture), Money(points * qty * pointValue));
+		}
+
+		private static string Price(double p)
+		{
+			return p.ToString("0.00######", CultureInfo.InvariantCulture);
+		}
+
+		private static string Money(double d)
+		{
+			return (d < 0 ? "-" : "+") + Math.Abs(d).ToString("C0", CultureInfo.GetCultureInfo("en-US"));
+		}
+
+		#endregion
+
 		#region Follower events
 
 		private void OnFollowerOrderUpdate(object sender, OrderEventArgs e)
@@ -446,13 +722,22 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			Order order = e.Order;
 			string error = e.Error.ToString();
 			string comment = e.Comment;
+			string description = DescribeOrder(order, e.Quantity, e.LimitPrice, e.StopPrice);
 			Enqueue(() =>
 			{
 				FollowerCopy copy;
+				FollowerRuntime syncOwner;
 				if (copiesByOrder.TryGetValue(order, out copy))
 				{
 					copy.Follower.Config.Status = "Order rejected";
 					Log(copy.Follower.Config.AccountName + ": copied order REJECTED (" + error + ") " + comment);
+					QueueRejectAlert(copy.Follower.Config.AccountName, "copy of a leader order", description, error, comment);
+				}
+				else if (syncOrders.TryGetValue(order, out syncOwner))
+				{
+					syncOwner.Config.Status = "Sync order rejected";
+					Log(syncOwner.Config.AccountName + ": sync order REJECTED (" + error + ") " + comment);
+					QueueRejectAlert(syncOwner.Config.AccountName, "position sync (market)", description, error, comment);
 				}
 			});
 		}
@@ -467,6 +752,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				return;
 
 			CheckAutoFlatten();
+			CheckConnections();
 
 			foreach (FollowerRuntime rt in followers)
 			{
@@ -508,6 +794,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 
 			SyncAll(false);
 			PruneLinks();
+			ProcessTradeAlerts(false);
+			FlushAlerts(false);
 
 			if (leader != null)
 				RaiseLeaderStatus(leader.Name + "  |  " + PositionSummary(leader) + "  |  " +
@@ -527,21 +815,127 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 
 		private void SendHaltAlert(FollowerRuntime rt, string reason, string positionBefore)
 		{
-			if (settings == null || !settings.TelegramEnabled)
+			if (settings == null || !settings.TelegramEnabled || !settings.AlertOnHalt)
 				return;
 
-			string text = string.Format(
+			QueueAlert(string.Format(
 				"\u26D4 Prop Copy Trader: account HALTED\n\n" +
 				"Account: {0}\nReason: {1}\nPosition before flatten: {2}\nDay P&L: {3}\nLeader: {4}\nTime: {5:yyyy-MM-dd HH:mm:ss}\n\n" +
 				"The account was flattened and copying to it is off. Re-enable it in the Copy Trader window when you are ready.",
 				rt.Config.AccountName, reason, positionBefore, rt.Config.PnlText,
-				leader != null ? leader.Name : settings.LeaderAccountName, DateTime.Now);
+				leader != null ? leader.Name : settings.LeaderAccountName, DateTime.Now));
+		}
 
-			string account = rt.Config.AccountName;
+		private void QueueRejectAlert(string account, string kind, string order, string error, string comment)
+		{
+			if (settings == null || !settings.TelegramEnabled || !settings.AlertOnReject)
+				return;
+
+			QueueAlert(string.Format(
+				"\u26A0\uFE0F Prop Copy Trader: order REJECTED\n\n" +
+				"Account: {0}\nOrder: {1}\nType: {2}\n{3}Broker message: {4}\nTime: {5:yyyy-MM-dd HH:mm:ss}\n\n" +
+				"This account may now be out of step with the leader. Check its Status column for DRIFT.",
+				account, order, kind, string.IsNullOrEmpty(error) || error == "NoError" ? string.Empty : "Error: " + error + "\n",
+				string.IsNullOrWhiteSpace(comment) ? "(none)" : comment.Trim(), DateTime.Now));
+		}
+
+		/// <summary>
+		/// Tracks the leader and every enabled follower. Alerts once an account has been disconnected (or missing)
+		/// for DisconnectAlertSeconds, and again when it comes back. Accounts sharing one connection are grouped.
+		/// </summary>
+		private void CheckConnections()
+		{
+			List<string> down = new List<string>();
+			List<string> up = new List<string>();
+			bool leaderDown = false;
+
+			TrackConnection("Leader", settings.LeaderAccountName, down, up, ref leaderDown);
+			bool ignored = false;
+			foreach (FollowerRuntime rt in followers)
+				if (rt.Config.Enabled && !rt.Halted)
+					TrackConnection("Follower", rt.Config.AccountName, down, up, ref ignored);
+
+			if (settings == null || !settings.TelegramEnabled || !settings.AlertOnDisconnect)
+				return;
+
+			if (down.Count > 0)
+				QueueAlert("\uD83D\uDD0C Prop Copy Trader: DISCONNECTED\n\n" + string.Join("\n", down) +
+					string.Format("\nTime: {0:yyyy-MM-dd HH:mm:ss}\n\n", DateTime.Now) +
+					(leaderDown ? "Leader is down: NOTHING is being copied until it reconnects.\n" : string.Empty) +
+					"Orders are not copied to disconnected followers. Stops already at the broker keep working.");
+
+			if (up.Count > 0)
+				QueueAlert("\u2705 Prop Copy Trader: RECONNECTED\n\n" + string.Join("\n", up) +
+					string.Format("\nTime: {0:yyyy-MM-dd HH:mm:ss}\n\n", DateTime.Now) +
+					"Orders placed while it was down were not copied. Check positions (Sync positions now, or Auto-sync).");
+		}
+
+		private void TrackConnection(string role, string accountName, List<string> down, List<string> up, ref bool isDownAlert)
+		{
+			if (string.IsNullOrWhiteSpace(accountName))
+				return;
+
+			Account acct = FindAccount(accountName);
+			bool connected = acct != null && IsConnected(acct);
+			DateTime since;
+
+			if (!connected)
+			{
+				if (!disconnectedSince.TryGetValue(accountName, out since))
+				{
+					disconnectedSince[accountName] = DateTime.Now;
+					Log(role + " " + accountName + (acct == null ? " not found (connection closed?)" : " disconnected") + ".");
+				}
+				else if (!disconnectAlerted.Contains(accountName) && (DateTime.Now - since).TotalSeconds >= DisconnectAlertSeconds)
+				{
+					disconnectAlerted.Add(accountName);
+					down.Add("\u2022 " + role + " " + accountName + (acct == null ? " (account not available)" : " (" + ConnectionText(acct) + ")"));
+					if (role == "Leader")
+						isDownAlert = true;
+				}
+				return;
+			}
+
+			if (disconnectedSince.TryGetValue(accountName, out since))
+			{
+				disconnectedSince.Remove(accountName);
+				Log(role + " " + accountName + " connected.");
+				if (disconnectAlerted.Remove(accountName))
+					up.Add(string.Format("\u2022 {0} {1} (down {2:0} s)", role, accountName, (DateTime.Now - since).TotalSeconds));
+			}
+		}
+
+		private static string ConnectionText(Account acct)
+		{
+			return acct.Connection == null ? "no connection" : acct.Connection.Status.ToString();
+		}
+
+		private void QueueAlert(string text)
+		{
+			if (settings == null || !settings.TelegramEnabled)
+				return;
+			pendingAlerts.Add(text);
+		}
+
+		/// <summary>Sends queued alerts as one message, at most once every AlertBatchSeconds (Telegram rate limits).</summary>
+		private void FlushAlerts(bool force)
+		{
+			if (pendingAlerts.Count == 0 || settings == null)
+				return;
+			if (!force && (DateTime.Now - lastAlertSent).TotalSeconds < AlertBatchSeconds)
+				return;
+
+			int count = pendingAlerts.Count;
+			string text = string.Join("\n\n\u2015\u2015\u2015\n\n", pendingAlerts);
+			if (text.Length > 4000) // Telegram limit is 4096 characters
+				text = text.Substring(0, 3900) + "\n\n\u2026 more alerts in the NinjaTrader Copy Trader log.";
+			pendingAlerts.Clear();
+			lastAlertSent = DateTime.Now;
+
 			TelegramNotifier.Send(settings.TelegramBotToken, settings.TelegramChatId, text, error =>
 				Enqueue(() => Log(error == null
-					? "Telegram alert sent for " + account + "."
-					: "Telegram alert for " + account + " FAILED: " + error)));
+					? "Telegram: " + count + " alert(s) sent."
+					: "Telegram alert FAILED: " + error)));
 		}
 
 		private void CheckAutoFlatten()
@@ -662,6 +1056,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 						orders.Add(rt.Account.CreateOrder(inst, action, OrderType.Market, OrderEntry.Automated, TimeInForce.Day, Math.Abs(diff), 0, 0,
 							string.Empty, "CT Sync", NinjaTrader.Core.Globals.MaxDate, null));
 
+					foreach (Order so in orders)
+						syncOrders[so] = rt;
 					rt.Account.Submit(orders);
 					rt.DriftSince.Remove(fullName);
 				}
@@ -715,6 +1111,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 					copiesByOrder.Remove(c.Order);
 				links.Remove(o);
 			}
+			foreach (Order so in syncOrders.Keys.Where(so => IsTerminal(so.OrderState)).ToList())
+				syncOrders.Remove(so);
 		}
 
 		#endregion
@@ -879,6 +1277,14 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		}
 
 		private static bool SamePrice(double a, double b) { return Math.Abs(a - b) < 1e-9; }
+
+		private static string DescribeOrder(Order o, int quantity, double limit, double stop)
+		{
+			string price = limit > 0 && stop > 0 ? " stop " + stop + " limit " + limit
+				: limit > 0 ? " @ " + limit : stop > 0 ? " stop " + stop : string.Empty;
+			return string.Format("{0} {1} {2} {3}{4} [{5}]", o.OrderAction, quantity,
+				o.Instrument != null ? o.Instrument.FullName : "?", o.OrderType, price, o.Name);
+		}
 
 		private static string Describe(OrderSnapshot s)
 		{

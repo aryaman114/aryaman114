@@ -111,8 +111,15 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 
 			// Row 2: Telegram alerts
 			WrapPanel tg = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
-			tg.Children.Add(Check("Telegram alert when an account is halted", "TelegramEnabled",
-				"Sends a Telegram message whenever a follower is halted by its daily loss, profit target or equity floor rule."));
+			tg.Children.Add(Check("Telegram alerts", "TelegramEnabled", "Master switch for all Telegram alerts."));
+			tg.Children.Add(Label("on:"));
+			tg.Children.Add(Check("entries", "AlertOnEntry", "The leader opens a position: side, size, price, SL and TP levels, and how many followers match."));
+			tg.Children.Add(Check("SL / TP exits", "AlertOnExit", "The leader's stop loss, take profit or other exit fills: result in points and $, and follower status."));
+			tg.Children.Add(Check("halts", "AlertOnHalt", "A follower is halted by its daily loss, profit target or equity floor rule."));
+			tg.Children.Add(Check("rejected orders", "AlertOnReject", "A copied order, a sync order, or a leader order is rejected."));
+			tg.Children.Add(Check("disconnects", "AlertOnDisconnect",
+				"The leader or an enabled follower is disconnected for 10+ seconds, and again when it reconnects."));
+			tg.Children.Add(new Separator { Width = 12, Visibility = Visibility.Hidden });
 			tg.Children.Add(Label("Bot token:"));
 			PasswordBox tokenBox = new PasswordBox { Width = 230, Password = settings.TelegramBotToken, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 4, 0) };
 			tokenBox.PasswordChanged += (s, e) => settings.TelegramBotToken = tokenBox.Password;
@@ -243,7 +250,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		{
 			AddLog("Sending Telegram test message...");
 			TelegramNotifier.Send(settings.TelegramBotToken, settings.TelegramChatId,
-				"\u2705 Prop Copy Trader: test alert. Halt alerts will arrive in this chat.",
+				"\u2705 Prop Copy Trader: test alert. Your alerts will arrive in this chat.",
 				error => Dispatcher.InvokeAsync(() => AddLog(error == null ? "Telegram test sent. Check your chat." : "Telegram test FAILED: " + error)));
 		}
 
