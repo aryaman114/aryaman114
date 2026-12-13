@@ -1,0 +1,192 @@
+//@version=6
+// XAUUSD LONG entry module: liquidity sweep + MSS + EMA 14 (buy trades only)
+//  1. Sell-side liquidity sweep inside a killzone: price trades BELOW a session low or the previous-day low
+//  2. Bullish MSS: within N candles a candle CLOSES ABOVE the last swing high AND above the EMA 14
+//  3. Entry: buy limit on the EMA 14 (re-priced every candle), fills when price pulls back and touches it
+//  4. Stop below the sweep low; 50% partial at 1R then stop to break-even; rest at the R:R target
+// Use on XAUUSD, 15-minute chart. Session times are New York time.
+strategy("XAUUSD LONG entry module - Sweep + MSS + EMA14", shorttitle = "XAU Long Module", overlay = true,
+     initial_capital = 100000, currency = currency.USD, pyramiding = 0,
+     commission_type = strategy.commission.cash_per_contract, commission_value = 0.07, slippage = 2,
+     max_lines_count = 500, max_labels_count = 500)
+
+TZ = "America/New_York"
+
+// ---------------------------------------------------------------- Inputs
+riskPct    = input.float(0.5, "Risk per trade (% of balance)", minval = 0.05, step = 0.05)
+qtyStep    = input.float(0.01, "Quantity step (ounces / contracts)", minval = 0.0001)
+maxPerDay  = input.int(2, "Max trades per day", minval = 1)
+emaLen     = input.int(14, "EMA length", minval = 1)
+swingK     = input.int(2, "Swing strength (bars each side)", minval = 1)
+maxToMSS   = input.int(6, "Max candles from sweep to MSS", minval = 1)
+expiry     = input.int(8, "Cancel if no EMA touch within N candles", minval = 1)
+slBuf      = input.float(0.1, "SL buffer below the sweep low (ATR x)", minval = 0.0, step = 0.05)
+minSl      = input.float(0.3, "Min SL distance (ATR x)", minval = 0.0, step = 0.1)
+maxSl      = input.float(4.0, "Max SL distance (ATR x)", minval = 0.5, step = 0.5)
+rr         = input.float(2.0, "Final target (R:R)", minval = 0.5, step = 0.25)
+partialR   = input.float(1.0, "Partial profit at +R (0 = off)", minval = 0.0, step = 0.25)
+partialPct = input.float(50, "Partial size %", minval = 1, maxval = 99)
+beLockR    = input.float(0.05, "R locked when the stop moves to break-even", minval = 0.0)
+useAsia    = input.bool(true, "Trade Asia killzone (20:00-00:00)")
+useNY      = input.bool(true, "Trade NY killzone (07:00-11:00)")
+usePD      = input.bool(true, "Previous-day low counts as liquidity")
+showDraw   = input.bool(true, "Show drawings")
+
+// ---------------------------------------------------------------- Sessions
+inS(s) => not na(time(timeframe.period, s, TZ))
+inAsia = useAsia and inS("2000-2359")
+inNY   = useNY and inS("0700-1100")
+inKZ   = inAsia or inNY
+holdOk = inS("2000-0200") or inS("0700-1330")      // close any open trade outside these windows
+newDay = timeframe.change("D")
+
+// Low of a session window and the FIRST trade below it after the window closed (sell-side sweep)
+sessLow(s) =>
+    inW = inS(s)
+    var float lo = na
+    var bool taken = true
+    bool swept = false
+    if inW and not inW[1]
+        lo := low
+        taken := false
+    else if inW
+        lo := math.min(lo, low)
+    else if not taken and low < lo
+        taken := true
+        swept := true
+    [lo, swept]
+
+[nyLo, nySw] = sessLow("0700-1600")      // prior NY session low  -> liquidity for Asia
+[asLo, asSw] = sessLow("2000-2359")      // Asia range low        -> liquidity for NY
+[lnLo, lnSw] = sessLow("0200-0500")      // London range low      -> liquidity for NY
+pdl = request.security(syminfo.tickerid, "D", low[1], lookahead = barmerge.lookahead_on)
+var bool pdlTaken = true
+if newDay
+    pdlTaken := false
+bool pdlSw = false
+if not pdlTaken and low < pdl
+    pdlTaken := true
+    pdlSw := true
+
+sslSweep = (inAsia and (nySw or (usePD and pdlSw))) or (inNY and (asSw or lnSw or (usePD and pdlSw)))
+sweepName = inAsia ? (nySw ? "NY low" : "PDL") : (asSw ? "Asia low" : lnSw ? "London low" : "PDL")
+
+// ---------------------------------------------------------------- Indicators / structure
+ema = ta.ema(close, emaLen)
+atr = ta.atr(14)
+plot(ema, "EMA", color = color.new(#38bdf8, 0), linewidth = 2)
+
+ph = ta.pivothigh(high, swingK, swingK)
+var float swH    = na
+var int   swHBar = na
+if not na(ph)
+    swH := ph
+    swHBar := bar_index - swingK
+
+// ---------------------------------------------------------------- State
+var int   state      = 0       // 0 = idle, 1 = waiting for MSS, 2 = buy limit on the EMA
+var float sweepLow   = na
+var int   sweepBar   = na
+var float mssLvl     = na
+var int   mssPivBar  = na
+var int   mssBar     = na
+var float entryPx    = na
+var float stopPx     = na
+var float riskPx     = na
+var float entryQty   = 0.0
+var bool  partialDone = false
+var int   dayCount   = 0
+var line  eLine      = na
+var line  sLine      = na
+var line  tLine      = na
+if newDay
+    dayCount := 0
+
+balance = strategy.initial_capital + strategy.netprofit
+flat    = strategy.position_size == 0
+
+// ---------------------------------------------------------------- 1) fill detection
+filled = ta.change(strategy.opentrades + strategy.closedtrades) > 0
+if filled and state == 2
+    state := 0
+    dayCount += 1
+    entryQty := math.abs(strategy.position_size)
+    partialDone := false
+    if showDraw
+        label.new(bar_index, low, "BUY " + str.tostring(entryPx, format.mintick), style = label.style_label_up, color = color.new(#16a34a, 0), textcolor = color.white, size = size.small)
+    alert("XAUUSD LONG filled at " + str.tostring(entryPx, format.mintick), alert.freq_once_per_bar_close)
+
+// ---------------------------------------------------------------- 2) waiting for the bullish MSS
+if state == 1 and bar_index > sweepBar
+    sweepLow := math.min(sweepLow, low)
+    if close > mssLvl
+        if close > ema
+            state := 2
+            mssBar := bar_index
+            if showDraw
+                line.new(mssPivBar, mssLvl, bar_index, mssLvl, color = color.new(#eab308, 0), width = 2)
+                label.new(mssPivBar, mssLvl, "MSS", style = label.style_label_lower_left, color = color.new(color.white, 100), textcolor = color.new(#eab308, 0), size = size.tiny)
+            alert("XAUUSD LONG setup: MSS above EMA " + str.tostring(emaLen) + ", buy limit on the EMA", alert.freq_once_per_bar_close)
+        else
+            state := 0     // MSS closed below the EMA -> skip
+            if showDraw
+                label.new(bar_index, high, "MSS below EMA - skip", style = label.style_label_down, color = color.new(color.gray, 30), textcolor = color.white, size = size.tiny)
+    else if bar_index - sweepBar >= maxToMSS
+        state := 0         // no MSS in time
+
+// ---------------------------------------------------------------- 3) arm on a fresh sell-side sweep
+if state == 0 and flat and sslSweep and not na(swH) and dayCount < maxPerDay
+    state := 1
+    sweepLow := low
+    sweepBar := bar_index
+    mssLvl := swH
+    mssPivBar := swHBar
+    if showDraw
+        label.new(bar_index, low, sweepName + " swept", style = label.style_label_up, color = color.new(#22c55e, 0), textcolor = color.white, size = size.tiny)
+
+// ---------------------------------------------------------------- 4) buy limit on the EMA (re-priced every candle)
+if state == 2 and flat
+    sl0   = sweepLow - slBuf * atr
+    valid = ema > sl0 and close > ema and inKZ and bar_index - mssBar <= expiry
+    risk  = math.max(ema - sl0, minSl * atr)
+    q     = valid ? math.floor(balance * riskPct / 100 / (risk * syminfo.pointvalue) / qtyStep) * qtyStep : 0.0
+    if valid and risk <= maxSl * atr and q > 0
+        strategy.entry("Long", strategy.long, qty = q, limit = ema)
+        entryPx := ema
+        riskPx := risk
+        stopPx := ema - risk
+        if showDraw
+            tp = entryPx + rr * riskPx
+            if na(eLine) or bar_index == mssBar
+                eLine := line.new(mssBar, entryPx, bar_index, entryPx, color = color.orange, width = 2)
+                sLine := line.new(mssBar, stopPx, bar_index, stopPx, color = color.red)
+                tLine := line.new(mssBar, tp, bar_index, tp, color = color.lime)
+            else
+                line.set_y1(eLine, entryPx)
+                line.set_y2(eLine, entryPx)
+                line.set_y1(sLine, stopPx)
+                line.set_y2(sLine, stopPx)
+                line.set_y1(tLine, tp)
+                line.set_y2(tLine, tp)
+    else
+        strategy.cancel("Long")
+        state := 0
+
+// ---------------------------------------------------------------- 5) exits and management
+if strategy.position_size > 0
+    if partialR > 0 and not partialDone and entryQty > 0 and strategy.position_size < entryQty
+        partialDone := true
+        stopPx := strategy.position_avg_price + beLockR * riskPx     // partial taken -> stop to break-even
+    if not holdOk
+        strategy.close("Long", comment = "Session end")
+
+if not na(riskPx)
+    if partialR > 0 and not partialDone
+        strategy.exit("Partial", "Long", qty_percent = partialPct, stop = stopPx, limit = entryPx + partialR * riskPx)
+    strategy.exit("Exit", "Long", stop = stopPx, limit = entryPx + rr * riskPx)
+
+// trade lines follow the order / position (session-only display)
+if showDraw and not na(eLine) and (state == 2 or strategy.position_size > 0)
+    line.set_x2(eLine, bar_index)
+    line.set_x2(sLine, bar_index)
+    line.set_x2(tLine, bar_index)

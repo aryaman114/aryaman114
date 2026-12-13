@@ -168,6 +168,19 @@ The EA saves its state (day start equity, high-water mark, halts) in terminal gl
 
 The Pine version follows the bars forward, while the EA re-scans the killzone on every new candle, so a few trades may differ. The news filter exists only in the MT5 EA.
 
+### Long-only entry module
+
+[`tradingview/long_entry_module.pine`](tradingview/long_entry_module.pine) is a short, standalone script that takes **buy trades only**, using the same rules:
+
+1. **Sell-side sweep** in the Asia or NY killzone: price trades below the prior NY session low (Asia), the Asia or London range low (NY), or the previous-day low. It must be the level's first break.
+2. **Bullish MSS** within 6 candles: a candle closes above the last swing high **and** above the EMA 14. If the MSS candle closes below the EMA, the chart shows *MSS below EMA - skip*.
+3. **Buy limit on the EMA 14**, re-priced every candle. It is cancelled if price doesn't touch the EMA within 8 candles or the killzone ends.
+4. **Stop** below the sweep low. **50% partial at 1R** with the stop moved to break-even, and the rest at 2R. Trades close at 02:00 (Asia) or 13:30 (NY).
+
+The chart marks the sweep, the MSS, the entry/SL/TP lines and a green **BUY** label at the fill. The module sends alerts (create the alert with *Any alert() function call*) when a setup arms and when the order fills.
+
+In the full script you can get the same thing with **Trade direction = Long only**. That version keeps the liquidity targets and the prop-firm risk engine.
+
 ### No entries on the chart? Check the diagnostics panel
 
 The script shows a **Diagnostics** panel (top right) that counts every step. Each fill is marked with a green **BUY** or red **SELL** label.
