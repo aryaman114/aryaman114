@@ -132,6 +132,9 @@ input color InpColSSL       = clrMediumSeaGreen; // Sell-side liquidity (lows)
 input color InpColMSS       = clrGold;           // Market structure shift
 input color InpColFVGBear   = C'110,30,30';      // Bearish FVG
 input color InpColFVGBull   = C'20,90,45';       // Bullish FVG
+input bool  InpDrawOB       = true;              // Mark the order block (OB) of each setup
+input color InpColOBBear    = C'85,35,95';       // Bearish OB (last up-candle before the drop)
+input color InpColOBBull    = C'30,70,110';      // Bullish OB (last down-candle before the rally)
 input color InpColEntry     = clrOrange;         // Entry line
 input color InpColSL        = clrRed;            // Stop-loss line
 input color InpColTP        = clrLime;           // Take-profit line
@@ -1166,6 +1169,32 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
          string mnm = ObjKey("MSS", kzStart, tag);
          DrawLine(mnm, r[pIdx].time, r[m].time, swing, InpColMSS, STYLE_SOLID, 2, false);
          DrawText(mnm + "_t", r[pIdx].time, swing, "MSS", InpColMSS, dir < 0 ? ANCHOR_LEFT_UPPER : ANCHOR_LEFT_LOWER);
+        }
+
+      // 3b) Order block (chart marker only, entries stay on the FVG):
+      //     bearish OB = last up-close candle at/before the sweep extreme that started the drop,
+      //     bullish OB = last down-close candle at/before the sweep extreme that started the rally.
+      if(draw && InpDrawOB)
+        {
+         int e = s;
+         for(int i = s; i <= m; i++)
+            if(dir < 0 ? (r[i].high > r[e].high) : (r[i].low < r[e].low))
+               e = i;
+         int ob = -1;
+         for(int i = e; i >= MathMax(0, e - 5); i--)
+            if(dir < 0 ? (r[i].close > r[i].open) : (r[i].close < r[i].open))
+              {
+               ob = i;
+               break;
+              }
+         if(ob >= 0)
+           {
+            string on = ObjKey("OB", kzStart, tag);
+            color  oc = (dir < 0) ? InpColOBBear : InpColOBBull;
+            DrawRect(on, r[ob].time, r[ob].high, InpDrawExtended ? FarRight(kzEnd) : kzEnd, r[ob].low, oc, true);
+            DrawText(on + "_t", r[ob].time, dir < 0 ? r[ob].high : r[ob].low, dir < 0 ? "Bearish OB" : "Bullish OB", oc,
+                     dir < 0 ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
+           }
         }
 
       // 4) FVG in the displacement leg (most recent one up to the MSS bar, else the bar after)

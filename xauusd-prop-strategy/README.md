@@ -159,9 +159,64 @@ Both the EA and the TradingView script draw every step of the model:
 | **Liquidity lines** (red = highs, green = lows) | Session highs/lows and PDH/PDL. Solid = live, dashed + arrow/label = swept in the killzone, grey dotted = already taken before the killzone |
 | **MSS line** (gold) | From the swing point to the candle that closed through it |
 | **FVG box** (red = bearish, green = bullish) | The displacement gap used for the entry |
+| **OB box** (purple = bearish, blue = bullish) | The order block: the last opposite candle before the displacement. Marker only, see 7a |
 | **Entry / SL / TP lines** (orange / red / green) | The limit order, stop and final target with its liquidity name and R:R |
 | **Partial line** (green dotted) | Where 50% is taken at 1R and the stop moves to break-even |
 | **Bias** (in the killzone box title) | BULLISH / BEARISH / NEUTRAL for that day |
+
+### 7a. How FVG and OB are marked
+
+The EA and the TradingView script mark both zones for you. The rules below are what they use, so you can also find the zones by hand on an M15 chart.
+
+In the setup images, the **dashed purple box (sell) / dashed blue box (buy)** is the OB, on the sweep candle. The red / green box just next to it is the FVG used for the entry.
+
+![Sell setup with OB and FVG](images/ict2022-sell-setup.png)
+
+**Fair value gap (FVG): three candles, a gap between candle 1 and candle 3**
+
+| | Bearish FVG (sell setup) | Bullish FVG (buy setup) |
+|---|---|---|
+| Condition | Candle 1 **low** is above candle 3 **high** | Candle 1 **high** is below candle 3 **low** |
+| Middle candle | Big bearish body (≥ 0.8 × ATR): the displacement | Big bullish body (≥ 0.8 × ATR) |
+| Box top | Candle 1 low | Candle 3 low |
+| Box bottom | Candle 3 high | Candle 1 high |
+| Minimum size | Gap ≥ 0.1 × ATR (`InpMinFVGATR` / *Min FVG*) | Same |
+| Where | After the sweep, up to the MSS candle or the candle right after it | Same |
+
+- The box starts at candle 1 and is labelled *Bearish FVG* or *Bullish FVG*.
+- **Entry:**
+  - The limit order goes at the near edge of the box: the bottom for a sell, the top for a buy.
+  - If the box is taller than **$5.00** (`InpLargeFVG` / *Large FVG*), the order goes at its **50% midpoint** (CE) instead.
+- A gap that price fills before the entry, or that is older than 8 candles, is not traded.
+
+**Order block (OB): the last opposite candle before the move**
+
+| | Bearish OB (sell setup) | Bullish OB (buy setup) |
+|---|---|---|
+| Candle | Last **up-close** (green) candle at or before the sweep high | Last **down-close** (red) candle at or before the sweep low |
+| Why it matters | Smart money sold into it; price broke down from there | Smart money bought into it; price rallied from there |
+| Box | That candle's high to low | That candle's high to low |
+| Drawn when | The MSS is confirmed (a sweep with no MSS gets no OB) | Same |
+
+- The search looks back at most 5 candles from the sweep extreme. If price makes a new extreme before the MSS, the OB moves to the new swing.
+- The box is labelled *Bearish OB* or *Bullish OB*. It stops at the killzone end, or extends right in *Extended* mode.
+- Turn it off with `InpDrawOB = false` or by unticking *Mark order blocks (OB)*.
+
+**How OB and FVG work together**
+
+- The OB sits at the top of the sell move (or the bottom of the buy move). The FVG sits inside the displacement leg below it (or above it).
+- Your **entry is always the FVG**. The OB is context:
+  - **Stop:** the stop goes above the sweep high (below the sweep low). That also places it beyond the OB, so the OB being respected = the trade idea still holds.
+  - **Confluence:** when the FVG overlaps or touches the OB, the setup is stronger.
+  - **Invalidation:** a candle **closing** through the far side of the OB means the setup has failed, even before the stop is hit. You can close the trade by hand.
+
+**Marking them by hand (TradingView drawing tools)**
+
+1. Find the liquidity sweep: a wick through a session high/low or the PDH/PDL inside the killzone.
+2. Wait for the MSS: a candle body closing through the last swing low (sell) or swing high (buy).
+3. **OB:** from the sweep extreme, step back to the last opposite-colored candle. Draw a rectangle from its high to its low and extend it right.
+4. **FVG:** in the displacement leg, find three candles where candle 1's wick and candle 3's wick don't overlap. Draw a rectangle over the empty space between them.
+5. Put a limit order at the FVG edge (or its midpoint if the FVG is taller than $5). Put the stop beyond the sweep extreme.
 
 **Display mode:**
 - **Session only (default):** every drawing stops at the end of its session (liquidity and FVG at the killzone end, trade lines at session close). The chart stays clean.

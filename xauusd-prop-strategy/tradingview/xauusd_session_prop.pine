@@ -82,6 +82,9 @@ colSSL     = input.color(color.new(#22c55e, 0), "Sell-side liquidity (lows)", gr
 colMSS     = input.color(color.new(#eab308, 0), "Market structure shift", group = grpV)
 colFvgBear = input.color(color.new(#ef4444, 80), "Bearish FVG", group = grpV)
 colFvgBull = input.color(color.new(#22c55e, 80), "Bullish FVG", group = grpV)
+showOB     = input.bool(true, "Mark order blocks (OB)", group = grpV)
+colOBBear  = input.color(color.new(#a855f7, 75), "Bearish OB", group = grpV)
+colOBBull  = input.color(color.new(#3b82f6, 75), "Bullish OB", group = grpV)
 colEntry   = input.color(color.orange, "Entry", group = grpV)
 colSL      = input.color(color.red, "Stop loss", group = grpV)
 colTP      = input.color(color.lime, "Take profit", group = grpV)
@@ -357,6 +360,29 @@ if not na(ph)
 bearFvg = low[2] > high and (low[2] - high) >= minFvg * atr and close[1] < open[1] and math.abs(close[1] - open[1]) >= dispBody * atr
 bullFvg = high[2] < low and (low - high[2]) >= minFvg * atr and close[1] > open[1] and math.abs(close[1] - open[1]) >= dispBody * atr
 
+// Order block candidates: last up-close candle (bearish OB) and last down-close candle (bullish OB)
+var int   upBar = na
+var float upHi  = na
+var float upLo  = na
+var int   dnBar = na
+var float dnHi  = na
+var float dnLo  = na
+if close > open
+    upBar := bar_index
+    upHi := high
+    upLo := low
+if close < open
+    dnBar := bar_index
+    dnHi := high
+    dnLo := low
+var int   obBar = na
+var float obHi  = na
+var float obLo  = na
+setOB(d) =>
+    int   b  = d < 0 ? upBar : dnBar
+    bool  ok = not na(b) and bar_index - b <= 5
+    [ok ? b : na, ok ? (d < 0 ? upHi : dnHi) : na, ok ? (d < 0 ? upLo : dnLo) : na]
+
 // ---------------------------------------------------------------- Model
 // 1) cancel an unfilled limit: expired, target reached first, or killzone over
 if orderLive and strategy.position_size == 0
@@ -374,6 +400,11 @@ if setDir != 0 and not orderLive and bar_index > sweepBar
     if fvgBar > 0
         postHi := na(postHi) ? high : math.max(postHi, high)
         postLo := na(postLo) ? low : math.min(postLo, low)
+    if not mssOk and (setDir < 0 ? high > sweepExt : low < sweepExt)
+        [nb, nh, nl2] = setOB(setDir)   // new extreme before the MSS -> the OB moves with it
+        obBar := nb
+        obHi := nh
+        obLo := nl2
     if setDir < 0
         sweepExt := math.max(sweepExt, high)
         legOpp := math.min(legOpp, low)
@@ -399,6 +430,9 @@ if setDir != 0 and not orderLive and bar_index > sweepBar
             if showDraw
                 line.new(mssPivBar, mssLvl, bar_index, mssLvl, color = colMSS, width = 2)
                 label.new(mssPivBar, mssLvl, "MSS", style = setDir < 0 ? label.style_label_upper_left : label.style_label_lower_left, color = noFill, textcolor = colMSS, size = size.tiny)
+                if showOB and not na(obBar)
+                    obx = box.new(obBar, obHi, bar_index, obLo, border_color = noFill, bgcolor = setDir < 0 ? colOBBear : colOBBull, extend = ext, text = setDir < 0 ? "Bearish OB" : "Bullish OB", text_size = size.tiny, text_color = color.gray, text_halign = text.align_left, text_valign = setDir < 0 ? text.align_top : text.align_bottom)
+                    liveBoxes.push(obx)
         else if bar_index - sweepBar >= maxToMSS
             setDir := 0
     if setDir != 0 and mssOk and fvgBar == 0 and bar_index > mssBar + 1
@@ -415,6 +449,10 @@ if flat and not orderLive and (armShort or armLong)
     mssPivBar := armShort ? lastSwLBar : lastSwHBar
     setMod := inNYKZ ? "NY" : "ASIA"
     sweepBar := bar_index
+    [b0, h0, l0] = setOB(setDir)
+    obBar := b0
+    obHi := h0
+    obLo := l0
     mssOk := false
     mssBar := 0
     fvgBar := 0
