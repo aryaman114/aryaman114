@@ -29,6 +29,8 @@ blow an evaluation or funded account.
 - **Auto-sync**: if a follower's position stays different from the leader's (because of a rejected
   order, a manual trade, a disconnect or a limit that never filled), the copier corrects it after
   a grace period. It cancels leftover copied orders first so the position is never doubled.
+- **Any number of follower accounts.** There is no limit, and tools for 10, 20 or 50+ accounts:
+  add many at once with a name filter, select several rows, and copy one row's rules onto the rest.
 - **Flatten followers** kill switch, **Sync now**, live equity / day P&L / drawdown floor / position
   per account, and a log in the window and on disk.
 - Copying keeps running when you close the window. Settings, high-water marks and halts survive restarts.
@@ -47,7 +49,10 @@ To remove it, delete that folder and compile again.
 ## Set up
 
 1. **Leader account**: the account you trade by hand.
-2. **Add follower** for each prop account and pick it in the *Follower account* column.
+2. Add your prop accounts. Either:
+   - press **Add accounts...**, type part of the name (e.g. `PA-` or `50K`), press **Tick all shown**,
+     then **Add**; or
+   - press **Add row** and pick the account in the *Follower account* column.
 3. Fill in each follower's rules from your prop firm's dashboard:
 
 | Column | Meaning |
@@ -75,6 +80,25 @@ To remove it, delete that folder and compile again.
 
 Test everything on **Sim** accounts first: make a few Sim accounts in the Control Center's
 Accounts tab, use one as the leader, and check sizes, mapping and halts before you go live.
+
+## Managing many accounts
+
+There is no limit on followers. With many accounts:
+
+- **Set one row up, then copy it.** Fill in one follower's ratio and rules, select it, then press
+  **Add accounts...**. New accounts get the same rules when *Copy ratio and risk rules from ...* is
+  ticked.
+- **Copy rules / Paste rules**: select a row and press **Copy rules**. Select the target rows
+  (Ctrl-click, Shift-click, or **Ctrl+A** for all) and press **Paste rules**. Account, on/off, high water
+  and halt state stay as they are on each row.
+- **Right-click** the grid to turn selected rows on or off, reset halts on them, or select all.
+- **Remove selected** and **Reset halt** work on every selected row.
+- The status line shows how many followers there are, how many are on and how many are halted.
+- Orders go to every follower before anything is logged, so the last account is not held up by the log.
+- **Set *High water* on each account** to match its prop firm dashboard. It is the one value that is
+  never copied between rows.
+- Your broker or prop firm may limit how many orders per second one login can send. If many
+  accounts share one Rithmic or Tradovate login and you see rejections, split them across logins.
 
 ## Good to know
 
@@ -105,6 +129,7 @@ Accounts tab, use one as the leader, and check sizes, mapping and halts before y
 | `PropCopyTraderAddOn.cs` | Registers the add-on, adds the menu item, holds the running engine |
 | `CopyEngine.cs` | Copying, order mirroring, auto-sync and the risk guard |
 | `CopyTraderWindow.cs` | The window, built in code with no XAML |
+| `AddAccountsWindow.cs` | The *Add accounts* picker for adding many followers at once |
 | `Models.cs` | Settings for the copier and each follower |
 | `SettingsStore.cs` | Saves settings and writes the log file |
 

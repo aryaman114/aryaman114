@@ -85,9 +85,11 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		private readonly Dictionary<Order, MirrorSnapshot>				mirrored		= new Dictionary<Order, MirrorSnapshot>(new ReferenceComparer<Order>());
 		private readonly Dictionary<FollowerConfig, FollowerSnapshot>	snapshots		= new Dictionary<FollowerConfig, FollowerSnapshot>();
 		private readonly object											snapshotLock	= new object();
+		private readonly BlockingCollection<string>						logQueue		= new BlockingCollection<string>();
 
 		private Account		leader;
 		private Thread		worker;
+		private Thread		logThread;
 		private Timer		timer;
 		private int			tickQueued;
 		private string		currentDay;
@@ -105,6 +107,24 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		#region Start / stop
 		/// <summary>Resolves accounts and starts copying. Returns null on success, otherwise the reason it could not start.</summary>
 		public string Start()
+		{
+			if (running)
+				return "Already running.";
+
+			// Logging runs on its own thread so writing to disk never delays orders, even with many followers.
+			if (logThread == null)
+			{
+				logThread = new Thread(LogLoop) { IsBackground = true, Name = "PropCopyTrader log" };
+				logThread.Start();
+			}
+
+			string error = StartCore();
+			if (error != null)
+				StopLogger();
+			return error;
+		}
+
+		private string StartCore()
 		{
 			if (running)
 				return "Already running.";
@@ -197,6 +217,14 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				snapshots.Clear();
 
 			Log("Stopped. Working orders on follower accounts were left in place.");
+			StopLogger();
+		}
+
+		private void StopLogger()
+		{
+			logQueue.CompleteAdding();
+			if (logThread != null && logThread != Thread.CurrentThread)
+				logThread.Join(2000);
 		}
 		#endregion
 
@@ -925,10 +953,35 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 
 		private void Log(string message)
 		{
-			SettingsStore.WriteLog(message);
-			Action<string> handler = LogMessage;
-			if (handler != null)
-				handler(message);
+			try
+			{
+				logQueue.Add(message);
+			}
+			catch (InvalidOperationException)
+			{
+				WriteLogLine(message);	// logger already closed
+			}
+		}
+
+		private void LogLoop()
+		{
+			foreach (string message in logQueue.GetConsumingEnumerable())
+				WriteLogLine(message);
+		}
+
+		private void WriteLogLine(string message)
+		{
+			try
+			{
+				SettingsStore.WriteLog(message);
+				Action<string> handler = LogMessage;
+				if (handler != null)
+					handler(message);
+			}
+			catch
+			{
+				// Logging must never break trading.
+			}
 		}
 		#endregion
 	}

@@ -144,6 +144,26 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		[XmlIgnore] public double DisplayFloor { get { return displayFloor; } set { SetField(ref displayFloor, value); } }
 		#endregion
 
+		/// <summary>
+		/// Copies sizing and risk rules from another follower. Account name, enabled state, high-water
+		/// mark and halt state belong to each account and are not copied.
+		/// </summary>
+		public void CopyRulesFrom(FollowerConfig source)
+		{
+			if (source == null || ReferenceEquals(source, this))
+				return;
+			Ratio				= source.Ratio;
+			Invert				= source.Invert;
+			MaxContracts		= source.MaxContracts;
+			SymbolMap			= source.SymbolMap;
+			DailyLossLimit		= source.DailyLossLimit;
+			DailyProfitTarget	= source.DailyProfitTarget;
+			TrailingMode		= source.TrailingMode;
+			TrailingDrawdown	= source.TrailingDrawdown;
+			DrawdownLockLevel	= source.DrawdownLockLevel;
+			SafetyBuffer		= source.SafetyBuffer;
+		}
+
 		public void ClearHalt()
 		{
 			Halted		= false;

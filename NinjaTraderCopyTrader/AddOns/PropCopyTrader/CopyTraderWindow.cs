@@ -27,6 +27,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		private DataGrid				grid;
 		private DataGridComboBoxColumn	accountColumn;
 		private Button					startButton;
+		private FollowerConfig			copiedRules;
 		private TextBlock				statusText;
 		private ListBox					logList;
 
@@ -137,7 +138,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				AutoGenerateColumns		= false,
 				CanUserAddRows			= false,
 				CanUserDeleteRows		= false,
-				SelectionMode			= DataGridSelectionMode.Single,
+				SelectionMode			= DataGridSelectionMode.Extended,
 				HeadersVisibility		= DataGridHeadersVisibility.Column,
 				RowHeight				= 24,
 				Margin					= new Thickness(0, 6, 0, 0)
@@ -185,6 +186,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				Width		= new DataGridLength(1, DataGridLengthUnitType.Star),
 				MinWidth	= 160
 			});
+			grid.ContextMenu = BuildContextMenu();
 			return grid;
 		}
 
@@ -193,7 +195,12 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			StackPanel bar = Bar();
 			bar.Margin = new Thickness(0, 6, 0, 0);
 
-			Button add = ActionButton("Add follower", "Add a follower account row.");
+			Button addMany = ActionButton("Add accounts...", "Pick many follower accounts at once, with a name filter (e.g. PA- or 50K).");
+			addMany.Click += OnAddAccounts;
+			bar.Children.Add(addMany);
+			lockedWhileRunning.Add(addMany);
+
+			Button add = ActionButton("Add row", "Add one empty follower row.");
 			add.Click += delegate
 			{
 				settings.Followers.Add(new FollowerConfig());
@@ -202,17 +209,20 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			bar.Children.Add(add);
 			lockedWhileRunning.Add(add);
 
-			Button remove = ActionButton("Remove selected", "Remove the selected follower row.");
-			remove.Click += delegate
-			{
-				FollowerConfig selected = grid.SelectedItem as FollowerConfig;
-				if (selected != null)
-					settings.Followers.Remove(selected);
-			};
+			Button remove = ActionButton("Remove selected", "Remove the selected follower rows (Ctrl/Shift-click to select several).");
+			remove.Click += OnRemoveSelected;
 			bar.Children.Add(remove);
 			lockedWhileRunning.Add(remove);
 
-			Button resetHalt = ActionButton("Reset halt", "Allow copying again to the selected follower after a risk halt.");
+			Button copy = ActionButton("Copy rules", "Remember the selected row's ratio and risk rules.");
+			copy.Click += OnCopyRules;
+			bar.Children.Add(copy);
+
+			Button paste = ActionButton("Paste rules", "Apply the copied rules to every selected row (Ctrl+A selects all).");
+			paste.Click += OnPasteRules;
+			bar.Children.Add(paste);
+
+			Button resetHalt = ActionButton("Reset halt", "Allow copying again to the selected followers after a risk halt.");
 			resetHalt.Click += OnResetHalt;
 			bar.Children.Add(resetHalt);
 
@@ -335,20 +345,134 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			return null;
 		}
 
-		private void OnResetHalt(object sender, RoutedEventArgs e)
+		private ContextMenu BuildContextMenu()
 		{
-			FollowerConfig selected = grid.SelectedItem as FollowerConfig;
-			if (selected == null)
+			ContextMenu menu = new ContextMenu();
+			menu.Items.Add(MakeMenuItem("Turn on selected", delegate { SetEnabled(true); }));
+			menu.Items.Add(MakeMenuItem("Turn off selected", delegate { SetEnabled(false); }));
+			menu.Items.Add(new Separator());
+			menu.Items.Add(MakeMenuItem("Copy rules", OnCopyRules));
+			menu.Items.Add(MakeMenuItem("Paste rules to selected", OnPasteRules));
+			menu.Items.Add(new Separator());
+			menu.Items.Add(MakeMenuItem("Reset halt on selected", OnResetHalt));
+			menu.Items.Add(MakeMenuItem("Select all", delegate { grid.SelectAll(); }));
+			return menu;
+		}
+
+		private static MenuItem MakeMenuItem(string header, RoutedEventHandler click)
+		{
+			MenuItem item = new MenuItem { Header = header };
+			item.Click += click;
+			return item;
+		}
+
+		private List<FollowerConfig> SelectedFollowers()
+		{
+			return grid.SelectedItems.OfType<FollowerConfig>().ToList();
+		}
+
+		private void OnAddAccounts(object sender, RoutedEventArgs e)
+		{
+			RefreshAccounts();
+			HashSet<string> taken = new HashSet<string>(settings.Followers.Select(f => f.AccountName), StringComparer.OrdinalIgnoreCase);
+			taken.Add(settings.LeaderAccountName);
+			List<string> available = accountNames.Where(n => !taken.Contains(n)).OrderBy(n => n).ToList();
+			if (available.Count == 0)
 			{
-				AddLog("Select a follower row first.");
+				AddLog("Every connected account is already the leader or a follower.");
 				return;
 			}
-			if (!selected.Halted)
+
+			FollowerConfig template = grid.SelectedItem as FollowerConfig;
+			string templateName = template == null ? null
+				: string.IsNullOrWhiteSpace(template.AccountName) ? "the selected row" : template.AccountName;
+
+			AddAccountsWindow dialog = new AddAccountsWindow(available, templateName) { Owner = this };
+			if (dialog.ShowDialog() != true || dialog.SelectedAccounts.Count == 0)
 				return;
-			string reason = selected.HaltReason;
-			selected.ClearHalt();
+
+			foreach (string name in dialog.SelectedAccounts)
+			{
+				FollowerConfig follower = new FollowerConfig { AccountName = name };
+				if (template != null && dialog.CopyRulesFromTemplate)
+					follower.CopyRulesFrom(template);
+				settings.Followers.Add(follower);
+			}
 			CopyTraderHost.Save();
-			AddLog(selected.AccountName + ": halt cleared (" + reason + "). Copying resumes with the next leader trade.");
+			AddLog("Added " + dialog.SelectedAccounts.Count + " follower(s)"
+				+ (template != null && dialog.CopyRulesFromTemplate ? " with the rules of " + templateName : string.Empty)
+				+ ". Check High water on each before starting.");
+		}
+
+		private void OnRemoveSelected(object sender, RoutedEventArgs e)
+		{
+			List<FollowerConfig> selected = SelectedFollowers();
+			if (selected.Count == 0)
+				return;
+			if (selected.Count > 1 && MessageBox.Show(this, "Remove " + selected.Count + " follower rows?", "Remove followers",
+					MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+				return;
+			foreach (FollowerConfig f in selected)
+				settings.Followers.Remove(f);
+		}
+
+		private void OnCopyRules(object sender, RoutedEventArgs e)
+		{
+			FollowerConfig source = grid.SelectedItem as FollowerConfig;
+			if (source == null)
+			{
+				AddLog("Select the row whose rules you want to copy.");
+				return;
+			}
+			grid.CommitEdit(DataGridEditingUnit.Row, true);
+			copiedRules = new FollowerConfig();
+			copiedRules.CopyRulesFrom(source);
+			AddLog("Rules copied from " + source.AccountName + ". Select rows (Ctrl+A for all) and press Paste rules.");
+		}
+
+		private void OnPasteRules(object sender, RoutedEventArgs e)
+		{
+			if (copiedRules == null)
+			{
+				AddLog("Press Copy rules on a row first.");
+				return;
+			}
+			List<FollowerConfig> targets = SelectedFollowers();
+			if (targets.Count == 0)
+				return;
+			if (MessageBox.Show(this, "Apply the copied ratio and risk rules to " + targets.Count + " follower(s)?\n\n"
+					+ "Account, on/off, high water and halt state are kept.", "Paste rules",
+					MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+				return;
+			foreach (FollowerConfig f in targets)
+				f.CopyRulesFrom(copiedRules);
+			CopyTraderHost.Save();
+			AddLog("Rules applied to " + targets.Count + " follower(s).");
+		}
+
+		private void SetEnabled(bool enabled)
+		{
+			List<FollowerConfig> targets = SelectedFollowers();
+			foreach (FollowerConfig f in targets)
+				f.Enabled = enabled;
+			AddLog((enabled ? "Turned on " : "Turned off ") + targets.Count + " follower(s).");
+		}
+
+		private void OnResetHalt(object sender, RoutedEventArgs e)
+		{
+			List<FollowerConfig> halted = SelectedFollowers().Where(f => f.Halted).ToList();
+			if (halted.Count == 0)
+			{
+				AddLog("Select the halted follower rows first.");
+				return;
+			}
+			foreach (FollowerConfig f in halted)
+			{
+				string reason = f.HaltReason;
+				f.ClearHalt();
+				AddLog(f.AccountName + ": halt cleared (" + reason + "). Copying resumes with the next leader trade.");
+			}
+			CopyTraderHost.Save();
 		}
 
 		private void OnFlattenAll(object sender, RoutedEventArgs e)
@@ -370,13 +494,21 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			bool running = CopyTraderHost.IsRunning;
 			startButton.Content		= running ? "STOP" : "START";
 			startButton.Foreground	= running ? Brushes.OrangeRed : Brushes.LimeGreen;
-			statusText.Text			= running ? "Copying from " + settings.LeaderAccountName : "Stopped";
+			statusText.Text			= (running ? "Copying from " + settings.LeaderAccountName : "Stopped") + "   |   " + FollowerSummary();
 			statusText.Foreground	= running ? Brushes.LimeGreen : Brushes.Gray;
 			accountColumn.IsReadOnly = running;
 			foreach (UIElement element in lockedWhileRunning)
 				element.IsEnabled = !running;
 		}
 		#endregion
+
+		private string FollowerSummary()
+		{
+			int total	= settings.Followers.Count(f => !string.IsNullOrWhiteSpace(f.AccountName));
+			int on		= settings.Followers.Count(f => f.Enabled && !string.IsNullOrWhiteSpace(f.AccountName));
+			int halted	= settings.Followers.Count(f => f.Halted);
+			return total + " followers, " + on + " on" + (halted > 0 ? ", " + halted + " halted" : string.Empty);
+		}
 
 		#region Refresh
 		private void RefreshAccounts()
@@ -389,7 +521,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 
 		private void RefreshStats()
 		{
-			if (startButton != null && ((string)startButton.Content == "STOP") != CopyTraderHost.IsRunning)
+			if (startButton != null)
 				UpdateRunningState();
 
 			Dictionary<FollowerConfig, FollowerSnapshot> snapshots = CopyTraderHost.IsRunning
