@@ -181,6 +181,19 @@ The chart marks the sweep, the MSS, the entry/SL/TP lines and a green **BUY** la
 
 In the full script you can get the same thing with **Trade direction = Long only**. That version keeps the liquidity targets and the prop-firm risk engine.
 
+### Short-only entry module
+
+[`tradingview/short_entry_module.pine`](tradingview/short_entry_module.pine) is the mirror image. It takes **sell trades only**:
+
+1. **Buy-side sweep** in the Asia or NY killzone: price trades above the prior NY session high (Asia), the Asia or London range high (NY), or the previous-day high. It must be the level's first break.
+2. **Bearish MSS** within 6 candles: a candle closes below the last swing low **and** below the EMA 14. If the MSS candle closes above the EMA, the chart shows *MSS above EMA - skip*.
+3. **Sell limit on the EMA 14**, re-priced every candle. It is cancelled if price doesn't touch the EMA within 8 candles or the killzone ends.
+4. **Stop** above the sweep high. **50% partial at 1R** with the stop moved to break-even, and the rest at 2R. Trades close at 02:00 (Asia) or 13:30 (NY).
+
+The chart marks the sweep, the MSS, the entry/SL/TP lines and a red **SELL** label at the fill, and the module sends the same alerts. In the full script, use **Trade direction = Short only**.
+
+Both modules use a fixed 2R final target and have no daily-loss or drawdown limits. Use them to see entries; use the full script to judge prop-firm results.
+
 ### No entries on the chart? Check the diagnostics panel
 
 The script shows a **Diagnostics** panel (top right) that counts every step. Each fill is marked with a green **BUY** or red **SELL** label.
