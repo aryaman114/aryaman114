@@ -1,6 +1,6 @@
-# XAUUSD ICT 2022 Model for Prop-Firm Accounts
+# XAUUSD Liquidity Sweep + MSS + EMA 14 Strategy for Prop-Firm Accounts
 
-A rule-based gold (XAUUSD) strategy built on the **ICT 2022 entry model** that **trades only the Asia and New York killzones**. Its risk controls are built to pass and keep prop-firm accounts (FTMO, FundedNext, The5ers and similar).
+A rule-based gold (XAUUSD) strategy built on three things: a **liquidity sweep**, a **market structure shift (MSS)** and the **15-minute EMA 14**. It **trades only the Asia and New York killzones**. Its risk controls are built to pass and keep prop-firm accounts (FTMO, FundedNext, The5ers and similar).
 
 | File | What it is |
 |---|---|
@@ -13,15 +13,14 @@ A rule-based gold (XAUUSD) strategy built on the **ICT 2022 entry model** that *
 
 ---
 
-## 1. The idea: ICT 2022 entry model
+## 1. The idea: liquidity sweep + MSS + EMA 14
 
-Each trade follows the ICT 2022 mentorship entry model, and is only taken inside the **Asia or New York killzone**:
+Every trade is taken inside the **Asia or New York killzone** and follows the same 4 steps:
 
-1. **Bias (EMA 14 on M15):** price **above** the 15-minute EMA 14 → **buy trades only**. Price **below** it → **sell trades only**.
-2. **Liquidity sweep:** price trades through a level where stops sit (a session high/low or the previous day's high/low).
-3. **Market structure shift (MSS) with displacement:** price reverses hard and **closes through the last swing point** in the other direction. The move must leave a **fair value gap (FVG)**.
-4. **Entry:** a **limit order inside the FVG**, waiting for price to retrace into it.
-5. **Exits:** stop beyond the sweep's extreme. **50% partial at 1R** and the stop moves to break-even. The **runner targets the opposite liquidity**.
+1. **Liquidity sweep:** price trades through a level where stops sit (a session high/low or the previous day's high/low).
+2. **Market structure shift (MSS):** price reverses and a candle **closes through the last swing point** in the other direction **and beyond the 15-minute EMA 14**. That close sets the direction: above the EMA → **buy only**, below → **sell only**.
+3. **Entry: pullback to the EMA 14.** After the MSS, price usually pulls back. The trade is entered when price **touches the EMA 14**.
+4. **Exits:** stop beyond the sweep's extreme. **50% partial at 1R** and the stop moves to break-even. The **runner targets the opposite liquidity**.
 
 | Killzone (New York time) | Liquidity it hunts | Close all trades at |
 |---|---|---|
@@ -39,7 +38,7 @@ The model trades **both directions**. Which side depends on which liquidity gets
 
 ### Bias: EMA 14 on the 15-minute chart (default)
 
-The bias is checked on the **M15 candle that confirms the setup** (the later of the MSS candle and the FVG candle):
+The bias is checked on the **MSS candle** (with the optional FVG / OB entry: the later of the MSS candle and the FVG candle):
 
 | Bias | Rule | Allowed setups |
 |---|---|---|
@@ -47,13 +46,13 @@ The bias is checked on the **M15 candle that confirms the setup** (the later of 
 | **Bearish** | That candle **closed below** the EMA 14 | **Sell setups only** |
 | **Neutral** | Closed exactly on the EMA | No trade |
 
-- **Settings:** `InpBiasMode = BIAS_M15_EMA` and `InpBiasEMA = 14` (EA), or *Bias filter = M15 EMA* and *M15 bias EMA length = 14* (TradingView).
+- **Settings:** `InpBiasMode = BIAS_M15_EMA` and `InpBiasEMA = 14` (EA), or *Bias filter = M15 EMA* and *EMA length = 14* (TradingView). The same EMA is used for the entry.
 - **On the chart:**
   - The EMA is drawn as a line: light blue in TradingView, or MT5's MA indicator for the EA.
   - The panel (EA) and the killzone box (TradingView) show the current state, e.g. `EMA14: price above -> BUY only`.
 - **How it fits the model:**
-  - After a sell-side sweep and a bullish MSS, the displacement candle usually closes back above the EMA 14, so buy setups pass.
-  - A weak reaction that stays below the EMA is skipped.
+  - After a sell-side sweep, the bullish MSS candle must also close above the EMA 14, so only strong reversals pass.
+  - A weak reaction that breaks structure but stays below the EMA is skipped.
 - **Other modes:** daily bias (yesterday's candle), H1 EMA 50/200, or off.
 
 <details><summary>Daily bias mode (optional)</summary>
@@ -70,13 +69,16 @@ Read from **yesterday's daily candle**:
 
 ### Sell setup (price below EMA 14)
 
-![ICT 2022 sell setup](images/ict2022-sell-setup.png)
+![Sell setup: liquidity sweep + MSS + EMA 14](images/ict2022-sell-setup.png)
 *Illustration, made-up prices.*
 
 1. **Buy-side liquidity is swept.** During the killzone, price trades **above** a session high (Asia H, London H, NY H) or the **PDH**. It must be the level's **first** trade-through. A level already taken before the killzone opened is "spent" and ignored.
 2. **Bearish MSS.** Within **6 candles (1.5 h)** of the sweep, a candle **closes below the last swing low** (a 2-bar swing point) that formed before the sweep.
-3. **Bearish FVG from displacement.** The down-move leaves a gap where candle 1's low is above candle 3's high. The middle candle must be bearish with a **body ≥ 0.8 × ATR(14)**, and the gap must be at least 0.1 × ATR.
-4. **SELL limit** at the **bottom edge of the FVG** (or at the bottom of the order block if *Entry zone = Order block*, see 7a). If the FVG is **larger than $5.00** (e.g. 2643–2649), the limit goes at its **50% level** (consequent encroachment) instead. That gives a tighter stop and a better chance of a fill. You can set the threshold with `InpLargeFVG`, or always use 50% with `InpFVGEntry`.
+3. **MSS candle closes below the EMA 14.** If it closes above the EMA, the setup is skipped.
+4. **SELL when price pulls back up and touches the EMA 14.**
+   - A sell limit sits on the EMA 14 and moves with it on every new candle, until price touches it and it fills.
+   - The limit uses the EMA value of the last closed candle.
+   - In the example: MSS at 09:00, the 09:45 candle's wick touches the EMA at 2644.7 → sell.
 5. **Stop loss:** sweep high + 0.1 × ATR. The stop is at least 0.3 × ATR, and the setup is skipped if the stop is wider than 4 × ATR.
 6. **Exits:**
    - **50% partial at 1R**, then the stop moves to break-even.
@@ -84,20 +86,21 @@ Read from **yesterday's daily candle**:
 
 ### Buy setup (price above EMA 14)
 
-![ICT 2022 buy setup](images/ict2022-buy-setup.png)
+![Buy setup: liquidity sweep + MSS + EMA 14](images/ict2022-buy-setup.png)
 *Illustration, made-up prices.*
 
 1. **Sell-side liquidity is swept.** During the killzone, price trades **below** a session low (Asia L, London L, NY L) or the **PDL**, for the first time.
 2. **Bullish MSS.** Within **6 candles** of the sweep, a candle **closes above the last swing high** that formed before the sweep.
-3. **Bullish FVG from displacement.** The up-move leaves a gap where candle 1's high is below candle 3's low. The middle candle must be bullish with a body ≥ 0.8 × ATR.
-4. **BUY limit** at the **top edge of the FVG** (or the top of the order block with *Entry zone = Order block*), or at its **50% level** if the FVG is larger than $5.00.
+3. **MSS candle closes above the EMA 14.** If it closes below the EMA, the setup is skipped.
+4. **BUY when price pulls back down and touches the EMA 14.** A buy limit sits on the EMA 14 and moves with it on every candle until it fills.
 5. **Stop loss:** sweep low − 0.1 × ATR, with the same minimum and maximum as the sell setup.
 6. **Exits:**
    - **50% partial at 1R**, then the stop moves to break-even.
    - **Runner** goes to the **nearest untaken buy-side liquidity** above (Asia H, London H, NY H or PDH), with the same 1.5R minimum, 5R cap and 2R fallback.
 
 **For both setups:**
-- The limit is **cancelled** if it isn't filled within **8 candles (2 h)**, if price reaches the target first, or when the killzone ends.
+- The EMA limit is **cancelled** if price doesn't touch the EMA within **8 candles (2 h)** of the MSS (`InpFVGExpiryBars` / *Cancel unfilled limit after N bars*), if price reaches the target first, or when the killzone ends.
+- **Entry setting:** `InpEntryZone = ZONE_EMA` (EA) or *Entry = EMA touch* (TradingView) is the default. The older FVG and order-block entries are still available as options (see 7a). They need a displacement FVG after the MSS.
 - **Optional:** a premium/discount filter. Sell only if the entry is in the upper half of the sweep leg, buy only in the lower half.
 
 ---
@@ -177,9 +180,9 @@ Both the EA and the TradingView script draw every step of the model:
 | **Liquidity source ranges** (grey dashed boxes) | Asia range, London range, prior NY session: where the levels come from |
 | **Liquidity lines** (red = highs, green = lows) | Session highs/lows and PDH/PDL. Solid = live, dashed + arrow/label = swept in the killzone, grey dotted = already taken before the killzone |
 | **MSS line** (gold) | From the swing point to the candle that closed through it |
-| **FVG box** (red = bearish, green = bullish) | The displacement gap used for the entry |
-| **OB box** (purple = bearish, blue = bullish) | The order block: the last opposite candle before the displacement. A marker, or the entry zone with *Entry zone = Order block*, see 7a |
-| **Entry / SL / TP lines** (orange / red / green) | The limit order, stop and final target with its liquidity name and R:R |
+| **FVG box** (red = bearish, green = bullish) | The displacement gap, if one forms. The entry zone only with *Entry = FVG* |
+| **OB box** (purple = bearish, blue = bullish) | The order block: the last opposite candle before the displacement. A marker, or the entry zone with *Entry = Order block*, see 7a |
+| **Entry / SL / TP lines** (orange / red / green) | The limit order, stop and final target with its liquidity name and R:R. With the EMA-touch entry they move with the EMA until the order fills |
 | **Partial line** (green dotted) | Where 50% is taken at 1R and the stop moves to break-even |
 | **Bias** (killzone box title / EA panel) | EMA 14 mode: `price above -> BUY only` or `price below -> SELL only`. Daily mode: BULLISH / BEARISH / NEUTRAL |
 | **EMA 14 line** (light blue) | The M15 bias EMA |
@@ -188,9 +191,7 @@ Both the EA and the TradingView script draw every step of the model:
 
 The EA and the TradingView script mark both zones for you. The rules below are what they use, so you can also find the zones by hand on an M15 chart.
 
-In the setup images, the **dashed purple box (sell) / dashed blue box (buy)** is the OB, on the sweep candle. The red / green box just next to it is the FVG used for the entry.
-
-![Sell setup with OB and FVG](images/ict2022-sell-setup.png)
+> With the default **EMA-touch entry**, the FVG and OB are **not needed**. They are still drawn when they appear (OB marking can be turned off), and they become the entry zone only if you pick *Entry = FVG* or *Order block*.
 
 **Fair value gap (FVG): three candles, a gap between candle 1 and candle 3**
 
@@ -225,23 +226,24 @@ In the setup images, the **dashed purple box (sell) / dashed blue box (buy)** is
 **How OB and FVG work together**
 
 - The OB sits at the top of the sell move (or the bottom of the buy move). The FVG sits inside the displacement leg below it (or above it).
-- By default the **entry is the FVG** and the OB is context (see *Entry zone* below to enter on the OB instead):
+- With *Entry = FVG*, the FVG is the entry and the OB is context (see *Entry zone* below to enter on the OB instead):
   - **Stop:** the stop goes above the sweep high (below the sweep low). That also places it beyond the OB, so the OB being respected = the trade idea still holds.
   - **Confluence:** when the FVG overlaps or touches the OB, the setup is stronger.
   - **Invalidation:** a candle **closing** through the far side of the OB means the setup has failed, even before the stop is hit. You can close the trade by hand.
 
-**Entry zone: FVG or order block**
+**Entry zone options: EMA touch (default), FVG or order block**
 
 | Setting | EA | TradingView | Limit order goes at |
 |---|---|---|---|
-| **FVG** (default) | `InpEntryZone = ZONE_FVG` | *Entry zone = FVG* | FVG near edge: bottom for a sell, top for a buy |
-| **Order block** | `InpEntryZone = ZONE_OB` | *Entry zone = Order block* | OB near edge: OB **low** for a sell, OB **high** for a buy |
+| **EMA touch** (default) | `InpEntryZone = ZONE_EMA` | *Entry = EMA touch* | On the EMA 14, re-priced every candle until price touches it. No FVG needed |
+| **FVG** | `InpEntryZone = ZONE_FVG` | *Entry = FVG* | FVG near edge: bottom for a sell, top for a buy |
+| **Order block** | `InpEntryZone = ZONE_OB` | *Entry = Order block* | OB near edge: OB **low** for a sell, OB **high** for a buy |
 
-- Both modes need the full model first: sweep, MSS **and** a displacement FVG. With *Order block*, the FVG is the confirmation and the order sits deeper, at the OB.
+- The FVG and OB modes need the full model first: sweep, MSS **and** a displacement FVG. With *Order block*, the FVG is the confirmation and the order sits deeper, at the OB.
 - *Entry inside the zone* (`InpFVGEntry` / *Edge* or *50% (CE)*) and the **$5 large-zone rule** (`InpLargeFVG`) work for both zones. An OB taller than $5 is entered at its 50% level (the "mean threshold").
 - The stop stays beyond the sweep extreme, so it is always beyond the OB too. Targets, partial, break-even and risk rules are unchanged.
 - The OB is always drawn when it is the entry zone, even with OB marking turned off.
-- The chart's entry label shows the zone used, e.g. `SELL limit OB edge 2647.40` or `BUY limit FVG 50% 2630.00`.
+- The chart's entry label shows the entry used, e.g. `SELL limit EMA14 touch 2644.67`, `SELL limit OB edge 2647.40` or `BUY limit FVG 50% 2630.00`.
 
 | | FVG entry | OB entry |
 |---|---|---|
@@ -276,7 +278,7 @@ Other drawing settings:
 1. **Backtest** in the MT5 Strategy Tester. Use *Every tick based on real ticks*, 2+ years, your prop firm's broker data, and real commission. Look for:
    - Profit factor > 1.3, max drawdown well under 8%, worst losing day under 3%.
    - Results that hold up **per session**. Test Asia only, then NY only (toggle `InpAsiaEnabled` / `InpNYEnabled`).
-   - Compare different large-FVG thresholds ($3 / $5 / $8) FVG vs order-block entry, edge vs always-50% entry, liquidity target vs fixed 2R, partial on/off, and EMA 14 bias vs daily bias vs off.
+   - Compare different large-FVG thresholds ($3 / $5 / $8) EMA-touch vs FVG vs order-block entry, edge vs always-50% entry, liquidity target vs fixed 2R, partial on/off, and EMA 14 bias vs daily bias vs off.
 2. **Out-of-sample:** tune on e.g. 2023–2024, then confirm on 2025–2026 without changing anything. If it only works on the tuned period, it is curve-fit.
 3. **Forward test 2–4 weeks on a free trial or demo** from the same prop firm, to confirm their spreads, execution and server time.
 4. **Read your firm's rules.** Check news trading, minimum trading days, consistency rules, EA/copy-trading permissions and whether the daily loss counts from balance or equity. Then adjust the inputs.

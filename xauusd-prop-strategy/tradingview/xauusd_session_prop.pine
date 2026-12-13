@@ -1,12 +1,12 @@
 //@version=6
-// XAUUSD ICT 2022 entry model for prop-firm accounts - Asia + New York killzones only.
+// XAUUSD liquidity sweep + MSS + EMA 14 strategy for prop-firm accounts - Asia + New York killzones only.
 //  1. Liquidity sweep : price trades through a session high/low or previous-day high/low
-//  2. MSS             : a close through the last swing point, with displacement
-//  3. Entry           : limit order in the displacement FVG, or in the order block (OB) - see "Entry zone"
+//  2. MSS             : a close through the last swing point, beyond the EMA 14
+//  3. Entry           : when price pulls back and touches the EMA 14 (or FVG / OB limit - see "Entry")
 //  4. Exits           : 50% partial at 1R (stop to break-even), runner to the opposite liquidity
 //  Filters: bias (default: 15-minute close above EMA 14 = buys only, below = sells only). Risk drops after a losing trade. Max 2 trades per day.
-// Use on XAUUSD, 15-minute chart. All session times are New York time.
-strategy("XAUUSD ICT 2022 Model - Asia + NY (Prop)", shorttitle = "XAU ICT2022 Prop", overlay = true,
+// Use on XAUUSD, 15-minute chart (the EMA is calculated on the chart timeframe). All session times are New York time.
+strategy("XAUUSD Sweep + MSS + EMA14 - Asia + NY (Prop)", shorttitle = "XAU Sweep MSS EMA14", overlay = true,
      initial_capital = 100000, currency = currency.USD, pyramiding = 0,
      default_qty_type = strategy.fixed, default_qty_value = 1,
      commission_type = strategy.commission.cash_per_contract, commission_value = 0.07,
@@ -31,7 +31,7 @@ swingK    = input.int(2, "Swing strength (bars each side)", minval = 1, group = 
 maxToMSS  = input.int(6, "Max bars from sweep to MSS", minval = 1, group = grpI)
 dispBody  = input.float(0.8, "Displacement candle body (ATR x)", minval = 0.0, step = 0.1, group = grpI)
 minFvg    = input.float(0.1, "Min FVG size (ATR x)", minval = 0.0, step = 0.05, group = grpI)
-entryZone = input.string("FVG", "Entry zone", options = ["FVG", "Order block"], group = grpI, tooltip = "Order block = deeper entry at the last opposite candle before the displacement. The FVG is still required as confirmation.")
+entryZone = input.string("EMA touch", "Entry", options = ["EMA touch", "FVG", "Order block"], group = grpI, tooltip = "EMA touch = after the MSS, a limit order sits on the EMA and fills when price pulls back to it (no FVG needed). FVG / Order block = limit in the displacement FVG or the order block (FVG required).")
 entryMode = input.string("Edge", "Entry inside the zone", options = ["Edge", "50% (CE)"], group = grpI)
 largeFvg  = input.float(5.0, "Zone larger than this ($) -> enter at 50% (0 = off)", minval = 0.0, step = 0.5, group = grpI)
 slBuf     = input.float(0.1, "SL buffer beyond sweep (ATR x)", minval = 0.0, step = 0.05, group = grpI)
@@ -46,7 +46,7 @@ fvgExpiry = input.int(8, "Cancel unfilled limit after N bars", minval = 1, group
 usePD     = input.bool(true, "Previous-day high/low as liquidity", group = grpI)
 premDisc  = input.bool(false, "Premium/discount filter", group = grpI)
 biasMode  = input.string("M15 EMA", "Bias filter", options = ["M15 EMA", "Daily", "H1 EMA", "Off"], group = grpI, tooltip = "M15 EMA: 15-minute close above the EMA = buy trades only, below = sell trades only.")
-biasEmaLen = input.int(14, "M15 bias EMA length", minval = 1, group = grpI)
+biasEmaLen = input.int(14, "EMA length (bias + EMA-touch entry)", minval = 1, group = grpI)
 showEma   = input.bool(true, "Show the M15 bias EMA", group = grpI)
 tradeNeut = input.bool(false, "Daily bias neutral: trade both directions", group = grpI)
 emaFast   = input.int(50, "H1 bias fast EMA", group = grpI)
@@ -92,7 +92,8 @@ colEntry   = input.color(color.orange, "Entry", group = grpV)
 colSL      = input.color(color.red, "Stop loss", group = grpV)
 colTP      = input.color(color.lime, "Take profit", group = grpV)
 
-ext    = extendDraw ? extend.right : extend.none
+ext      = extendDraw ? extend.right : extend.none
+emaEntry = entryZone == "EMA touch"
 noFill = color.new(color.white, 100)
 
 // ---------------------------------------------------------------- Prop-firm guards
@@ -172,6 +173,7 @@ var int    mssBar    = 0
 var float  fvgTop    = na
 var float  fvgBot    = na
 var int    fvgBar    = 0
+var int    confBar   = 0       // bar that confirmed the setup (MSS for EMA entry, else FVG)
 var float  postHi    = na      // high/low traded since the FVG formed
 var float  postLo    = na
 var bool   orderLive = false
@@ -272,7 +274,7 @@ h1Slow = request.security(syminfo.tickerid, "60", ta.ema(close, emaSlow)[1], loo
 emaBias = c15 > ema15 ? 1 : c15 < ema15 ? -1 : 0
 biasNow = biasMode == "M15 EMA" ? emaBias : biasMode == "Daily" ? dailyBias : biasMode == "H1 EMA" ? (h1Fast > h1Slow ? 1 : h1Fast < h1Slow ? -1 : 0) : 0
 biasTxt = biasMode == "Off" ? "bias off" : biasMode == "M15 EMA" ? ("EMA" + str.tostring(biasEmaLen) + (biasNow > 0 ? ": price above -> BUY only" : biasNow < 0 ? ": price below -> SELL only" : ": on the EMA -> no trade")) : biasNow > 0 ? "bias BULLISH" : biasNow < 0 ? "bias BEARISH" : "bias NEUTRAL"
-plot(showEma and biasMode == "M15 EMA" ? ema15 : na, "M15 bias EMA", color = color.new(#38bdf8, 0), linewidth = 2)
+plot(showEma and (biasMode == "M15 EMA" or emaEntry) ? ema15 : na, "EMA (bias + entry)", color = color.new(#38bdf8, 0), linewidth = 2)
 
 // ---------------------------------------------------------------- Killzone drawings
 var box   kzBox = na
@@ -395,7 +397,7 @@ setOB(d) =>
 if orderLive and strategy.position_size == 0
     kzOn = ordMod == "ASIA" ? inAsiaKZ : inNYKZ
     ranAway = ordId == "ICT S" ? low <= tgtPx : high >= tgtPx
-    if bar_index - fvgBar > fvgExpiry or ranAway or not kzOn or targetHit
+    if bar_index - confBar > fvgExpiry or ranAway or not kzOn or targetHit
         strategy.cancel(ordId)
         orderLive := false
         setDir := 0
@@ -442,8 +444,8 @@ if setDir != 0 and not orderLive and bar_index > sweepBar
                     liveBoxes.push(obx)
         else if bar_index - sweepBar >= maxToMSS
             setDir := 0
-    if setDir != 0 and mssOk and fvgBar == 0 and bar_index > mssBar + 1
-        setDir := 0     // MSS without displacement FVG -> no trade
+    if setDir != 0 and mssOk and fvgBar == 0 and bar_index > mssBar + 1 and not emaEntry
+        setDir := 0     // FVG / OB entry: MSS without displacement FVG -> no trade
 
 // 3) arm a new setup on a fresh liquidity sweep
 armShort = bslSweep and not sslSweep and not na(lastSwL)
@@ -468,16 +470,23 @@ if flat and not orderLive and (armShort or armLong)
     postHi := na
     postLo := na
 
-// 4) place the limit order once sweep + MSS + FVG are all in
-if setDir != 0 and not orderLive and flat and mssOk and fvgBar > 0
+// 4) place the limit order once sweep + MSS (+ FVG for FVG/OB entries) are in.
+//    EMA touch: placed on the MSS candle's close, then re-priced to the EMA every bar until filled.
+emaLine = ta.ema(close, biasEmaLen)
+var array<label> tradeLabels = array.new<label>()
+if setDir != 0 and flat and mssOk and (emaEntry ? true : (fvgBar > 0 and not orderLive))
     isShort = setDir < 0
-    // entry zone: the FVG, or the order block (deeper, better price, fewer fills)
+    firstPlace = not orderLive
+    cBar = emaEntry ? mssBar : fvgBar
+    // EMA entry: the MSS candle must close on the trade side of the EMA
+    emaSideOk = not emaEntry or bar_index != mssBar or (isShort ? close < emaLine : close > emaLine)
+    // entry zone: EMA, FVG, or order block (deeper, better price, fewer fills)
     obEntry = entryZone == "Order block"
     zTop = obEntry ? obHi : fvgTop
     zBot = obEntry ? obLo : fvgBot
     // large zone (> largeFvg in price, e.g. $5) -> 50% (CE / mean threshold), else the chosen mode
-    useCE = entryMode != "Edge" or (largeFvg > 0 and zTop - zBot > largeFvg)
-    entry = useCE ? (zTop + zBot) / 2 : (isShort ? zBot : zTop)
+    useCE = not emaEntry and (entryMode != "Edge" or (largeFvg > 0 and zTop - zBot > largeFvg))
+    entry = emaEntry ? emaLine : useCE ? (zTop + zBot) / 2 : (isShort ? zBot : zTop)
     sl = isShort ? sweepExt + slBuf * atr : sweepExt - slBuf * atr
     risk = isShort ? sl - entry : entry - sl
     if risk > 0 and risk < minSl * atr
@@ -511,14 +520,15 @@ if setDir != 0 and not orderLive and flat and mssOk and fvgBar > 0
     eqm = (sweepExt + legOpp) / 2
     pdOk = not premDisc or (isShort ? entry >= eqm : entry <= eqm)
     biasOk = biasMode == "Off" or (biasNow == 0 ? (biasMode == "Daily" and tradeNeut) : (isShort ? biasNow < 0 : biasNow > 0))
-    untouched = isShort ? (na(postHi) or postHi < entry) and (na(postLo) or postLo > tp) : (na(postLo) or postLo > entry) and (na(postHi) or postHi < tp)
+    untouched = emaEntry or (isShort ? (na(postHi) or postHi < entry) and (na(postLo) or postLo > tp) : (na(postLo) or postLo > entry) and (na(postHi) or postHi < tp))
     priceOk = isShort ? close < entry : close > entry
     q = risk > 0 ? qtyFor(risk, riskNow) : 0.0
     kzOn = setMod == "ASIA" ? asiaOk : nyOk
-    if not na(entry) and risk > 0 and risk <= maxSl * atr and pdOk and biasOk and untouched and priceOk and q > 0 and kzOn and bar_index - fvgBar <= fvgExpiry
+    if not na(entry) and emaSideOk and risk > 0 and risk <= maxSl * atr and pdOk and biasOk and untouched and priceOk and q > 0 and kzOn and bar_index - cBar <= fvgExpiry
         ordId := isShort ? "ICT S" : "ICT L"
-        strategy.entry(ordId, isShort ? strategy.short : strategy.long, qty = q, limit = entry)
+        strategy.entry(ordId, isShort ? strategy.short : strategy.long, qty = q, limit = entry)   // same id -> order is re-priced
         orderLive := true
+        confBar := cBar
         ordMod := setMod
         entryPx := entry
         stopPx := sl
@@ -526,18 +536,36 @@ if setDir != 0 and not orderLive and flat and mssOk and fvgBar > 0
         riskPx := risk
         tgtName := tName
         if showDraw
-            tradeLines.clear()
-            tradeLines.push(line.new(fvgBar, entry, bar_index, entry, color = colEntry, width = 2, extend = ext))
-            tradeLines.push(line.new(fvgBar, sl, bar_index, sl, color = colSL, extend = ext))
-            tradeLines.push(line.new(fvgBar, tp, bar_index, tp, color = colTP, extend = ext))
-            label.new(fvgBar, entry, (isShort ? "SELL limit " : "BUY limit ") + (obEntry ? "OB " : "FVG ") + (useCE ? "50% " : "edge ") + str.tostring(entry, format.mintick), style = isShort ? label.style_label_upper_left : label.style_label_lower_left, color = noFill, textcolor = colEntry, size = size.tiny)
-            label.new(fvgBar, sl, "SL " + str.tostring(sl, format.mintick), style = isShort ? label.style_label_lower_left : label.style_label_upper_left, color = noFill, textcolor = colSL, size = size.tiny)
-            label.new(fvgBar, tp, "TP " + tName + " " + str.tostring(tp, format.mintick), style = isShort ? label.style_label_upper_left : label.style_label_lower_left, color = noFill, textcolor = colTP, size = size.tiny)
-            if partialR > 0
-                pp = isShort ? entry - partialR * risk : entry + partialR * risk
-                tradeLines.push(line.new(fvgBar, pp, bar_index, pp, color = colTP, style = line.style_dotted, extend = ext))
-                label.new(fvgBar, pp, "Partial " + str.tostring(partialPct) + "% at " + str.tostring(partialR) + "R, SL to BE", style = isShort ? label.style_label_upper_left : label.style_label_lower_left, color = noFill, textcolor = colTP, size = size.tiny)
+            pp = isShort ? entry - partialR * risk : entry + partialR * risk
+            eTxt = (isShort ? "SELL limit " : "BUY limit ") + (emaEntry ? "EMA" + str.tostring(biasEmaLen) + " touch " : (obEntry ? "OB " : "FVG ") + (useCE ? "50% " : "edge ")) + str.tostring(entry, format.mintick)
+            sTxt = "SL " + str.tostring(sl, format.mintick)
+            tTxt = "TP " + tName + " " + str.tostring(tp, format.mintick)
+            pTxt = "Partial " + str.tostring(partialPct) + "% at " + str.tostring(partialR) + "R, SL to BE"
+            if firstPlace
+                tradeLines.clear()
+                tradeLabels.clear()
+                tradeLines.push(line.new(cBar, entry, bar_index, entry, color = colEntry, width = 2, extend = ext))
+                tradeLines.push(line.new(cBar, sl, bar_index, sl, color = colSL, extend = ext))
+                tradeLines.push(line.new(cBar, tp, bar_index, tp, color = colTP, extend = ext))
+                tradeLabels.push(label.new(cBar, entry, eTxt, style = isShort ? label.style_label_upper_left : label.style_label_lower_left, color = noFill, textcolor = colEntry, size = size.tiny))
+                tradeLabels.push(label.new(cBar, sl, sTxt, style = isShort ? label.style_label_lower_left : label.style_label_upper_left, color = noFill, textcolor = colSL, size = size.tiny))
+                tradeLabels.push(label.new(cBar, tp, tTxt, style = isShort ? label.style_label_upper_left : label.style_label_lower_left, color = noFill, textcolor = colTP, size = size.tiny))
+                if partialR > 0
+                    tradeLines.push(line.new(cBar, pp, bar_index, pp, color = colTP, style = line.style_dotted, extend = ext))
+                    tradeLabels.push(label.new(cBar, pp, pTxt, style = isShort ? label.style_label_upper_left : label.style_label_lower_left, color = noFill, textcolor = colTP, size = size.tiny))
+            else if tradeLines.size() >= 3 and tradeLabels.size() >= 3
+                // EMA entry re-priced: move the lines and labels with it
+                prices = array.from(entry, sl, tp, pp)
+                texts  = array.from(eTxt, sTxt, tTxt, pTxt)
+                for i = 0 to math.min(tradeLines.size(), tradeLabels.size()) - 1
+                    line.set_y1(tradeLines.get(i), prices.get(i))
+                    line.set_y2(tradeLines.get(i), prices.get(i))
+                    label.set_y(tradeLabels.get(i), prices.get(i))
+                    label.set_text(tradeLabels.get(i), texts.get(i))
     else
+        if orderLive
+            strategy.cancel(ordId)
+            orderLive := false
         setDir := 0
 
 // 5) manage the open position

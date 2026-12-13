@@ -3,16 +3,18 @@
 //|  XAUUSD ICT 2022 entry model for prop-firm accounts.             |
 //|  Trades ONLY the Asia and New York killzones:                    |
 //|   1. Liquidity sweep of a session high/low or PDH/PDL            |
-//|   2. Market structure shift (MSS) with displacement              |
-//|   3. Limit entry in the fair value gap (FVG) of the displacement |
+//|   2. Market structure shift (MSS) closing beyond the M15 EMA 14  |
+//|   3. Entry when price pulls back and touches the EMA 14          |
+//|      (optional: FVG or order-block limit entry instead)          |
 //|   4. Partial at 1R, runner to the opposite liquidity             |
-//|  Filters: daily bias. Risk drops after a loss.                   |
+//|  Bias: M15 close above EMA 14 = buys, below = sells.             |
+//|  Risk drops after a loss.                                        |
 //|  Prop-firm guards: daily loss limit, max drawdown, profit target,|
 //|  news filter, spread filter, trade caps, session flattening.     |
 //+------------------------------------------------------------------+
 #property copyright "aryaman114"
-#property version   "3.00"
-#property description "XAUUSD ICT 2022 model EA (sweep -> MSS -> FVG entry)"
+#property version   "3.10"
+#property description "XAUUSD EA: liquidity sweep -> MSS -> EMA 14 pullback entry"
 #property description "built for prop-firm rules. Trades ONLY Asia and NY killzones."
 
 #include <Trade/Trade.mqh>
@@ -47,7 +49,8 @@ enum ENUM_FVG_ENTRY
 enum ENUM_ENTRY_ZONE
   {
    ZONE_FVG = 0, // Fair value gap (FVG)
-   ZONE_OB  = 1  // Order block (OB) - deeper entry, FVG still required as confirmation
+   ZONE_OB  = 1, // Order block (OB) - deeper entry, FVG still required as confirmation
+   ZONE_EMA = 2  // EMA touch: after the MSS, limit order on the EMA (no FVG needed)
   };
 
 //+------------------------------------------------------------------+
@@ -89,7 +92,7 @@ input int             InpSwingStrength  = 2;              // Swing point strengt
 input int             InpMaxBarsToMSS   = 6;              // Max bars from sweep to MSS (6 x M15 = 1.5 h)
 input double          InpDispBodyATR    = 0.8;            // Displacement candle body >= ATR x
 input double          InpMinFVGATR      = 0.1;            // Min FVG size (ATR x)
-input ENUM_ENTRY_ZONE InpEntryZone      = ZONE_FVG;       // Entry zone: FVG or order block
+input ENUM_ENTRY_ZONE InpEntryZone      = ZONE_EMA;       // Entry: EMA touch after MSS, FVG or order block
 input ENUM_FVG_ENTRY  InpFVGEntry       = FVG_ENTRY_EDGE; // Limit-order price inside the zone
 input double          InpLargeFVG       = 5.0;            // Zone (FVG/OB) larger than this ($ price) -> enter at its 50% (0 = off)
 input double          InpSLBufferATR    = 0.1;            // SL buffer beyond the sweep extreme (ATR x)
@@ -104,7 +107,7 @@ input int             InpFVGExpiryBars  = 8;              // Cancel unfilled lim
 input bool            InpUsePDLevels    = true;           // Previous-day high/low as liquidity
 input bool            InpPremiumDiscount = false;         // Sell only in premium / buy only in discount
 input ENUM_BIAS_MODE  InpBiasMode       = BIAS_M15_EMA;   // Bias filter
-input int             InpBiasEMA        = 14;             // M15 bias EMA period (price above = buy, below = sell)
+input int             InpBiasEMA        = 14;             // EMA period: M15 bias (above = buy, below = sell) and EMA-touch entry
 input bool            InpShowBiasEMA    = true;           // Show the M15 bias EMA on the chart
 input bool            InpTradeNeutral   = false;          // Daily bias neutral: trade both directions
 input int             InpBiasFastEMA    = 50;             // H1 bias fast EMA
@@ -180,6 +183,7 @@ struct IctSetup
 
 CTrade   g_trade;
 int      hATR = INVALID_HANDLE, hFastEMA = INVALID_HANDLE, hSlowEMA = INVALID_HANDLE, hBiasEMA = INVALID_HANDLE;
+int      hEntryEMA = INVALID_HANDLE;
 string   g_emaName = "";
 datetime g_lastBar[2] = {0, 0};
 string   g_gv     = "";   // global-variable prefix (state survives restarts)
@@ -479,6 +483,13 @@ int EmaBiasAt(const datetime t)
    if(c == 0 || e == EMPTY_VALUE)
       return 0;
    return c > e ? 1 : (c < e ? -1 : 0);
+  }
+
+// EMA (InpBiasEMA) on the entry timeframe, at the closed bar that opens at t
+double EmaOn(const datetime t)
+  {
+   int sh = iBarShift(_Symbol, InpEntryTF, t, false);
+   return sh < 0 ? EMPTY_VALUE : Buf(hEntryEMA, 0, sh);
   }
 
 int CurrentBias(const datetime kzStart)
@@ -1217,7 +1228,8 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
             ob = i;
             break;
            }
-      bool obEntry = (InpEntryZone == ZONE_OB);
+      bool obEntry  = (InpEntryZone == ZONE_OB);
+      bool emaEntry = (InpEntryZone == ZONE_EMA);
       if(obEntry && ob < 0)
          continue;
       if(draw && (InpDrawOB || obEntry))
@@ -1243,9 +1255,9 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
            }
       if(j < 0 && m + 1 < n && FVGAt(r, m + 1, dir, atr, top, bot))
          j = m + 1;
-      if(j < 0)
-         continue;
-      if(draw)
+      if(j < 0 && !emaEntry)
+         continue;               // FVG / OB entries need the displacement FVG
+      if(draw && j >= 0)
         {
          string fn = ObjKey("FVG", kzStart, tag);
          DrawRect(fn, r[j - 2].time, top, InpDrawExtended ? FarRight(kzEnd) : kzEnd, bot,
@@ -1253,10 +1265,38 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
          DrawText(fn + "_t", r[j - 2].time, top, dir < 0 ? "Bearish FVG" : "Bullish FVG", clrSilver, ANCHOR_LEFT_LOWER);
         }
 
-      // sweep extreme and opposite end of the leg (sweep -> FVG)
+      // confirmation bar: the MSS candle (EMA entry) or the later of MSS and FVG
+      int cb = emaEntry ? m : MathMax(m, j);
+
+      // EMA entry: the MSS candle must close on the trade side of the EMA, then a limit
+      // order sits on the EMA (re-priced every bar) until price pulls back and touches it.
+      int    touch = -1;
+      double emaPx = 0.0;
+      if(emaEntry)
+        {
+         double em = EmaOn(r[m].time);
+         if(em == EMPTY_VALUE || (dir > 0 ? r[m].close <= em : r[m].close >= em))
+            continue;
+         for(int i = m + 1; i < n; i++)
+           {
+            double e = EmaOn(r[i - 1].time);   // the limit price during bar i
+            if(e != EMPTY_VALUE && (dir > 0 ? r[i].low <= e : r[i].high >= e))
+              {
+               touch = i;
+               emaPx = e;
+               break;
+              }
+           }
+         if(touch < 0)
+            emaPx = EmaOn(r[n - 1].time);      // live: limit for the bar now forming
+         if(emaPx == EMPTY_VALUE)
+            continue;
+        }
+
+      // sweep extreme and opposite end of the leg (sweep -> confirmation)
       double ext = (dir < 0) ? r[s].high : r[s].low;
       double opp = (dir < 0) ? r[s].low : r[s].high;
-      for(int i = s; i <= MathMax(m, j); i++)
+      for(int i = s; i <= cb; i++)
         {
          ext = (dir < 0) ? MathMax(ext, r[i].high) : MathMin(ext, r[i].low);
          opp = (dir < 0) ? MathMin(opp, r[i].low) : MathMax(opp, r[i].high);
@@ -1264,11 +1304,11 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
 
       // 5) orders
       // entry zone: the FVG, or the order block (deeper, better price, fewer fills)
-      double zTop  = obEntry ? r[ob].high : top;
+      double zTop  = obEntry ? r[ob].high : top;   // (unused with the EMA entry)
       double zBot  = obEntry ? r[ob].low : bot;
       // large zone (> InpLargeFVG in price, e.g. $5) -> 50% (CE / mean threshold), else the chosen mode
-      bool   useCE = (InpFVGEntry == FVG_ENTRY_CE) || (InpLargeFVG > 0 && zTop - zBot > InpLargeFVG);
-      double entry = useCE ? (zTop + zBot) / 2.0 : (dir < 0 ? zBot : zTop);
+      bool   useCE = !emaEntry && ((InpFVGEntry == FVG_ENTRY_CE) || (InpLargeFVG > 0 && zTop - zBot > InpLargeFVG));
+      double entry = emaEntry ? emaPx : (useCE ? (zTop + zBot) / 2.0 : (dir < 0 ? zBot : zTop));
       double buf   = InpSLBufferATR * atr;
       double sl    = (dir < 0) ? ext + buf : ext - buf;
       double risk  = (dir < 0) ? sl - entry : entry - sl;
@@ -1290,19 +1330,19 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
          if(dir < 0 ? (entry < eqm) : (entry > eqm))
             continue;
         }
-      if(!BiasAllows(dir, kzStart, r[MathMax(m, j)].time))
+      if(!BiasAllows(dir, kzStart, r[cb].time))
          continue;
 
       if(draw)
         {
-         datetime a  = r[j].time;
+         datetime a  = r[cb].time;
          string   en = ObjKey("EN", kzStart, tag);
          string   sn = ObjKey("SL", kzStart, tag);
          string   tn = ObjKey("TP", kzStart, tag);
          DrawLine(en, a, flatEnd, entry, InpColEntry, STYLE_SOLID, 1, InpDrawExtended);
          DrawLine(sn, a, flatEnd, sl, InpColSL, STYLE_SOLID, 1, InpDrawExtended);
          DrawLine(tn, a, flatEnd, tp, InpColTP, STYLE_SOLID, 1, InpDrawExtended);
-         DrawText(en + "_t", a, entry, (dir > 0 ? "BUY limit " : "SELL limit ") + (obEntry ? "OB " : "FVG ") + (useCE ? "50% " : "edge ") + DoubleToString(entry, _Digits),
+         DrawText(en + "_t", a, entry, (dir > 0 ? "BUY limit " : "SELL limit ") + (emaEntry ? StringFormat("EMA%d touch ", InpBiasEMA) : (obEntry ? "OB " : "FVG ") + (useCE ? "50% " : "edge ")) + DoubleToString(entry, _Digits),
                   InpColEntry, dir > 0 ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
          DrawText(sn + "_t", a, sl, "SL " + DoubleToString(sl, _Digits), InpColSL,
                   dir > 0 ? ANCHOR_LEFT_UPPER : ANCHOR_LEFT_LOWER);
@@ -1318,26 +1358,26 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
            }
         }
 
-      // 6) still valid: not expired, FVG not yet retraced into, target not already hit
-      bool ok = (n - 1 - j) <= InpFVGExpiryBars;
-      for(int i = j + 1; i < n && ok; i++)
+      // 6) still valid: not expired, entry not yet touched, target not already hit
+      bool ok = (n - 1 - cb) <= InpFVGExpiryBars && touch < 0;
+      for(int i = cb + 1; i < n && ok; i++)
         {
-         if(dir < 0 && (r[i].high >= entry || r[i].low <= tp))
+         if(dir < 0 && ((!emaEntry && r[i].high >= entry) || r[i].low <= tp))
             ok = false;
-         if(dir > 0 && (r[i].low <= entry || r[i].high >= tp))
+         if(dir > 0 && ((!emaEntry && r[i].low <= entry) || r[i].high >= tp))
             ok = false;
         }
       if(!ok)
          continue;
 
-      if(!best.valid || r[j].time > best.fvgTime)
+      if(!best.valid || r[cb].time > best.fvgTime)
         {
          best.valid   = true;
          best.dir     = dir;
          best.entry   = entry;
          best.sl      = sl;
          best.tp      = tp;
-         best.fvgTime = r[j].time;
+         best.fvgTime = r[cb].time;
          best.name    = lv[L].name;
         }
      }
@@ -1696,7 +1736,9 @@ int OnInit()
    hFastEMA = iMA(_Symbol, PERIOD_H1, InpBiasFastEMA, 0, MODE_EMA, PRICE_CLOSE);
    hSlowEMA = iMA(_Symbol, PERIOD_H1, InpBiasSlowEMA, 0, MODE_EMA, PRICE_CLOSE);
    hBiasEMA = iMA(_Symbol, PERIOD_M15, InpBiasEMA, 0, MODE_EMA, PRICE_CLOSE);
-   if(hATR == INVALID_HANDLE || hFastEMA == INVALID_HANDLE || hSlowEMA == INVALID_HANDLE || hBiasEMA == INVALID_HANDLE)
+   hEntryEMA = iMA(_Symbol, InpEntryTF, InpBiasEMA, 0, MODE_EMA, PRICE_CLOSE);
+   if(hATR == INVALID_HANDLE || hFastEMA == INVALID_HANDLE || hSlowEMA == INVALID_HANDLE || hBiasEMA == INVALID_HANDLE ||
+      hEntryEMA == INVALID_HANDLE)
      {
       Print("Failed to create indicator handles");
       return INIT_FAILED;
@@ -1714,7 +1756,7 @@ int OnInit()
       GVSet("bhwm", MathMax(GVGet("init", 0), AccountInfoDouble(ACCOUNT_BALANCE)));
 
    // show the bias EMA on the chart (live only; the tester shows the EA's indicators by itself)
-   if(InpBiasMode == BIAS_M15_EMA && InpShowBiasEMA && !MQLInfoInteger(MQL_TESTER) && _Period == PERIOD_M15)
+   if((InpBiasMode == BIAS_M15_EMA || InpEntryZone == ZONE_EMA) && InpShowBiasEMA && !MQLInfoInteger(MQL_TESTER) && _Period == PERIOD_M15)
      {
       if(ChartIndicatorAdd(0, 0, hBiasEMA))
          g_emaName = ChartIndicatorName(0, 0, ChartIndicatorsTotal(0, 0) - 1);
@@ -1735,6 +1777,7 @@ void OnDeinit(const int reason)
       ChartIndicatorDelete(0, 0, g_emaName);
    g_emaName = "";
    IndicatorRelease(hBiasEMA);
+   IndicatorRelease(hEntryEMA);
    if(!MQLInfoInteger(MQL_TESTER))
       ObjectsDeleteAll(0, g_obj);
    Comment("");
