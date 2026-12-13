@@ -1,0 +1,73 @@
+# Prop Copy Trader for NinjaTrader 8
+
+A NinjaScript AddOn that copies every order from one **leader** account to any number of **follower** accounts: prop firm evaluation or funded accounts, Sim, or live.
+
+You trade the leader as usual (Chart Trader, SuperDOM, ATM strategies, hotkeys, or a strategy). Each follower gets the same order, scaled by its own ratio. When you move or cancel an order on the leader, the copier does the same on every follower.
+
+> **Check your prop firm's rules first.** Most firms let you copy trades between **your own** accounts at that firm. Many forbid copying to or from other people's accounts, hedging between accounts, or copying between some firms. Some cap how many accounts you may hold. Read your firm's current terms before you use this on evaluation or funded accounts.
+
+---
+
+## Install
+
+1. Close any NinjaScript Editor windows.
+2. Copy the `AddOns/PropCopyTrader` folder into
+   `Documents\NinjaTrader 8\bin\Custom\AddOns\`
+   so that you end up with `...\bin\Custom\AddOns\PropCopyTrader\CopyTraderEngine.cs` and the other `.cs` files.
+3. In NinjaTrader, open **New → NinjaScript Editor** and press **F5** to compile. Fix any errors it reports before you continue.
+4. Restart NinjaTrader. Then open **Control Center → New → Prop Copy Trader**.
+
+Settings are saved to `Documents\NinjaTrader 8\PropCopyTrader\settings.xml`, and daily logs go to `...\PropCopyTrader\logs\`.
+
+## Quick start
+
+1. Connect every account you need (for example, several Rithmic or Tradovate prop connections at once, via **Connections**).
+2. Pick the **Leader** account.
+3. Fill the follower rows. There are **10 slots by default**, and you can add as many more as you like. **+ Add all connected accounts** fills them in one click.
+4. For each follower, set **Ratio**, **Max qty** and the risk limits (see below), then tick **On**.
+5. Click **Start copying**. Test on Sim accounts first: set a Sim account as leader, other Sim accounts as followers, and run a few brackets.
+
+## Follower columns
+
+| Column | What it does |
+|---|---|
+| **On** | Copy to this account. The copier turns it off itself when a risk rule halts the account. |
+| **Ratio ×** | Follower quantity = leader quantity × ratio. `1` = same size, `2` = double, `10` = 1 NQ → 10 MNQ. Whole-number ratios work best (see Limitations). |
+| **Max qty** | Hard cap on contracts per order **and** on net position. Set it to your firm's max contracts. `0` = no cap. |
+| **Daily loss $** | When today's P&L (realized + unrealized) reaches −value: flatten, halt, and stop copying to this account. |
+| **Profit target $** | When today's P&L reaches +value: flatten and halt. Use it to lock in an evaluation pass or respect daily consistency rules. |
+| **Equity floor $** | Flatten and halt when account equity falls to this value. Set it a buffer **above** your trailing drawdown liquidation level. |
+| **Symbol map** | Trade a different contract on this follower, e.g. `NQ=MNQ; ES=MES`. The expiry month is kept. |
+| Position / Day P&L / Status | Live read-outs. Status shows `DRIFT` when the follower's position differs from leader × ratio. |
+
+## Global options and buttons
+
+- **Auto-sync drift** (+ grace seconds): if a follower's position stays different from leader × ratio for longer than the grace period, the copier cancels that follower's leftover copied orders and corrects the position with a market order. Typical causes: a limit order filled on the leader but not on the follower, a rejection, or a disconnect. It is off by default, and the Status column flags drift either way.
+- **Auto-flatten at HH:mm**: at this time (this PC's clock), flatten all followers (and the leader if ticked) and stop copying new orders until tomorrow. Use it for the "flat by close" rule.
+- **Sync positions now**: one-off correction of every follower to leader × ratio.
+- **Flatten followers**: flatten every follower listed.
+- **⛔ KILL**: stop copying and flatten the leader **and** every follower.
+- **Enable all / Disable all**, **Refresh accounts**, **Save**.
+
+## How it works
+
+- The add-on listens to the leader account's order events. A new leader order (market, limit, stop, stop-limit, MIT) is copied to each enabled follower with the same side, type, prices and time in force, at the scaled quantity. Copied orders are named `CT <original name>` and marked as automated.
+- **Brackets / ATM:** the leader's stop and target legs are copied as an OCO pair on each follower, with a fresh OCO id per follower. When you drag a stop or target on the leader, the followers' copies move too.
+- When the leader cancels an order, it is cancelled on the followers. One exception: if the leg was cancelled because its OCO partner **filled**, the follower leg is left for the follower's own OCO to handle. This avoids leaving a follower in a position with no stop.
+- Orders that were already working on the leader when you press Start are **not** copied. Use **Sync positions now** if followers need to catch up.
+- All work runs on one background thread, so events are processed in order and the NinjaTrader UI isn't blocked.
+
+## Limitations to know
+
+- A limit order can fill on the leader and not on a follower (queue position). Watch for `DRIFT`, or turn on Auto-sync.
+- Fractional ratios (e.g. 0.5) round each order, so partial exits can leave followers off by a contract. Prefer whole ratios, or rely on Auto-sync.
+- If **Max qty** shrinks an entry, later exits are still sized from the leader. Auto-sync corrects any over-exit. It's best to choose ratios that stay under the cap.
+- Daily P&L comes from the account values your connection reports (Rithmic and Tradovate reset them each session). Your firm's own dashboard is the authority. Treat these limits as an extra safety net set **inside** the firm's limits.
+- The copier runs inside NinjaTrader on your PC. If the PC, NinjaTrader or the connection goes down, copying stops, but the stops already sitting on each follower stay at the broker.
+
+## Ideas for later
+
+- Per-follower trading hours, or news blackout windows.
+- A "copy exits only" mode, or "copy entries without brackets" (follower uses its own ATM).
+- Sounds or Discord/Telegram alerts on halt, rejection or drift.
+- A trailing-drawdown tracker that moves the equity floor up automatically from the session high.
