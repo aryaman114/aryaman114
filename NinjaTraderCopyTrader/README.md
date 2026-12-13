@@ -94,17 +94,31 @@ Setup (about 2 minutes). The picture walks through it with example values:
 
 ![Creating a bot in BotFather: search BotFather with the verified tick, tap START, send /newbot, a name and a username ending in bot, then copy the token](images/botfather-create-bot.png)
 
-1. In Telegram, message **@BotFather**, send `/newbot`, and follow the prompts. Copy the **bot token** it gives you (looks like `123456789:AAH...`).
-2. Open a chat with your new bot and press **Start** (or send it any message). A bot can't message you until you do.
 ![Getting the chat ID: message your bot, open the getUpdates address with your token, and read the number after "chat":{"id":](images/telegram-get-chat-id.png)
 
-3. Get your **chat ID**: open `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates` in a browser and copy the number after `"chat":{"id":`. For a group, add the bot to the group, send a message there, and use the group's ID (it starts with `-`).
+Steps:
+
+1. In Telegram, message **@BotFather**, send `/newbot`, and follow the prompts. Copy the **bot token** it gives you (looks like `123456789:AAH...`).
+2. Open a chat with your new bot and press **Start** (or send it any message). A bot can't message you until you do.
+3. Get your **chat ID**: open `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates` in a browser and copy the number after `"chat":{"id":`. For a group, add the bot to the group, send a message there, and use the group's ID (it starts with `-`). For your private chat, the chat ID is the same as your Telegram user ID, which **@userinfobot** will also tell you.
 4. In the Copy Trader window, tick **Telegram alerts** and the alert types you want, paste the token and chat ID, click **Send test**, and then **Save**.
+
+Troubleshooting:
+
+| Problem | Fix |
+|---|---|
+| getUpdates shows `{"ok":true,"result":[]}` (no chat ID) | You haven't messaged **this** bot yet, or you messaged a different bot. Open `https://api.telegram.org/bot<YOUR_TOKEN>/getMe` to see the bot's `username`, open `t.me/<username>`, press **Start**, send "hi", and refresh getUpdates. |
+| `401 Unauthorized` (in the browser, or in the add-on log after **Send test**) | The token is wrong, incomplete or revoked. Get the current one from @BotFather: `/mybots` → your bot → **API Token**. |
+| `400` / `403` after **Send test** | The chat ID is wrong, or you haven't pressed **Start** in your bot's chat. A group ID needs its minus sign. |
+| `409 Conflict … webhook` in getUpdates | Open `https://api.telegram.org/bot<YOUR_TOKEN>/deleteWebhook` once, then try getUpdates again. |
+| "Telegram unreachable" in the log | The NinjaTrader PC can't reach `api.telegram.org` (no internet, firewall or VPN). |
+| Two bots, two tokens | The number before `:` in a token is the bot's ID. The chat ID only works with the bot you messaged, so use that bot's token. |
 
 Notes:
 - Messages are sent in the background, so a slow or failed send never delays copying. The result (sent / FAILED + reason) appears in the log.
 - The bot token is saved in plain text in `settings.xml`. Anyone with the token can send messages as your bot (not read your account), so don't share that file.
 - NinjaTrader's PC needs internet access to `api.telegram.org`.
+- If a token has been shared anywhere (a chat, a screenshot), revoke it in @BotFather (`/mybots` → your bot → **API Token** → **Revoke current token**) and paste the new one into the add-on. Your chat ID doesn't change.
 
 ## How it works
 
@@ -122,9 +136,24 @@ Notes:
 - Daily P&L comes from the account values your connection reports (Rithmic and Tradovate reset them each session). Your firm's own dashboard is the authority. Treat these limits as an extra safety net set **inside** the firm's limits.
 - The copier runs inside NinjaTrader on your PC. If the PC, NinjaTrader or the connection goes down, copying stops, but the stops already sitting on each follower stay at the broker.
 
+## Files
+
+| File | What it is |
+|---|---|
+| `CopyTraderAddOn.cs` | Adds **Prop Copy Trader** to Control Center → New |
+| `CopyTraderWindow.cs` | The window: leader, follower grid, options, buttons, log |
+| `CopyTraderEngine.cs` | Copying, risk rules, drift/auto-sync, kill switch, alerts |
+| `CopyTraderSettings.cs` | Settings model, saved to `settings.xml` |
+| `TelegramNotifier.cs` | Sends Telegram messages in the background |
+| `CopyTraderIcon.cs` | The menu and window icon, drawn in code |
+
 ## Ideas for later
 
-- Per-follower trading hours, or news blackout windows.
-- A "copy exits only" mode, or "copy entries without brackets" (follower uses its own ATM).
-- A Telegram alert when the leader moves its stop (e.g. to breakeven).
-- A trailing-drawdown tracker that moves the equity floor up automatically from the session high.
+In order of importance for prop accounts:
+
+1. **Trailing drawdown guard:** track each account's peak balance and move the equity floor up automatically, with a **Buffer $** column and a Telegram warning near the limit.
+2. **News and trading-hours blackout:** time windows (e.g. CPI, FOMC) when new entries aren't copied and followers can be flattened beforehand.
+3. **Fill guarantee:** when the leader fills, convert any follower copy that hasn't filled within X seconds to market.
+4. **Telegram remote control:** `/status`, `/pause`, `/resume`, `/flatten`, `/kill` from your phone, accepted only from your chat ID.
+5. **End-of-day summary and consistency tracker:** daily per-account report, plus a warning when today's profit nears the firm's consistency limit.
+6. Smaller extras: stop-moved (breakeven) alert, "exits only" mode per account, scaling-plan contract caps, daily trade journal CSV, optional auto-start.
