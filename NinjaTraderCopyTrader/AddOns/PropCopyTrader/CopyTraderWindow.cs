@@ -125,6 +125,10 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			bar.Children.Add(Label("Auto-flatten at (HH:mm):"));
 			bar.Children.Add(BoundTextBox("AutoFlattenTime", 60, "Local time to flatten every follower and pause until the next session. Empty = off."));
 
+			bar.Children.Add(Label("Close followers if leader offline for (s):"));
+			bar.Children.Add(BoundTextBox("LeaderDisconnectSeconds", 40,
+				"If the leader account loses its connection this long, close the followers' copied positions. They stay out of those trades until the leader is flat. 0 = off."));
+
 			bar.Children.Add(Label("New day at (HH:mm):"));
 			bar.Children.Add(BoundTextBox("SessionResetTime", 60, "Local time when a new trading day starts (daily limits reset). CME: 17:00 Central."));
 			return bar;
@@ -159,6 +163,10 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			grid.Columns.Add(CheckColumn("Invert", "Invert", "Trade the opposite direction of the leader."));
 			grid.Columns.Add(TextColumn("Max qty", "MaxContracts", 60, false, null, "Largest position allowed. 0 = no cap."));
 			grid.Columns.Add(TextColumn("Symbol map", "SymbolMap", 110, false, null, "e.g. NQ=MNQ; ES=MES. Empty = same instrument."));
+			grid.Columns.Add(TextColumn("Stop ticks", "StopLossTicks", 70, false, null,
+				"This account's own stop, in ticks from its average entry, held at the broker. 0 = none. Executions mode."));
+			grid.Columns.Add(TextColumn("Target ticks", "TakeProfitTicks", 75, false, null,
+				"This account's own profit target, in ticks from its average entry. 0 = none. Executions mode."));
 			grid.Columns.Add(TextColumn("Daily loss", "DailyLossLimit", 75, false, "N0", "Flatten and stop for the day at this loss. 0 = off."));
 			grid.Columns.Add(TextColumn("Profit target", "DailyProfitTarget", 80, false, "N0", "Flatten and stop for the day at this profit. 0 = off."));
 

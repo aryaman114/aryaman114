@@ -29,7 +29,9 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 	/// </summary>
 	public sealed class CopyEngine
 	{
-		private const string OrderTag = "PCT";
+		private const string OrderTag		= "PCT";
+		private const string StopName		= "PCT-SL";
+		private const string TargetName		= "PCT-TP";
 
 		#region Inner types
 		private sealed class FollowerState
@@ -43,8 +45,21 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			public readonly Dictionary<string, Instrument> InstrumentMap = new Dictionary<string, Instrument>();
 			// Follower instrument full name -> when its position first stopped matching the leader.
 			public readonly Dictionary<string, DateTime> MismatchSince	= new Dictionary<string, DateTime>();
+			// Follower instrument full name -> this account's own stop/target.
+			public readonly Dictionary<string, Bracket>	Brackets		= new Dictionary<string, Bracket>();
+			// Follower instruments this account stays flat on until the leader is flat
+			// (its own stop or target was hit, or it was closed because the leader disconnected).
+			public readonly HashSet<string>				SittingOut		= new HashSet<string>();
+			public EventHandler<PositionEventArgs>		PositionHandler;
 			public bool									WasConnected	= true;
-			public string								LastStatus		= string.Empty;
+		}
+
+		private sealed class Bracket
+		{
+			public Instrument	Instrument;
+			public int			Side;		// +1 protects a long, -1 a short
+			public CopierOrder	Stop;
+			public CopierOrder	Target;
 		}
 
 		private sealed class CopierOrder
@@ -55,6 +70,9 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			public Instrument		Instrument;
 			public int				SignedQuantity;
 			public bool				IsMarket;
+			public bool				IsProtective;	// this account's own stop or target
+			public bool				IsStop;
+			public int				Filled;
 			public bool				Done;
 		}
 
@@ -92,6 +110,9 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		private Thread		logThread;
 		private Timer		timer;
 		private int			tickQueued;
+		private bool		leaderWasConnected = true;
+		private DateTime	leaderDownSince;
+		private bool		leaderDownHandled;
 		private string		currentDay;
 		private volatile bool running;
 
@@ -175,12 +196,27 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			leader.ExecutionUpdate	+= OnLeaderExecutionUpdate;
 			leader.OrderUpdate		+= OnLeaderOrderUpdate;
 			foreach (FollowerState f in followers)
+			{
 				f.Account.OrderUpdate += OnFollowerOrderUpdate;
+				FollowerState follower = f;
+				f.PositionHandler = delegate(object sender, PositionEventArgs e)
+				{
+					Instrument instrument = e.Position != null ? e.Position.Instrument : null;
+					if (instrument != null)
+						Enqueue(delegate { EnsureBracket(follower, instrument); });
+				};
+				f.Account.PositionUpdate += f.PositionHandler;
+				foreach (Instrument instrument in leaderInstruments.Values.ToList())
+					MapInstrument(f, instrument);
+			}
 
 			timer = new Timer(OnTimer, null, 1000, 1000);
 
 			Log(string.Format("Started. Leader {0}, mode {1}, {2} follower(s): {3}", leader.Name, settings.Mode,
 				followers.Count, string.Join(", ", followers.Select(f => f.Account.Name + " x" + f.Config.Ratio))));
+
+			if (settings.Mode == CopyMode.Orders && followers.Any(f => !f.Config.Invert && (f.Config.StopLossTicks > 0 || f.Config.TakeProfitTicks > 0)))
+				Log("Note: Stop/Target ticks are used in Executions mode (and on inverted followers). In Orders mode followers copy the leader's own stops and targets.");
 
 			if (settings.SyncOnStart)
 				Enqueue(delegate { SyncAll(true, true); });
@@ -207,7 +243,11 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 				leader.OrderUpdate		-= OnLeaderOrderUpdate;
 			}
 			foreach (FollowerState f in followers)
+			{
 				f.Account.OrderUpdate -= OnFollowerOrderUpdate;
+				if (f.PositionHandler != null)
+					f.Account.PositionUpdate -= f.PositionHandler;
+			}
 
 			queue.CompleteAdding();
 			if (worker != null && worker != Thread.CurrentThread)
@@ -216,7 +256,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			lock (snapshotLock)
 				snapshots.Clear();
 
-			Log("Stopped. Working orders on follower accounts were left in place.");
+			Log("Stopped. Working orders on follower accounts, including their stops and targets, were left in place.");
 			StopLogger();
 		}
 
@@ -361,9 +401,20 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			Log(string.Format("Leader {0} {1} {2} @ {3} -> position {4}",
 				signed > 0 ? "BOUGHT" : "SOLD", Math.Abs(signed), key, execution.Price, position));
 
+			if (position == 0)
+				foreach (FollowerState f in followers)
+					StopSittingOut(f, instrument);
+
 			foreach (FollowerState f in followers)
 				if (CopiesByPosition(f))
 					CopyPosition(f, instrument);
+		}
+
+		private void StopSittingOut(FollowerState f, Instrument leaderInstrument)
+		{
+			Instrument instrument = MapInstrument(f, leaderInstrument);
+			if (instrument != null && f.SittingOut.Remove(instrument.FullName))
+				Log(f.Account.Name + ": leader is flat on " + leaderInstrument.FullName + ", " + instrument.FullName + " is copied again.");
 		}
 
 		private void HandleLeaderOrder(Order order, OrderState state, int filled)
@@ -443,7 +494,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 					continue;
 
 				Instrument instrument = MapInstrument(f, leaderOrder.Instrument);
-				if (instrument == null)
+				if (instrument == null || f.SittingOut.Contains(instrument.FullName))
 					continue;
 
 				int quantity = ScaleQuantity(f, leaderQuantity);
@@ -545,11 +596,16 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			int leaderPosition;
 			leaderPositions.TryGetValue(leaderInstrument.FullName, out leaderPosition);
 
-			int target	= TargetPosition(f, leaderPosition);
+			int target	= TargetFor(f, instrument, leaderPosition);
 			int current	= GetIntended(f, instrument);
 			int delta	= target - current;
-			if (delta != 0)
-				SubmitMarket(f, instrument, delta, "copy");
+			if (delta == 0)
+				return;
+
+			// Pull the stop and target before closing or reducing, so they can never fill on top of the exit.
+			if (Reduces(current, target))
+				CancelBracket(f, instrument.FullName);
+			SubmitMarket(f, instrument, delta, "copy");
 		}
 
 		private void SubmitMarket(FollowerState f, Instrument instrument, int delta, string reason)
@@ -581,11 +637,18 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			if (state == OrderState.Rejected)
 				Log(string.Format("{0}: order REJECTED on {1} ({2} {3})", copy.Follower.Account.Name, copy.Instrument.FullName, error, comment));
 
+			if (copy.IsProtective)
+				HandleProtectiveUpdate(copy, state, filled);
+
 			if (!IsTerminal(state))
 				return;
 
 			copy.Done = true;
 			copierOrders.Remove(order);
+
+			// An old stop/target is gone: put the right one on the remaining position straight away.
+			if (copy.IsProtective)
+				EnsureBracket(copy.Follower, copy.Instrument);
 
 			// A market order that did not fully fill never moved the position as far as we expected.
 			if (copy.IsMarket)
@@ -607,6 +670,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 
 			f.Intended.Clear();
 			f.MismatchSince.Clear();
+			f.Brackets.Clear();
+			f.SittingOut.Clear();
 			Log(f.Account.Name + ": FLATTEN (" + reason + ")");
 		}
 		#endregion
@@ -629,6 +694,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 					}
 			}
 
+			CheckLeaderConnection(now);
+
 			TimeSpan? flattenAt	= CopierSettings.ParseTime(settings.AutoFlattenTime);
 			TimeSpan? resetAt	= CopierSettings.ParseTime(settings.SessionResetTime);
 			bool pastFlattenTime = flattenAt.HasValue && now.TimeOfDay >= flattenAt.Value
@@ -648,6 +715,10 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 
 				if (pastFlattenTime && connected && f.Config.Enabled && !f.Config.Halted)
 					Halt(f, "Auto-flatten time " + settings.AutoFlattenTime, true, day);
+
+				if (connected)
+					foreach (Instrument instrument in BracketInstruments(f))
+						EnsureBracket(f, instrument);
 
 				UpdateSnapshot(f, equity, dayPnl, floor, connected);
 			}
@@ -725,12 +796,21 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 					leaderInstruments[p.Instrument.FullName]	= p.Instrument;
 				}
 
+			bool leaderConnected = IsConnected(leader);
 			foreach (string key in leaderInstruments.Keys.ToList())
 			{
 				int actual;
 				actualLeader.TryGetValue(key, out actual);
-				leaderPositions[key] = actual;
+				if (leaderConnected)
+					leaderPositions[key] = actual;
+				if (leaderConnected && actual == 0)
+					foreach (FollowerState f in followers)
+						StopSittingOut(f, leaderInstruments[key]);
 			}
+
+			// The leader's positions cannot be trusted while it is offline: never trade on them.
+			if (!leaderConnected)
+				act = false;
 
 			DateTime now = DateTime.Now;
 			foreach (FollowerState f in followers)
@@ -748,7 +828,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 						continue;
 
 					string fKey		= instrument.FullName;
-					int target		= TargetPosition(f, leaderPositions[pair.Key]);
+					int target		= TargetFor(f, instrument, leaderPositions[pair.Key]);
 					int actual		= ActualPosition(f.Account, instrument);
 
 					if (target == actual)
@@ -767,7 +847,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 						continue;
 
 					List<CopierOrder> live = copierOrders.Values
-						.Where(c => c.Follower == f && !c.Done && c.Instrument.FullName == fKey).ToList();
+						.Where(c => c.Follower == f && !c.Done && !c.IsProtective && c.Instrument.FullName == fKey).ToList();
 
 					// Wait for our market orders to finish, and for leader orders that are part way filled,
 					// before judging the position.
@@ -784,6 +864,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 					}
 
 					f.Intended[fKey] = actual;
+					if (Reduces(actual, target))
+						CancelBracket(f, fKey);
 					SubmitMarket(f, instrument, target - actual, "sync, was " + actual);
 					f.MismatchSince.Remove(fKey);
 				}
@@ -804,6 +886,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			if (!f.Config.Enabled)				status = "Disabled";
 			else if (f.Config.Halted)			status = "HALTED: " + f.Config.HaltReason;
 			else if (!connected)				status = "Disconnected";
+			else if (!leaderWasConnected)		status = "Leader disconnected";
+			else if (f.SittingOut.Count > 0)	status = "Sitting out until leader is flat (" + string.Join(", ", f.SittingOut) + ")";
 			else if (f.MismatchSince.Count > 0)	status = "Out of sync";
 			else								status = "Copying";
 
@@ -825,6 +909,289 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 					DayPnl		= dayPnl,
 					Floor		= floor
 				};
+		}
+		#endregion
+
+		#region Follower stop and target
+		private bool UsesBrackets(FollowerState f)
+		{
+			return CopiesByPosition(f) && (f.Config.StopLossTicks > 0 || f.Config.TakeProfitTicks > 0);
+		}
+
+		/// <summary>Instruments whose stop/target need checking: everything copied to this account, plus any live bracket.</summary>
+		private List<Instrument> BracketInstruments(FollowerState f)
+		{
+			Dictionary<string, Instrument> result = new Dictionary<string, Instrument>();
+			if (UsesBrackets(f))
+				foreach (Instrument instrument in f.InstrumentMap.Values)
+					if (instrument != null)
+						result[instrument.FullName] = instrument;
+			foreach (Bracket b in f.Brackets.Values)
+				result[b.Instrument.FullName] = b.Instrument;
+			return result.Values.ToList();
+		}
+
+		/// <summary>
+		/// Keeps one OCO stop + target on the follower's own position, sized to the whole position and
+		/// priced from its average entry. They sit at the broker, so they protect the account even if
+		/// NinjaTrader, the PC or the connection goes down.
+		/// </summary>
+		private void EnsureBracket(FollowerState f, Instrument instrument)
+		{
+			string key = instrument.FullName;
+			Bracket b;
+			if (f.Brackets.TryGetValue(key, out b))
+			{
+				if (b.Stop != null && b.Stop.Done)		b.Stop = null;
+				if (b.Target != null && b.Target.Done)	b.Target = null;
+				if (b.Stop == null && b.Target == null)
+				{
+					f.Brackets.Remove(key);
+					b = null;
+				}
+			}
+
+			double average;
+			int position = ActualPosition(f.Account, instrument, out average);
+			if (position == 0 || !UsesBrackets(f))
+			{
+				if (b != null)
+					CancelBracket(f, key);
+				return;
+			}
+			if (!IsConnected(f.Account) || average <= 0 || CancelLeftoverProtection(f, instrument))
+				return;
+
+			int side					= Math.Sign(position);
+			int quantity				= Math.Abs(position);
+			MasterInstrument master		= instrument.MasterInstrument;
+			double stopPrice			= f.Config.StopLossTicks > 0
+				? master.RoundToTickSize(average - side * f.Config.StopLossTicks * master.TickSize) : 0;
+			double targetPrice			= f.Config.TakeProfitTicks > 0
+				? master.RoundToTickSize(average + side * f.Config.TakeProfitTicks * master.TickSize) : 0;
+
+			if (b != null && b.Side != side)
+			{
+				CancelBracket(f, key);
+				b = null;
+			}
+
+			if (b == null)
+			{
+				// Never let an old stop/target that is still being cancelled overlap a new one.
+				if (copierOrders.Values.Any(c => c.Follower == f && c.IsProtective && !c.Done && c.Instrument.FullName == key))
+					return;
+
+				string oco			= OrderTag + Guid.NewGuid().ToString("N").Substring(0, 16);
+				OrderAction exit	= side > 0 ? OrderAction.Sell : OrderAction.Buy;
+				List<Order> orders	= new List<Order>();
+				b = new Bracket { Instrument = instrument, Side = side };
+				if (stopPrice > 0)
+				{
+					b.Stop = CreateProtective(f, instrument, exit, OrderType.StopMarket, quantity, 0, stopPrice, oco, true);
+					orders.Add(b.Stop.Order);
+				}
+				if (targetPrice > 0)
+				{
+					b.Target = CreateProtective(f, instrument, exit, OrderType.Limit, quantity, targetPrice, 0, oco, false);
+					orders.Add(b.Target.Order);
+				}
+				if (orders.Count == 0)
+					return;
+				f.Brackets[key] = b;
+				f.Account.Submit(orders);
+				Log(string.Format("{0}: stop {1} / target {2} placed for {3} {4} (avg {5})", f.Account.Name,
+					stopPrice > 0 ? stopPrice.ToString() : "-", targetPrice > 0 ? targetPrice.ToString() : "-",
+					position > 0 ? "+" + position : position.ToString(), key, average));
+				return;
+			}
+
+			// Follow scale-ins and changes to the ticks setting.
+			UpdateLeg(f, b.Stop, quantity, stopPrice);
+			UpdateLeg(f, b.Target, quantity, targetPrice);
+		}
+
+		private CopierOrder CreateProtective(FollowerState f, Instrument instrument, OrderAction action, OrderType type,
+			int quantity, double limit, double stop, string oco, bool isStop)
+		{
+			Order order = f.Account.CreateOrder(instrument, action, type, OrderEntry.Automated, TimeInForce.Day, quantity,
+				limit, stop, oco, isStop ? StopName : TargetName, NinjaTrader.Core.Globals.MaxDate, null);
+			CopierOrder copy = new CopierOrder
+			{
+				Follower		= f,
+				Order			= order,
+				Instrument		= instrument,
+				SignedQuantity	= action == OrderAction.Buy ? quantity : -quantity,
+				IsProtective	= true,
+				IsStop			= isStop
+			};
+			copierOrders[order] = copy;
+			return copy;
+		}
+
+		private void UpdateLeg(FollowerState f, CopierOrder leg, int quantity, double price)
+		{
+			if (leg == null || leg.Done || price <= 0)
+				return;
+			Order order = leg.Order;
+			if (order.OrderState != OrderState.Working && order.OrderState != OrderState.Accepted && order.OrderState != OrderState.TriggerPending)
+				return;	// a change or cancel is already on its way
+
+			double halfTick	= leg.Instrument.MasterInstrument.TickSize / 2;
+			bool changed	= false;
+			if (order.Quantity != quantity)
+			{
+				order.QuantityChanged = quantity;
+				changed = true;
+			}
+			if (leg.IsStop && Math.Abs(order.StopPrice - price) > halfTick)
+			{
+				order.StopPriceChanged = price;
+				changed = true;
+			}
+			if (!leg.IsStop && Math.Abs(order.LimitPrice - price) > halfTick)
+			{
+				order.LimitPriceChanged = price;
+				changed = true;
+			}
+			if (!changed)
+				return;
+
+			leg.SignedQuantity = Math.Sign(leg.SignedQuantity) * quantity;
+			f.Account.Change(new[] { order });
+			Log(string.Format("{0}: {1} moved to {2} x{3} on {4}", f.Account.Name, leg.IsStop ? "stop" : "target", price, quantity, leg.Instrument.FullName));
+		}
+
+		private void CancelBracket(FollowerState f, string key)
+		{
+			Bracket b;
+			if (!f.Brackets.TryGetValue(key, out b))
+				return;
+			f.Brackets.Remove(key);
+			foreach (CopierOrder leg in new[] { b.Stop, b.Target })
+				if (leg != null && !leg.Done && !IsTerminal(leg.Order.OrderState))
+					leg.Follower.Account.Cancel(new[] { leg.Order });
+		}
+
+		/// <summary>Cancels stops/targets this copier left behind in an earlier run. Returns true while any are still live.</summary>
+		private bool CancelLeftoverProtection(FollowerState f, Instrument instrument)
+		{
+			List<Order> leftovers = new List<Order>();
+			lock (f.Account.Orders)
+				foreach (Order o in f.Account.Orders)
+					if ((o.Name == StopName || o.Name == TargetName) && !IsTerminal(o.OrderState)
+						&& o.Instrument.FullName == instrument.FullName && !copierOrders.ContainsKey(o))
+						leftovers.Add(o);
+			if (leftovers.Count == 0)
+				return false;
+			if (leftovers.Any(o => o.OrderState != OrderState.CancelPending && o.OrderState != OrderState.CancelSubmitted))
+			{
+				f.Account.Cancel(leftovers);
+				Log(f.Account.Name + ": replacing " + leftovers.Count + " stop/target order(s) left from an earlier run on " + instrument.FullName);
+			}
+			return true;
+		}
+
+		private void HandleProtectiveUpdate(CopierOrder leg, OrderState state, int filled)
+		{
+			FollowerState f	= leg.Follower;
+			string key		= leg.Instrument.FullName;
+
+			if (filled > leg.Filled)
+			{
+				int newlyFilled = filled - leg.Filled;
+				leg.Filled = filled;
+				AdjustIntended(f, leg.Instrument, Math.Sign(leg.SignedQuantity) * newlyFilled);
+				if (f.SittingOut.Add(key))
+					Log(string.Format("{0}: {1} HIT on {2}. This account sits out {2} until the leader is flat.",
+						f.Account.Name, leg.IsStop ? "STOP" : "TARGET", key));
+			}
+
+			// A stop is usually rejected because price is already through it: close the position instead of leaving it unprotected.
+			if (state == OrderState.Rejected && leg.IsStop)
+			{
+				CancelBracket(f, key);
+				f.SittingOut.Add(key);
+				int actual = ActualPosition(f.Account, leg.Instrument);
+				if (actual != 0 && IsConnected(f.Account))
+				{
+					f.Intended[key] = actual;
+					SubmitMarket(f, leg.Instrument, -actual, "stop rejected, closing");
+				}
+			}
+		}
+		#endregion
+
+		#region Leader disconnect protection
+		private void CheckLeaderConnection(DateTime now)
+		{
+			bool connected = IsConnected(leader);
+			if (connected)
+			{
+				if (!leaderWasConnected)
+				{
+					leaderWasConnected	= true;
+					leaderDownHandled	= false;
+					Log("Leader " + leader.Name + " reconnected. Copying resumes; followers that were closed stay out of those trades until the leader is flat.");
+				}
+				return;
+			}
+
+			if (leaderWasConnected)
+			{
+				leaderWasConnected	= false;
+				leaderDownSince		= now;
+				Log("LEADER " + leader.Name + " DISCONNECTED." + (settings.LeaderDisconnectSeconds > 0
+					? " Followers' copied positions will be closed if it is not back within " + settings.LeaderDisconnectSeconds + " s."
+					: " Leader disconnect protection is off."));
+			}
+
+			if (leaderDownHandled || settings.LeaderDisconnectSeconds <= 0 || (now - leaderDownSince).TotalSeconds < settings.LeaderDisconnectSeconds)
+				return;
+
+			leaderDownHandled = true;
+			foreach (FollowerState f in followers)
+				CloseCopiedPositions(f, "leader disconnected");
+		}
+
+		/// <summary>Closes only the instruments copied from the leader; anything else on the account is left alone.</summary>
+		private void CloseCopiedPositions(FollowerState f, string reason)
+		{
+			if (!IsConnected(f.Account))
+			{
+				Log(f.Account.Name + ": cannot close copied positions (" + reason + "), the account is disconnected too. Its broker-side stops still apply.");
+				return;
+			}
+
+			List<Instrument> toFlatten = new List<Instrument>();
+			foreach (KeyValuePair<string, Instrument> pair in leaderInstruments.ToList())
+			{
+				Instrument instrument = MapInstrument(f, pair.Value);
+				if (instrument == null)
+					continue;
+				string key = instrument.FullName;
+
+				int leaderPosition;
+				leaderPositions.TryGetValue(pair.Key, out leaderPosition);
+				int actual		= ActualPosition(f.Account, instrument);
+				bool hasOrders	= copierOrders.Values.Any(c => c.Follower == f && !c.Done && c.Instrument.FullName == key);
+				if (actual == 0 && !hasOrders && leaderPosition == 0)
+					continue;
+
+				foreach (CopierOrder copy in copierOrders.Values.Where(c => c.Follower == f && c.Instrument.FullName == key).ToList())
+					CancelCopy(copy);
+				f.Brackets.Remove(key);
+				f.Intended[key] = 0;
+				f.SittingOut.Add(key);
+				if (actual != 0)
+					toFlatten.Add(instrument);
+			}
+
+			if (toFlatten.Count > 0)
+			{
+				f.Account.Flatten(toFlatten);
+				Log(f.Account.Name + ": closed " + string.Join(", ", toFlatten.Select(i => i.FullName)) + " (" + reason + ")");
+			}
 		}
 		#endregion
 
@@ -852,6 +1219,18 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			if (f.Config.MaxContracts > 0)
 				target = Math.Max(-f.Config.MaxContracts, Math.Min(f.Config.MaxContracts, target));
 			return target;
+		}
+
+		/// <summary>Target position, or flat while the account is sitting out that instrument.</summary>
+		private int TargetFor(FollowerState f, Instrument followerInstrument, int leaderPosition)
+		{
+			return f.SittingOut.Contains(followerInstrument.FullName) ? 0 : TargetPosition(f, leaderPosition);
+		}
+
+		/// <summary>True when going from current to target closes, reduces or reverses the position.</summary>
+		private static bool Reduces(int current, int target)
+		{
+			return current != 0 && (target == 0 || Math.Sign(target) != Math.Sign(current) || Math.Abs(target) < Math.Abs(current));
 		}
 
 		private int ScaleQuantity(FollowerState f, int leaderQuantity)
@@ -904,10 +1283,20 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 
 		private static int ActualPosition(Account account, Instrument instrument)
 		{
+			double average;
+			return ActualPosition(account, instrument, out average);
+		}
+
+		private static int ActualPosition(Account account, Instrument instrument, out double averagePrice)
+		{
+			averagePrice = 0;
 			lock (account.Positions)
 				foreach (Position p in account.Positions)
 					if (p.Instrument.FullName == instrument.FullName)
+					{
+						averagePrice = p.AveragePrice;
 						return Signed(p);
+					}
 			return 0;
 		}
 

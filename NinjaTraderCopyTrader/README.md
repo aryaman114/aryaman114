@@ -26,6 +26,11 @@ blow an evaluation or funded account.
   - Safety buffer: acts a set number of dollars *before* a limit is reached.
   - Auto-flatten time: closes all followers at a set time, for example before the firm's daily cutoff.
   - A drawdown breach halts the account until you press **Reset halt**. Daily halts clear on their own at the next session.
+- **Own stop and target on every follower**: in ticks from that account's own average entry,
+  held at the broker as an OCO pair. They follow scale-ins and partial exits, and keep protecting the
+  account if NinjaTrader, the PC or the internet goes down.
+- **Leader disconnect protection**: if the leader account loses its connection for longer than a
+  set time, every follower's copied positions are closed.
 - **Auto-sync**: if a follower's position stays different from the leader's (because of a rejected
   order, a manual trade, a disconnect or a limit that never filled), the copier corrects it after
   a grace period. It cancels leftover copied orders first so the position is never doubled.
@@ -62,6 +67,8 @@ To remove it, delete that folder and compile again.
 | Invert | Opposite direction. Inverted followers always copy by position |
 | Max qty | Position cap in contracts. 0 = none |
 | Symbol map | `NQ=MNQ; ES=MES`. Empty = same instrument as the leader |
+| Stop ticks | This account's own stop, ticks from its average entry. 0 = none (Executions mode) |
+| Target ticks | This account's own profit target, ticks from its average entry. 0 = none (Executions mode) |
 | Daily loss | Flatten and stop for the day at this loss (realized + unrealized). 0 = off |
 | Profit target | Flatten and stop for the day at this profit. 0 = off |
 | Trailing | None / Intraday / EndOfDay |
@@ -73,6 +80,7 @@ To remove it, delete that folder and compile again.
 4. Optional settings:
    - **Auto-sync positions after (s)**: on by default, 5 s grace period.
    - **Sync on start**: puts followers into the leader's open positions when you press Start.
+   - **Close followers if leader offline for (s)**: default 10. 0 turns it off.
    - **Auto-flatten at (HH:mm)**: local time to flatten every follower and pause until the next session.
    - **New day at (HH:mm)**: local time the trading day rolls over and daily limits reset.
      For CME futures that is 17:00 Central, so enter 18:00 if your PC runs on Eastern time.
@@ -80,6 +88,36 @@ To remove it, delete that folder and compile again.
 
 Test everything on **Sim** accounts first: make a few Sim accounts in the Control Center's
 Accounts tab, use one as the leader, and check sizes, mapping and halts before you go live.
+
+## Follower stop and target
+
+Set **Stop ticks** and/or **Target ticks** on a follower (Executions mode, or any inverted follower):
+
+- When the follower gets into a position, it gets a stop and a target as one OCO pair, priced from
+  **its own** average entry price and sized to the whole position. NQ with Stop ticks 40 is a 10-point
+  stop.
+- When the leader adds, the follower's stop and target grow to the new size and move to the new average.
+  When the leader exits, they are cancelled before the exit order is sent, so they can't fill on top of it.
+- **If a follower's own stop or target is hit**, that account **sits out** the instrument until the leader is
+  flat. It won't jump back in on the leader's next add, and auto-sync won't re-enter it. Its status shows
+  *Sitting out until leader is flat*. The next trade after the leader is flat is copied as normal.
+- If the broker rejects the stop (usually because price is already past it), the position is closed at market
+  so the account is never left without a stop.
+- Stopping the copier leaves the stops and targets in place. When you start it again, it replaces them with fresh ones.
+- They are *Day* orders, so they expire at the end of the session like most prop firm orders.
+- In **Orders** mode these columns are ignored, because followers copy the leader's own stops and targets.
+
+## Leader disconnect protection
+
+If the leader account's connection is down for longer than **Close followers if leader offline for (s)**:
+
+- The followers' positions in the instruments copied from the leader are closed, and their copied
+  orders are cancelled. Anything else on those accounts is left alone.
+- When the leader comes back, copying resumes. Followers stay out of any trade the leader still has
+  open, and join again from the leader's next trade after it is flat.
+- While the leader is offline, auto-sync does nothing, because the leader's positions can't be trusted then.
+- If a follower account is disconnected too, nothing can be sent to it. Its broker-side stop
+  (*Stop ticks*) is what protects it, which is why setting one is worth it.
 
 ## Managing many accounts
 
@@ -105,10 +143,10 @@ There is no limit on followers. With many accounts:
 - **Start flat.** In Executions mode a follower always matches the leader's *position*. If the
   leader is already long 1 when you start and then adds 1, followers buy 2. Use *Sync on start* if
   you want followers to join an open trade.
-- **Executions vs Orders.** In Executions mode a follower only holds positions. Its exits come
-  as market orders when the leader exits, so if the PC or connection fails while you are in a
-  trade, the follower has no stop of its own. Orders mode gives every follower its own working stop and target, but a
-  copied limit may not fill when the leader's fills. Auto-sync then cancels it and enters at market.
+- **Executions vs Orders.** In Executions mode followers enter and exit at market when the leader does.
+  Set *Stop ticks* so each account also has its own stop at the broker. Orders mode copies the leader's
+  stops and targets instead, but a copied limit may not fill when the leader's does. Auto-sync then
+  cancels it and enters at market.
 - **Brackets in Orders mode**: when an ATM places its stop and target, they are copied straight
   away, even to a follower whose entry limit has not filled yet. Auto-sync fixes the position
   within the grace period. If that matters to you, use market entries or Executions mode.

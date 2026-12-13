@@ -66,6 +66,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		private double			trailingDrawdown;
 		private double			drawdownLockLevel;
 		private double			safetyBuffer;
+		private int				stopLossTicks;
+		private int				takeProfitTicks;
 		private double			highWaterMark;
 		private double			lastEquity;
 		private string			lastEquityDay		= string.Empty;
@@ -116,6 +118,12 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 
 		/// <summary>Act this many dollars before a limit is actually hit.</summary>
 		public double SafetyBuffer { get { return safetyBuffer; } set { SetField(ref safetyBuffer, Math.Abs(value)); } }
+
+		/// <summary>Protective stop this many ticks from the follower's average entry price. 0 = none. Executions mode only.</summary>
+		public int StopLossTicks { get { return stopLossTicks; } set { SetField(ref stopLossTicks, Math.Max(0, value)); } }
+
+		/// <summary>Profit target this many ticks from the follower's average entry price. 0 = none. Executions mode only.</summary>
+		public int TakeProfitTicks { get { return takeProfitTicks; } set { SetField(ref takeProfitTicks, Math.Max(0, value)); } }
 		#endregion
 
 		#region Persisted risk state
@@ -162,6 +170,8 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 			TrailingDrawdown	= source.TrailingDrawdown;
 			DrawdownLockLevel	= source.DrawdownLockLevel;
 			SafetyBuffer		= source.SafetyBuffer;
+			StopLossTicks		= source.StopLossTicks;
+			TakeProfitTicks		= source.TakeProfitTicks;
 		}
 
 		public void ClearHalt()
@@ -203,6 +213,7 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 		private bool	syncOnStart;
 		private string	autoFlattenTime		= string.Empty;
 		private string	sessionResetTime	= "17:00";
+		private int		leaderDisconnectSeconds = 10;
 		private ObservableCollection<FollowerConfig> followers = new ObservableCollection<FollowerConfig>();
 
 		public string LeaderAccountName { get { return leaderAccountName; } set { SetField(ref leaderAccountName, value ?? string.Empty); } }
@@ -223,6 +234,12 @@ namespace NinjaTrader.NinjaScript.AddOns.PropCopyTrader
 
 		/// <summary>Local time "HH:mm" at which a new trading day starts (CME futures: 17:00 Central).</summary>
 		public string SessionResetTime { get { return sessionResetTime; } set { SetField(ref sessionResetTime, (value ?? string.Empty).Trim()); } }
+
+		/// <summary>
+		/// If the leader account stays disconnected this long, followers' copied positions are closed and
+		/// they sit out until the leader is flat again. 0 = off.
+		/// </summary>
+		public int LeaderDisconnectSeconds { get { return leaderDisconnectSeconds; } set { SetField(ref leaderDisconnectSeconds, Math.Max(0, value)); } }
 
 		public ObservableCollection<FollowerConfig> Followers
 		{
