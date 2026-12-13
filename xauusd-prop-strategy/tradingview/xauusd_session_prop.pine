@@ -2,7 +2,7 @@
 // XAUUSD ICT 2022 entry model for prop-firm accounts - Asia + New York killzones only.
 //  1. Liquidity sweep : price trades through a session high/low or previous-day high/low
 //  2. MSS             : a close through the last swing point, with displacement
-//  3. Entry           : limit order in the fair value gap (FVG) left by the displacement
+//  3. Entry           : limit order in the displacement FVG, or in the order block (OB) - see "Entry zone"
 //  4. Exits           : 50% partial at 1R (stop to break-even), runner to the opposite liquidity
 //  Filters: daily bias. Risk drops after a losing trade. Max 2 trades per day.
 // Use on XAUUSD, 15-minute chart. All session times are New York time.
