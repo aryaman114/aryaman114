@@ -88,7 +88,9 @@ How they behave:
 
 <img src="images/telegram-alerts.png" alt="Example Telegram alerts: entry with SL/TP, rejected order, take profit, stop loss, halted account, disconnect" width="380">
 
-Setup (about 2 minutes):
+Setup (about 2 minutes). The picture walks through it with example values:
+
+![Telegram setup example: create a bot with BotFather to get the bot token, press Start in your bot, open getUpdates to find the chat ID, paste both into the add-on and click Send test](images/telegram-setup-example.png)
 
 1. In Telegram, message **@BotFather**, send `/newbot`, and follow the prompts. Copy the **bot token** it gives you (looks like `123456789:AAH...`).
 2. Open a chat with your new bot and press **Start** (or send it any message). A bot can't message you until you do.
