@@ -5,11 +5,13 @@
 //|   1. Liquidity sweep of a session high/low or PDH/PDL            |
 //|   2. Market structure shift (MSS) with displacement              |
 //|   3. Limit entry in the fair value gap (FVG) of the displacement |
+//|   4. Partial at 1R, runner to the opposite liquidity             |
+//|  Filters: daily bias. Risk drops after a loss.                   |
 //|  Prop-firm guards: daily loss limit, max drawdown, profit target,|
 //|  news filter, spread filter, trade caps, session flattening.     |
 //+------------------------------------------------------------------+
 #property copyright "aryaman114"
-#property version   "2.00"
+#property version   "3.00"
 #property description "XAUUSD ICT 2022 model EA (sweep -> MSS -> FVG entry)"
 #property description "built for prop-firm rules. Trades ONLY Asia and NY killzones."
 
@@ -20,6 +22,19 @@ enum ENUM_TIME_MODE
   {
    TIME_NY_CLOSE_SERVER = 0, // Server is NY-close (GMT+2/+3), fixed offset to NY
    TIME_FIXED_GMT       = 1  // Server has fixed GMT offset (EA handles US DST)
+  };
+
+enum ENUM_TARGET_MODE
+  {
+   TARGET_LIQUIDITY = 0, // Opposite liquidity (fallback: fixed R:R)
+   TARGET_FIXED_RR  = 1  // Fixed reward:risk
+  };
+
+enum ENUM_BIAS_MODE
+  {
+   BIAS_DAILY  = 0, // Daily bias (previous day's candle)
+   BIAS_H1_EMA = 1, // H1 EMA fast/slow
+   BIAS_OFF    = 2  // Off
   };
 
 enum ENUM_FVG_ENTRY
@@ -42,6 +57,7 @@ input bool           InpShowPanel        = true;                 // Show status 
 
 input group "=== Prop-firm risk ==="
 input double InpRiskPct             = 0.5;   // Risk per trade (% of balance)
+input double InpRiskAfterLossPct    = 0.25;  // Risk after a losing trade, until a win / new balance high (0 = off)
 input double InpCommissionPerLot    = 7.0;   // Round-turn commission per lot (account ccy)
 input double InpMaxLots             = 5.0;   // Hard cap on lot size
 input double InpDailyLossPct        = 3.0;   // Daily loss limit % (set BELOW the firm's limit)
@@ -70,11 +86,16 @@ input ENUM_FVG_ENTRY  InpFVGEntry       = FVG_ENTRY_EDGE; // Limit-order price i
 input double          InpSLBufferATR    = 0.1;            // SL buffer beyond the sweep extreme (ATR x)
 input double          InpMinSLATR       = 0.3;            // Min SL distance (ATR x), widened if smaller
 input double          InpMaxSLATR       = 4.0;            // Skip setup if SL distance > ATR x
-input double          InpRR             = 2.0;            // Reward:risk
+input ENUM_TARGET_MODE InpTargetMode    = TARGET_LIQUIDITY; // Final target (runner)
+input double          InpRR             = 2.0;            // Fixed reward:risk (also the fallback)
+input double          InpMinTargetRR    = 1.5;            // Liquidity target: min reward:risk to use it
+input double          InpMaxTargetRR    = 5.0;            // Liquidity target: cap at this reward:risk
+input double          InpTargetBufATR   = 0.05;           // Liquidity target: exit just before the level (ATR x)
 input int             InpFVGExpiryBars  = 8;              // Cancel unfilled limit after N bars (8 x M15 = 2 h)
 input bool            InpUsePDLevels    = true;           // Previous-day high/low as liquidity
 input bool            InpPremiumDiscount = false;         // Sell only in premium / buy only in discount
-input bool            InpUseBias        = false;          // H1 EMA bias filter
+input ENUM_BIAS_MODE  InpBiasMode       = BIAS_DAILY;     // Bias filter
+input bool            InpTradeNeutral   = false;          // Daily bias neutral: trade both directions
 input int             InpBiasFastEMA    = 50;             // H1 bias fast EMA
 input int             InpBiasSlowEMA    = 200;            // H1 bias slow EMA
 
@@ -115,6 +136,8 @@ input color InpColSL        = clrRed;            // Stop-loss line
 input color InpColTP        = clrLime;           // Take-profit line
 
 input group "=== Trade management ==="
+input double InpPartialR       = 1.0;  // Take partial profit at +R (0 = off); SL then moves to break-even
+input double InpPartialPct     = 50.0; // Partial close size (% of position)
 input double InpBreakEvenR     = 1.0;  // Move SL to break-even at +R (0 = off)
 input double InpBreakEvenLockR = 0.05; // R locked in when moving to break-even
 input double InpTrailATR       = 0.0;  // ATR trailing stop after break-even (0 = off)
@@ -331,11 +354,61 @@ int VolumeDigits(double step)
    return d;
   }
 
-// Lot size so that a stop-out costs InpRiskPct of balance (incl. commission).
+// Net result of the most recent closed position of this EA (all its deals)
+bool LastTradeWasLoss()
+  {
+   static datetime lastCalc = 0;
+   static bool     lastRes  = false;
+   if(TimeCurrent() - lastCalc < 10 && lastCalc > 0)
+      return lastRes;
+   lastCalc = TimeCurrent();
+   lastRes  = false;
+   if(!HistorySelect(TimeCurrent() - 90 * 86400, TimeCurrent() + 60))
+      return false;
+   int  n     = HistoryDealsTotal();
+   long posId = -1;
+   for(int i = n - 1; i >= 0 && posId < 0; i--)
+     {
+      ulong d = HistoryDealGetTicket(i);
+      if(d == 0 || HistoryDealGetString(d, DEAL_SYMBOL) != _Symbol)
+         continue;
+      if(!IsOurMagic((ulong)HistoryDealGetInteger(d, DEAL_MAGIC)))
+         continue;
+      long entry = HistoryDealGetInteger(d, DEAL_ENTRY);
+      if(entry == DEAL_ENTRY_OUT || entry == DEAL_ENTRY_OUT_BY)
+         posId = HistoryDealGetInteger(d, DEAL_POSITION_ID);
+     }
+   if(posId < 0)
+      return false;
+   double net = 0;
+   for(int i = 0; i < n; i++)
+     {
+      ulong d = HistoryDealGetTicket(i);
+      if(d == 0 || HistoryDealGetInteger(d, DEAL_POSITION_ID) != posId)
+         continue;
+      net += HistoryDealGetDouble(d, DEAL_PROFIT) + HistoryDealGetDouble(d, DEAL_SWAP) +
+             HistoryDealGetDouble(d, DEAL_COMMISSION);
+     }
+   lastRes = (net < 0);
+   return lastRes;
+  }
+
+// Risk % for the next trade: reduced after a loss until a win or a new balance high
+double CurrentRiskPct()
+  {
+   if(InpRiskAfterLossPct <= 0 || !LastTradeWasLoss())
+      return InpRiskPct;
+   double bal = AccountInfoDouble(ACCOUNT_BALANCE);
+   if(bal >= GVGet("bhwm", bal))
+      return InpRiskPct;
+   return MathMin(InpRiskPct, InpRiskAfterLossPct);
+  }
+
+// Lot size so that a stop-out costs the current risk % of balance (incl. commission).
 // Rounds DOWN and returns 0 if even the minimum lot would exceed the risk.
 double LotsForRisk(const ENUM_ORDER_TYPE type, const double entry, const double sl)
   {
-   double riskMoney  = AccountInfoDouble(ACCOUNT_BALANCE) * InpRiskPct / 100.0;
+   double riskMoney  = AccountInfoDouble(ACCOUNT_BALANCE) * CurrentRiskPct() / 100.0;
    double lossPerLot = 0.0;
    if(!OrderCalcProfit(type, _Symbol, 1.0, entry, sl, lossPerLot))
       return 0.0;
@@ -357,15 +430,61 @@ double LotsForRisk(const ENUM_ORDER_TYPE type, const double entry, const double 
    return NormalizeDouble(lots, VolumeDigits(step));
   }
 
-bool BiasAllows(const int dir)
+// Daily bias from the previous day's candle: +1 bullish, -1 bearish, 0 neutral
+//  bullish: close above the day-before's high, or a bullish candle closing in its upper half
+int DailyBias(const datetime kzStart)
   {
-   if(!InpUseBias)
+   int sh = iBarShift(_Symbol, PERIOD_D1, kzStart, false);
+   if(sh < 0)
+      return 0;
+   double o  = iOpen(_Symbol, PERIOD_D1, sh + 1);
+   double h  = iHigh(_Symbol, PERIOD_D1, sh + 1);
+   double l  = iLow(_Symbol, PERIOD_D1, sh + 1);
+   double c  = iClose(_Symbol, PERIOD_D1, sh + 1);
+   double h2 = iHigh(_Symbol, PERIOD_D1, sh + 2);
+   double l2 = iLow(_Symbol, PERIOD_D1, sh + 2);
+   if(o <= 0 || h2 <= 0 || l2 <= 0)
+      return 0;
+   double mid = (h + l) / 2.0;
+   if(c > h2 || (c > o && c > mid))
+      return 1;
+   if(c < l2 || (c < o && c < mid))
+      return -1;
+   return 0;
+  }
+
+int CurrentBias(const datetime kzStart)
+  {
+   if(InpBiasMode == BIAS_DAILY)
+      return DailyBias(kzStart);
+   if(InpBiasMode == BIAS_H1_EMA)
+     {
+      int    sh = iBarShift(_Symbol, PERIOD_H1, kzStart, false) + 1;
+      double f  = Buf(hFastEMA, 0, sh);
+      double s  = Buf(hSlowEMA, 0, sh);
+      if(f == EMPTY_VALUE || s == EMPTY_VALUE)
+         return 0;
+      return f > s ? 1 : (f < s ? -1 : 0);
+     }
+   return 0;
+  }
+
+string BiasText(const datetime kzStart)
+  {
+   if(InpBiasMode == BIAS_OFF)
+      return "bias off";
+   int b = CurrentBias(kzStart);
+   return b > 0 ? "bias BULLISH" : (b < 0 ? "bias BEARISH" : "bias NEUTRAL");
+  }
+
+bool BiasAllows(const int dir, const datetime kzStart)
+  {
+   if(InpBiasMode == BIAS_OFF)
       return true;
-   double f = Buf(hFastEMA, 0, 1);
-   double s = Buf(hSlowEMA, 0, 1);
-   if(f == EMPTY_VALUE || s == EMPTY_VALUE)
-      return false;
-   return dir > 0 ? (f > s) : (f < s);
+   int b = CurrentBias(kzStart);
+   if(b == 0)
+      return InpTradeNeutral;
+   return b == dir;
   }
 
 //+------------------------------------------------------------------+
@@ -564,6 +683,8 @@ bool RiskGuards()
 
    if(eq > GVGet("hwm", init))
       GVSet("hwm", eq);
+   if(bal > GVGet("bhwm", init))
+      GVSet("bhwm", bal);
 
    int halt = (int)GVGet("halt", 0);
    if(halt == 1)
@@ -873,6 +994,48 @@ bool FVGAt(const MqlRates &r[], const int q, const int dir, const double atr, do
    return false;
   }
 
+// Final target: nearest untaken opposite liquidity giving at least InpMinTargetRR,
+// capped at InpMaxTargetRR. Falls back to the fixed reward:risk.
+double ChooseTarget(const int dir, const double entry, const double risk, const LiqLevel &lv[],
+                    const int &sIdx[], const int nl, const double atr, string &tname)
+  {
+   double fixedTp = (dir < 0) ? entry - InpRR * risk : entry + InpRR * risk;
+   tname = StringFormat("%.1fR", InpRR);
+   if(InpTargetMode == TARGET_FIXED_RR)
+      return fixedTp;
+
+   double best  = 0;
+   bool   found = false;
+   for(int i = 0; i < nl; i++)
+     {
+      if(sIdx[i] >= 0)
+         continue; // already taken: no liquidity left there
+      if(dir < 0 && (lv[i].isHigh || lv[i].price >= entry))
+         continue;
+      if(dir > 0 && (!lv[i].isHigh || lv[i].price <= entry))
+         continue;
+      double tgt = (dir < 0) ? lv[i].price + InpTargetBufATR * atr : lv[i].price - InpTargetBufATR * atr;
+      if(MathAbs(tgt - entry) / risk < InpMinTargetRR)
+         continue;
+      if(!found || (dir < 0 ? tgt > best : tgt < best))
+        {
+         best  = tgt;
+         found = true;
+         tname = lv[i].name;
+        }
+     }
+   if(!found)
+      return fixedTp;
+   double capTp = (dir < 0) ? entry - InpMaxTargetRR * risk : entry + InpMaxTargetRR * risk;
+   if(dir < 0 ? best < capTp : best > capTp)
+     {
+      best  = capTp;
+      tname = tname + " capped";
+     }
+   tname = tname + StringFormat(" %.1fR", MathAbs(best - entry) / risk);
+   return best;
+  }
+
 // Scans one killzone (closed bars only), draws every stage it finds, and returns the most
 // recent valid, still-untouched setup.
 bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
@@ -922,7 +1085,25 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
         {
          string bn = ObjKey("KZ", kzStart, mn);
          DrawRect(bn, kzStart, hi, kzEnd, lo, ModColor(mod), true);
-         DrawText(bn + "_t", kzStart, hi, mn + " KILLZONE", clrSilver, ANCHOR_LEFT_LOWER);
+         DrawText(bn + "_t", kzStart, hi, mn + " KILLZONE  |  " + BiasText(kzStart), clrSilver, ANCHOR_LEFT_LOWER);
+        }
+     }
+
+   // first trade through each level since it formed (-1 = still untaken)
+   int sIdx[];
+   ArrayResize(sIdx, nl);
+   for(int L = 0; L < nl; L++)
+     {
+      sIdx[L] = -1;
+      for(int i = 0; i < n; i++)
+        {
+         if(r[i].time < lv[L].from)
+            continue;
+         if(lv[L].isHigh ? (r[i].high > lv[L].price) : (r[i].low < lv[L].price))
+           {
+            sIdx[L] = i;
+            break;
+           }
         }
      }
 
@@ -931,19 +1112,8 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
       int    dir = lv[L].isHigh ? -1 : +1; // buy-side sweep -> short, sell-side sweep -> long
       string tag = mn + "_" + lv[L].name;
 
-      // 1) first trade through the level since it formed; must be inside the killzone
-      int s = -1;
-      for(int i = 0; i < n; i++)
-        {
-         if(r[i].time < lv[L].from)
-            continue;
-         bool breach = lv[L].isHigh ? (r[i].high > lv[L].price) : (r[i].low < lv[L].price);
-         if(breach)
-           {
-            s = i;
-            break;
-           }
-        }
+      // 1) the sweep must be the level's first trade-through, inside the killzone
+      int s = sIdx[L];
       bool spent = (s >= 0 && r[s].time < kzStart); // taken before the killzone
       bool swept = (s >= 0 && !spent);
 
@@ -1041,7 +1211,8 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
         }
       if(risk > InpMaxSLATR * atr)
          continue;
-      double tp = (dir < 0) ? entry - InpRR * risk : entry + InpRR * risk;
+      string tname = "";
+      double tp    = ChooseTarget(dir, entry, risk, lv, sIdx, nl, atr, tname);
 
       if(InpPremiumDiscount)
         {
@@ -1049,7 +1220,7 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
          if(dir < 0 ? (entry < eqm) : (entry > eqm))
             continue;
         }
-      if(!BiasAllows(dir))
+      if(!BiasAllows(dir, kzStart))
          continue;
 
       if(draw)
@@ -1065,8 +1236,16 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
                   InpColEntry, dir > 0 ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
          DrawText(sn + "_t", a, sl, "SL " + DoubleToString(sl, _Digits), InpColSL,
                   dir > 0 ? ANCHOR_LEFT_UPPER : ANCHOR_LEFT_LOWER);
-         DrawText(tn + "_t", a, tp, StringFormat("TP %.1fR ", InpRR) + DoubleToString(tp, _Digits), InpColTP,
+         DrawText(tn + "_t", a, tp, "TP " + tname + " " + DoubleToString(tp, _Digits), InpColTP,
                   dir > 0 ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
+         if(InpPartialR > 0)
+           {
+            double pp = (dir < 0) ? entry - InpPartialR * risk : entry + InpPartialR * risk;
+            string pn = ObjKey("PT", kzStart, tag);
+            DrawLine(pn, a, flatEnd, pp, InpColTP, STYLE_DOT, 1, InpDrawExtended);
+            DrawText(pn + "_t", a, pp, StringFormat("Partial %.0f%% at %.1fR, SL to BE", InpPartialPct, InpPartialR),
+                     InpColTP, dir > 0 ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
+           }
         }
 
       // 6) still valid: not expired, FVG not yet retraced into, target not already hit
@@ -1248,6 +1427,35 @@ void DrawHistory()
   }
 
 //+------------------------------------------------------------------+
+//| Partial take-profit (once per position, remembered across restarts)|
+//+------------------------------------------------------------------+
+void TakePartial(const ulong ticket)
+  {
+   string key = "pc_" + IntegerToString((long)ticket);
+   if(GVGet(key, 0) > 0)
+      return;
+   GVSet(key, 1); // mark first: never partial twice, even if the stop move fails
+   if(!PositionSelectByTicket(ticket))
+      return;
+   double vol  = PositionGetDouble(POSITION_VOLUME);
+   double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
+   double vmin = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+   if(step <= 0)
+      step = 0.01;
+   double pv = MathFloor(vol * InpPartialPct / 100.0 / step + 1e-8) * step;
+   if(pv < vmin || vol - pv < vmin - 1e-9)
+     {
+      PrintFormat("#%I64u: volume too small for a partial, stop moved to break-even only", ticket);
+      return;
+     }
+   pv = NormalizeDouble(pv, VolumeDigits(step));
+   if(g_trade.PositionClosePartial(ticket, pv))
+      PrintFormat("#%I64u: partial %.2f lots closed at +%.1fR", ticket, pv, InpPartialR);
+   else
+      PrintFormat("#%I64u: partial close failed: %u", ticket, g_trade.ResultRetcode());
+  }
+
+//+------------------------------------------------------------------+
 //| Open-position management: session flatten, break-even, trailing  |
 //+------------------------------------------------------------------+
 void ManagePositions()
@@ -1291,8 +1499,12 @@ void ManagePositions()
          double px = tk.bid;
          if(sl < open)                       // still carrying the initial risk
            {
-            double risk = open - sl;
-            if(InpBreakEvenR > 0 && px - open >= InpBreakEvenR * risk)
+            double risk       = open - sl;
+            bool   hitPartial = (InpPartialR > 0 && px - open >= InpPartialR * risk);
+            bool   hitBE      = (InpBreakEvenR > 0 && px - open >= InpBreakEvenR * risk);
+            if(hitPartial)
+               TakePartial(ticket);
+            if(hitPartial || hitBE)
                newSL = open + InpBreakEvenLockR * risk;
            }
          else
@@ -1311,8 +1523,12 @@ void ManagePositions()
          double px = tk.ask;
          if(sl > open)
            {
-            double risk = sl - open;
-            if(InpBreakEvenR > 0 && open - px >= InpBreakEvenR * risk)
+            double risk       = sl - open;
+            bool   hitPartial = (InpPartialR > 0 && open - px >= InpPartialR * risk);
+            bool   hitBE      = (InpBreakEvenR > 0 && open - px >= InpBreakEvenR * risk);
+            if(hitPartial)
+               TakePartial(ticket);
+            if(hitPartial || hitBE)
                newSL = open - InpBreakEvenLockR * risk;
            }
          else
@@ -1360,6 +1576,7 @@ void DrawPanel(const bool allowed)
    s += StringFormat("NY time %s | %s\n", TimeToString(NYTime(), TIME_MINUTES), SessionName());
    s += StringFormat("Day start %.2f | Day P/L %.2f%% (limit -%.2f%%)\n", dayEq, dayPL, InpDailyLossPct);
    s += StringFormat("Equity %.2f | DD floor %.2f\n", eq, DrawdownFloor());
+   s += StringFormat("Risk next trade %.2f%% | %s (today)\n", CurrentRiskPct(), BiasText(TimeCurrent()));
    s += StringFormat("Spread %.0f pts | Trading %s\n", SpreadPoints(), allowed ? "ENABLED" : "BLOCKED");
    s += "Status: " + g_status;
    Comment(s);
@@ -1373,7 +1590,8 @@ int OnInit()
    if(StringFind(_Symbol, "XAU") < 0 && StringFind(_Symbol, "GOLD") < 0)
       Print("Warning: this EA is designed for XAUUSD, current symbol is ", _Symbol);
 
-   if(InpRiskPct <= 0 || InpRiskPct > 5 || InpDailyLossPct <= 0 || InpMaxDrawdownPct <= 0 || InpRR <= 0)
+   if(InpRiskPct <= 0 || InpRiskPct > 5 || InpDailyLossPct <= 0 || InpMaxDrawdownPct <= 0 || InpRR <= 0 ||
+      InpPartialPct <= 0 || InpPartialPct >= 100 || InpMinTargetRR <= 0 || InpMaxTargetRR < InpMinTargetRR)
      {
       Print("Invalid risk inputs");
       return INIT_PARAMETERS_INCORRECT;
@@ -1413,6 +1631,8 @@ int OnInit()
          GVSet("init", AccountInfoDouble(ACCOUNT_BALANCE));
    if(!GlobalVariableCheck(g_gv + "hwm"))
       GVSet("hwm", GVGet("init", AccountInfoDouble(ACCOUNT_BALANCE)));
+   if(!GlobalVariableCheck(g_gv + "bhwm"))
+      GVSet("bhwm", MathMax(GVGet("init", 0), AccountInfoDouble(ACCOUNT_BALANCE)));
 
    UpdateDay();
    PrintFormat("XAUUSD ICT 2022 Prop EA ready. Server-NY offset now %d h, start balance %.2f",

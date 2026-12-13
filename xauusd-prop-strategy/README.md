@@ -9,9 +9,7 @@ A rule-based gold (XAUUSD) strategy built on the **ICT 2022 entry model** that *
 
 > ⚠️ **Not financial advice.** Nothing here has been backtested on your broker's data yet. Before risking a paid challenge, run the backtest and forward-test steps in the checklist at the bottom.
 
-![ICT 2022 model: NY killzone short, as drawn on the chart](images/ict2022-setup.png)
-
-*Illustration with made-up prices. It shows one NY killzone short and the drawings the EA and TradingView script put on the chart.*
+**Setups at a glance:** see the [sell setup and buy setup charts](#2-entry-rules-m15-sell-setup-and-buy-setup) in section 2. The charts are illustrations with made-up prices, not backtests.
 
 ---
 
@@ -19,10 +17,11 @@ A rule-based gold (XAUUSD) strategy built on the **ICT 2022 entry model** that *
 
 Each trade follows the ICT 2022 mentorship entry model, and is only taken inside the **Asia or New York killzone**:
 
-1. **Liquidity sweep:** price trades through a level where stops sit (a session high/low or the previous day's high/low).
-2. **Market structure shift (MSS) with displacement:** price reverses hard and **closes through the last swing point** in the other direction. The move must leave a **fair value gap (FVG)**.
-3. **Entry:** a **limit order inside the FVG**, waiting for price to retrace into it.
-4. **Stop** beyond the sweep's extreme. **Target** at a fixed 2R.
+1. **Daily bias:** only trade in the direction of the higher-timeframe draw (bullish day → buys only, bearish day → sells only).
+2. **Liquidity sweep:** price trades through a level where stops sit (a session high/low or the previous day's high/low).
+3. **Market structure shift (MSS) with displacement:** price reverses hard and **closes through the last swing point** in the other direction. The move must leave a **fair value gap (FVG)**.
+4. **Entry:** a **limit order inside the FVG**, waiting for price to retrace into it.
+5. **Exits:** stop beyond the sweep's extreme. **50% partial at 1R** and the stop moves to break-even. The **runner targets the opposite liquidity**.
 
 | Killzone (New York time) | Liquidity it hunts | Close all trades at |
 |---|---|---|
@@ -30,31 +29,63 @@ Each trade follows the ICT 2022 mentorship entry model, and is only taken inside
 | London 02:00 – 05:00 | *Not traded.* Its range becomes liquidity for NY | — |
 | **New York** 07:00 – 11:00 | Asia range high/low (20:00–00:00), London range high/low (02:00–05:00), previous-day high/low | 13:30 |
 
-Only one position is open at a time, and every trade is closed before its session ends. **No overnight or weekend holding**, which many prop firms restrict.
+Only one position is open at a time, at most **2 trades per day**, and every trade is closed before its session ends. **No overnight or weekend holding**, which many prop firms restrict.
 
 ---
 
-## 2. Entry rules step by step (M15)
+## 2. Entry rules (M15): sell setup and buy setup
 
-**Short setup** (a long is the mirror image: sell-side sweep, bullish MSS and FVG):
+The model trades **both directions**. Which side depends on which liquidity gets swept, filtered by the daily bias.
 
-1. **Buy-side liquidity is swept.** During the killzone, price trades **above** one of the session highs or the PDH. A level only counts the **first** time it is taken. A level already taken before the killzone opened is "spent" and ignored.
-2. **MSS.** Within **6 candles (1.5 hours)** of the sweep, a candle **closes below the last swing low** (a 2-bar swing point) that formed before the sweep.
-3. **Displacement FVG.** The down-move from the sweep to the MSS leaves a **bearish FVG**: candle 1's low is above candle 3's high. The middle candle must be bearish with a **body ≥ 0.8 × ATR(14)**, and the gap must be at least 0.1 × ATR. The most recent such FVG is used (or the one formed right after the MSS candle).
-4. **Sell limit** at the **bottom edge of the FVG**, where price first touches it on a retrace. You can switch this to the **50% level (consequent encroachment)**.
-5. **Stop loss:** sweep high + 0.1 × ATR. If that's closer than 0.3 × ATR it is widened to 0.3 × ATR. The setup is skipped if the stop is wider than 4 × ATR.
-6. **Take profit:** 2R.
-7. **Cancel** the limit if it isn't filled within **8 candles (2 hours)**, if price reaches the target first, or when the killzone ends.
+### Daily bias (decides which setups are allowed)
 
-**Optional filters (off by default):**
-- **Premium/discount:** sell only if the entry is in the upper half of the sweep leg, buy only in the lower half.
-- **H1 bias:** shorts only when H1 EMA50 < EMA200, longs only when EMA50 > EMA200.
-- The previous-day high/low as liquidity is on by default and can be turned off.
+Read from **yesterday's daily candle**:
+
+| Bias | Rule | Allowed setups |
+|---|---|---|
+| **Bullish** | Yesterday closed above the day before's high, **or** closed up (close > open) in the upper half of its range | **Buy setups only** |
+| **Bearish** | Yesterday closed below the day before's low, **or** closed down in the lower half of its range | **Sell setups only** |
+| **Neutral** | Anything else | No trade (set `InpTradeNeutral = true` to allow both) |
+
+You can switch the bias filter to H1 EMA 50/200 or turn it off. The killzone box on the chart shows the day's bias.
+
+### Sell setup (bearish bias)
+
+![ICT 2022 sell setup](images/ict2022-sell-setup.png)
+*Illustration, made-up prices.*
+
+1. **Buy-side liquidity is swept.** During the killzone, price trades **above** a session high (Asia H, London H, NY H) or the **PDH**. It must be the level's **first** trade-through. A level already taken before the killzone opened is "spent" and ignored.
+2. **Bearish MSS.** Within **6 candles (1.5 h)** of the sweep, a candle **closes below the last swing low** (a 2-bar swing point) that formed before the sweep.
+3. **Bearish FVG from displacement.** The down-move leaves a gap where candle 1's low is above candle 3's high. The middle candle must be bearish with a **body ≥ 0.8 × ATR(14)**, and the gap must be at least 0.1 × ATR.
+4. **SELL limit** at the **bottom edge of the FVG** (or its 50% level, if you choose consequent encroachment).
+5. **Stop loss:** sweep high + 0.1 × ATR. The stop is at least 0.3 × ATR, and the setup is skipped if the stop is wider than 4 × ATR.
+6. **Exits:**
+   - **50% partial at 1R**, then the stop moves to break-even.
+   - **Runner** goes to the **nearest untaken sell-side liquidity** below (Asia L, London L, NY L or PDL) if that is at least 1.5R away. Beyond 5R it is capped at 5R. If no level qualifies it uses a fixed 2R.
+
+### Buy setup (bullish bias)
+
+![ICT 2022 buy setup](images/ict2022-buy-setup.png)
+*Illustration, made-up prices.*
+
+1. **Sell-side liquidity is swept.** During the killzone, price trades **below** a session low (Asia L, London L, NY L) or the **PDL**, for the first time.
+2. **Bullish MSS.** Within **6 candles** of the sweep, a candle **closes above the last swing high** that formed before the sweep.
+3. **Bullish FVG from displacement.** The up-move leaves a gap where candle 1's high is below candle 3's low. The middle candle must be bullish with a body ≥ 0.8 × ATR.
+4. **BUY limit** at the **top edge of the FVG** (or its 50% level).
+5. **Stop loss:** sweep low − 0.1 × ATR, with the same minimum and maximum as the sell setup.
+6. **Exits:**
+   - **50% partial at 1R**, then the stop moves to break-even.
+   - **Runner** goes to the **nearest untaken buy-side liquidity** above (Asia H, London H, NY H or PDH), with the same 1.5R minimum, 5R cap and 2R fallback.
+
+**For both setups:**
+- The limit is **cancelled** if it isn't filled within **8 candles (2 h)**, if price reaches the target first, or when the killzone ends.
+- **Optional:** a premium/discount filter. Sell only if the entry is in the upper half of the sweep leg, buy only in the lower half.
 
 ---
 
 ## 3. Trade management
-- **Break-even:** at +1R the stop moves to entry + 0.05R.
+- **Partial take-profit:** 50% of the position closes at +1R and the stop moves to entry + 0.05R. The EA remembers this across restarts, so it never takes a partial twice.
+- **Runner** exits at the opposite liquidity (or 2R fallback), at break-even, or at session close.
 - **Optional ATR trailing stop** after break-even. It is off by default.
 - **Session flatten:** anything still open at the session's close time is closed at market.
 - **Maximum 2 trades per day:** 1 filled trade per session (Asia + New York). Unfilled or cancelled limit orders don't count.
@@ -68,6 +99,7 @@ Every limit is set **below** the firm's limit, so spread spikes and slippage don
 | Rule | Default | Why |
 |---|---|---|
 | Risk per trade | **0.5%** of balance | 10 straight losses ≈ 5%. You survive bad streaks |
+| Risk after a loss | **0.25%** until a winning trade or a new balance high | Two bad days cost much less of your loss buffers |
 | Lot sizing | from stop distance, **rounded down**, commission included | A stop-out never costs more than the risk % |
 | Daily loss limit | **3%** (firm usually 4–5%) | Closes everything and stops trading for the day |
 | Pre-trade check | Trade skipped if its full risk doesn't fit the daily or max loss room | You can never breach the limit by hitting a stop |
@@ -127,7 +159,9 @@ Both the EA and the TradingView script draw every step of the model:
 | **Liquidity lines** (red = highs, green = lows) | Session highs/lows and PDH/PDL. Solid = live, dashed + arrow/label = swept in the killzone, grey dotted = already taken before the killzone |
 | **MSS line** (gold) | From the swing point to the candle that closed through it |
 | **FVG box** (red = bearish, green = bullish) | The displacement gap used for the entry |
-| **Entry / SL / TP lines** (orange / red / green) | The limit order, stop and 2R target, with prices |
+| **Entry / SL / TP lines** (orange / red / green) | The limit order, stop and final target with its liquidity name and R:R |
+| **Partial line** (green dotted) | Where 50% is taken at 1R and the stop moves to break-even |
+| **Bias** (in the killzone box title) | BULLISH / BEARISH / NEUTRAL for that day |
 
 **Display mode:**
 - **Session only (default):** every drawing stops at the end of its session (liquidity and FVG at the killzone end, trade lines at session close). The chart stays clean.
@@ -146,7 +180,7 @@ Other drawing settings:
 1. **Backtest** in the MT5 Strategy Tester. Use *Every tick based on real ticks*, 2+ years, your prop firm's broker data, and real commission. Look for:
    - Profit factor > 1.3, max drawdown well under 8%, worst losing day under 3%.
    - Results that hold up **per session**. Test Asia only, then NY only (toggle `InpAsiaEnabled` / `InpNYEnabled`).
-   - Compare FVG edge vs 50% entry, and with/without the premium/discount and H1 bias filters.
+   - Compare FVG edge vs 50% entry, liquidity target vs fixed 2R, partial on/off, and daily bias vs off.
 2. **Out-of-sample:** tune on e.g. 2023–2024, then confirm on 2025–2026 without changing anything. If it only works on the tuned period, it is curve-fit.
 3. **Forward test 2–4 weeks on a free trial or demo** from the same prop firm, to confirm their spreads, execution and server time.
 4. **Read your firm's rules.** Check news trading, minimum trading days, consistency rules, EA/copy-trading permissions and whether the daily loss counts from balance or equity. Then adjust the inputs.
@@ -158,9 +192,11 @@ Other drawing settings:
 
 Ranked by expected impact for a prop account. Backtest each change on its own before keeping it.
 
-1. **Target the opposite liquidity, with a partial.** Take 50% at 1R and move the stop to break-even. Run the rest to the next opposing liquidity (e.g. Asia low or PDL) instead of a fixed 2R. ICT entries often reach the opposite pool, and the partial makes prop-firm drawdown much smoother.
-2. **Daily bias filter.** Only take setups in the direction of the higher-timeframe "draw on liquidity", e.g. the H4/daily market structure or which side of the previous day's range price is heading to. Counter-bias sweeps are where most ICT losses come from.
-3. **Dynamic risk.** Drop to 0.25% after a losing trade and go back to 0.5% after a win or a new equity high. Two bad days then cost much less of the daily and max-loss buffers.
+✅ **Ideas 1–3 are now built in** and on by default. Each one can be switched off in the inputs to compare.
+
+1. ✅ **Target the opposite liquidity, with a partial** (`InpTargetMode`, `InpPartialR`, `InpPartialPct`). Take 50% at 1R and move the stop to break-even. Run the rest to the next opposing liquidity (e.g. Asia low or PDL) instead of a fixed 2R. ICT entries often reach the opposite pool, and the partial makes prop-firm drawdown much smoother.
+2. ✅ **Daily bias filter** (`InpBiasMode`, `InpTradeNeutral`). Only take setups in the direction of the higher-timeframe "draw on liquidity", e.g. the H4/daily market structure or which side of the previous day's range price is heading to. Counter-bias sweeps are where most ICT losses come from.
+3. ✅ **Dynamic risk** (`InpRiskAfterLossPct`). Drop to 0.25% after a losing trade and go back to 0.5% after a win or a new equity high. Two bad days then cost much less of the daily and max-loss buffers.
 4. **Silver Bullet window.** Test NY entries restricted to **10:00–11:00 NY** (and 08:30–11:00) versus the full 07:00–11:00. The narrower windows often have cleaner displacement on gold.
 5. **Range and ADR filters.** Skip NY when the Asia + London range is already more than about 1.5× the H1 ATR. Skip a trade if gold has already moved over about 80% of its average daily range, because there is little room left to 2R.
 6. **OTE entry.** Require the FVG to sit in the 62–79% retracement of the sweep-to-MSS leg (a stricter premium/discount filter). Expect fewer trades but a higher win rate.

@@ -3,7 +3,8 @@
 //  1. Liquidity sweep : price trades through a session high/low or previous-day high/low
 //  2. MSS             : a close through the last swing point, with displacement
 //  3. Entry           : limit order in the fair value gap (FVG) left by the displacement
-//  Stop beyond the sweep extreme, target = fixed reward:risk. Max 2 trades per day.
+//  4. Exits           : 50% partial at 1R (stop to break-even), runner to the opposite liquidity
+//  Filters: daily bias. Risk drops after a losing trade. Max 2 trades per day.
 // Use on XAUUSD, 15-minute chart. All session times are New York time.
 strategy("XAUUSD ICT 2022 Model - Asia + NY (Prop)", shorttitle = "XAU ICT2022 Prop", overlay = true,
      initial_capital = 100000, currency = currency.USD, pyramiding = 0,
@@ -17,6 +18,7 @@ TZ = "America/New_York"
 // ---------------------------------------------------------------- Inputs
 grpR = "Prop-firm risk"
 riskPct       = input.float(0.5, "Risk per trade (% of balance)", minval = 0.05, maxval = 5.0, step = 0.05, group = grpR)
+riskAfterLoss = input.float(0.25, "Risk after a losing trade % (0 = off)", minval = 0.0, maxval = 5.0, step = 0.05, group = grpR, tooltip = "Used after a losing trade until a win or a new balance high.")
 dailyLossPct  = input.float(3.0, "Daily loss limit % (stop for the day)", minval = 0.5, step = 0.5, group = grpR)
 maxDDPct      = input.float(8.0, "Max drawdown % (stop strategy)", minval = 1.0, step = 0.5, group = grpR)
 targetPct     = input.float(0.0, "Profit target % (0 = off)", minval = 0.0, step = 0.5, group = grpR)
@@ -33,11 +35,16 @@ entryMode = input.string("FVG edge", "Entry inside FVG", options = ["FVG edge", 
 slBuf     = input.float(0.1, "SL buffer beyond sweep (ATR x)", minval = 0.0, step = 0.05, group = grpI)
 minSl     = input.float(0.3, "Min SL distance (ATR x)", minval = 0.0, step = 0.1, group = grpI)
 maxSl     = input.float(4.0, "Max SL distance (ATR x)", minval = 0.5, step = 0.5, group = grpI)
-rr        = input.float(2.0, "Reward:risk", minval = 0.5, step = 0.25, group = grpI)
+tgtMode   = input.string("Opposite liquidity", "Final target", options = ["Opposite liquidity", "Fixed R:R"], group = grpI)
+rr        = input.float(2.0, "Fixed reward:risk (also the fallback)", minval = 0.5, step = 0.25, group = grpI)
+minTgtRR  = input.float(1.5, "Liquidity target: min reward:risk", minval = 0.5, step = 0.25, group = grpI)
+maxTgtRR  = input.float(5.0, "Liquidity target: cap at reward:risk", minval = 1.0, step = 0.5, group = grpI)
+tgtBuf    = input.float(0.05, "Liquidity target: exit before the level (ATR x)", minval = 0.0, step = 0.05, group = grpI)
 fvgExpiry = input.int(8, "Cancel unfilled limit after N bars", minval = 1, group = grpI)
 usePD     = input.bool(true, "Previous-day high/low as liquidity", group = grpI)
 premDisc  = input.bool(false, "Premium/discount filter", group = grpI)
-useBias   = input.bool(false, "H1 EMA bias filter", group = grpI)
+biasMode  = input.string("Daily", "Bias filter", options = ["Daily", "H1 EMA", "Off"], group = grpI)
+tradeNeut = input.bool(false, "Daily bias neutral: trade both directions", group = grpI)
 emaFast   = input.int(50, "H1 bias fast EMA", group = grpI)
 emaSlow   = input.int(200, "H1 bias slow EMA", group = grpI)
 
@@ -56,6 +63,8 @@ nyRef1 = input.session("2000-2359", "Liquidity range 1: Asia", group = grpN)
 nyRef2 = input.session("0200-0500", "Liquidity range 2: London", group = grpN)
 
 grpM = "Trade management"
+partialR   = input.float(1.0, "Take partial profit at +R (0 = off)", minval = 0.0, step = 0.25, group = grpM)
+partialPct = input.float(50, "Partial size %", minval = 1, maxval = 99, group = grpM)
 beR     = input.float(1.0, "Move SL to break-even at +R (0 = off)", group = grpM)
 beLockR = input.float(0.05, "R locked at break-even", group = grpM)
 
@@ -86,8 +95,8 @@ targetHit = targetPct > 0 and strategy.netprofit >= strategy.initial_capital * t
 
 balance = strategy.initial_capital + strategy.netprofit
 
-qtyFor(dist) =>
-    riskCash = balance * riskPct / 100
+qtyFor(dist, rp) =>
+    riskCash = balance * rp / 100
     raw = riskCash / (dist * syminfo.pointvalue)
     math.floor(raw / qtyStep) * qtyStep
 
@@ -170,6 +179,12 @@ var int    asiaCount = 0
 var int    nyCount   = 0
 var int    dayCount  = 0
 var bool   asiaSkip  = false
+var float  entryQty  = 0.0
+var bool   partialDone = false
+var float  netAtEntry = 0.0
+var bool   lastLoss  = false
+var float  peakBal   = strategy.initial_capital
+var string tgtName   = ""
 
 // ---------------------------------------------------------------- Sessions & trade counters
 inAsiaKZ   = useAsia and inSess(asiaKZ)
@@ -191,15 +206,25 @@ if newDay
 // limit order filled -> counts toward the session and the daily cap
 tradeCount = strategy.opentrades + strategy.closedtrades
 justFilled = ta.change(tradeCount) > 0
+closedNow = ta.change(strategy.closedtrades) > 0
 if justFilled and orderLive
     orderLive := false
     setDir := 0
     curMod := ordMod
+    entryQty := math.abs(strategy.position_size)
+    partialDone := false
+    netAtEntry := closedNow ? strategy.netprofit[1] : strategy.netprofit
     dayCount += 1
     if ordMod == "ASIA"
         asiaCount += 1
     else
         nyCount += 1
+
+// position fully closed -> was it a loss? (all partial exits counted together)
+if closedNow and strategy.position_size == 0
+    lastLoss := strategy.netprofit - netAtEntry < 0
+peakBal := math.max(peakBal, balance)
+riskNow = riskAfterLoss > 0 and lastLoss and balance < peakBal ? math.min(riskPct, riskAfterLoss) : riskPct
 
 dayOk  = dayCount < maxPerDay
 asiaOk = inAsiaKZ and not asiaSkip and asiaCount < maxPerSession and dayOk and not targetHit
@@ -228,6 +253,15 @@ if not pdlTaken and low < pdl
 
 bslSweep = (asiaOk and (arSwH or (usePD and pdhSw))) or (nyOk and (n1SwH or n2SwH or (usePD and pdhSw)))
 sslSweep = (asiaOk and (arSwL or (usePD and pdlSw))) or (nyOk and (n1SwL or n2SwL or (usePD and pdlSw)))
+
+// ---------------------------------------------------------------- Bias
+[dO, dH, dL, dC, dH2, dL2] = request.security(syminfo.tickerid, "D", [open[1], high[1], low[1], close[1], high[2], low[2]], lookahead = barmerge.lookahead_on)
+dMid = (dH + dL) / 2
+dailyBias = dC > dH2 or (dC > dO and dC > dMid) ? 1 : dC < dL2 or (dC < dO and dC < dMid) ? -1 : 0
+h1Fast = request.security(syminfo.tickerid, "60", ta.ema(close, emaFast)[1], lookahead = barmerge.lookahead_on)
+h1Slow = request.security(syminfo.tickerid, "60", ta.ema(close, emaSlow)[1], lookahead = barmerge.lookahead_on)
+biasNow = biasMode == "Daily" ? dailyBias : biasMode == "H1 EMA" ? (h1Fast > h1Slow ? 1 : h1Fast < h1Slow ? -1 : 0) : 0
+biasTxt = biasMode == "Off" ? "bias off" : biasNow > 0 ? "bias BULLISH" : biasNow < 0 ? "bias BEARISH" : "bias NEUTRAL"
 
 // ---------------------------------------------------------------- Killzone drawings
 var box   kzBox = na
@@ -271,6 +305,7 @@ else if inAnyKZ
     kzLo := math.min(kzLo, low)
 
 if showDraw and inAnyKZ and not na(kzBox)
+    box.set_text(kzBox, (inAsiaKZ ? "ASIA KILLZONE  |  " : "NY KILLZONE  |  ") + biasTxt)
     box.set_top(kzBox, kzHi)
     box.set_bottom(kzBox, kzLo)
     box.set_right(kzBox, bar_index)
@@ -316,8 +351,7 @@ if not na(ph)
     lastSwH := ph
     lastSwHBar := bar_index - swingK
 
-h1Fast = request.security(syminfo.tickerid, "60", ta.ema(close, emaFast)[1], lookahead = barmerge.lookahead_on)
-h1Slow = request.security(syminfo.tickerid, "60", ta.ema(close, emaSlow)[1], lookahead = barmerge.lookahead_on)
+
 
 bearFvg = low[2] > high and (low[2] - high) >= minFvg * atr and close[1] < open[1] and math.abs(close[1] - open[1]) >= dispBody * atr
 bullFvg = high[2] < low and (low - high[2]) >= minFvg * atr and close[1] > open[1] and math.abs(close[1] - open[1]) >= dispBody * atr
@@ -397,13 +431,37 @@ if setDir != 0 and not orderLive and flat and mssOk and fvgBar > 0
     if risk > 0 and risk < minSl * atr
         risk := minSl * atr
         sl := isShort ? entry + risk : entry - risk
+    // final target: nearest untaken opposite liquidity (>= minTgtRR, capped), else fixed R:R
     tp = isShort ? entry - rr * risk : entry + rr * risk
+    tName = str.tostring(rr) + "R"
+    if tgtMode == "Opposite liquidity" and risk > 0
+        isA = setMod == "ASIA"
+        cP = isA ? array.from(arHi, arLo, pdh, pdl) : array.from(n1Hi, n1Lo, n2Hi, n2Lo, pdh, pdl)
+        cOpen = isA ? array.from(not (arTkH or arSwH), not (arTkL or arSwL), usePD and not pdhTaken, usePD and not pdlTaken) : array.from(not (n1TkH or n1SwH), not (n1TkL or n1SwL), not (n2TkH or n2SwH), not (n2TkL or n2SwL), usePD and not pdhTaken, usePD and not pdlTaken)
+        cName = isA ? array.from("NY H", "NY L", "PDH", "PDL") : array.from("Asia H", "Asia L", "London H", "London L", "PDH", "PDL")
+        float best = na
+        string bestName = ""
+        for i = 0 to cP.size() - 1
+            lvl = cP.get(i)
+            candHigh = i % 2 == 0
+            if cOpen.get(i) and not na(lvl) and (isShort ? (not candHigh and lvl < entry) : (candHigh and lvl > entry))
+                tgt = isShort ? lvl + tgtBuf * atr : lvl - tgtBuf * atr
+                if math.abs(tgt - entry) / risk >= minTgtRR and (na(best) or (isShort ? tgt > best : tgt < best))
+                    best := tgt
+                    bestName := cName.get(i)
+        if not na(best)
+            capTp = isShort ? entry - maxTgtRR * risk : entry + maxTgtRR * risk
+            if isShort ? best < capTp : best > capTp
+                best := capTp
+                bestName += " capped"
+            tp := best
+            tName := bestName + " " + str.tostring(math.abs(best - entry) / risk, "#.#") + "R"
     eqm = (sweepExt + legOpp) / 2
     pdOk = not premDisc or (isShort ? entry >= eqm : entry <= eqm)
-    biasOk = not useBias or (isShort ? h1Fast < h1Slow : h1Fast > h1Slow)
+    biasOk = biasMode == "Off" or (biasNow == 0 ? (biasMode == "Daily" and tradeNeut) : (isShort ? biasNow < 0 : biasNow > 0))
     untouched = isShort ? (na(postHi) or postHi < entry) and (na(postLo) or postLo > tp) : (na(postLo) or postLo > entry) and (na(postHi) or postHi < tp)
     priceOk = isShort ? close < entry : close > entry
-    q = risk > 0 ? qtyFor(risk) : 0.0
+    q = risk > 0 ? qtyFor(risk, riskNow) : 0.0
     kzOn = setMod == "ASIA" ? asiaOk : nyOk
     if risk > 0 and risk <= maxSl * atr and pdOk and biasOk and untouched and priceOk and q > 0 and kzOn and bar_index - fvgBar <= fvgExpiry
         ordId := isShort ? "ICT S" : "ICT L"
@@ -414,6 +472,7 @@ if setDir != 0 and not orderLive and flat and mssOk and fvgBar > 0
         stopPx := sl
         tgtPx := tp
         riskPx := risk
+        tgtName := tName
         if showDraw
             tradeLines.clear()
             tradeLines.push(line.new(fvgBar, entry, bar_index, entry, color = colEntry, width = 2, extend = ext))
@@ -421,7 +480,11 @@ if setDir != 0 and not orderLive and flat and mssOk and fvgBar > 0
             tradeLines.push(line.new(fvgBar, tp, bar_index, tp, color = colTP, extend = ext))
             label.new(fvgBar, entry, (isShort ? "SELL limit " : "BUY limit ") + str.tostring(entry, format.mintick), style = isShort ? label.style_label_upper_left : label.style_label_lower_left, color = noFill, textcolor = colEntry, size = size.tiny)
             label.new(fvgBar, sl, "SL " + str.tostring(sl, format.mintick), style = isShort ? label.style_label_lower_left : label.style_label_upper_left, color = noFill, textcolor = colSL, size = size.tiny)
-            label.new(fvgBar, tp, "TP " + str.tostring(rr) + "R " + str.tostring(tp, format.mintick), style = isShort ? label.style_label_upper_left : label.style_label_lower_left, color = noFill, textcolor = colTP, size = size.tiny)
+            label.new(fvgBar, tp, "TP " + tName + " " + str.tostring(tp, format.mintick), style = isShort ? label.style_label_upper_left : label.style_label_lower_left, color = noFill, textcolor = colTP, size = size.tiny)
+            if partialR > 0
+                pp = isShort ? entry - partialR * risk : entry + partialR * risk
+                tradeLines.push(line.new(fvgBar, pp, bar_index, pp, color = colTP, style = line.style_dotted, extend = ext))
+                label.new(fvgBar, pp, "Partial " + str.tostring(partialPct) + "% at " + str.tostring(partialR) + "R, SL to BE", style = isShort ? label.style_label_upper_left : label.style_label_lower_left, color = noFill, textcolor = colTP, size = size.tiny)
     else
         setDir := 0
 
@@ -429,6 +492,9 @@ if setDir != 0 and not orderLive and flat and mssOk and fvgBar > 0
 if not flat
     isLong = strategy.position_size > 0
     avgPx  = strategy.position_avg_price
+    if partialR > 0 and not partialDone and entryQty > 0 and math.abs(strategy.position_size) < entryQty
+        partialDone := true
+        stopPx := isLong ? avgPx + beLockR * riskPx : avgPx - beLockR * riskPx
     if beR > 0 and not na(riskPx)
         if isLong and stopPx < avgPx and high >= avgPx + beR * riskPx
             stopPx := avgPx + beLockR * riskPx
@@ -439,6 +505,9 @@ if not flat
         strategy.close_all(comment = "Session end")
 
 if ordId != ""
+    if partialR > 0 and not partialDone and not na(riskPx)
+        p1 = ordId == "ICT S" ? entryPx - partialR * riskPx : entryPx + partialR * riskPx
+        strategy.exit(ordId + " partial", ordId, qty_percent = partialPct, stop = stopPx, limit = p1)
     strategy.exit(ordId + " exit", ordId, stop = stopPx, limit = tgtPx)
 
 // trade lines follow the order/position and stop when it is gone (session-only mode)
