@@ -57,7 +57,7 @@ You can switch the bias filter to H1 EMA 50/200 or turn it off. The killzone box
 1. **Buy-side liquidity is swept.** During the killzone, price trades **above** a session high (Asia H, London H, NY H) or the **PDH**. It must be the level's **first** trade-through. A level already taken before the killzone opened is "spent" and ignored.
 2. **Bearish MSS.** Within **6 candles (1.5 h)** of the sweep, a candle **closes below the last swing low** (a 2-bar swing point) that formed before the sweep.
 3. **Bearish FVG from displacement.** The down-move leaves a gap where candle 1's low is above candle 3's high. The middle candle must be bearish with a **body ≥ 0.8 × ATR(14)**, and the gap must be at least 0.1 × ATR.
-4. **SELL limit** at the **bottom edge of the FVG**. If the FVG is **larger than $5.00** (e.g. 2643–2649), the limit goes at its **50% level** (consequent encroachment) instead. That gives a tighter stop and a better chance of a fill. You can set the threshold with `InpLargeFVG`, or always use 50% with `InpFVGEntry`.
+4. **SELL limit** at the **bottom edge of the FVG** (or at the bottom of the order block if *Entry zone = Order block*, see 7a). If the FVG is **larger than $5.00** (e.g. 2643–2649), the limit goes at its **50% level** (consequent encroachment) instead. That gives a tighter stop and a better chance of a fill. You can set the threshold with `InpLargeFVG`, or always use 50% with `InpFVGEntry`.
 5. **Stop loss:** sweep high + 0.1 × ATR. The stop is at least 0.3 × ATR, and the setup is skipped if the stop is wider than 4 × ATR.
 6. **Exits:**
    - **50% partial at 1R**, then the stop moves to break-even.
@@ -71,7 +71,7 @@ You can switch the bias filter to H1 EMA 50/200 or turn it off. The killzone box
 1. **Sell-side liquidity is swept.** During the killzone, price trades **below** a session low (Asia L, London L, NY L) or the **PDL**, for the first time.
 2. **Bullish MSS.** Within **6 candles** of the sweep, a candle **closes above the last swing high** that formed before the sweep.
 3. **Bullish FVG from displacement.** The up-move leaves a gap where candle 1's high is below candle 3's low. The middle candle must be bullish with a body ≥ 0.8 × ATR.
-4. **BUY limit** at the **top edge of the FVG**, or at its **50% level** if the FVG is larger than $5.00.
+4. **BUY limit** at the **top edge of the FVG** (or the top of the order block with *Entry zone = Order block*), or at its **50% level** if the FVG is larger than $5.00.
 5. **Stop loss:** sweep low − 0.1 × ATR, with the same minimum and maximum as the sell setup.
 6. **Exits:**
    - **50% partial at 1R**, then the stop moves to break-even.
@@ -159,7 +159,7 @@ Both the EA and the TradingView script draw every step of the model:
 | **Liquidity lines** (red = highs, green = lows) | Session highs/lows and PDH/PDL. Solid = live, dashed + arrow/label = swept in the killzone, grey dotted = already taken before the killzone |
 | **MSS line** (gold) | From the swing point to the candle that closed through it |
 | **FVG box** (red = bearish, green = bullish) | The displacement gap used for the entry |
-| **OB box** (purple = bearish, blue = bullish) | The order block: the last opposite candle before the displacement. Marker only, see 7a |
+| **OB box** (purple = bearish, blue = bullish) | The order block: the last opposite candle before the displacement. A marker, or the entry zone with *Entry zone = Order block*, see 7a |
 | **Entry / SL / TP lines** (orange / red / green) | The limit order, stop and final target with its liquidity name and R:R |
 | **Partial line** (green dotted) | Where 50% is taken at 1R and the stop moves to break-even |
 | **Bias** (in the killzone box title) | BULLISH / BEARISH / NEUTRAL for that day |
@@ -205,10 +205,31 @@ In the setup images, the **dashed purple box (sell) / dashed blue box (buy)** is
 **How OB and FVG work together**
 
 - The OB sits at the top of the sell move (or the bottom of the buy move). The FVG sits inside the displacement leg below it (or above it).
-- Your **entry is always the FVG**. The OB is context:
+- By default the **entry is the FVG** and the OB is context (see *Entry zone* below to enter on the OB instead):
   - **Stop:** the stop goes above the sweep high (below the sweep low). That also places it beyond the OB, so the OB being respected = the trade idea still holds.
   - **Confluence:** when the FVG overlaps or touches the OB, the setup is stronger.
   - **Invalidation:** a candle **closing** through the far side of the OB means the setup has failed, even before the stop is hit. You can close the trade by hand.
+
+**Entry zone: FVG or order block**
+
+| Setting | EA | TradingView | Limit order goes at |
+|---|---|---|---|
+| **FVG** (default) | `InpEntryZone = ZONE_FVG` | *Entry zone = FVG* | FVG near edge: bottom for a sell, top for a buy |
+| **Order block** | `InpEntryZone = ZONE_OB` | *Entry zone = Order block* | OB near edge: OB **low** for a sell, OB **high** for a buy |
+
+- Both modes need the full model first: sweep, MSS **and** a displacement FVG. With *Order block*, the FVG is the confirmation and the order sits deeper, at the OB.
+- *Entry inside the zone* (`InpFVGEntry` / *Edge* or *50% (CE)*) and the **$5 large-zone rule** (`InpLargeFVG`) work for both zones. An OB taller than $5 is entered at its 50% level (the "mean threshold").
+- The stop stays beyond the sweep extreme, so it is always beyond the OB too. Targets, partial, break-even and risk rules are unchanged.
+- The OB is always drawn when it is the entry zone, even with OB marking turned off.
+- The chart's entry label shows the zone used, e.g. `SELL limit OB edge 2647.40` or `BUY limit FVG 50% 2630.00`.
+
+| | FVG entry | OB entry |
+|---|---|---|
+| Price | Closer to the market | Deeper: better price, smaller stop, higher R:R |
+| Fills | More trades fill | Fewer fills: price often only retraces into the FVG and leaves |
+| Best for | Strong, fast displacement | Slower markets with deep retracements |
+
+Backtest both on your broker's data before you choose. If OB entries fill too rarely, go back to FVG.
 
 **Marking them by hand (TradingView drawing tools)**
 
@@ -235,7 +256,7 @@ Other drawing settings:
 1. **Backtest** in the MT5 Strategy Tester. Use *Every tick based on real ticks*, 2+ years, your prop firm's broker data, and real commission. Look for:
    - Profit factor > 1.3, max drawdown well under 8%, worst losing day under 3%.
    - Results that hold up **per session**. Test Asia only, then NY only (toggle `InpAsiaEnabled` / `InpNYEnabled`).
-   - Compare different large-FVG thresholds ($3 / $5 / $8) and FVG edge vs always-50% entry, liquidity target vs fixed 2R, partial on/off, and daily bias vs off.
+   - Compare different large-FVG thresholds ($3 / $5 / $8) FVG vs order-block entry, edge vs always-50% entry, liquidity target vs fixed 2R, partial on/off, and daily bias vs off.
 2. **Out-of-sample:** tune on e.g. 2023–2024, then confirm on 2025–2026 without changing anything. If it only works on the tuned period, it is curve-fit.
 3. **Forward test 2–4 weeks on a free trial or demo** from the same prop firm, to confirm their spreads, execution and server time.
 4. **Read your firm's rules.** Check news trading, minimum trading days, consistency rules, EA/copy-trading permissions and whether the daily loss counts from balance or equity. Then adjust the inputs.

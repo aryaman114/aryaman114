@@ -39,8 +39,14 @@ enum ENUM_BIAS_MODE
 
 enum ENUM_FVG_ENTRY
   {
-   FVG_ENTRY_EDGE = 0, // FVG near edge (first touch)
-   FVG_ENTRY_CE   = 1  // FVG 50% (consequent encroachment)
+   FVG_ENTRY_EDGE = 0, // Near edge of the zone (first touch)
+   FVG_ENTRY_CE   = 1  // 50% of the zone (CE / mean threshold)
+  };
+
+enum ENUM_ENTRY_ZONE
+  {
+   ZONE_FVG = 0, // Fair value gap (FVG)
+   ZONE_OB  = 1  // Order block (OB) - deeper entry, FVG still required as confirmation
   };
 
 //+------------------------------------------------------------------+
@@ -82,8 +88,9 @@ input int             InpSwingStrength  = 2;              // Swing point strengt
 input int             InpMaxBarsToMSS   = 6;              // Max bars from sweep to MSS (6 x M15 = 1.5 h)
 input double          InpDispBodyATR    = 0.8;            // Displacement candle body >= ATR x
 input double          InpMinFVGATR      = 0.1;            // Min FVG size (ATR x)
-input ENUM_FVG_ENTRY  InpFVGEntry       = FVG_ENTRY_EDGE; // Limit-order price inside the FVG
-input double          InpLargeFVG       = 5.0;            // FVG larger than this ($ price) -> enter at its 50% (0 = off)
+input ENUM_ENTRY_ZONE InpEntryZone      = ZONE_FVG;       // Entry zone: FVG or order block
+input ENUM_FVG_ENTRY  InpFVGEntry       = FVG_ENTRY_EDGE; // Limit-order price inside the zone
+input double          InpLargeFVG       = 5.0;            // Zone (FVG/OB) larger than this ($ price) -> enter at its 50% (0 = off)
 input double          InpSLBufferATR    = 0.1;            // SL buffer beyond the sweep extreme (ATR x)
 input double          InpMinSLATR       = 0.3;            // Min SL distance (ATR x), widened if smaller
 input double          InpMaxSLATR       = 4.0;            // Skip setup if SL distance > ATR x
@@ -1171,22 +1178,25 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
          DrawText(mnm + "_t", r[pIdx].time, swing, "MSS", InpColMSS, dir < 0 ? ANCHOR_LEFT_UPPER : ANCHOR_LEFT_LOWER);
         }
 
-      // 3b) Order block (chart marker only, entries stay on the FVG):
+      // 3b) Order block (marker, and the entry zone when InpEntryZone = ZONE_OB):
       //     bearish OB = last up-close candle at/before the sweep extreme that started the drop,
       //     bullish OB = last down-close candle at/before the sweep extreme that started the rally.
-      if(draw && InpDrawOB)
+      int xe = s;
+      for(int i = s; i <= m; i++)
+         if(dir < 0 ? (r[i].high > r[xe].high) : (r[i].low < r[xe].low))
+            xe = i;
+      int ob = -1;
+      for(int i = xe; i >= MathMax(0, xe - 5); i--)
+         if(dir < 0 ? (r[i].close > r[i].open) : (r[i].close < r[i].open))
+           {
+            ob = i;
+            break;
+           }
+      bool obEntry = (InpEntryZone == ZONE_OB);
+      if(obEntry && ob < 0)
+         continue;
+      if(draw && (InpDrawOB || obEntry))
         {
-         int e = s;
-         for(int i = s; i <= m; i++)
-            if(dir < 0 ? (r[i].high > r[e].high) : (r[i].low < r[e].low))
-               e = i;
-         int ob = -1;
-         for(int i = e; i >= MathMax(0, e - 5); i--)
-            if(dir < 0 ? (r[i].close > r[i].open) : (r[i].close < r[i].open))
-              {
-               ob = i;
-               break;
-              }
          if(ob >= 0)
            {
             string on = ObjKey("OB", kzStart, tag);
@@ -1228,9 +1238,12 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
         }
 
       // 5) orders
-      // large FVG (> InpLargeFVG in price, e.g. $5) -> 50% (consequent encroachment), else the chosen mode
-      bool   useCE = (InpFVGEntry == FVG_ENTRY_CE) || (InpLargeFVG > 0 && top - bot > InpLargeFVG);
-      double entry = useCE ? (top + bot) / 2.0 : (dir < 0 ? bot : top);
+      // entry zone: the FVG, or the order block (deeper, better price, fewer fills)
+      double zTop  = obEntry ? r[ob].high : top;
+      double zBot  = obEntry ? r[ob].low : bot;
+      // large zone (> InpLargeFVG in price, e.g. $5) -> 50% (CE / mean threshold), else the chosen mode
+      bool   useCE = (InpFVGEntry == FVG_ENTRY_CE) || (InpLargeFVG > 0 && zTop - zBot > InpLargeFVG);
+      double entry = useCE ? (zTop + zBot) / 2.0 : (dir < 0 ? zBot : zTop);
       double buf   = InpSLBufferATR * atr;
       double sl    = (dir < 0) ? ext + buf : ext - buf;
       double risk  = (dir < 0) ? sl - entry : entry - sl;
@@ -1264,7 +1277,7 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
          DrawLine(en, a, flatEnd, entry, InpColEntry, STYLE_SOLID, 1, InpDrawExtended);
          DrawLine(sn, a, flatEnd, sl, InpColSL, STYLE_SOLID, 1, InpDrawExtended);
          DrawLine(tn, a, flatEnd, tp, InpColTP, STYLE_SOLID, 1, InpDrawExtended);
-         DrawText(en + "_t", a, entry, (dir > 0 ? "BUY limit " : "SELL limit ") + (useCE ? "FVG 50% " : "FVG edge ") + DoubleToString(entry, _Digits),
+         DrawText(en + "_t", a, entry, (dir > 0 ? "BUY limit " : "SELL limit ") + (obEntry ? "OB " : "FVG ") + (useCE ? "50% " : "edge ") + DoubleToString(entry, _Digits),
                   InpColEntry, dir > 0 ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
          DrawText(sn + "_t", a, sl, "SL " + DoubleToString(sl, _Digits), InpColSL,
                   dir > 0 ? ANCHOR_LEFT_UPPER : ANCHOR_LEFT_LOWER);
