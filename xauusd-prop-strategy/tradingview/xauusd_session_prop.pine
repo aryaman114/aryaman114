@@ -1,6 +1,6 @@
 //@version=6
 // XAUUSD Asia + New York session strategy for prop-firm accounts.
-//  - Asia session : Bollinger/RSI mean reversion while the market ranges (ADX filter)
+//  - Asia session : Bollinger/RSI mean reversion
 //  - NY session   : 08:00-09:30 NY range breakout with H1 EMA trend filter
 // Use on XAUUSD, 15-minute chart. All session times are New York time.
 strategy("XAUUSD Asia + NY Session Strategy (Prop)", shorttitle = "XAU Session Prop", overlay = true,
@@ -30,8 +30,6 @@ bbMult     = input.float(2.0, "Bollinger deviation", group = grpA)
 rsiLen     = input.int(14, "RSI length", group = grpA)
 rsiLow     = input.float(30, "RSI oversold", group = grpA)
 rsiHigh    = input.float(70, "RSI overbought", group = grpA)
-adxLen     = input.int(14, "ADX length", group = grpA)
-adxMax     = input.float(25, "Max ADX (ranging filter)", group = grpA)
 asiaSlBuf  = input.float(0.3, "SL buffer beyond wick (ATR)", group = grpA)
 asiaMaxSl  = input.float(2.0, "Max SL distance (ATR)", group = grpA)
 asiaMinRR  = input.float(1.0, "Min reward:risk to middle band", group = grpA)
@@ -79,7 +77,6 @@ inNYHold    = inSess(nyHold)
 // ---------------------------------------------------------------- Indicators
 [bbMid, bbUp, bbLo] = ta.bb(close, bbLen, bbMult)
 rsi = ta.rsi(close, rsiLen)
-[diPlus, diMinus, adx] = ta.dmi(adxLen, adxLen)
 atr = ta.atr(14)
 
 // H1 values from the last CLOSED hour (no repainting)
@@ -117,7 +114,7 @@ var float  riskPx = na
 flat = strategy.position_size == 0
 
 // ---------------------------------------------------------------- Asia: mean reversion
-asiaBase  = useAsia and inAsiaEntry and not asiaSkip and asiaCount < maxPerSession and flat and not targetHit and adx < adxMax
+asiaBase  = useAsia and inAsiaEntry and not asiaSkip and asiaCount < maxPerSession and flat and not targetHit
 asiaLong  = asiaBase and low < bbLo and close > bbLo and close > open and math.min(rsi, rsi[1]) <= rsiLow
 asiaShort = asiaBase and high > bbUp and close < bbUp and close < open and math.max(rsi, rsi[1]) >= rsiHigh
 

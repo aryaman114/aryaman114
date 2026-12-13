@@ -30,8 +30,6 @@ Only one position is open at a time, and every trade is closed before its sessio
 **Entry window:** 20:00 – 01:30 NY. **Hard close:** 02:30 NY, before the London open.
 The Sunday-evening week open is skipped by default because of gaps.
 
-**Filter:** ADX(14) < 25. Trades are taken only when the market is ranging. If Asia is trending (for example on China or PBoC news), the module stays out.
-
 **Long setup** (short is the mirror image):
 1. The last closed candle's **wick went below the lower Bollinger Band (20, 2.0)**,
 2. the candle **closed back inside** the band, and it is a **bullish** candle,

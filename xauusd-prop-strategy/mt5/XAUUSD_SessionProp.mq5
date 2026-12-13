@@ -70,8 +70,6 @@ input double          InpAsiaBBDev       = 2.0;        // Bollinger deviation
 input int             InpAsiaRSIPeriod   = 14;         // RSI period
 input double          InpAsiaRSILow      = 30.0;       // RSI oversold
 input double          InpAsiaRSIHigh     = 70.0;       // RSI overbought
-input int             InpAsiaADXPeriod   = 14;         // ADX period
-input double          InpAsiaMaxADX      = 25.0;       // Only trade when ADX below (ranging)
 input int             InpAsiaATRPeriod   = 14;         // ATR period
 input double          InpAsiaSLBufferATR = 0.3;        // SL buffer beyond signal wick (ATR)
 input double          InpAsiaMaxSLATR    = 2.0;        // Skip if SL distance > this (ATR)
@@ -103,7 +101,7 @@ input double InpTrailATR       = 0.0;  // ATR trailing stop after break-even (0 
 //| Globals                                                          |
 //+------------------------------------------------------------------+
 CTrade   g_trade;
-int      hBands = INVALID_HANDLE, hRSI = INVALID_HANDLE, hADX = INVALID_HANDLE;
+int      hBands = INVALID_HANDLE, hRSI = INVALID_HANDLE;
 int      hAsiaATR = INVALID_HANDLE, hNYATR = INVALID_HANDLE, hH1ATR = INVALID_HANDLE;
 int      hFastEMA = INVALID_HANDLE, hSlowEMA = INVALID_HANDLE;
 datetime g_lastAsiaBar = 0, g_lastNYBar = 0;
@@ -611,17 +609,10 @@ void CheckAsia()
    double lower = Buf(hBands, 2, 1);
    double rsi1  = Buf(hRSI, 0, 1);
    double rsi2  = Buf(hRSI, 0, 2);
-   double adx   = Buf(hADX, 0, 1);
    double atr   = Buf(hAsiaATR, 0, 1);
    if(mid == EMPTY_VALUE || upper == EMPTY_VALUE || lower == EMPTY_VALUE || rsi1 == EMPTY_VALUE ||
-      rsi2 == EMPTY_VALUE || adx == EMPTY_VALUE || atr == EMPTY_VALUE || atr <= 0)
+      rsi2 == EMPTY_VALUE || atr == EMPTY_VALUE || atr <= 0)
       return;
-
-   if(adx >= InpAsiaMaxADX)
-     {
-      g_status = StringFormat("Asia: trending (ADX %.1f), no fade", adx);
-      return;
-     }
 
    double o1 = iOpen(_Symbol, InpAsiaTF, 1);
    double h1 = iHigh(_Symbol, InpAsiaTF, 1);
@@ -903,13 +894,12 @@ int OnInit()
 
    hBands   = iBands(_Symbol, InpAsiaTF, InpAsiaBBPeriod, 0, InpAsiaBBDev, PRICE_CLOSE);
    hRSI     = iRSI(_Symbol, InpAsiaTF, InpAsiaRSIPeriod, PRICE_CLOSE);
-   hADX     = iADX(_Symbol, InpAsiaTF, InpAsiaADXPeriod);
    hAsiaATR = iATR(_Symbol, InpAsiaTF, InpAsiaATRPeriod);
    hNYATR   = iATR(_Symbol, InpNYTF, 14);
    hH1ATR   = iATR(_Symbol, PERIOD_H1, 14);
    hFastEMA = iMA(_Symbol, PERIOD_H1, InpNYFastEMA, 0, MODE_EMA, PRICE_CLOSE);
    hSlowEMA = iMA(_Symbol, PERIOD_H1, InpNYSlowEMA, 0, MODE_EMA, PRICE_CLOSE);
-   if(hBands == INVALID_HANDLE || hRSI == INVALID_HANDLE || hADX == INVALID_HANDLE ||
+   if(hBands == INVALID_HANDLE || hRSI == INVALID_HANDLE ||
       hAsiaATR == INVALID_HANDLE || hNYATR == INVALID_HANDLE || hH1ATR == INVALID_HANDLE ||
       hFastEMA == INVALID_HANDLE || hSlowEMA == INVALID_HANDLE)
      {
@@ -936,7 +926,6 @@ void OnDeinit(const int reason)
   {
    IndicatorRelease(hBands);
    IndicatorRelease(hRSI);
-   IndicatorRelease(hADX);
    IndicatorRelease(hAsiaATR);
    IndicatorRelease(hNYATR);
    IndicatorRelease(hH1ATR);
