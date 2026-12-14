@@ -46,6 +46,10 @@ riskMode   = input.string("Auto", "Max risk measured in", options = ["Auto", "Cu
 maxRisk    = input.float(150, "Max risk per trade", minval = 0, group = grpR,
      tooltip = "Setups whose stop would risk more than this are skipped.\nCurrency: stop distance × point value × quantity (MGC: 15 pts × $10 × 1 = $150).\nPoints: stop distance in points.")
 maxTrades  = input.int(2, "Max trades per day", minval = 1, group = grpR)
+useBE      = input.bool(true, "Move stop to breakeven", group = grpR)
+beTrigPts  = input.float(10, "Breakeven after price moves (points)", minval = 0.1, group = grpR)
+beOffPts   = input.float(0, "Breakeven offset beyond entry (points)", minval = 0, group = grpR,
+     tooltip = "0 = stop exactly at entry. A small value (e.g. 0.3) covers spread/commission.")
 
 grpD = "Setup detection"
 liqLen     = input.int(5, "Liquidity swing strength (bars each side)", minval = 1, group = grpD)
@@ -406,6 +410,25 @@ if setupOK and canTrade
     placed    := true
     alert(syminfo.ticker + (setupDir == 1 ? " BUY limit " : " SELL limit ") + str.tostring(sEntry) +
          " | SL " + str.tostring(sSL) + " | TP " + str.tostring(sTP) + " | " + sWhy, alert.freq_once_per_bar_close)
+
+// Breakeven: once price is beTrigPts in profit, move the stop to entry (+ offset)
+var bool beDone = false
+if strategy.position_size == 0
+    beDone := false
+else if useBE and not beDone
+    float ep   = strategy.position_avg_price
+    bool  isL  = strategy.position_size > 0
+    bool  hit  = isL ? high >= ep + beTrigPts * pointSize : low <= ep - beTrigPts * pointSize
+    if hit
+        float beStop = math.round_to_mintick(isL ? ep + beOffPts * pointSize : ep - beOffPts * pointSize)
+        if isL
+            strategy.exit("Long X", from_entry = "Long", stop = beStop, limit = pendTP, comment_loss = "BE", comment_profit = "TP")
+        else
+            strategy.exit("Short X", from_entry = "Short", stop = beStop, limit = pendTP, comment_loss = "BE", comment_profit = "TP")
+        beDone := true
+        if showDraw
+            label.new(bar_index, beStop, "BE", style = label.style_label_left, color = color.new(color.gray, 20),
+                 textcolor = color.white, size = size.tiny)
 
 if flatAtEnd and not inTradeSess and strategy.position_size != 0
     strategy.close_all(comment = "Session end")

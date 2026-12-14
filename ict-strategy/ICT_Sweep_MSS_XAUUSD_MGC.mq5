@@ -47,6 +47,9 @@ input double InpLots           = 1.0;   // Lots / contracts per trade
 input ENUM_RISK_MODE InpRiskMode = RISK_AUTO; // Max risk measured in
 input double InpMaxRisk        = 150;   // Max risk per trade
 input int    InpMaxTrades      = 2;     // Max trades per day
+input bool   InpUseBE          = true;  // Move stop to breakeven
+input double InpBETriggerPts   = 10;    // Breakeven after price moves (points)
+input double InpBEOffsetPts    = 0;     // Breakeven offset beyond entry (points, 0 = at entry)
 input ulong  InpMagic          = 26051401; // Magic number
 input int    InpDeviation      = 50;    // Max slippage for market fills (MT5 points)
 
@@ -451,6 +454,41 @@ void ManagePendingTick()
      }
   }
 
+// Breakeven: once price is InpBETriggerPts in profit, move the stop to entry (+ offset)
+void ManageBreakeven()
+  {
+   if(!InpUseBE) return;
+   double trig    = InpBETriggerPts * InpPointSize;
+   double off     = InpBEOffsetPts * InpPointSize;
+   double tick    = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
+   if(tick <= 0) tick = _Point;
+   double minDist = (double)MathMax(SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL),
+                                    SymbolInfoInteger(_Symbol, SYMBOL_TRADE_FREEZE_LEVEL)) * _Point;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong tk = PositionGetTicket(i);
+      if(tk == 0) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol || (ulong)PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
+      double open = PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl   = PositionGetDouble(POSITION_SL);
+      double tp   = PositionGetDouble(POSITION_TP);
+      if(PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY)
+        {
+         double bid   = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+         double newSL = NormPrice(open + off);
+         if(bid - open >= trig && (sl == 0 || sl < newSL - tick / 2) && bid - newSL >= minDist)
+            if(trade.PositionModify(tk, newSL, tp)) Print("Stop moved to breakeven ", DoubleToString(newSL, _Digits));
+        }
+      else
+        {
+         double ask   = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+         double newSL = NormPrice(open - off);
+         if(open - ask >= trig && (sl == 0 || sl > newSL + tick / 2) && newSL - ask >= minDist)
+            if(trade.PositionModify(tk, newSL, tp)) Print("Stop moved to breakeven ", DoubleToString(newSL, _Digits));
+        }
+     }
+  }
+
 //=================================================================== drawing
 void DrawLine(const string name, datetime t1, double p1, datetime t2, double p2, color c, int width, ENUM_LINE_STYLE st)
   {
@@ -720,6 +758,7 @@ void OnDeinit(const int reason)
 void OnTick()
   {
    ManagePendingTick();
+   ManageBreakeven();
    if(InpFlatAtEnd && !InTradeSess(TimeCurrent()) && HasPosition())
       CloseOurPositions("session ended");
 

@@ -26,15 +26,17 @@ An ICT strategy that takes both buy and sell setups on gold, in two versions:
 | 4. Entry (limit order) | Breaker body (lower edge) if there is a breaker, otherwise FVG midpoint | Breaker body (upper edge) if there is a breaker, otherwise FVG midpoint |
 | 5. Stop loss | Sweep swing high. If that is more than 15 points away, the stop is entry + 15 | Sweep swing low. If that is more than 15 points away, the stop is entry − 15 |
 | 6. Target | Entry − 15 points | Entry + 15 points |
+| 7. Breakeven | When price reaches entry − 10 points, the stop moves to the entry price | When price reaches entry + 10 points, the stop moves to the entry price |
 
 **Trade management**
 * **Sessions:** trades are only placed and filled during Asia (20:00–24:00 New York time) or New York (07:00–11:00 New York time). Both windows can be changed in the inputs.
 * **Max 2 trades per day.** The trading day starts at 18:00 New York time.
 * **1 lot / contract per trade**, one trade open at a time.
 * **Max risk 150 per trade.** On XAUUSD this is measured in points (150 points); on other symbols such as MGC it is measured in account currency ($150). A setup that breaks the limit is skipped.
+* **Breakeven:** once a trade is 10 points in profit, the stop moves to the entry price, so the trade can no longer lose (apart from spread or slippage). It moves once and is not trailed further. "Breakeven offset" can place it slightly beyond entry, e.g. 0.3 points to cover spread.
 * **Unfilled orders are cancelled** when the session ends, after 24 bars, or if price reaches the target before the entry fills.
 
-**Example (from the sell diagram):** the breaker is two up-close candles, marked body to body from 2649.00 to 2651.00. The entry is a sell limit at 2649.00, the bottom of that zone. The sweep high is 2662.50, which is 13.5 points away, so the stop goes at 2662.50. The target is 2649.00 − 15 = 2634.00. If the sweep high had been at 2670, which is 21 points away, the stop would be capped at 2649 + 15 = 2664.00.
+**Example (from the sell diagram):** the breaker is two up-close candles, marked body to body from 2649.00 to 2651.00. The entry is a sell limit at 2649.00, the bottom of that zone. The sweep high is 2662.50, which is 13.5 points away, so the stop goes at 2662.50. The target is 2649.00 − 15 = 2634.00. When price reaches 2639.00 (+10 points), the stop moves from 2662.50 to 2649.00. If the sweep high had been at 2670, which is 21 points away, the stop would be capped at 2649 + 15 = 2664.00.
 
 ## Install on MetaTrader 5
 1. In MT5, go to **File → Open Data Folder → MQL5 → Experts** and copy `ICT_Sweep_MSS_XAUUSD_MGC.mq5` there.
@@ -52,12 +54,15 @@ An ICT strategy that takes both buy and sell setups on gold, in two versions:
 * **Entry already passed:** if price is already at or past the entry when the setup confirms, the EA enters at market with the same stop loss and target.
 * **Restarts:** trades per day are counted from your account history. After a restart, the EA also picks up its own unfilled order again.
 * **Start-up:** when attached, the EA reads the last 1,000 bars to find old highs and lows before it trades.
+* **Breakeven** is checked on every tick: for a buy it uses the bid price, for a sell the ask price.
 * Every setup it places or skips is printed in the **Experts** tab, along with the reason.
 
 ## Install on TradingView
 1. Open a **5-minute** chart of `XAUUSD` (e.g. OANDA:XAUUSD) or `MGC1!` (COMEX micro gold).
 2. Open the Pine Editor, paste the `.pine` file and click **Add to chart**.
 3. The results appear in the Strategy Tester. For XAUUSD, set **Units per lot = 100**, because TradingView trades XAUUSD in ounces.
+
+TradingView only sees the high and low of each candle, so it moves the stop to breakeven from the bar after the one that reached +10 points. If one candle reaches +10 and then hits the original stop, the backtest counts it as a loss. The MT5 EA moves the stop on the tick, so it doesn't have this limitation.
 
 ## Main inputs (both versions)
 
@@ -71,6 +76,9 @@ An ICT strategy that takes both buy and sell setups on gold, in two versions:
 | Max risk per trade | 150 |
 | Max risk measured in | **Auto** (points on XAUUSD, account currency otherwise) |
 | Max trades per day | 2 |
+| Move stop to breakeven | On |
+| Breakeven after price moves | 10 points |
+| Breakeven offset beyond entry | 0 points |
 | Max bars from sweep to MSS | 24 |
 | Cancel unfilled entry after | 24 bars |
 | Min FVG size | 0.5 points |
