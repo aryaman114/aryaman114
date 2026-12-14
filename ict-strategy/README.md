@@ -6,7 +6,8 @@ An ICT strategy that takes both buy and sell setups on gold, in two versions:
 |---|---|
 | `ICT_Sweep_MSS_XAUUSD_MGC.mq5` | MetaTrader 5 Expert Advisor |
 | `ICT_Sweep_MSS_XAUUSD_MGC.pine` | TradingView Pine Script v6 strategy |
-| `images/sell_setup.png`, `images/buy_setup.png` | Diagrams of the entry, stop loss and target |
+| `images/sell_setup.png`, `images/buy_setup.png` | Diagrams: entry at the breaker body, stop loss, breakeven, target |
+| `images/fvg_sell_setup.png`, `images/fvg_buy_setup.png` | Diagrams: entry at the FVG midpoint (no breaker), stop loss, breakeven, target |
 
 ## Entry, stop loss and target
 
@@ -15,6 +16,13 @@ An ICT strategy that takes both buy and sell setups on gold, in two versions:
 
 ### BUY setup
 ![Buy setup](images/buy_setup.png)
+
+### FVG entry (no breaker)
+If there's no breaker, the entry is the **FVG midpoint**: (candle 1 edge + candle 3 edge) / 2. An order block is still required.
+
+![Sell setup, FVG entry](images/fvg_sell_setup.png)
+
+![Buy setup, FVG entry](images/fvg_buy_setup.png)
 
 ## Rules
 
