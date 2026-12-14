@@ -8,13 +8,15 @@
 //  SELL : buy-side liquidity (old high) is swept → price reverses → bearish MSS
 //         (close below the last swing low) → the MSS leg must contain a bearish
 //         FVG AND a bearish order block or breaker block.
-//  ENTRY: limit order at the breaker-block body (if a breaker exists),
-//         otherwise at the FVG midpoint.
+//  ENTRY: limit order at the breaker-block body (if a breaker exists; same-colour
+//         continuation candles are merged into it, body to body), otherwise at
+//         the FVG midpoint.
 //  STOP : the swing extreme of the sweep (swing low for buys / swing high for
 //         sells). If that is more than 15 points away, the stop is 15 points.
+//  BREAKEVEN: once price moves 10 points in profit, the stop moves to entry.
 //  TARGET: 15 points.  1 lot / contract.  Max 2 trades per day.
-//  Max risk per trade: 150 (account currency by default, see inputs).
-//  Trades only in the Asia and New York sessions.
+//  Max risk per trade: 150 (Auto: points on XAUUSD, account currency otherwise).
+//  Trades only in the Asia and New York sessions (New York time).
 // ============================================================================
 strategy("ICT Sweep MSS FVG/OB/Breaker | XAUUSD & MGC (5m)", shorttitle = "ICT MSS 5m",
      overlay = true, initial_capital = 10000, currency = currency.USD,
@@ -418,7 +420,8 @@ if strategy.position_size == 0
 else if useBE and not beDone
     float ep   = strategy.position_avg_price
     bool  isL  = strategy.position_size > 0
-    bool  hit  = isL ? high >= ep + beTrigPts * pointSize : low <= ep - beTrigPts * pointSize
+    bool  pastFill = bar_index > strategy.opentrades.entry_bar_index(strategy.opentrades - 1)   // not on the fill bar
+    bool  hit  = pastFill and (isL ? high >= ep + beTrigPts * pointSize : low <= ep - beTrigPts * pointSize)
     if hit
         float beStop = math.round_to_mintick(isL ? ep + beOffPts * pointSize : ep - beOffPts * pointSize)
         if isL
