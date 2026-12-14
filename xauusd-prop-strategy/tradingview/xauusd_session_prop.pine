@@ -3,7 +3,7 @@
 //  1. Liquidity sweep : price trades through a session high/low or previous-day high/low
 //  2. MSS             : a close through the last swing point, beyond the EMA 14
 //  3. Entry           : when price pulls back and touches the EMA 14 (or FVG / OB limit - see "Entry")
-//                       NY: if price keeps moving after the MSS -> FVG entry, stop at the order block high/low
+//                       NY: if price keeps moving after the MSS -> FVG entry, stop at the first order block high/low
 //  4. Exits           : 50% partial at 1R (stop to break-even), runner to the opposite liquidity
 //  Filters: bias (default: 15-minute close above EMA 14 = buys only, below = sells only). Risk drops after a losing trade. Max 2 trades per day.
 // Use on XAUUSD, 15-minute chart (the EMA is calculated on the chart timeframe). All session times are New York time.
@@ -46,9 +46,9 @@ minTgtRR  = input.float(1.5, "Liquidity target: min reward:risk", minval = 0.5, 
 maxTgtRR  = input.float(5.0, "Liquidity target: cap at reward:risk", minval = 1.0, step = 0.5, group = grpI)
 tgtBuf    = input.float(0.05, "Liquidity target: exit before the level (ATR x)", minval = 0.0, step = 0.05, group = grpI)
 fvgExpiry = input.int(8, "Cancel unfilled limit after N bars", minval = 1, group = grpI)
-trendFvg  = input.bool(true, "NY: FVG entry + OB stop when price moves continuously", group = grpI, tooltip = "EMA-touch entry only. In the NY killzone, if price keeps falling (sell) / rising (buy) after the MSS instead of pulling back to the EMA, the order moves to the latest displacement FVG and the stop goes to the order block high (sell) / low (buy).")
+trendFvg  = input.bool(true, "NY: FVG entry + OB stop when price moves continuously", group = grpI, tooltip = "EMA-touch entry only. In the NY killzone, if price keeps falling (sell) / rising (buy) after the MSS instead of pulling back to the EMA, the order moves to the latest displacement FVG and the stop goes to the high (sell) / low (buy) of the FIRST order block - the one at the sweep that started the move.")
 trendBars = input.int(3, "Continuous move = N closes in a row", minval = 1, group = grpI, tooltip = "N closes in a row lower (sell) / higher (buy), with the close below a falling EMA (sell) / above a rising EMA (buy).")
-obSlBuf   = input.float(0.0, "Trend FVG entry: stop buffer beyond the OB (ATR x)", minval = 0.0, step = 0.05, group = grpI)
+obSlBuf   = input.float(0.0, "Trend FVG entry: stop buffer beyond the first OB (ATR x)", minval = 0.0, step = 0.05, group = grpI)
 usePD     = input.bool(true, "Previous-day high/low as liquidity", group = grpI)
 premDisc  = input.bool(false, "Premium/discount filter", group = grpI)
 biasMode  = input.string("M15 EMA", "Bias filter", options = ["M15 EMA", "Daily", "H1 EMA", "Off"], group = grpI, tooltip = "M15 EMA: 15-minute close above the EMA = buy trades only, below = sell trades only.")
@@ -213,15 +213,12 @@ var int dPlaced  = 0
 var int dFilled  = 0
 var int dExpired = 0
 var int dTrend   = 0
-// NY trend mode (price moves continuously after the MSS -> FVG entry, stop at the OB)
+// NY trend mode (price moves continuously after the MSS -> FVG entry, stop at the first OB)
 var bool  trendMode  = false
 var int   tSwitchBar = 0
 var int   tFvgBar    = 0
 var float tFvgTop    = na
 var float tFvgBot    = na
-var int   tObBar     = 0
-var float tObHi      = na
-var float tObLo      = na
 var float tPostHi    = na
 var float tPostLo    = na
 var bool  ddHit  = false
@@ -525,7 +522,7 @@ for ti = 0 to trendBars - 1
         runUp := false
 trendDn = runDn and close < emaLine and emaLine < emaLine[1]
 trendUp = runUp and close > emaLine and emaLine > emaLine[1]
-// latest displacement FVG since the sweep + the order block that started it
+// latest displacement FVG since the sweep
 if setDir != 0 and emaEntry and trendFvg and not trendMode
     if bar_index - 2 >= sweepBar and (setDir < 0 ? bearFvg : bullFvg)
         tFvgTop := setDir < 0 ? low[2] : low
@@ -533,14 +530,6 @@ if setDir != 0 and emaEntry and trendFvg and not trendMode
         tFvgBar := bar_index
         tPostHi := na
         tPostLo := na
-        int k0 = 2                       // fallback: FVG candle 1
-        for k = 2 to 7
-            if setDir < 0 ? close[k] > open[k] : close[k] < open[k]
-                k0 := k
-                break
-        tObBar := bar_index - k0
-        tObHi := high[k0]
-        tObLo := low[k0]
 if setDir != 0 and tFvgBar > 0 and bar_index > tFvgBar
     tPostHi := na(tPostHi) ? high : math.max(tPostHi, high)
     tPostLo := na(tPostLo) ? low : math.min(tPostLo, low)
@@ -552,7 +541,8 @@ if setDir != 0 and emaEntry and trendFvg and not trendMode and mssOk and setMod 
     if showDraw
         if tFvgBar != fvgBar
             liveBoxes.push(box.new(tFvgBar - 2, tFvgTop, bar_index, tFvgBot, border_color = noFill, bgcolor = setDir < 0 ? colFvgBear : colFvgBull, extend = ext, text = "FVG (trend entry)", text_size = size.tiny, text_color = color.gray, text_halign = text.align_left))
-        liveBoxes.push(box.new(tObBar, tObHi, bar_index, tObLo, border_color = noFill, bgcolor = setDir < 0 ? colOBBear : colOBBull, extend = ext, text = "OB (stop)", text_size = size.tiny, text_color = color.gray, text_halign = text.align_left, text_valign = setDir < 0 ? text.align_top : text.align_bottom))
+        if not showOB and not na(obBar)     // the first OB is already drawn when OB marking is on
+            liveBoxes.push(box.new(obBar, obHi, bar_index, obLo, border_color = noFill, bgcolor = setDir < 0 ? colOBBear : colOBBull, extend = ext, text = "OB (stop)", text_size = size.tiny, text_color = color.gray, text_halign = text.align_left, text_valign = setDir < 0 ? text.align_top : text.align_bottom))
 var array<label> tradeLabels = array.new<label>()
 if setDir != 0 and flat and mssOk and (emaEntry ? true : (fvgBar > 0 and not orderLive))
     isShort = setDir < 0
@@ -569,8 +559,8 @@ if setDir != 0 and flat and mssOk and (emaEntry ? true : (fvgBar > 0 and not ord
     useCE = not useEma and (entryMode != "Edge" or (largeFvg > 0 and zTop - zBot > largeFvg))
     entry = useEma ? emaLine : useCE ? (zTop + zBot) / 2 : (isShort ? zBot : zTop)
     sl = isShort ? sweepExt + slBuf * atr : sweepExt - slBuf * atr
-    if trendMode       // trend FVG entry: stop at the order block high (sell) / low (buy)
-        sl := isShort ? tObHi + obSlBuf * atr : tObLo - obSlBuf * atr
+    if trendMode and not na(obBar)   // trend FVG entry: stop at the FIRST order block high (sell) / low (buy)
+        sl := isShort ? obHi + obSlBuf * atr : obLo - obSlBuf * atr
     risk = isShort ? sl - entry : entry - sl
     if risk > 0 and risk < minSl * atr
         risk := minSl * atr
@@ -623,7 +613,7 @@ if setDir != 0 and flat and mssOk and (emaEntry ? true : (fvgBar > 0 and not ord
         if showDraw
             pp = isShort ? entry - partialR * risk : entry + partialR * risk
             eTxt = (isShort ? "SELL limit " : "BUY limit ") + (useEma ? "EMA" + str.tostring(biasEmaLen) + " touch " : (trendMode ? "FVG trend " : obEntry ? "OB " : "FVG ") + (useCE ? "50% " : "edge ")) + str.tostring(entry, format.mintick)
-            sTxt = "SL " + (trendMode ? (isShort ? "OB high " : "OB low ") : "") + str.tostring(sl, format.mintick)
+            sTxt = "SL " + (trendMode and not na(obBar) ? (isShort ? "OB high " : "OB low ") : "") + str.tostring(sl, format.mintick)
             tTxt = "TP " + tName + " " + str.tostring(tp, format.mintick)
             pTxt = "Partial " + str.tostring(partialPct) + "% at " + str.tostring(partialR) + "R, SL to BE"
             if firstPlace

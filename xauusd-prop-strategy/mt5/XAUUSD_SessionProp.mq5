@@ -7,7 +7,7 @@
 //|   3. Entry when price pulls back and touches the EMA 14          |
 //|      (optional: FVG or order-block limit entry instead)          |
 //|      NY: if price keeps moving after the MSS -> FVG entry,       |
-//|      stop at the order block high (sell) / low (buy)             |
+//|      stop at the first order block high (sell) / low (buy)       |
 //|   4. Partial at 1R, runner to the opposite liquidity             |
 //|  Bias: M15 close above EMA 14 = buys, below = sells.             |
 //|  Risk drops after a loss.                                        |
@@ -106,9 +106,9 @@ input double          InpMinTargetRR    = 1.5;            // Liquidity target: m
 input double          InpMaxTargetRR    = 5.0;            // Liquidity target: cap at this reward:risk
 input double          InpTargetBufATR   = 0.05;           // Liquidity target: exit just before the level (ATR x)
 input int             InpFVGExpiryBars  = 8;              // Cancel unfilled limit after N bars (8 x M15 = 2 h)
-input bool            InpTrendFVG       = true;           // NY: price moves continuously after the MSS -> FVG entry, stop at the OB
+input bool            InpTrendFVG       = true;           // NY: price moves continuously after the MSS -> FVG entry, stop at the first OB
 input int             InpTrendBars      = 3;              // Continuous move = N closes in a row lower (sell) / higher (buy), beyond a falling / rising EMA
-input double          InpTrendOBBufATR  = 0.0;            // Trend FVG entry: stop buffer beyond the OB high / low (ATR x)
+input double          InpTrendOBBufATR  = 0.0;            // Trend FVG entry: stop buffer beyond the first OB high / low (ATR x)
 input bool            InpUsePDLevels    = true;           // Previous-day high/low as liquidity
 input bool            InpPremiumDiscount = false;         // Sell only in premium / buy only in discount
 input ENUM_BIAS_MODE  InpBiasMode       = BIAS_M15_EMA;   // Bias filter
@@ -1316,9 +1316,9 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
 
       // 4b) NY trend mode: if price keeps moving after the MSS (no pullback to the EMA), the
       //     entry switches to the latest displacement FVG and the stop goes to the high (sell) /
-      //     low (buy) of the order block that started that FVG's displacement.
+      //     low (buy) of the FIRST order block: the one at the sweep that started the move.
       bool   trend = false;
-      int    tj = -1, tob = -1;
+      int    tj = -1;
       double tTop = 0, tBot = 0;
       if(emaEntry && InpTrendFVG && mod == MOD_NY)
         {
@@ -1346,24 +1346,20 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
            }
          if(trend)
            {
-            tob = tj - 2;              // fallback: FVG candle 1
-            for(int i = tj - 2; i >= MathMax(0, tj - 7); i--)
-               if(dir < 0 ? (r[i].close > r[i].open) : (r[i].close < r[i].open))
-                 {
-                  tob = i;
-                  break;
-                 }
             if(draw)
               {
                string tfn = ObjKey("TF", kzStart, tag);
                DrawRect(tfn, r[tj - 2].time, tTop, InpDrawExtended ? FarRight(kzEnd) : kzEnd, tBot,
                         dir < 0 ? InpColFVGBear : InpColFVGBull, true);
                DrawText(tfn + "_t", r[tj - 2].time, tTop, "FVG (trend entry)", clrSilver, ANCHOR_LEFT_LOWER);
-               string ton = ObjKey("TO", kzStart, tag);
-               color  oc  = (dir < 0) ? InpColOBBear : InpColOBBull;
-               DrawRect(ton, r[tob].time, r[tob].high, InpDrawExtended ? FarRight(kzEnd) : kzEnd, r[tob].low, oc, true);
-               DrawText(ton + "_t", r[tob].time, dir < 0 ? r[tob].high : r[tob].low, "OB (stop)", oc,
-                        dir < 0 ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
+               if(!InpDrawOB && ob >= 0)   // the first OB is already drawn when OB marking is on
+                 {
+                  string ton = ObjKey("TO", kzStart, tag);
+                  color  oc  = (dir < 0) ? InpColOBBear : InpColOBBull;
+                  DrawRect(ton, r[ob].time, r[ob].high, InpDrawExtended ? FarRight(kzEnd) : kzEnd, r[ob].low, oc, true);
+                  DrawText(ton + "_t", r[ob].time, dir < 0 ? r[ob].high : r[ob].low, "OB (stop)", oc,
+                           dir < 0 ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
+                 }
               }
            }
         }
@@ -1387,8 +1383,8 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
       double entry = useEma ? emaPx : (useCE ? (zTop + zBot) / 2.0 : (dir < 0 ? zBot : zTop));
       double buf   = InpSLBufferATR * atr;
       double sl    = (dir < 0) ? ext + buf : ext - buf;
-      if(trend)                                     // trend FVG entry: stop at the OB high / low
-         sl = (dir < 0) ? r[tob].high + InpTrendOBBufATR * atr : r[tob].low - InpTrendOBBufATR * atr;
+      if(trend && ob >= 0)                          // trend FVG entry: stop at the FIRST OB high / low
+         sl = (dir < 0) ? r[ob].high + InpTrendOBBufATR * atr : r[ob].low - InpTrendOBBufATR * atr;
       double risk  = (dir < 0) ? sl - entry : entry - sl;
       if(risk <= 0)
          continue;
@@ -1422,7 +1418,7 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
          DrawLine(tn, a, flatEnd, tp, InpColTP, STYLE_SOLID, 1, InpDrawExtended);
          DrawText(en + "_t", a, entry, (dir > 0 ? "BUY limit " : "SELL limit ") + (useEma ? StringFormat("EMA%d touch ", InpBiasEMA) : (trend ? "FVG trend " : (obEntry ? "OB " : "FVG ")) + (useCE ? "50% " : "edge ")) + DoubleToString(entry, _Digits),
                   InpColEntry, dir > 0 ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
-         DrawText(sn + "_t", a, sl, "SL " + (trend ? (dir < 0 ? "OB high " : "OB low ") : "") + DoubleToString(sl, _Digits), InpColSL,
+         DrawText(sn + "_t", a, sl, "SL " + (trend && ob >= 0 ? (dir < 0 ? "OB high " : "OB low ") : "") + DoubleToString(sl, _Digits), InpColSL,
                   dir > 0 ? ANCHOR_LEFT_UPPER : ANCHOR_LEFT_LOWER);
          DrawText(tn + "_t", a, tp, "TP " + tname + " " + DoubleToString(tp, _Digits), InpColTP,
                   dir > 0 ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
