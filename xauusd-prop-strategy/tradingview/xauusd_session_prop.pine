@@ -401,8 +401,6 @@ if not na(ph)
     lastSwH := ph
     lastSwHBar := bar_index - swingK
 
-
-
 bearFvg = low[2] > high and (low[2] - high) >= minFvg * atr and close[1] < open[1] and math.abs(close[1] - open[1]) >= dispBody * atr
 bullFvg = high[2] < low and (low - high[2]) >= minFvg * atr and close[1] > open[1] and math.abs(close[1] - open[1]) >= dispBody * atr
 
