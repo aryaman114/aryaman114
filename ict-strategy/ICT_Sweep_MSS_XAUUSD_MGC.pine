@@ -141,28 +141,29 @@ f_breakerZone(int off, bool up, int maxRun) =>
             oldest := k
     [top, bot, oldest]
 
-// Adds a liquidity level and draws it: a line from its origin bar extending right
-// until it is swept (BSL = old high above price, SSL = old low below price).
-f_addLevel(array<float> prices, array<int> bars, array<line> lines, float price, int x1, bool isB, string txt) =>
+// Adds a liquidity level and draws it: a solid line from its origin candle extending
+// to the right edge of the chart (BSL = old high above price, SSL = old low below price).
+f_addLevel(array<float> prices, array<int> bars, array<line> lines, array<label> lbls, float price, int x1, bool isB, string txt) =>
     prices.push(price)
     bars.push(bar_index)
-    line ln = na
+    line  ln = na
+    label lb = na
     if showLiq
         color c = isB ? bslCol : sslCol
-        ln := line.new(x1, price, bar_index, price, color = c, width = 1, extend = extend.right)
+        ln := line.new(x1, price, bar_index, price, color = c, width = 1, style = line.style_solid, extend = extend.right)
         if showLiqTxt
-            label.new(x1, price, txt, style = isB ? label.style_label_lower_left : label.style_label_upper_left,
+            lb := label.new(x1, price, txt, style = isB ? label.style_label_lower_left : label.style_label_upper_left,
                  color = color.new(color.black, 100), textcolor = c, size = size.tiny)
     lines.push(ln)
+    lbls.push(lb)
     ln
 
-// Ends a liquidity line at the current bar (swept = dotted)
-f_endLine(line ln, bool swept) =>
+// Removes a liquidity level's line and label (when it is swept or too old)
+f_delDraw(line ln, label lb) =>
     if not na(ln)
-        line.set_x2(ln, bar_index)
-        line.set_extend(ln, extend.none)
-        if swept
-            line.set_style(ln, line.style_dotted)
+        line.delete(ln)
+    if not na(lb)
+        label.delete(lb)
     ln
 
 // ─────────────────────────── Sessions & day ────────────────────────────────
@@ -206,13 +207,15 @@ var array<float> sslPrice = array.new<float>()   // sell-side liquidity (old low
 var array<int>   sslBar   = array.new<int>()
 var array<line>  bslLine  = array.new<line>()
 var array<line>  sslLine  = array.new<line>()
+var array<label> bslLbl   = array.new<label>()
+var array<label> sslLbl   = array.new<label>()
 
 ph = ta.pivothigh(high, liqLen, liqLen)
 pl = ta.pivotlow(low, liqLen, liqLen)
 if not na(ph)
-    f_addLevel(bslPrice, bslBar, bslLine, ph, bar_index - liqLen, true, "BSL")
+    f_addLevel(bslPrice, bslBar, bslLine, bslLbl, ph, bar_index - liqLen, true, "BSL")
 if not na(pl)
-    f_addLevel(sslPrice, sslBar, sslLine, pl, bar_index - liqLen, false, "SSL")
+    f_addLevel(sslPrice, sslBar, sslLine, sslLbl, pl, bar_index - liqLen, false, "SSL")
 
 // Asia range high / low (added when the Asia session ends)
 var float asiaHi = na
@@ -232,8 +235,8 @@ else if inAsia
         asiaLo    := low
         asiaLoBar := bar_index
 if useHTFLiq and not inAsia and inAsia[1] and not na(asiaHi)
-    f_addLevel(bslPrice, bslBar, bslLine, asiaHi, asiaHiBar, true, "BSL Asia H")
-    f_addLevel(sslPrice, sslBar, sslLine, asiaLo, asiaLoBar, false, "SSL Asia L")
+    f_addLevel(bslPrice, bslBar, bslLine, bslLbl, asiaHi, asiaHiBar, true, "BSL Asia H")
+    f_addLevel(sslPrice, sslBar, sslLine, sslLbl, asiaLo, asiaLoBar, false, "SSL Asia L")
 
 // Previous trading-day high / low (added at the day roll)
 var float dayHi = na
@@ -242,8 +245,8 @@ var int   dayHiBar = na
 var int   dayLoBar = na
 if newDay
     if useHTFLiq and not na(dayHi)
-        f_addLevel(bslPrice, bslBar, bslLine, dayHi, dayHiBar, true, "BSL PDH")
-        f_addLevel(sslPrice, sslBar, sslLine, dayLo, dayLoBar, false, "SSL PDL")
+        f_addLevel(bslPrice, bslBar, bslLine, bslLbl, dayHi, dayHiBar, true, "BSL PDH")
+        f_addLevel(sslPrice, sslBar, sslLine, sslLbl, dayLo, dayLoBar, false, "SSL PDL")
     dayHi    := high
     dayLo    := low
     dayHiBar := bar_index
@@ -262,13 +265,13 @@ while bslBar.size() > 0
         break
     bslBar.shift()
     bslPrice.shift()
-    f_endLine(bslLine.shift(), false)
+    f_delDraw(bslLine.shift(), bslLbl.shift())
 while sslBar.size() > 0
     if bar_index - sslBar.first() <= liqAge
         break
     sslBar.shift()
     sslPrice.shift()
-    f_endLine(sslLine.shift(), false)
+    f_delDraw(sslLine.shift(), sslLbl.shift())
 
 // Sweep detection (wick through an untouched level)
 bool bslSwept = false
@@ -279,14 +282,14 @@ if bslPrice.size() > 0
             bslSwept := true
             bslPrice.remove(i)
             bslBar.remove(i)
-            f_endLine(bslLine.remove(i), true)
+            f_delDraw(bslLine.remove(i), bslLbl.remove(i))
 if sslPrice.size() > 0
     for i = sslPrice.size() - 1 to 0
         if low < sslPrice.get(i)
             sslSwept := true
             sslPrice.remove(i)
             sslBar.remove(i)
-            f_endLine(sslLine.remove(i), true)
+            f_delDraw(sslLine.remove(i), sslLbl.remove(i))
 
 // ──────────────────────────── Internal structure ───────────────────────────
 var float lastSH = na
