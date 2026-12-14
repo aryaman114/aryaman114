@@ -11,7 +11,8 @@
 //|  ENTRY: limit at the breaker body (if a breaker exists),         |
 //|         otherwise at the FVG midpoint.                           |
 //|  STOP : sweep swing low/high, max 15 points. TARGET: 15 points.  |
-//|  1 lot, max 2 trades/day, max risk 150, Asia + New York only.    |
+//|  1 lot, max 2 trades/day (1 per session), max risk 150,          |
+//|  Asia + New York only.                                           |
 //+------------------------------------------------------------------+
 #property copyright   "aryaman114"
 #property version     "1.00"
@@ -47,6 +48,7 @@ input double InpLots           = 1.0;   // Lots / contracts per trade
 input ENUM_RISK_MODE InpRiskMode = RISK_AUTO; // Max risk measured in
 input double InpMaxRisk        = 150;   // Max risk per trade
 input int    InpMaxTrades      = 2;     // Max trades per day
+input int    InpMaxPerSession  = 1;     // Max trades per session (Asia / New York)
 input bool   InpUseBE          = true;  // Move stop to breakeven
 input double InpBETriggerPts   = 10;    // Breakeven after price moves (points)
 input double InpBEOffsetPts    = 0;     // Breakeven offset beyond entry (points, 0 = at entry)
@@ -124,6 +126,9 @@ bool InWindow(const int m, const int startHHMM, const int endHHMM)
 bool InAsia(const datetime t)      { return InWindow(NYMinutes(t), InpAsiaStart, InpAsiaEnd); }
 bool InNY(const datetime t)        { return InWindow(NYMinutes(t), InpNYStart, InpNYEnd); }
 bool InTradeSess(const datetime t) { return (InpUseAsia && InAsia(t)) || (InpUseNY && InNY(t)); }
+// 1 = Asia, 2 = New York, 0 = outside the trading sessions
+int  SessionOf(const datetime t)   { if(InpUseAsia && InAsia(t)) return 1; if(InpUseNY && InNY(t)) return 2; return 0; }
+string SessName(const int s)       { return s == 1 ? "Asia" : s == 2 ? "New York" : "Closed"; }
 
 long DayKey(const datetime srv)
   {
@@ -285,7 +290,9 @@ void CloseOurPositions(const string why)
      }
   }
 
-int TradesToday()
+// Trades opened today. sess = 0: all of them; 1 / 2: only those whose order was placed
+// in the Asia / New York session.
+int TradesToday(const int sess = 0)
   {
    datetime now  = TimeCurrent();
    datetime from = DayStartServer(now);
@@ -297,7 +304,19 @@ int TradesToday()
       if(d == 0) continue;
       if(HistoryDealGetString(d, DEAL_SYMBOL) != _Symbol) continue;
       if((ulong)HistoryDealGetInteger(d, DEAL_MAGIC) != InpMagic) continue;
-      if(HistoryDealGetInteger(d, DEAL_ENTRY) == DEAL_ENTRY_IN) n++;
+      if(HistoryDealGetInteger(d, DEAL_ENTRY) != DEAL_ENTRY_IN) continue;
+      if(sess != 0)
+        {
+         datetime t   = (datetime)HistoryDealGetInteger(d, DEAL_TIME);
+         ulong    ord = (ulong)HistoryDealGetInteger(d, DEAL_ORDER);
+         if(ord != 0)
+           {
+            datetime setup = (datetime)HistoryOrderGetInteger(ord, ORDER_TIME_SETUP);
+            if(setup > 0) t = setup;
+           }
+         if(SessionOf(t) != sess) continue;
+        }
+      n++;
      }
    return n;
   }
@@ -371,6 +390,8 @@ bool PlaceEntry(const int dir, double entry, double sl, double tp, const string 
    if(!InTradeSess(TimeCurrent()))           { Print("Setup skipped: outside trading session"); return false; }
    if(HasPosition())                         { Print("Setup skipped: a trade is already open"); return false; }
    if(TradesToday() >= InpMaxTrades)         { Print("Setup skipped: max trades for today reached"); return false; }
+   int sess = SessionOf(TimeCurrent());
+   if(TradesToday(sess) >= InpMaxPerSession) { Print("Setup skipped: ", SessName(sess), " session already has its trade"); return false; }
 
    DeleteOurPendings();                       // a fresh setup replaces an older unfilled one
 
@@ -719,7 +740,8 @@ void UpdatePanel()
    Comment("ICT Sweep/MSS EA  (", EnumToString(InpTF), ")\n",
            "New York time: ", TimeToString(ToNY(now), TIME_DATE | TIME_MINUTES), "\n",
            "Session: ", sess, "\n",
-           "Trades today: ", TradesToday(), " / ", InpMaxTrades, "\n",
+           "Trades today: ", TradesToday(), " / ", InpMaxTrades,
+           "   (Asia ", TradesToday(1), " / ", InpMaxPerSession, ", New York ", TradesToday(2), " / ", InpMaxPerSession, ")\n",
            "Pending: ", pend, "\n",
            "Liquidity levels: ", ArraySize(g_bsl), " highs, ", ArraySize(g_ssl), " lows");
   }
@@ -727,7 +749,7 @@ void UpdatePanel()
 //================================================================ handlers
 int OnInit()
   {
-   if(InpPointSize <= 0 || InpLots <= 0 || InpMaxTrades < 1)
+   if(InpPointSize <= 0 || InpLots <= 0 || InpMaxTrades < 1 || InpMaxPerSession < 1)
      { Print("Invalid inputs"); return INIT_PARAMETERS_INCORRECT; }
 
    trade.SetExpertMagicNumber(InpMagic);

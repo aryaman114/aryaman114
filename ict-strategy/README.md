@@ -38,7 +38,7 @@ If there's no breaker, the entry is the **FVG midpoint**: (candle 1 edge + candl
 
 **Trade management**
 * **Sessions:** trades are only placed and filled during Asia (20:00–24:00 New York time) or New York (07:00–11:00 New York time). Both windows can be changed in the inputs.
-* **Max 2 trades per day.** The trading day starts at 18:00 New York time.
+* **Max 2 trades per day, 1 per session:** one trade in the Asia session and one in the New York session. A trade counts for the session its order was placed in. The trading day starts at 18:00 New York time, so each day's Asia session (20:00–24:00) and the following New York session (07:00–11:00) make up one day.
 * **1 lot / contract per trade**, one trade open at a time.
 * **Max risk 150 per trade.** On XAUUSD this is measured in points (150 points); on other symbols such as MGC it is measured in account currency ($150). A setup that breaks the limit is skipped.
 * **Breakeven:** once a trade is 10 points in profit, the stop moves to the entry price, so the trade can no longer lose (apart from spread or slippage). It moves once and is not trailed further. "Breakeven offset" can place it slightly beyond entry, e.g. 0.3 points to cover spread.
@@ -109,6 +109,7 @@ So 15-point TP/SL means 15 pips on forex and 15.00 of price elsewhere. Choose **
 | Max risk per trade | 150 |
 | Max risk measured in | **Auto** (points on XAUUSD, account currency otherwise) |
 | Max trades per day | 2 |
+| Max trades per session (Asia / New York) | 1 |
 | Move stop to breakeven | On |
 | Breakeven after price moves | 10 points |
 | Breakeven offset beyond entry | 0 points |
