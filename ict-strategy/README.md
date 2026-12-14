@@ -98,6 +98,24 @@ The script runs on any symbol. **Point size → Auto** picks what "1 point" mean
 
 So 15-point TP/SL means 15 pips on forex and 15.00 of price elsewhere. Choose **Custom** to set your own. The info panel shows the point size in use. Risk in **Auto** mode is measured in points on XAU symbols and in account currency on everything else, so on large contracts (e.g. ES at $50 a point) a 150 limit will skip most trades: raise **Max risk per trade** or switch it to **Points**. Margin checks are turned off in the strategy settings, so 1 lot / contract is always taken in the backtest whatever the starting capital.
 
+## Filters and results panel (TradingView)
+The basic rules gave a negative backtest, so the TradingView version has filters you can switch on and off (**Filters** group in the settings). They are not in the MT5 EA yet: once a combination tests well, it will be added there too.
+
+| Filter | Default | What it does |
+|---|---|---|
+| Higher-timeframe bias | **On** (1-hour, EMA 50) | Buys only when the last closed 1-hour candle is above the EMA, sells only when it is below. |
+| Displacement on the MSS candle | **On** (body ≥ 1.0 × ATR 14) | The candle that breaks structure must be a strong candle, not a slow drift. |
+| Min reward : risk | Off (0) | e.g. 1.5 skips setups whose stop is wider than 10 points (with a 15-point target). |
+| Skip capped stops | Off | Skips the setup instead of capping the stop at 15 points when the sweep swing is further away. |
+
+**Results panel** (bottom right) shows trades, win %, net points and average points per trade, split into: all trades, Asia, New York, buys, sells, breaker entries and FVG entries. It also counts exits by TP, SL and BE. Use it to find which part of the strategy loses, and switch that part off.
+
+**How to test:**
+1. Add realistic costs in the strategy settings (**Properties → Slippage / Commission**). On XAUUSD, 30–50 ticks of slippage (0.30–0.50) is realistic.
+2. Note the results with all filters off (the original rules).
+3. Switch on one filter at a time and keep it only if it improves the result.
+4. Check the final settings on a different date range than the one you tuned on.
+
 ## Main inputs (both versions)
 
 | Input | Default |

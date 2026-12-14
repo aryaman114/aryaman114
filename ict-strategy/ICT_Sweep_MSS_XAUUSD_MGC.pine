@@ -22,6 +22,8 @@
 //  Works on any instrument: the point size is detected automatically
 //  (1.00 of price for gold / futures / indices / crypto / stocks, 1 pip on forex).
 //  Entry, SL and TP are drawn with their prices; SL modifications (breakeven) are shown.
+//  FILTERS: higher-timeframe bias + MSS displacement (on), min RR / skip capped stops (off).
+//  A results panel shows which part of the strategy makes or loses points.
 // ============================================================================
 strategy("ICT Sweep MSS FVG/OB/Breaker | XAUUSD & MGC (5m)", shorttitle = "ICT MSS 5m",
      overlay = true, initial_capital = 10000, currency = currency.USD,
@@ -75,6 +77,18 @@ brkRun     = input.int(5, "Max candles in breaker (incl. continuation candles)",
 brkInSess  = input.bool(true, "Breaker only from candles after the session start", group = grpD,
      tooltip = "The breaker is picked only from candles after the Asia / New York session start. If the broken swing formed before the session, the first breaker-colour candle after the session start is used.")
 expiryBars = input.int(24, "Cancel unfilled entry after (bars)", minval = 1, group = grpD)
+
+grpF = "Filters (to improve results)"
+useBias    = input.bool(true, "Higher-timeframe bias: buy only above, sell only below the EMA", group = grpF,
+     tooltip = "Uses the last closed candle of the bias timeframe, so it does not repaint.")
+biasTf     = input.timeframe("60", "Bias timeframe", group = grpF)
+biasLen    = input.int(50, "Bias EMA length", minval = 1, group = grpF)
+useDisp    = input.bool(true, "Require displacement on the MSS candle", group = grpF)
+dispMult   = input.float(1.0, "MSS candle body at least ATR(14) ×", minval = 0, step = 0.1, group = grpF)
+minRR      = input.float(0, "Min reward : risk (0 = off)", minval = 0, step = 0.1, group = grpF,
+     tooltip = "1.5 = skip setups whose stop is more than TP / 1.5 (10 points with a 15-point target).")
+skipCapped = input.bool(false, "Skip setup when the swing is beyond the max stop (instead of capping)", group = grpF)
+showStats  = input.bool(true, "Show results panel (where the losses come from)", group = grpF)
 
 grpV = "Visuals"
 showSessBox= input.bool(true, "Session boxes (high to low of each session)", group = grpV)
@@ -243,6 +257,9 @@ var int   pendBar     = na
 var float pendEntry   = na
 var float pendSL      = na
 var float pendTP      = na
+var string pendWhy    = ""
+var int   trSess      = 0         // attributes of the trade that is open / last filled
+var bool  trBrk       = false
 var int   pendSess    = 0         // session the pending order was placed in (1 = Asia, 2 = New York)
 var int   asiaTrades  = 0
 var int   nyTrades    = 0
@@ -270,6 +287,8 @@ if fillNow
         asiaTrades += totalTrades - prevTotal
     else if pendSess == 2
         nyTrades += totalTrades - prevTotal
+    trSess      := pendSess
+    trBrk       := pendWhy == "Breaker body"
     pending     := false          // the pending entry was filled
 prevTotal := totalTrades
 
@@ -455,6 +474,14 @@ int  sessTrades = curSess == 1 ? asiaTrades : curSess == 2 ? nyTrades : 0
 bool sessOK     = sessTrades < maxPerSess          // one trade per session
 canTrade = inTradeSess and strategy.position_size == 0 and tradesToday < maxTrades and sessOK
 
+// Filters
+float htfC   = request.security(syminfo.tickerid, biasTf, close[1], lookahead = barmerge.lookahead_on)
+float htfE   = request.security(syminfo.tickerid, biasTf, ta.ema(close, biasLen)[1], lookahead = barmerge.lookahead_on)
+bool  biasUp = not useBias or htfC > htfE
+bool  biasDn = not useBias or htfC < htfE
+float atr14  = ta.atr(14)
+bool  dispOK = not useDisp or math.abs(close - open) >= dispMult * atr14
+
 // Pattern scans run on every bar (outside the if-blocks) so TradingView evaluates them consistently
 int bearD    = bearArmed ? bar_index - bearExtBar : 0
 int bullD    = bullArmed ? bar_index - bullExtBar : 0
@@ -492,7 +519,9 @@ if bearMSS
         float e = brkOK ? brkBot : (fTop + fBot) / 2
         float dist = math.min(bearExt + slBufPts * pointSize - e, maxSlPts * pointSize)
         float risk = usePointsRisk ? dist / pointSize : dist * syminfo.pointvalue * qtyUnits
-        if e > close and dist > 0 and risk <= maxRisk
+        bool capOK = not skipCapped or bearExt + slBufPts * pointSize - e <= maxSlPts * pointSize
+        bool rrOK  = minRR <= 0 or (dist > 0 and tpPts * pointSize / dist >= minRR)
+        if e > close and dist > 0 and risk <= maxRisk and biasDn and dispOK and capOK and rrOK
             setupOK  := true
             setupDir := -1
             sEntry   := math.round_to_mintick(e)
@@ -532,7 +561,9 @@ if bullMSS and not setupOK
         float e = brkOK ? brkTop : (fTop + fBot) / 2
         float dist = math.min(e - (bullExt - slBufPts * pointSize), maxSlPts * pointSize)
         float risk = usePointsRisk ? dist / pointSize : dist * syminfo.pointvalue * qtyUnits
-        if e < close and dist > 0 and risk <= maxRisk
+        bool capOK = not skipCapped or e - (bullExt - slBufPts * pointSize) <= maxSlPts * pointSize
+        bool rrOK  = minRR <= 0 or (dist > 0 and tpPts * pointSize / dist >= minRR)
+        if e < close and dist > 0 and risk <= maxRisk and biasUp and dispOK and capOK and rrOK
             setupOK  := true
             setupDir := 1
             sEntry   := math.round_to_mintick(e)
@@ -574,6 +605,7 @@ if setupOK and canTrade
     pendEntry := sEntry
     pendSL    := sSL
     pendTP    := sTP
+    pendWhy   := sWhy
     placed    := true
     alert(syminfo.ticker + (setupDir == 1 ? " BUY limit " : " SELL limit ") + str.tostring(sEntry) +
          " | SL " + str.tostring(sSL) + " | TP " + str.tostring(sTP) + " | " + sWhy, alert.freq_once_per_bar_close)
@@ -739,6 +771,67 @@ if placed and showLevels
          style = label.style_label_left, color = slCol, textcolor = color.white, size = size.small)
     tLT := label.new(bar_index, sTP, "TP " + f_px(sTP) + "  (+" + f_pt(sTP - sEntry) + ")",
          style = label.style_label_left, color = tpCol, textcolor = color.white, size = size.small)
+
+// ───────────────── Results panel: where the profit / loss comes from ─────────────────
+// rows: 0 all, 1 Asia, 2 New York, 3 buys, 4 sells, 5 breaker entries, 6 FVG entries
+var array<int>   stN = array.new<int>(7, 0)
+var array<int>   stW = array.new<int>(7, 0)
+var array<float> stP = array.new<float>(7, 0.0)
+var int exTP = 0
+var int exSL = 0
+var int exBE = 0
+var int exOther = 0
+
+f_stat(array<int> n, array<int> w, array<float> p, int i, float pts) =>
+    n.set(i, n.get(i) + 1)
+    if pts > 0
+        w.set(i, w.get(i) + 1)
+    p.set(i, p.get(i) + pts)
+    pts
+
+if closeNow
+    int   ci  = strategy.closedtrades - 1
+    float sz  = strategy.closedtrades.size(ci)
+    float pts = (strategy.closedtrades.exit_price(ci) - strategy.closedtrades.entry_price(ci)) * math.sign(sz) / pointSize
+    f_stat(stN, stW, stP, 0, pts)
+    if trSess == 1
+        f_stat(stN, stW, stP, 1, pts)
+    else if trSess == 2
+        f_stat(stN, stW, stP, 2, pts)
+    f_stat(stN, stW, stP, sz > 0 ? 3 : 4, pts)
+    f_stat(stN, stW, stP, trBrk ? 5 : 6, pts)
+    string ec = strategy.closedtrades.exit_comment(ci)
+    if ec == "TP"
+        exTP += 1
+    else if ec == "SL"
+        exSL += 1
+    else if ec == "BE"
+        exBE += 1
+    else
+        exOther += 1
+
+var table stats = table.new(position.bottom_right, 5, 9, bgcolor = color.new(color.black, 20), border_width = 1)
+if showStats and barstate.islast
+    array<string> names = array.from("All trades", "Asia", "New York", "Buys", "Sells", "Breaker entry", "FVG entry")
+    table.cell(stats, 0, 0, "Group", text_color = color.white, text_size = size.small)
+    table.cell(stats, 1, 0, "Trades", text_color = color.white, text_size = size.small)
+    table.cell(stats, 2, 0, "Win %", text_color = color.white, text_size = size.small)
+    table.cell(stats, 3, 0, "Net pts", text_color = color.white, text_size = size.small)
+    table.cell(stats, 4, 0, "Avg pts", text_color = color.white, text_size = size.small)
+    for i = 0 to 6
+        int   n = stN.get(i)
+        float p = stP.get(i)
+        color pc = p > 0 ? color.lime : p < 0 ? color.red : color.gray
+        table.cell(stats, 0, i + 1, names.get(i), text_color = color.white, text_size = size.small)
+        table.cell(stats, 1, i + 1, str.tostring(n), text_color = color.white, text_size = size.small)
+        table.cell(stats, 2, i + 1, n > 0 ? str.tostring(100.0 * stW.get(i) / n, "#.0") : "-", text_color = color.white, text_size = size.small)
+        table.cell(stats, 3, i + 1, str.tostring(p, "#.##"), text_color = pc, text_size = size.small)
+        table.cell(stats, 4, i + 1, n > 0 ? str.tostring(p / n, "#.##") : "-", text_color = pc, text_size = size.small)
+    table.cell(stats, 0, 8, "Exits", text_color = color.white, text_size = size.small)
+    table.cell(stats, 1, 8, "TP " + str.tostring(exTP), text_color = color.lime, text_size = size.small)
+    table.cell(stats, 2, 8, "SL " + str.tostring(exSL), text_color = color.red, text_size = size.small)
+    table.cell(stats, 3, 8, "BE " + str.tostring(exBE), text_color = color.gray, text_size = size.small)
+    table.cell(stats, 4, 8, "Other " + str.tostring(exOther), text_color = color.gray, text_size = size.small)
 
 var table info = table.new(position.top_right, 2, 8, bgcolor = color.new(color.black, 20), border_width = 1)
 if showTable and barstate.islast
