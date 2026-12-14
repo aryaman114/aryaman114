@@ -4,7 +4,8 @@
 //  2. Bearish MSS: within N candles a candle CLOSES BELOW the last swing low AND below the EMA 14
 //  3. Entry: sell limit on the EMA 14 (re-priced every candle), fills when price pulls back up and touches it
 //  4. Stop above the sweep high; 50% partial at 1R then stop to break-even; rest at the R:R target
-// Use on XAUUSD, 15-minute chart. Session times are New York time.
+// Use on XAUUSD, 5-MINUTE chart: sweep, MSS, EMA touch use 5m candles. Bias: last closed 15m candle vs its EMA 14.
+// Session times are New York time.
 strategy("XAUUSD SHORT entry module - Sweep + MSS + EMA14", shorttitle = "XAU Short Module", overlay = true,
      initial_capital = 100000, currency = currency.USD, pyramiding = 0,
      commission_type = strategy.commission.cash_per_contract, commission_value = 0.07, slippage = 2,
@@ -18,8 +19,8 @@ qtyStep    = input.float(0.01, "Quantity step (ounces / contracts)", minval = 0.
 maxPerDay  = input.int(2, "Max trades per day", minval = 1)
 emaLen     = input.int(14, "EMA length", minval = 1)
 swingK     = input.int(2, "Swing strength (bars each side)", minval = 1)
-maxToMSS   = input.int(6, "Max candles from sweep to MSS", minval = 1)
-expiry     = input.int(8, "Cancel if no EMA touch within N candles", minval = 1)
+maxToMSS   = input.int(18, "Max candles from sweep to MSS", minval = 1, tooltip = "18 x 5m = 1.5 h")
+expiry     = input.int(24, "Cancel if no EMA touch within N candles", minval = 1, tooltip = "24 x 5m = 2 h")
 slBuf      = input.float(0.1, "SL buffer above the sweep high (ATR x)", minval = 0.0, step = 0.05)
 minSl      = input.float(0.3, "Min SL distance (ATR x)", minval = 0.0, step = 0.1)
 maxSl      = input.float(4.0, "Max SL distance (ATR x)", minval = 0.5, step = 0.5)
@@ -74,7 +75,11 @@ sweepName = inAsia ? (nySw ? "NY high" : "PDH") : (asSw ? "Asia high" : lnSw ? "
 // ---------------------------------------------------------------- Indicators / structure
 ema = ta.ema(close, emaLen)
 atr = ta.atr(14)
-plot(ema, "EMA", color = color.new(#38bdf8, 0), linewidth = 2)
+plot(ema, "5m EMA (entry)", color = color.new(#38bdf8, 0), linewidth = 2)
+// bias: last CLOSED 15-minute candle vs its EMA (no repainting)
+[c15, e15] = request.security(syminfo.tickerid, "15", [close[1], ta.ema(close, emaLen)[1]], lookahead = barmerge.lookahead_on)
+bias15 = timeframe.period == "15" ? (close > ema ? 1 : close < ema ? -1 : 0) : (c15 > e15 ? 1 : c15 < e15 ? -1 : 0)
+plot(timeframe.period == "15" ? na : e15, "M15 EMA (bias)", color = color.new(#a78bfa, 0), linewidth = 2, style = plot.style_stepline)
 
 pl = ta.pivotlow(low, swingK, swingK)
 var float swL    = na
@@ -120,7 +125,7 @@ if filled and state == 2
 if state == 1 and bar_index > sweepBar
     sweepHigh := math.max(sweepHigh, high)
     if close < mssLvl
-        if close < ema
+        if close < ema and bias15 < 0
             state := 2
             mssBar := bar_index
             if showDraw
@@ -128,9 +133,9 @@ if state == 1 and bar_index > sweepBar
                 label.new(mssPivBar, mssLvl, "MSS", style = label.style_label_upper_left, color = color.new(color.white, 100), textcolor = color.new(#eab308, 0), size = size.tiny)
             alert("XAUUSD SHORT setup: MSS below EMA " + str.tostring(emaLen) + ", sell limit on the EMA", alert.freq_once_per_bar_close)
         else
-            state := 0     // MSS closed above the EMA -> skip
+            state := 0     // MSS closed above the 5m EMA, or 15m bias not bearish -> skip
             if showDraw
-                label.new(bar_index, low, "MSS above EMA - skip", style = label.style_label_up, color = color.new(color.gray, 30), textcolor = color.white, size = size.tiny)
+                label.new(bar_index, low, close < ema ? "15m bias not down - skip" : "MSS above EMA - skip", style = label.style_label_up, color = color.new(color.gray, 30), textcolor = color.white, size = size.tiny)
     else if bar_index - sweepBar >= maxToMSS
         state := 0         // no MSS in time
 

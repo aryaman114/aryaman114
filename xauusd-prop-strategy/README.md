@@ -1,6 +1,6 @@
 # XAUUSD Liquidity Sweep + MSS + EMA 14 Strategy for Prop-Firm Accounts
 
-A rule-based gold (XAUUSD) strategy built on three things: a **liquidity sweep**, a **market structure shift (MSS)** and the **15-minute EMA 14**. It **trades only the Asia and New York killzones**. Its risk controls are built to pass and keep prop-firm accounts (FTMO, FundedNext, The5ers and similar).
+A rule-based gold (XAUUSD) strategy built on three things: a **liquidity sweep**, a **market structure shift (MSS)** and the **EMA 14**. Entries are found on **5-minute candles**, the bias comes from the **15-minute EMA 14**. It **trades only the Asia and New York killzones**. Its risk controls are built to pass and keep prop-firm accounts (FTMO, FundedNext, The5ers and similar).
 
 | File | What it is |
 |---|---|
@@ -18,10 +18,12 @@ A rule-based gold (XAUUSD) strategy built on three things: a **liquidity sweep**
 
 ## 1. The idea: liquidity sweep + MSS + EMA 14
 
+**Timeframes:** everything that finds and enters the trade runs on **5-minute (M5) candles**: the sweep, the MSS, the EMA 14 touch, the FVG and the order block. Only the **bias** uses the **15-minute** chart: the last closed 15m candle above its EMA 14 → buys only, below → sells only.
+
 Every trade is taken inside the **Asia or New York killzone** and follows the same 4 steps:
 
 1. **Liquidity sweep:** price trades through a level where stops sit (a session high/low or the previous day's high/low).
-2. **Market structure shift (MSS):** price reverses and a candle **closes through the last swing point** in the other direction **and beyond the 15-minute EMA 14**. That close sets the direction: above the EMA → **buy only**, below → **sell only**.
+2. **Market structure shift (MSS):** price reverses and a candle **closes through the last swing point** in the other direction **and beyond the 5-minute EMA 14**, in the direction of the 15-minute bias.
 3. **Entry: pullback to the EMA 14.** After the MSS, price usually pulls back. The trade is entered when price **touches the EMA 14**. In the NY killzone, if price keeps moving without pulling back, the entry moves to the latest **FVG** with the stop at the **first order block** (see [NY trend entry](#ny-trend-entry-price-keeps-moving--fvg-entry-stop-at-the-first-order-block)).
 4. **Exits:** stop beyond the sweep's extreme. **50% partial at 1R** and the stop moves to break-even. The **runner targets the opposite liquidity**.
 
@@ -35,26 +37,28 @@ Only one position is open at a time, at most **2 trades per day**, and every tra
 
 ---
 
-## 2. Entry rules (M15): sell setup and buy setup
+## 2. Entry rules (M5 entry, M15 bias): sell setup and buy setup
 
 The model trades **both directions**. Which side depends on which liquidity gets swept, filtered by the bias.
 
 ### Bias: EMA 14 on the 15-minute chart (default)
 
-The bias is checked on the **MSS candle** (with the optional FVG / OB entry: the later of the MSS candle and the FVG candle):
+The bias is the **last closed 15-minute candle** compared with its EMA 14, checked when the 5m setup is confirmed (the MSS candle, or with the optional FVG / OB entry the later of the MSS and FVG candles). Only closed 15m candles are used, so it never repaints:
 
 | Bias | Rule | Allowed setups |
 |---|---|---|
-| **Bullish** | That candle **closed above** the EMA 14 | **Buy setups only** |
-| **Bearish** | That candle **closed below** the EMA 14 | **Sell setups only** |
+| **Bullish** | Last closed 15m candle **above** its EMA 14 | **Buy setups only** |
+| **Bearish** | Last closed 15m candle **below** its EMA 14 | **Sell setups only** |
 | **Neutral** | Closed exactly on the EMA | No trade |
 
-- **Settings:** `InpBiasMode = BIAS_M15_EMA` and `InpBiasEMA = 14` (EA), or *Bias filter = M15 EMA* and *EMA length = 14* (TradingView). The same EMA is used for the entry.
+On top of the bias, the 5m MSS candle must close beyond the **5m EMA 14** (see the setups below).
+
+- **Settings:** `InpBiasMode = BIAS_M15_EMA` and `InpBiasEMA = 14` (EA), or *Bias filter = M15 EMA* and *EMA length = 14* (TradingView). The same length (14) is used for the 5m entry EMA.
 - **On the chart:**
-  - The EMA is drawn as a line: light blue in TradingView, or MT5's MA indicator for the EA.
-  - The panel (EA) and the killzone box (TradingView) show the current state, e.g. `EMA14: price above -> BUY only`.
+  - TradingView draws two lines: the **5m EMA 14** (light blue, entry) and the **15m EMA 14** (purple steps, bias). The EA adds the M5 EMA to an M5 chart.
+  - The panel (EA) and the killzone box (TradingView) show the current state, e.g. `M15 EMA14: price above -> BUY only`.
 - **How it fits the model:**
-  - After a sell-side sweep, the bullish MSS candle must also close above the EMA 14, so only strong reversals pass.
+  - After a sell-side sweep, the bullish 5m MSS candle must close above the 5m EMA 14 and the 15m bias must be bullish, so only strong reversals with the higher timeframe pass.
   - A weak reaction that breaks structure but stays below the EMA is skipped.
 - **Other modes:** daily bias (yesterday's candle), H1 EMA 50/200, or off.
 
@@ -73,10 +77,10 @@ Read from **yesterday's daily candle**:
 ### Sell setup (price below EMA 14)
 
 ![Sell setup: liquidity sweep + MSS + EMA 14](images/ict2022-sell-setup.png)
-*Illustration, made-up prices.*
+*Illustration, made-up prices. Drawn with 15-minute candles for readability; on the 5m chart the same steps play out on 5-minute candles.*
 
 1. **Buy-side liquidity is swept.** During the killzone, price trades **above** a session high (Asia H, London H, NY H) or the **PDH**. It must be the level's **first** trade-through. A level already taken before the killzone opened is "spent" and ignored.
-2. **Bearish MSS.** Within **6 candles (1.5 h)** of the sweep, a candle **closes below the last swing low** (a 2-bar swing point) that formed before the sweep.
+2. **Bearish MSS.** Within **18 candles (1.5 h on M5)** of the sweep, a candle **closes below the last swing low** (a 2-bar swing point) that formed before the sweep.
 3. **MSS candle closes below the EMA 14.** If it closes above the EMA, the setup is skipped.
 4. **SELL when price pulls back up and touches the EMA 14.**
    - A sell limit sits on the EMA 14 and moves with it on every new candle, until price touches it and it fills.
@@ -90,10 +94,10 @@ Read from **yesterday's daily candle**:
 ### Buy setup (price above EMA 14)
 
 ![Buy setup: liquidity sweep + MSS + EMA 14](images/ict2022-buy-setup.png)
-*Illustration, made-up prices.*
+*Illustration, made-up prices. Drawn with 15-minute candles for readability.*
 
 1. **Sell-side liquidity is swept.** During the killzone, price trades **below** a session low (Asia L, London L, NY L) or the **PDL**, for the first time.
-2. **Bullish MSS.** Within **6 candles** of the sweep, a candle **closes above the last swing high** that formed before the sweep.
+2. **Bullish MSS.** Within **18 candles (1.5 h)** of the sweep, a candle **closes above the last swing high** that formed before the sweep.
 3. **MSS candle closes above the EMA 14.** If it closes below the EMA, the setup is skipped.
 4. **BUY when price pulls back down and touches the EMA 14.** A buy limit sits on the EMA 14 and moves with it on every candle until it fills.
 5. **Stop loss:** sweep low − 0.1 × ATR, with the same minimum and maximum as the sell setup.
@@ -106,7 +110,7 @@ Read from **yesterday's daily candle**:
 In the **New York killzone**, a strong move often runs straight down (or up) after the MSS and never pulls back to the EMA 14, so the EMA order is missed. When that happens the setup switches to an **FVG entry**:
 
 ![NY trend entry: FVG entry with the stop at the first order block](images/ny-trend-fvg-entry.png)
-*Illustration, made-up prices: what the TradingView strategy draws for a NY trend entry, with the script's default settings on the right. Not a TradingView screenshot and not a backtest. In the example: sweep of the Asia high, first OB 2649.00–2655.00, MSS at 07:45, three lower closes switch the order to the FVG at 08:00, sell fills at 2644.60 at 09:15, stop 2655.00 (1R = $10.40), partial at 2634.20, target London low 2620.25 (2.3R).*
+*Illustration, made-up prices: what the TradingView strategy draws for a NY trend entry, with the script's default settings on the right. Not a TradingView screenshot and not a backtest. Drawn with 15-minute candles for readability; the script runs on 5m candles and its bar counts (18 to MSS, 24 to cancel) are set for M5. In the example: sweep of the Asia high, first OB 2649.00–2655.00, MSS at 07:45, three lower closes switch the order to the FVG at 08:00, sell fills at 2644.60 at 09:15, stop 2655.00 (1R = $10.40), partial at 2634.20, target London low 2620.25 (2.3R).*
 
 | | Sell (price falling continuously) | Buy (price rising continuously) |
 |---|---|---|
@@ -115,7 +119,7 @@ In the **New York killzone**, a strong move often runs straight down (or up) aft
 | **Stop loss** | **High of the first order block**: the OB at the sweep that started the move (the last up-close candle at or before the sweep high). Later OBs inside the move are ignored | **Low of the first order block**: the last down-close candle at or before the sweep low |
 | **Exits** | Same as always: 50% at 1R, stop to break-even, runner to the opposite liquidity | Same |
 
-- The switch only happens **before the EMA order fills**, within 8 candles of the MSS. Once switched, the setup stays an FVG trade. It is cancelled if price doesn't return to the FVG within 8 candles of the switch, or when the killzone ends.
+- The switch only happens **before the EMA order fills**, within 24 candles (2 h) of the MSS. Once switched, the setup stays an FVG trade. It is cancelled if price doesn't return to the FVG within 24 candles of the switch, or when the killzone ends.
 - If the sweep has no order block (no opposite candle within 5 candles of the sweep extreme), the normal stop beyond the sweep extreme is used.
 - The FVG must still be untouched, and the bias, min/max stop (0.3–4 ATR) and risk rules still apply. Position size is based on the OB stop. If the FVG is far below (above) the first OB, the stop can get wider than 4 ATR and the setup is skipped.
 - **Asia is not affected.** It always uses the EMA-touch entry.
@@ -123,7 +127,7 @@ In the **New York killzone**, a strong move often runs straight down (or up) aft
 - **Settings:** `InpTrendFVG`, `InpTrendBars` (3) and `InpTrendOBBufATR` (stop buffer beyond the first OB, default 0) in the EA; *NY: FVG entry + OB stop when price moves continuously*, *Continuous move = N closes in a row* and *Trend FVG entry: stop buffer beyond the first OB* in TradingView. Turn it off to always use the EMA touch.
 
 **For both setups:**
-- The EMA limit is **cancelled** if price doesn't touch the EMA within **8 candles (2 h)** of the MSS (`InpFVGExpiryBars` / *Cancel unfilled limit after N bars*), if price reaches the target first, or when the killzone ends.
+- The EMA limit is **cancelled** if price doesn't touch the EMA within **24 candles (2 h on M5)** of the MSS (`InpFVGExpiryBars` / *Cancel unfilled limit after N bars*), if price reaches the target first, or when the killzone ends.
 - **Entry setting:** `InpEntryZone = ZONE_EMA` (EA) or *Entry = EMA touch* (TradingView) is the default. The older FVG and order-block entries are still available as options (see 7a). They need a displacement FVG after the MSS.
 - **Optional:** a premium/discount filter. Sell only if the entry is in the upper half of the sweep leg, buy only in the lower half.
 
@@ -132,7 +136,7 @@ In the **New York killzone**, a strong move often runs straight down (or up) aft
 ## 3. Trade management
 
 ![Entry, stop loss and target for a sell and a buy trade](images/entry-sl-target.png)
-*Illustration, made-up prices: where the entry, stop loss, 1R partial, break-even stop and target go, with the position size and the three possible results at 0.5% risk.*
+*Illustration, made-up prices (drawn with 15-minute candles; the levels work the same on 5m): where the entry, stop loss, 1R partial, break-even stop and target go, with the position size and the three possible results at 0.5% risk.*
 
 - **Partial take-profit:** 50% of the position closes at +1R and the stop moves to entry + 0.05R. The EA remembers this across restarts, so it never takes a partial twice.
 - **Runner** exits at the opposite liquidity (or 2R fallback), at break-even, or at session close.
@@ -190,10 +194,10 @@ The EA saves its state (day start equity, high-water mark, halts) in terminal gl
 
 ## 6. Using the TradingView version
 
-1. Open **XAUUSD on a 15-minute chart** (OANDA, FOREXCOM or your broker's feed).
+1. Open **XAUUSD on a 5-minute chart** (OANDA, FOREXCOM or your broker's feed). The script reads the 15-minute bias by itself.
 2. **Pine Editor → paste `xauusd_session_prop.pine` → Add to chart.**
 3. Settings → Properties: set the initial capital to your challenge size. Commission is preset to $7 per lot ($0.07 per oz).
-4. *Trade direction* (Both / Long only / Short only) limits the script to one side. All other defaults match the EA: EMA-touch entry, M15 EMA 14 bias, 0.5% risk.
+4. *Trade direction* (Both / Long only / Short only) limits the script to one side. All other defaults match the EA: M5 entry, EMA-touch entry, M15 EMA 14 bias, 0.5% risk.
 
 The Pine version follows the bars forward, while the EA re-scans the killzone on every new candle, so a few trades may differ. The news filter exists only in the MT5 EA.
 
@@ -202,8 +206,8 @@ The Pine version follows the bars forward, while the EA re-scans the killzone on
 [`tradingview/long_entry_module.pine`](tradingview/long_entry_module.pine) is a short, standalone script that takes **buy trades only**, using the same rules:
 
 1. **Sell-side sweep** in the Asia or NY killzone: price trades below the prior NY session low (Asia), the Asia or London range low (NY), or the previous-day low. It must be the level's first break.
-2. **Bullish MSS** within 6 candles: a candle closes above the last swing high **and** above the EMA 14. If the MSS candle closes below the EMA, the chart shows *MSS below EMA - skip*.
-3. **Buy limit on the EMA 14**, re-priced every candle. It is cancelled if price doesn't touch the EMA within 8 candles or the killzone ends.
+2. **Bullish MSS** within 18 candles: a 5m candle closes above the last swing high **and** above the 5m EMA 14, with the last closed 15m candle above its EMA 14. Otherwise the chart shows *MSS below EMA - skip* or *15m bias not up - skip*.
+3. **Buy limit on the 5m EMA 14**, re-priced every candle. It is cancelled if price doesn't touch the EMA within 24 candles (2 h) or the killzone ends.
 4. **Stop** below the sweep low. **50% partial at 1R** with the stop moved to break-even, and the rest at 2R. Trades close at 02:00 (Asia) or 13:30 (NY).
 
 The chart marks the sweep, the MSS, the entry/SL/TP lines and a green **BUY** label at the fill. The module sends alerts (create the alert with *Any alert() function call*) when a setup arms and when the order fills.
@@ -215,8 +219,8 @@ In the full script you can get the same thing with **Trade direction = Long only
 [`tradingview/short_entry_module.pine`](tradingview/short_entry_module.pine) is the mirror image. It takes **sell trades only**:
 
 1. **Buy-side sweep** in the Asia or NY killzone: price trades above the prior NY session high (Asia), the Asia or London range high (NY), or the previous-day high. It must be the level's first break.
-2. **Bearish MSS** within 6 candles: a candle closes below the last swing low **and** below the EMA 14. If the MSS candle closes above the EMA, the chart shows *MSS above EMA - skip*.
-3. **Sell limit on the EMA 14**, re-priced every candle. It is cancelled if price doesn't touch the EMA within 8 candles or the killzone ends.
+2. **Bearish MSS** within 18 candles: a 5m candle closes below the last swing low **and** below the 5m EMA 14, with the last closed 15m candle below its EMA 14. Otherwise the chart shows *MSS above EMA - skip* or *15m bias not down - skip*.
+3. **Sell limit on the 5m EMA 14**, re-priced every candle. It is cancelled if price doesn't touch the EMA within 24 candles (2 h) or the killzone ends.
 4. **Stop** above the sweep high. **50% partial at 1R** with the stop moved to break-even, and the rest at 2R. Trades close at 02:00 (Asia) or 13:30 (NY).
 
 The chart marks the sweep, the MSS, the entry/SL/TP lines and a red **SELL** label at the fill, and the module sends the same alerts. In the full script, use **Trade direction = Short only**.
@@ -229,13 +233,13 @@ The script shows a **Diagnostics** panel (top right) that counts every step. Eac
 
 | Panel row | If it shows a problem | Fix |
 |---|---|---|
-| Chart timeframe | Red, not 15 | Switch the chart to **15 minutes** |
+| Chart timeframe | Red, not 5 | Switch the chart to **5 minutes** |
 | Point value / Skip: size rounds to 0 | Size-0 count above 0 (common on futures like `GC1!`) | Lower *Quantity step* (default 0.01) or use a spot XAUUSD symbol |
 | Liquidity sweeps = 0 | No sweeps found | Check the session times; the chart needs data covering the Asia and NY sessions |
-| MSS confirmed much lower than sweeps | Most sweeps get no MSS | Raise *Max bars from sweep to MSS* (default 6) |
+| MSS confirmed much lower than sweeps | Most sweeps get no MSS | Raise *Max bars from sweep to MSS* (default 18) |
 | Skip: MSS not beyond EMA | MSS candles close on the wrong side of the EMA 14 | Expected; this is the EMA filter |
 | Skip: stop > max SL | The EMA is too far from the sweep | Raise *Max SL distance* (default 4 ATR) |
-| No EMA touch / cancelled | Price never pulled back to the EMA within 8 candles | Raise *Cancel unfilled limit after N bars* |
+| No EMA touch / cancelled | Price never pulled back to the EMA within 24 candles | Raise *Cancel unfilled limit after N bars* |
 | NY trend -> FVG entry | How many NY setups switched to the FVG entry with the OB stop | Lower *Continuous move = N closes in a row* for more switches, raise it for fewer |
 | Max drawdown | "hit … (stopped)" | The 8% drawdown was reached and trading stopped. *Stop trading for good after max drawdown* is **off** by default in TradingView so later entries stay visible |
 
@@ -258,11 +262,11 @@ Both the EA and the TradingView script draw every step of the model:
 | **Entry / SL / TP lines** (orange / red / green) | The limit order, stop and final target with its liquidity name and R:R. With the EMA-touch entry they move with the EMA until the order fills |
 | **Partial line** (green dotted) | Where 50% is taken at 1R and the stop moves to break-even |
 | **Bias** (killzone box title / EA panel) | EMA 14 mode: `price above -> BUY only` or `price below -> SELL only`. Daily mode: BULLISH / BEARISH / NEUTRAL |
-| **EMA 14 line** (light blue) | The M15 bias EMA |
+| **EMA 14 lines** | Light blue = 5m EMA 14 (entry). Purple steps = 15m EMA 14 (bias, last closed 15m candle) |
 
 ### 7a. How FVG and OB are marked
 
-The EA and the TradingView script mark both zones for you. The rules below are what they use, so you can also find the zones by hand on an M15 chart.
+The EA and the TradingView script mark both zones for you. The rules below are what they use, so you can also find the zones by hand on an M5 chart.
 
 > With the default **EMA-touch entry**, the FVG and OB are **not needed**. They are still drawn when they appear (OB marking can be turned off), and they become the entry zone only if you pick *Entry = FVG* or *Order block*.
 
@@ -281,7 +285,7 @@ The EA and the TradingView script mark both zones for you. The rules below are w
 - **Entry:**
   - The limit order goes at the near edge of the box: the bottom for a sell, the top for a buy.
   - If the box is taller than **$5.00** (`InpLargeFVG` / *Large FVG*), the order goes at its **50% midpoint** (CE) instead.
-- A gap that price fills before the entry, or that is older than 8 candles, is not traded.
+- A gap that price fills before the entry, or that is older than 24 candles, is not traded.
 
 **Order block (OB): the last opposite candle before the move**
 
@@ -372,7 +376,7 @@ Ranked by expected impact for a prop account. Backtest each change on its own be
 5. **Range and ADR filters.** Skip NY when the Asia + London range is already more than about 1.5× the H1 ATR. Skip a trade if gold has already moved over about 80% of its average daily range, because there is little room left to 2R.
 6. **OTE entry.** Require the FVG to sit in the 62–79% retracement of the sweep-to-MSS leg (a stricter premium/discount filter). Expect fewer trades but a higher win rate.
 7. **SMT divergence.** Confirm the sweep with silver (XAGUSD) or DXY. For example, gold makes a higher high but silver doesn't.
-8. **Time stop.** Close the trade if it hasn't reached +0.5R within about 6 candles (1.5 h). Stalled ICT trades usually fail.
+8. **Time stop.** Close the trade if it hasn't reached +0.5R within about 18 M5 candles (1.5 h). Stalled ICT trades usually fail.
 9. **Day-of-week and news-day filters.** Check results by weekday. Consider skipping CPI, NFP and FOMC days entirely, not just the 30-minute window.
-10. **Lower-timeframe entry.** Find the setup on M15, then refine the entry to an M5 or M1 FVG inside it for a tighter stop and better reward:risk.
+10. ✅ **Lower-timeframe entry.** Entries now run on M5 with the M15 bias (`InpEntryTF = PERIOD_M5`). Next step to test: an M1 refinement inside the M5 setup.
 

@@ -1,13 +1,13 @@
 //@version=6
 // XAUUSD liquidity sweep + MSS + EMA 14 strategy for prop-firm accounts - Asia + New York killzones only.
 //  1. Liquidity sweep : price trades through a session high/low or previous-day high/low
-//  2. MSS             : a close through the last swing point, beyond the EMA 14
-//  3. Entry           : when price pulls back and touches the EMA 14 (or FVG / OB limit - see "Entry")
+//  2. MSS             : a close through the last swing point, beyond the 5m EMA 14
+//  3. Entry           : when price pulls back and touches the 5m EMA 14 (or FVG / OB limit - see "Entry")
 //                       NY: if price keeps moving after the MSS -> FVG entry, stop at the first order block high/low
 //  4. Exits           : 50% partial at 1R (stop to break-even), runner to the opposite liquidity
-//  Filters: bias (default: 15-minute close above EMA 14 = buys only, below = sells only). Risk drops after a losing trade. Max 2 trades per day.
-// Use on XAUUSD, 15-minute chart (the EMA is calculated on the chart timeframe). All session times are New York time.
-strategy("XAUUSD Sweep + MSS + EMA14 - Asia + NY (Prop)", shorttitle = "XAU Sweep MSS EMA14", overlay = true,
+//  Filters: bias = last closed 15-minute candle vs its EMA 14 (above = buys only, below = sells only). Risk drops after a losing trade. Max 2 trades per day.
+// Use on XAUUSD, 5-MINUTE chart: sweep, MSS, EMA touch, FVG and OB all use 5m candles; only the bias uses 15m. All session times are New York time.
+strategy("XAUUSD Sweep + MSS + EMA14 - 5m entry - Asia + NY (Prop)", shorttitle = "XAU Sweep MSS EMA14 5m", overlay = true,
      initial_capital = 100000, currency = currency.USD, pyramiding = 0,
      default_qty_type = strategy.fixed, default_qty_value = 1,
      commission_type = strategy.commission.cash_per_contract, commission_value = 0.07,
@@ -31,7 +31,7 @@ qtyStep       = input.float(0.01, "Quantity step (ounces / contracts)", minval =
 grpI = "Sweep + MSS + EMA model"
 tradeDir  = input.string("Both", "Trade direction", options = ["Both", "Long only", "Short only"], group = grpI)
 swingK    = input.int(2, "Swing strength (bars each side)", minval = 1, group = grpI)
-maxToMSS  = input.int(6, "Max bars from sweep to MSS", minval = 1, group = grpI)
+maxToMSS  = input.int(18, "Max bars from sweep to MSS", minval = 1, group = grpI, tooltip = "18 x 5m = 1.5 h")
 dispBody  = input.float(0.8, "Displacement candle body (ATR x)", minval = 0.0, step = 0.1, group = grpI)
 minFvg    = input.float(0.1, "Min FVG size (ATR x)", minval = 0.0, step = 0.05, group = grpI)
 entryZone = input.string("EMA touch", "Entry", options = ["EMA touch", "FVG", "Order block"], group = grpI, tooltip = "EMA touch = after the MSS, a limit order sits on the EMA and fills when price pulls back to it (no FVG needed). FVG / Order block = limit in the displacement FVG or the order block (FVG required).")
@@ -45,15 +45,15 @@ rr        = input.float(2.0, "Fixed reward:risk (also the fallback)", minval = 0
 minTgtRR  = input.float(1.5, "Liquidity target: min reward:risk", minval = 0.5, step = 0.25, group = grpI)
 maxTgtRR  = input.float(5.0, "Liquidity target: cap at reward:risk", minval = 1.0, step = 0.5, group = grpI)
 tgtBuf    = input.float(0.05, "Liquidity target: exit before the level (ATR x)", minval = 0.0, step = 0.05, group = grpI)
-fvgExpiry = input.int(8, "Cancel unfilled limit after N bars", minval = 1, group = grpI)
+fvgExpiry = input.int(24, "Cancel unfilled limit after N bars", minval = 1, group = grpI, tooltip = "24 x 5m = 2 h")
 trendFvg  = input.bool(true, "NY: FVG entry + OB stop when price moves continuously", group = grpI, tooltip = "EMA-touch entry only. In the NY killzone, if price keeps falling (sell) / rising (buy) after the MSS instead of pulling back to the EMA, the order moves to the latest displacement FVG and the stop goes to the high (sell) / low (buy) of the FIRST order block - the one at the sweep that started the move.")
 trendBars = input.int(3, "Continuous move = N closes in a row", minval = 1, group = grpI, tooltip = "N closes in a row lower (sell) / higher (buy), with the close below a falling EMA (sell) / above a rising EMA (buy).")
 obSlBuf   = input.float(0.0, "Trend FVG entry: stop buffer beyond the first OB (ATR x)", minval = 0.0, step = 0.05, group = grpI)
 usePD     = input.bool(true, "Previous-day high/low as liquidity", group = grpI)
 premDisc  = input.bool(false, "Premium/discount filter", group = grpI)
-biasMode  = input.string("M15 EMA", "Bias filter", options = ["M15 EMA", "Daily", "H1 EMA", "Off"], group = grpI, tooltip = "M15 EMA: 15-minute close above the EMA = buy trades only, below = sell trades only.")
-biasEmaLen = input.int(14, "EMA length (bias + EMA-touch entry)", minval = 1, group = grpI)
-showEma   = input.bool(true, "Show the EMA on the chart", group = grpI)
+biasMode  = input.string("M15 EMA", "Bias filter", options = ["M15 EMA", "Daily", "H1 EMA", "Off"], group = grpI, tooltip = "M15 EMA: last closed 15-minute candle above its EMA = buy trades only, below = sell trades only. The entry itself uses 5m candles.")
+biasEmaLen = input.int(14, "EMA length (15m bias + 5m EMA-touch entry)", minval = 1, group = grpI)
+showEma   = input.bool(true, "Show the EMAs on the chart (5m entry, 15m bias)", group = grpI)
 tradeNeut = input.bool(false, "Daily bias neutral: trade both directions", group = grpI)
 emaFast   = input.int(50, "H1 bias fast EMA", group = grpI)
 emaSlow   = input.int(200, "H1 bias slow EMA", group = grpI)
@@ -303,12 +303,17 @@ dMid = (dH + dL) / 2
 dailyBias = dC > dH2 or (dC > dO and dC > dMid) ? 1 : dC < dL2 or (dC < dO and dC < dMid) ? -1 : 0
 h1Fast = request.security(syminfo.tickerid, "60", ta.ema(close, emaFast)[1], lookahead = barmerge.lookahead_on)
 h1Slow = request.security(syminfo.tickerid, "60", ta.ema(close, emaSlow)[1], lookahead = barmerge.lookahead_on)
-// M15 EMA bias: 15-minute close vs EMA (same values as the chart on a 15m chart)
-[c15, ema15] = request.security(syminfo.tickerid, "15", [close, ta.ema(close, biasEmaLen)])
+// M15 EMA bias: last CLOSED 15-minute candle vs its EMA (no repainting on the 5m chart)
+[c15p, e15p] = request.security(syminfo.tickerid, "15", [close[1], ta.ema(close, biasEmaLen)[1]], lookahead = barmerge.lookahead_on)
+chartEma = ta.ema(close, biasEmaLen)
+onM15 = timeframe.period == "15"
+c15   = onM15 ? close : c15p
+ema15 = onM15 ? chartEma : e15p
 emaBias = c15 > ema15 ? 1 : c15 < ema15 ? -1 : 0
 biasNow = biasMode == "M15 EMA" ? emaBias : biasMode == "Daily" ? dailyBias : biasMode == "H1 EMA" ? (h1Fast > h1Slow ? 1 : h1Fast < h1Slow ? -1 : 0) : 0
-biasTxt = biasMode == "Off" ? "bias off" : biasMode == "M15 EMA" ? ("EMA" + str.tostring(biasEmaLen) + (biasNow > 0 ? ": price above -> BUY only" : biasNow < 0 ? ": price below -> SELL only" : ": on the EMA -> no trade")) : biasNow > 0 ? "bias BULLISH" : biasNow < 0 ? "bias BEARISH" : "bias NEUTRAL"
-plot(showEma and (biasMode == "M15 EMA" or emaEntry) ? ema15 : na, "EMA (bias + entry)", color = color.new(#38bdf8, 0), linewidth = 2)
+biasTxt = biasMode == "Off" ? "bias off" : biasMode == "M15 EMA" ? ("M15 EMA" + str.tostring(biasEmaLen) + (biasNow > 0 ? ": price above -> BUY only" : biasNow < 0 ? ": price below -> SELL only" : ": on the EMA -> no trade")) : biasNow > 0 ? "bias BULLISH" : biasNow < 0 ? "bias BEARISH" : "bias NEUTRAL"
+plot(showEma and biasMode == "M15 EMA" and not onM15 ? ema15 : na, "M15 EMA (bias)", color = color.new(#a78bfa, 0), linewidth = 2, style = plot.style_stepline)
+plot(showEma and (emaEntry or onM15) ? chartEma : na, "5m EMA (entry)", color = color.new(#38bdf8, 0), linewidth = 2)
 
 // ---------------------------------------------------------------- Killzone drawings
 var box   kzBox = na
@@ -509,7 +514,7 @@ if flat and not orderLive and (armShort or armLong)
 
 // 4) place the limit order once sweep + MSS (+ FVG for FVG/OB entries) are in.
 //    EMA touch: placed on the MSS candle's close, then re-priced to the EMA every bar until filled.
-emaLine = ta.ema(close, biasEmaLen)
+emaLine = chartEma        // EMA on the chart (5m) candles: EMA-touch entry and MSS / trend checks
 
 // NY trend mode. Continuous move: trendBars closes in a row lower (sell) / higher (buy),
 // close below a falling EMA (sell) / above a rising EMA (buy).
@@ -695,9 +700,9 @@ if not ddHit and (peakEq - strategy.equity) / peakEq * 100 >= maxDDPct
 
 if showDiag and barstate.islast
     var table tb = table.new(position.top_right, 2, 15, bgcolor = color.new(#0b1220, 10), border_color = color.new(#334155, 0), border_width = 1, frame_color = color.new(#334155, 0), frame_width = 1)
-    tfOk = timeframe.period == "15"
+    tfOk = timeframe.period == "5"
     rows = array.from("Chart timeframe", "Point value", "Liquidity sweeps", "MSS confirmed", "Skip: MSS not beyond EMA", "Skip: bias", "Skip: stop > max SL", "Skip: size rounds to 0", "Skip: other", "Orders placed", "Filled (trades)", "No EMA touch / cancelled", "NY trend -> FVG entry", "Max drawdown")
-    vals = array.from(timeframe.period + (tfOk ? " OK" : "  -> use 15"), str.tostring(syminfo.pointvalue), str.tostring(dSweep), str.tostring(dMss), str.tostring(dEmaSide), str.tostring(dBias), str.tostring(dWide), str.tostring(dQty), str.tostring(dOther), str.tostring(dPlaced), str.tostring(dFilled), str.tostring(dExpired), str.tostring(dTrend), ddHit ? ("hit " + str.format_time(ddTime, "yyyy-MM-dd", TZ) + (stopAtDD ? " (stopped)" : "")) : "not hit")
+    vals = array.from(timeframe.period + (tfOk ? " OK" : "  -> use 5"), str.tostring(syminfo.pointvalue), str.tostring(dSweep), str.tostring(dMss), str.tostring(dEmaSide), str.tostring(dBias), str.tostring(dWide), str.tostring(dQty), str.tostring(dOther), str.tostring(dPlaced), str.tostring(dFilled), str.tostring(dExpired), str.tostring(dTrend), ddHit ? ("hit " + str.format_time(ddTime, "yyyy-MM-dd", TZ) + (stopAtDD ? " (stopped)" : "")) : "not hit")
     table.cell(tb, 0, 0, "Diagnostics", text_color = color.white, text_size = size.small)
     table.cell(tb, 1, 0, "", text_size = size.small)
     for i = 0 to rows.size() - 1

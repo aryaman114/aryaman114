@@ -3,19 +3,20 @@
 //|  XAUUSD ICT 2022 entry model for prop-firm accounts.             |
 //|  Trades ONLY the Asia and New York killzones:                    |
 //|   1. Liquidity sweep of a session high/low or PDH/PDL            |
-//|   2. Market structure shift (MSS) closing beyond the M15 EMA 14  |
-//|   3. Entry when price pulls back and touches the EMA 14          |
+//|   2. Market structure shift (MSS) closing beyond the M5 EMA 14   |
+//|   3. Entry when price pulls back and touches the M5 EMA 14       |
+//|      Sweep, MSS, EMA, FVG and OB all use M5 candles              |
 //|      (optional: FVG or order-block limit entry instead)          |
 //|      NY: if price keeps moving after the MSS -> FVG entry,       |
 //|      stop at the first order block high (sell) / low (buy)       |
 //|   4. Partial at 1R, runner to the opposite liquidity             |
-//|  Bias: M15 close above EMA 14 = buys, below = sells.             |
+//|  Bias: last closed M15 close above EMA 14 = buys, below = sells. |
 //|  Risk drops after a loss.                                        |
 //|  Prop-firm guards: daily loss limit, max drawdown, profit target,|
 //|  news filter, spread filter, trade caps, session flattening.     |
 //+------------------------------------------------------------------+
 #property copyright "aryaman114"
-#property version   "3.20"
+#property version   "3.30"
 #property description "XAUUSD EA: liquidity sweep -> MSS -> EMA 14 pullback entry"
 #property description "built for prop-firm rules. Trades ONLY Asia and NY killzones."
 
@@ -89,9 +90,9 @@ input int  InpNewsMinsAfter   = 30;   // Minutes after news
 input bool InpCloseBeforeNews = true; // Close open trades inside the news window
 
 input group "=== ICT 2022 model ==="
-input ENUM_TIMEFRAMES InpEntryTF        = PERIOD_M15;     // Entry timeframe
+input ENUM_TIMEFRAMES InpEntryTF        = PERIOD_M5;      // Entry timeframe: sweep, MSS, EMA touch, FVG, OB (bias stays M15)
 input int             InpSwingStrength  = 2;              // Swing point strength (bars each side)
-input int             InpMaxBarsToMSS   = 6;              // Max bars from sweep to MSS (6 x M15 = 1.5 h)
+input int             InpMaxBarsToMSS   = 18;             // Max bars from sweep to MSS (18 x M5 = 1.5 h)
 input double          InpDispBodyATR    = 0.8;            // Displacement candle body >= ATR x
 input double          InpMinFVGATR      = 0.1;            // Min FVG size (ATR x)
 input ENUM_ENTRY_ZONE InpEntryZone      = ZONE_EMA;       // Entry: EMA touch after MSS, FVG or order block
@@ -105,7 +106,7 @@ input double          InpRR             = 2.0;            // Fixed reward:risk (
 input double          InpMinTargetRR    = 1.5;            // Liquidity target: min reward:risk to use it
 input double          InpMaxTargetRR    = 5.0;            // Liquidity target: cap at this reward:risk
 input double          InpTargetBufATR   = 0.05;           // Liquidity target: exit just before the level (ATR x)
-input int             InpFVGExpiryBars  = 8;              // Cancel unfilled limit after N bars (8 x M15 = 2 h)
+input int             InpFVGExpiryBars  = 24;             // Cancel unfilled limit after N bars (24 x M5 = 2 h)
 input bool            InpTrendFVG       = true;           // NY: price moves continuously after the MSS -> FVG entry, stop at the first OB
 input int             InpTrendBars      = 3;              // Continuous move = N closes in a row lower (sell) / higher (buy), beyond a falling / rising EMA
 input double          InpTrendOBBufATR  = 0.0;            // Trend FVG entry: stop buffer beyond the first OB high / low (ATR x)
@@ -490,6 +491,18 @@ int EmaBiasAt(const datetime t)
    return c > e ? 1 : (c < e ? -1 : 0);
   }
 
+// M15 EMA bias for an entry-timeframe bar that opens at t: the last M15 candle that was CLOSED
+// when that bar opened (the M15 bar before the one containing t). On an M15 entry TF: the bar itself.
+int EmaBiasForEntryBar(const datetime t)
+  {
+   if(InpEntryTF == PERIOD_M15)
+      return EmaBiasAt(t);
+   int sh = iBarShift(_Symbol, PERIOD_M15, t, false);
+   if(sh < 0)
+      return 0;
+   return EmaBiasAt(iTime(_Symbol, PERIOD_M15, sh + 1));
+  }
+
 // EMA (InpBiasEMA) on the entry timeframe, at the closed bar that opens at t
 double EmaOn(const datetime t)
   {
@@ -532,7 +545,7 @@ bool BiasAllows(const int dir, const datetime kzStart, const datetime barTime)
    if(InpBiasMode == BIAS_OFF)
       return true;
    if(InpBiasMode == BIAS_M15_EMA)
-      return EmaBiasAt(barTime) == dir;   // above EMA -> buys only, below -> sells only
+      return EmaBiasForEntryBar(barTime) == dir;   // above EMA -> buys only, below -> sells only
    int b = CurrentBias(kzStart);
    if(b == 0)
       return InpTradeNeutral;
@@ -1830,9 +1843,11 @@ int OnInit()
       GVSet("bhwm", MathMax(GVGet("init", 0), AccountInfoDouble(ACCOUNT_BALANCE)));
 
    // show the bias EMA on the chart (live only; the tester shows the EA's indicators by itself)
-   if((InpBiasMode == BIAS_M15_EMA || InpEntryZone == ZONE_EMA) && InpShowBiasEMA && !MQLInfoInteger(MQL_TESTER) && _Period == PERIOD_M15)
+   // (an M5 chart shows the M5 entry EMA; an M15 chart shows the M15 bias EMA)
+   if((InpBiasMode == BIAS_M15_EMA || InpEntryZone == ZONE_EMA) && InpShowBiasEMA && !MQLInfoInteger(MQL_TESTER) &&
+      (_Period == InpEntryTF || _Period == PERIOD_M15))
      {
-      if(ChartIndicatorAdd(0, 0, hBiasEMA))
+      if(ChartIndicatorAdd(0, 0, _Period == InpEntryTF ? hEntryEMA : hBiasEMA))
          g_emaName = ChartIndicatorName(0, 0, ChartIndicatorsTotal(0, 0) - 1);
      }
 
