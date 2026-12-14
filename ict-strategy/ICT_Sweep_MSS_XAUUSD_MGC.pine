@@ -8,7 +8,8 @@
 //  SELL : buy-side liquidity (old high) is swept → price reverses → bearish MSS
 //         (close below the last swing low) → the MSS leg must contain a bearish
 //         FVG AND a bearish order block or breaker block.
-//  BREAKER: sell = bearish candle(s), buy = bullish candle(s), formed inside the session.
+//  BREAKER: sell = bearish candle(s), buy = bullish candle(s), picked only from candles
+//           after the session start.
 //  ENTRY: limit order at the breaker-block body (if a breaker exists; same-colour
 //         continuation candles are merged into it, body to body), otherwise at
 //         the FVG midpoint.
@@ -71,8 +72,8 @@ obDepth    = input.int(10, "Order block search depth (bars)", minval = 1, group 
 brkDepth   = input.int(5, "Breaker search depth (bars)", minval = 1, group = grpD)
 brkRun     = input.int(5, "Max candles in breaker (incl. continuation candles)", minval = 1, group = grpD,
      tooltip = "If the breaker candle has same-colour continuation candles right before it, they are merged into one breaker zone, measured body to body.")
-brkInSess  = input.bool(true, "Breaker must form inside the session", group = grpD,
-     tooltip = "A breaker block counts (and is marked) only if all its candles are inside the Asia / New York session. Otherwise the setup uses the FVG midpoint + order block.")
+brkInSess  = input.bool(true, "Breaker only from candles after the session start", group = grpD,
+     tooltip = "The breaker is picked only from candles after the Asia / New York session start. If the broken swing formed before the session, the first breaker-colour candle after the session start is used.")
 expiryBars = input.int(24, "Cancel unfilled entry after (bars)", minval = 1, group = grpD)
 
 grpV = "Visuals"
@@ -145,25 +146,60 @@ f_lastCandle(int fromOff, int depth, bool wantUp) =>
                 break
     found
 
-// Breaker zone: the breaker candle at `off` plus the same-colour continuation candles
-// right before it, measured body to body. Returns [top, bottom, offset of the oldest candle,
-// all of its candles inside the trading session].
-f_breakerZone(int off, bool up, int maxRun, bool sessSer) =>
+// Picks the breaker block from candles AFTER THE SESSION START (offsets = bars ago):
+//   mOff = broken swing, xOff = sweep candle, sOff = first candle of the session.
+// • Swing formed inside the session: the first wanted-colour candle at or before the swing
+//   (up to `depth` candles back, never before the session start).
+// • Swing formed before the session start: the first wanted-colour candle after the session
+//   start, before the sweep.
+// Same-colour neighbours are merged body to body (max `maxRun` candles), never outside the session.
+// Returns [top, bottom, offset of the oldest candle, offset of the newest candle] or [na, na, -1, -1].
+f_breaker(int mOff, int xOff, int sOff, int depth, bool up, int maxRun) =>
     float top    = na
     float bot    = na
-    int   oldest = off
-    bool  inS    = true
-    if off >= 0 and off + maxRun - 1 <= 480
-        for k = off to off + maxRun - 1
-            bool same = up ? close[k] > open[k] : close[k] < open[k]
-            if not same
-                break
-            top    := na(top) ? math.max(open[k], close[k]) : math.max(top, open[k], close[k])
-            bot    := na(bot) ? math.min(open[k], close[k]) : math.min(bot, open[k], close[k])
-            oldest := k
-            if not sessSer[k]
-                inS := false
-    [top, bot, oldest, inS]
+    int   oldest = -1
+    int   newest = -1
+    int   found  = -1
+    int   newLim = -1
+    if mOff >= 0 and xOff >= 0 and sOff >= 0 and sOff <= 480 and mOff + depth <= 480
+        if mOff <= sOff
+            newLim := mOff
+            int k = mOff
+            int lim = math.min(mOff + depth, sOff)
+            while k <= lim
+                if up ? close[k] > open[k] : close[k] < open[k]
+                    found := k
+                    break
+                k += 1
+        else if xOff + 1 <= sOff
+            newLim := xOff + 1
+            int k = sOff
+            while k >= newLim
+                if up ? close[k] > open[k] : close[k] < open[k]
+                    found := k
+                    break
+                k -= 1
+    if found >= 0
+        oldest := found
+        newest := found
+        top    := math.max(open[found], close[found])
+        bot    := math.min(open[found], close[found])
+        int n = 1
+        int j = found + 1                           // continuation candles before it (inside the session)
+        while n < maxRun and j <= sOff and (up ? close[j] > open[j] : close[j] < open[j])
+            top    := math.max(top, open[j], close[j])
+            bot    := math.min(bot, open[j], close[j])
+            oldest := j
+            n += 1
+            j += 1
+        j := found - 1                              // continuation candles after it (up to the swing / sweep)
+        while n < maxRun and j >= newLim and (up ? close[j] > open[j] : close[j] < open[j])
+            top    := math.max(top, open[j], close[j])
+            bot    := math.min(bot, open[j], close[j])
+            newest := j
+            n += 1
+            j -= 1
+    [top, bot, oldest, newest]
 
 // Adds a liquidity level and draws it: a solid line from its origin candle extending
 // to the right edge of the chart (BSL = old high above price, SSL = old low below price).
@@ -212,6 +248,12 @@ var int   asiaTrades  = 0
 var int   nyTrades    = 0
 
 int curSess = useAsia and inAsia ? 1 : useNY and inNY ? 2 : 0
+
+// First candle of the current session (breakers are picked only from here on)
+var int sessStartBar = na
+if curSess != 0 and curSess != curSess[1]
+    sessStartBar := bar_index
+int sOff = curSess != 0 and not na(sessStartBar) ? bar_index - sessStartBar : -1
 
 if newDay
     tradesToday := 0
@@ -422,10 +464,12 @@ int bullMOff = bullArmed ? bar_index - bullMssBar : -1
 [ufTop, ufBot, ufK] = f_fvg(true, bullD, minFvg)
 int bObOff  = f_lastCandle(bearD, obDepth, true)          // bear OB: last up-close candle before the drop
 int uObOff  = f_lastCandle(bullD, obDepth, false)         // bull OB: last down-close candle before the rally
-int bBrkOff = f_lastCandle(bearMOff, brkDepth, false)     // SELL breaker: bearish (down-close) candle at the broken swing low
-int uBrkOff = f_lastCandle(bullMOff, brkDepth, true)      // BUY breaker: bullish (up-close) candle at the broken swing high
-[bBrkTop, bBrkBot, bBrkOld, bBrkIn] = f_breakerZone(bBrkOff, false, brkRun, inTradeSess)   // bearish candles, body to body
-[uBrkTop, uBrkBot, uBrkOld, uBrkIn] = f_breakerZone(uBrkOff, true, brkRun, inTradeSess)    // bullish candles, body to body
+int bearXOff = bearArmed ? bar_index - bearExtBar : -1
+int bullXOff = bullArmed ? bar_index - bullExtBar : -1
+int sOffB    = brkInSess ? sOff : 480
+// SELL breaker: bearish candles at the broken swing low; BUY breaker: bullish candles at the broken swing high
+[bBrkTop, bBrkBot, bBrkOld, bBrkOff] = f_breaker(bearMOff, bearXOff, sOffB, brkDepth, false, brkRun)
+[uBrkTop, uBrkBot, uBrkOld, uBrkOff] = f_breaker(bullMOff, bullXOff, sOffB, brkDepth, true, brkRun)
 float bObHi = high[math.max(bObOff, 0)]
 float bObLo = low[math.max(bObOff, 0)]
 float uObHi = high[math.max(uObOff, 0)]
@@ -441,7 +485,7 @@ if bearMSS
     float brkTop = bBrkTop
     float brkBot = bBrkBot
     int   brkOld = bBrkOld
-    bool  brkOK  = brkOff >= 0 and brkBot > close and brkBot < bearExt and (bBrkIn or not brkInSess)
+    bool  brkOK  = brkOff >= 0 and brkBot > close and brkBot < bearExt
     bool  fvgOK  = not na(fTop)
     bool  obOK   = obOff >= 0
     if fvgOK and (obOK or brkOK)
@@ -481,7 +525,7 @@ if bullMSS and not setupOK
     float brkTop = uBrkTop
     float brkBot = uBrkBot
     int   brkOld = uBrkOld
-    bool  brkOK  = brkOff >= 0 and brkTop < close and brkTop > bullExt and (uBrkIn or not brkInSess)
+    bool  brkOK  = brkOff >= 0 and brkTop < close and brkTop > bullExt
     bool  fvgOK  = not na(fTop)
     bool  obOK   = obOff >= 0
     if fvgOK and (obOK or brkOK)

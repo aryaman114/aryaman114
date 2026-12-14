@@ -66,7 +66,7 @@ input double InpMinFvgPts      = 0.5;   // Min FVG size (points)
 input int    InpObDepth        = 10;    // Order block search depth (bars)
 input int    InpBrkDepth       = 5;     // Breaker search depth (bars)
 input int    InpBrkRun         = 5;     // Max candles in breaker (incl. continuation candles)
-input bool   InpBrkInSession   = true;  // Breaker must form inside the session
+input bool   InpBrkInSession   = true;  // Breaker only from candles after the session start
 input int    InpExpiryBars     = 24;    // Cancel unfilled entry after (bars)
 input int    InpWarmupBars     = 1000;  // History bars replayed at start (builds liquidity map)
 
@@ -103,6 +103,7 @@ bool      g_dayHas  = false; double g_dayHi  = 0, g_dayLo  = 0;
 ulong     g_pendTicket = 0;
 int       g_pendDir    = 0;
 datetime  g_pendBarT   = 0;
+datetime  g_sessStartT  = 0;     // first candle of the current session
 double    g_pendEntry  = 0, g_pendSL = 0, g_pendTP = 0;
 
 //==================================================================== helpers
@@ -244,38 +245,58 @@ int LastCandle(const int fromOff, const int depth, const bool wantUp)
    return -1;
   }
 
-// Breaker zone: the breaker candle at offset `off` plus the same-colour continuation
-// candles right before it, measured body to body. Returns the offset of the oldest candle.
-int BreakerZone(const int off, const bool up, double &top, double &bot)
+bool IsColour(const int k, const bool up)
   {
-   top = 0; bot = 0;
-   int oldest = off;
-   if(off < 0) return -1;
-   for(int k = off; k < off + InpBrkRun; k++)
-     {
-      int i = g_b + k;
-      if(i >= g_rates) break;
-      bool same = up ? (R[i].close > R[i].open) : (R[i].close < R[i].open);
-      if(!same) break;
-      double bt = MathMax(R[i].open, R[i].close), bb = MathMin(R[i].open, R[i].close);
-      top    = (k == off) ? bt : MathMax(top, bt);
-      bot    = (k == off) ? bb : MathMin(bot, bb);
-      oldest = k;
-     }
-   return oldest;
+   int i = g_b + k;
+   if(k < 0 || i >= g_rates) return false;
+   return up ? (R[i].close > R[i].open) : (R[i].close < R[i].open);
   }
 
-// True if every candle of the breaker (offsets off..oldest) is inside the trading session
-bool BreakerInSession(const int off, const int oldest)
+// Picks the breaker block from candles AFTER THE SESSION START (offsets = bars ago):
+//   mOff = broken swing, xOff = sweep candle, sOff = first candle of the session.
+// Swing inside the session: first wanted-colour candle at or before the swing (InpBrkDepth back,
+// never before the session start). Swing before the session start: first wanted-colour candle
+// after the session start, before the sweep. Same-colour neighbours are merged body to body
+// (max InpBrkRun candles), never outside the session.
+// Returns the offset of the newest candle (-1 = none); oldest gets the oldest candle's offset.
+int PickBreaker(const int mOff, const int xOff, const int sOff, const bool up, double &top, double &bot, int &oldest)
   {
-   if(!InpBrkInSession) return true;
-   if(off < 0) return false;
-   for(int k = off; k <= oldest; k++)
+   top = 0; bot = 0; oldest = -1;
+   if(mOff < 0 || xOff < 0 || sOff < 0) return -1;
+   int found = -1, newLim = -1;
+   if(mOff <= sOff)
      {
-      int i = g_b + k;
-      if(i >= g_rates || !InTradeSess(R[i].time)) return false;
+      newLim = mOff;
+      int lim = MathMin(mOff + InpBrkDepth, sOff);
+      for(int k = mOff; k <= lim; k++) if(IsColour(k, up)) { found = k; break; }
      }
-   return true;
+   else if(xOff + 1 <= sOff)
+     {
+      newLim = xOff + 1;
+      for(int k = sOff; k >= newLim; k--) if(IsColour(k, up)) { found = k; break; }
+     }
+   if(found < 0) return -1;
+   int i = g_b + found;
+   top = MathMax(R[i].open, R[i].close); bot = MathMin(R[i].open, R[i].close);
+   oldest = found;
+   int newest = found, n = 1;
+   for(int j = found + 1; n < InpBrkRun && j <= sOff && IsColour(j, up); j++, n++)
+     {
+      i = g_b + j; top = MathMax(top, MathMax(R[i].open, R[i].close)); bot = MathMin(bot, MathMin(R[i].open, R[i].close)); oldest = j;
+     }
+   for(int j = found - 1; n < InpBrkRun && j >= newLim && IsColour(j, up); j--, n++)
+     {
+      i = g_b + j; top = MathMax(top, MathMax(R[i].open, R[i].close)); bot = MathMin(bot, MathMin(R[i].open, R[i].close)); newest = j;
+     }
+   return newest;
+  }
+
+// Offset of the first candle of the current session (breaker search limit)
+int SessOff()
+  {
+   if(!InpBrkInSession) return 100000;
+   if(g_sessStartT <= 0) return -1;
+   return Off(g_sessStartT);
   }
 
 //============================================================ trading helpers
@@ -598,6 +619,10 @@ void ProcessBar(const bool live)
 
    if(live) ManagePendingBar();
 
+   //--- session start (breakers are picked only from candles after it)
+   int cs = SessionOf(bt), csPrev = (b + 1 < g_rates) ? SessionOf(R[b + 1].time) : 0;
+   if(cs != 0 && cs != csPrev) g_sessStartT = bt;
+
    //--- liquidity pools: swing points
    int p = b + InpLiqLen;
    if(IsPivotHigh(p, InpLiqLen)) AddLevel(g_bsl, R[p].high, bt);
@@ -671,11 +696,10 @@ void ProcessBar(const bool live)
       double fTop = 0, fBot = 0; int fK = -1;
       bool fvgOK  = FindFVG(false, d, minFvg, fTop, fBot, fK);
       int  obOff  = LastCandle(d, InpObDepth, true);                     // last up-close candle before the drop
-      int  brkOff = LastCandle(Off(g_bearMssT), InpBrkDepth, false);     // SELL breaker: bearish candle at the broken swing low
-      bool brkOK  = false; double brkTop = 0, brkBot = 0;
-      int  brkOld = BreakerZone(brkOff, false, brkTop, brkBot);         // body to body, incl. continuation candles
+      bool brkOK  = false; double brkTop = 0, brkBot = 0; int brkOld = -1;
+      int  brkOff = PickBreaker(Off(g_bearMssT), d, SessOff(), false, brkTop, brkBot, brkOld);   // SELL: bearish candles after the session start
       if(brkOff >= 0)
-         brkOK = brkBot > R[b].close && brkBot < g_bearExt && BreakerInSession(brkOff, brkOld);
+         brkOK = brkBot > R[b].close && brkBot < g_bearExt;
       bool obOK = obOff >= 0;
       if(fvgOK && (obOK || brkOK))
         {
@@ -713,11 +737,10 @@ void ProcessBar(const bool live)
       double fTop = 0, fBot = 0; int fK = -1;
       bool fvgOK  = FindFVG(true, d, minFvg, fTop, fBot, fK);
       int  obOff  = LastCandle(d, InpObDepth, false);                    // last down-close candle before the rally
-      int  brkOff = LastCandle(Off(g_bullMssT), InpBrkDepth, true);      // BUY breaker: bullish candle at the broken swing high
-      bool brkOK  = false; double brkTop = 0, brkBot = 0;
-      int  brkOld = BreakerZone(brkOff, true, brkTop, brkBot);         // body to body, incl. continuation candles
+      bool brkOK  = false; double brkTop = 0, brkBot = 0; int brkOld = -1;
+      int  brkOff = PickBreaker(Off(g_bullMssT), d, SessOff(), true, brkTop, brkBot, brkOld);    // BUY: bullish candles after the session start
       if(brkOff >= 0)
-         brkOK = brkTop < R[b].close && brkTop > g_bullExt && BreakerInSession(brkOff, brkOld);
+         brkOK = brkTop < R[b].close && brkTop > g_bullExt;
       bool obOK = obOff >= 0;
       if(fvgOK && (obOK || brkOK))
         {

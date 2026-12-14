@@ -73,7 +73,7 @@ If there's no breaker, the entry is the **FVG midpoint**: (candle 1 edge + candl
 TradingView only sees the high and low of each candle, so it moves the stop to breakeven from the bar after the one that reached +10 points. If one candle reaches +10 and then hits the original stop, the backtest counts it as a loss. The MT5 EA moves the stop on the tick, so it doesn't have this limitation.
 
 ## Chart drawings (TradingView)
-* **Breaker / FVG / OB boxes:** a breaker block only counts, and is only marked, if all its candles formed inside the Asia or New York session (setting: *Breaker must form inside the session*). The boxes run only while the entry order is waiting and stop when it fills, is cancelled or the session ends, so nothing is drawn outside the session.
+* **Breaker / FVG / OB boxes:** breaker blocks are picked only from candles after the Asia / New York session start (setting: *Breaker only from candles after the session start*). The boxes run only while the entry order is waiting and stop when it fills, is cancelled or the session ends, so nothing is drawn outside the session.
 * **Session boxes:** each Asia (purple) and New York (blue) session is drawn as a box from its first to its last candle, spanning the session's high and low.
 * **BSL / SSL lines:**
   * Only untouched liquidity is shown. Each level is a **solid** line from the candle that made it, extending to the right edge of the chart. BSL lines (old highs) are red; SSL lines (old lows) are green.
@@ -124,7 +124,9 @@ So 15-point TP/SL means 15 pips on forex and 15.00 of price elsewhere. Choose **
 * **MSS (market structure shift):** a candle closes beyond the last short-term swing point (2 bars on each side) that formed before the sweep.
 * **FVG (fair value gap):** a 3-candle gap inside the MSS move, at least 0.5 points wide, whose midpoint hasn't been traded through yet. If there is more than one, the most recent is used.
 * **Order block:** for a sell, the last up-close candle before the drop from the sweep high. For a buy, the last down-close candle before the rally from the sweep low.
-* **Breaker block:** for a sell, the **bearish** (down-close) candle at the swing low that the MSS broke. For a buy, the **bullish** (up-close) candle at the swing high that the MSS broke. It must form inside the Asia or New York session.
+* **Breaker block:** for a sell, the **bearish** (down-close) candle at the swing low that the MSS broke. For a buy, the **bullish** (up-close) candle at the swing high that the MSS broke. It is picked only from candles after the session start:
+  * If the broken swing formed inside the session, the breaker is the first breaker-colour candle at or before the swing (up to 5 candles back, never before the session's first candle).
+  * If the broken swing formed before the session started, the breaker is the first breaker-colour candle after the session start, before the sweep.
   * **Continuation candles:** if that candle has same-colour candles right before it, they're all merged into one breaker. The zone runs **body to body**, from the lowest body to the highest body of the group, ignoring wicks. Up to 5 candles are merged; you can change this with "Max candles in breaker".
   * **Entry:** at the edge of the merged zone that price reaches first. For a sell, that's the bottom of the lowest body; for a buy, the top of the highest body.
 
