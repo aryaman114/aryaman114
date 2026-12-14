@@ -1,0 +1,432 @@
+//@version=6
+// ============================================================================
+//  ICT Liquidity Sweep → MSS → FVG + OB / Breaker  |  XAUUSD & MGC  |  5-minute
+// ----------------------------------------------------------------------------
+//  BUY  : sell-side liquidity (old low) is swept → price reverses → bullish MSS
+//         (close above the last swing high) → the MSS leg must contain a bullish
+//         FVG AND a bullish order block or breaker block.
+//  SELL : buy-side liquidity (old high) is swept → price reverses → bearish MSS
+//         (close below the last swing low) → the MSS leg must contain a bearish
+//         FVG AND a bearish order block or breaker block.
+//  ENTRY: limit order at the breaker-block body (if a breaker exists),
+//         otherwise at the FVG midpoint.
+//  STOP : the swing extreme of the sweep (swing low for buys / swing high for
+//         sells). If that is more than 15 points away, the stop is 15 points.
+//  TARGET: 15 points.  1 lot / contract.  Max 2 trades per day.
+//  Max risk per trade: 150 (account currency by default, see inputs).
+//  Trades only in the Asia and New York sessions.
+// ============================================================================
+strategy("ICT Sweep MSS FVG/OB/Breaker | XAUUSD & MGC (5m)", shorttitle = "ICT MSS 5m",
+     overlay = true, initial_capital = 10000, currency = currency.USD,
+     default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 0,
+     max_bars_back = 500, max_boxes_count = 300, max_lines_count = 400, max_labels_count = 300)
+
+// ─────────────────────────────── Inputs ────────────────────────────────────
+grpS = "Sessions (time zone below)"
+tz         = input.string("America/New_York", "Session time zone", group = grpS)
+useAsia    = input.bool(true, "Asia session", inline = "as", group = grpS)
+asiaSess   = input.session("2000-2359", "", inline = "as", group = grpS)
+useNY      = input.bool(true, "New York session", inline = "ny", group = grpS)
+nySess     = input.session("0700-1100", "", inline = "ny", group = grpS)
+dayReset   = input.int(18, "New trading day starts at hour", minval = 0, maxval = 23, group = grpS,
+     tooltip = "Used for the 'max trades per day' counter. 18 = 6 pm New York (CME gold day roll).")
+flatAtEnd  = input.bool(false, "Close an open trade when the session ends", group = grpS)
+
+grpR = "Risk & trade management"
+pointSize  = input.float(1.0, "1 point = price units", minval = 0.0001, group = grpR,
+     tooltip = "XAUUSD and MGC: 1 point = 1.00 of price (2650.00 → 2651.00). Change only if you count points differently.")
+tpPts      = input.float(15, "Take profit (points)", minval = 0.1, group = grpR)
+maxSlPts   = input.float(15, "Max stop loss (points)", minval = 0.1, group = grpR)
+slBufPts   = input.float(0.0, "Stop buffer beyond the swing (points)", minval = 0, group = grpR)
+lots       = input.float(1, "Lots / contracts per trade", minval = 0.01, group = grpR)
+unitsPerLot= input.float(1, "Units per lot", minval = 0.0001, group = grpR,
+     tooltip = "MGC futures: 1 (one contract = 10 oz, the point value is handled by the symbol).\nXAUUSD CFD on TradingView is traded in ounces: 1 standard lot = 100.")
+riskMode   = input.string("Currency", "Max risk measured in", options = ["Currency", "Points"], group = grpR)
+maxRisk    = input.float(150, "Max risk per trade", minval = 0, group = grpR,
+     tooltip = "Setups whose stop would risk more than this are skipped.\nCurrency: stop distance × point value × quantity (MGC: 15 pts × $10 × 1 = $150).\nPoints: stop distance in points.")
+maxTrades  = input.int(2, "Max trades per day", minval = 1, group = grpR)
+
+grpD = "Setup detection"
+liqLen     = input.int(5, "Liquidity swing strength (bars each side)", minval = 1, group = grpD)
+liqAge     = input.int(288, "Liquidity lookback (bars)", minval = 10, group = grpD, tooltip = "288 bars = 24 h on 5m.")
+useHTFLiq  = input.bool(true, "Also use Asia high/low and previous-day high/low as liquidity", group = grpD)
+msLen      = input.int(2, "Structure swing strength for MSS", minval = 1, group = grpD)
+mssWindow  = input.int(24, "Max bars from sweep to MSS", minval = 2, group = grpD)
+minFvgPts  = input.float(0.5, "Min FVG size (points)", minval = 0, group = grpD)
+obDepth    = input.int(10, "Order block search depth (bars)", minval = 1, group = grpD)
+brkDepth   = input.int(5, "Breaker search depth (bars)", minval = 1, group = grpD)
+expiryBars = input.int(24, "Cancel unfilled entry after (bars)", minval = 1, group = grpD)
+
+grpV = "Visuals"
+showSess   = input.bool(true, "Shade trading sessions", group = grpV)
+showDraw   = input.bool(true, "Draw MSS / FVG / OB / breaker / levels", group = grpV)
+showTable  = input.bool(true, "Show info panel", group = grpV)
+
+// ─────────────────────────────── Helpers ───────────────────────────────────
+qtyUnits = lots * unitsPerLot
+minFvg   = minFvgPts * pointSize
+
+// Most recent unfilled FVG inside the last `d` bars (MSS leg).
+// Returns [top, bottom, offset of the 3rd candle] or [na, na, -1].
+f_fvg(bool bull, int d, float minSize) =>
+    float top   = na
+    float bot   = na
+    int   kOut  = -1
+    float runHi = na
+    float runLo = na
+    if d >= 2
+        for k = 0 to d - 2
+            float t = na
+            float b = na
+            if bull and low[k] > high[k + 2]
+                t := low[k]
+                b := high[k + 2]
+            else if not bull and high[k] < low[k + 2]
+                t := low[k + 2]
+                b := high[k]
+            if not na(t) and t - b >= minSize
+                float mid = (t + b) / 2
+                bool untouched = bull ? (na(runLo) or runLo > mid) : (na(runHi) or runHi < mid)
+                if untouched
+                    top  := t
+                    bot  := b
+                    kOut := k
+                    break
+            runHi := na(runHi) ? high[k] : math.max(runHi, high[k])
+            runLo := na(runLo) ? low[k]  : math.min(runLo, low[k])
+    [top, bot, kOut]
+
+// Offset of the first up-close (wantUp) / down-close candle at or before `fromOff`.
+f_lastCandle(int fromOff, int depth, bool wantUp) =>
+    int found = -1
+    for k = fromOff to fromOff + depth
+        bool isUp = close[k] > open[k]
+        bool isDn = close[k] < open[k]
+        if wantUp ? isUp : isDn
+            found := k
+            break
+    found
+
+// ─────────────────────────── Sessions & day ────────────────────────────────
+inAsia      = not na(time(timeframe.period, asiaSess, tz))
+inNY        = not na(time(timeframe.period, nySess, tz))
+inTradeSess = (useAsia and inAsia) or (useNY and inNY)
+
+tdKey  = dayofmonth(time + (24 - dayReset) * 3600000, tz)
+newDay = tdKey != tdKey[1]
+
+// ─────────────────────── Trade counter & pending order ─────────────────────
+var int   tradesToday = 0
+var int   prevTotal   = 0
+var bool  pending     = false
+var int   pendDir     = 0
+var int   pendBar     = na
+var float pendEntry   = na
+var float pendSL      = na
+var float pendTP      = na
+
+if newDay
+    tradesToday := 0
+
+totalTrades = strategy.closedtrades + strategy.opentrades
+if totalTrades > prevTotal
+    tradesToday += totalTrades - prevTotal
+    pending     := false          // the pending entry was filled
+prevTotal := totalTrades
+
+if pending
+    bool ranAway = pendDir == 1 ? high >= pendTP : low <= pendTP
+    bool kill    = bar_index - pendBar >= expiryBars or not inTradeSess or tradesToday >= maxTrades or ranAway
+    if kill
+        strategy.cancel(pendDir == 1 ? "Long" : "Short")
+        pending := false
+
+// ───────────────────────────── Liquidity pools ─────────────────────────────
+var array<float> bslPrice = array.new<float>()   // buy-side liquidity (old highs)
+var array<int>   bslBar   = array.new<int>()
+var array<float> sslPrice = array.new<float>()   // sell-side liquidity (old lows)
+var array<int>   sslBar   = array.new<int>()
+
+ph = ta.pivothigh(high, liqLen, liqLen)
+pl = ta.pivotlow(low, liqLen, liqLen)
+if not na(ph)
+    bslPrice.push(ph)
+    bslBar.push(bar_index)
+if not na(pl)
+    sslPrice.push(pl)
+    sslBar.push(bar_index)
+
+// Asia range high / low (added when the Asia session ends)
+var float asiaHi = na
+var float asiaLo = na
+if inAsia and not inAsia[1]
+    asiaHi := high
+    asiaLo := low
+else if inAsia
+    asiaHi := math.max(asiaHi, high)
+    asiaLo := math.min(asiaLo, low)
+if useHTFLiq and not inAsia and inAsia[1] and not na(asiaHi)
+    bslPrice.push(asiaHi)
+    bslBar.push(bar_index)
+    sslPrice.push(asiaLo)
+    sslBar.push(bar_index)
+
+// Previous trading-day high / low (added at the day roll)
+var float dayHi = na
+var float dayLo = na
+if newDay
+    if useHTFLiq and not na(dayHi)
+        bslPrice.push(dayHi)
+        bslBar.push(bar_index)
+        sslPrice.push(dayLo)
+        sslBar.push(bar_index)
+    dayHi := high
+    dayLo := low
+else
+    dayHi := math.max(nz(dayHi, high), high)
+    dayLo := math.min(nz(dayLo, low), low)
+
+// Drop stale levels
+while bslBar.size() > 0 and bar_index - bslBar.first() > liqAge
+    bslBar.shift()
+    bslPrice.shift()
+while sslBar.size() > 0 and bar_index - sslBar.first() > liqAge
+    sslBar.shift()
+    sslPrice.shift()
+
+// Sweep detection (wick through an untouched level)
+bool bslSwept = false
+bool sslSwept = false
+if bslPrice.size() > 0
+    for i = bslPrice.size() - 1 to 0
+        if high > bslPrice.get(i)
+            bslSwept := true
+            bslPrice.remove(i)
+            bslBar.remove(i)
+if sslPrice.size() > 0
+    for i = sslPrice.size() - 1 to 0
+        if low < sslPrice.get(i)
+            sslSwept := true
+            sslPrice.remove(i)
+            sslBar.remove(i)
+
+// ──────────────────────────── Internal structure ───────────────────────────
+var float lastSH = na
+var int   lastSHBar = na
+var float lastSL = na
+var int   lastSLBar = na
+sph = ta.pivothigh(high, msLen, msLen)
+spl = ta.pivotlow(low, msLen, msLen)
+if not na(sph)
+    lastSH    := sph
+    lastSHBar := bar_index - msLen
+if not na(spl)
+    lastSL    := spl
+    lastSLBar := bar_index - msLen
+
+// ───────────────────────── Sweep → MSS state machines ──────────────────────
+// SELL side: buy-side liquidity swept, waiting for a close below the last swing low
+var bool  bearArmed = false
+var float bearExt   = na     // sweep high (stop reference)
+var int   bearExtBar = na
+var float bearMss   = na     // swing low to break
+var int   bearMssBar = na
+// BUY side: sell-side liquidity swept, waiting for a close above the last swing high
+var bool  bullArmed = false
+var float bullExt   = na     // sweep low (stop reference)
+var int   bullExtBar = na
+var float bullMss   = na     // swing high to break
+var int   bullMssBar = na
+
+if bslSwept and not bearArmed and not na(lastSL)
+    bearArmed  := true
+    bearExt    := high
+    bearExtBar := bar_index
+    bearMss    := lastSL
+    bearMssBar := lastSLBar
+else if bearArmed and high > bearExt
+    bearExt    := high
+    bearExtBar := bar_index
+    bearMss    := lastSL
+    bearMssBar := lastSLBar
+
+if sslSwept and not bullArmed and not na(lastSH)
+    bullArmed  := true
+    bullExt    := low
+    bullExtBar := bar_index
+    bullMss    := lastSH
+    bullMssBar := lastSHBar
+else if bullArmed and low < bullExt
+    bullExt    := low
+    bullExtBar := bar_index
+    bullMss    := lastSH
+    bullMssBar := lastSHBar
+
+if bearArmed and bar_index - bearExtBar > mssWindow
+    bearArmed := false
+if bullArmed and bar_index - bullExtBar > mssWindow
+    bullArmed := false
+
+bool bearMSS = bearArmed and bar_index > bearExtBar and close < bearMss
+bool bullMSS = bullArmed and bar_index > bullExtBar and close > bullMss
+
+// ─────────────────────────── Setup evaluation ──────────────────────────────
+bool  setupOK  = false
+int   setupDir = 0
+float sEntry = na
+float sSL    = na
+float sTP    = na
+string sWhy  = ""
+
+// Drawing coordinates for the confirmed setup
+float  dFvgTop   = na
+float  dFvgBot   = na
+int    dFvgLeft  = na
+float  dZoneTop  = na
+float  dZoneBot  = na
+int    dZoneLeft = na
+string dZoneTxt  = ""
+float  dMssLvl   = na
+int    dMssLeft  = na
+
+canTrade = inTradeSess and strategy.position_size == 0 and tradesToday < maxTrades
+
+if bearMSS
+    bearArmed := false
+    int d = bar_index - bearExtBar
+    [fTop, fBot, fK] = f_fvg(false, d, minFvg)
+    int obOff  = f_lastCandle(d, obDepth, true)                    // last up-close candle before the drop
+    int brkOff = f_lastCandle(bar_index - bearMssBar, brkDepth, true) // up-close candle in the broken swing low
+    int   bo     = math.max(brkOff, 0)
+    float brkTop = brkOff >= 0 ? math.max(open[bo], close[bo]) : na
+    float brkBot = brkOff >= 0 ? math.min(open[bo], close[bo]) : na
+    bool  brkOK  = brkOff >= 0 and brkBot > close and brkBot < bearExt
+    bool  fvgOK  = not na(fTop)
+    bool  obOK   = obOff >= 0
+    if fvgOK and (obOK or brkOK)
+        float e = brkOK ? brkBot : (fTop + fBot) / 2
+        float dist = math.min(bearExt + slBufPts * pointSize - e, maxSlPts * pointSize)
+        float risk = riskMode == "Currency" ? dist * syminfo.pointvalue * qtyUnits : dist / pointSize
+        if e > close and dist > 0 and risk <= maxRisk
+            setupOK  := true
+            setupDir := -1
+            sEntry   := math.round_to_mintick(e)
+            sSL      := math.round_to_mintick(e + dist)
+            sTP      := math.round_to_mintick(e - tpPts * pointSize)
+            sWhy     := brkOK ? "Breaker body" : "FVG 50%"
+        dFvgTop := fTop
+        dFvgBot := fBot
+        dFvgLeft := bar_index - fK - 2
+        if brkOK
+            dZoneTop := brkTop
+            dZoneBot := brkBot
+            dZoneLeft := bar_index - brkOff
+            dZoneTxt := "Bear breaker"
+        else
+            dZoneTop := high[math.max(obOff, 0)]
+            dZoneBot := low[math.max(obOff, 0)]
+            dZoneLeft := bar_index - obOff
+            dZoneTxt := "Bear OB"
+        dMssLvl := bearMss
+        dMssLeft := bearMssBar
+
+if bullMSS and not setupOK
+    bullArmed := false
+    int d = bar_index - bullExtBar
+    [fTop, fBot, fK] = f_fvg(true, d, minFvg)
+    int obOff  = f_lastCandle(d, obDepth, false)                   // last down-close candle before the rally
+    int brkOff = f_lastCandle(bar_index - bullMssBar, brkDepth, false) // down-close candle in the broken swing high
+    int   bo     = math.max(brkOff, 0)
+    float brkTop = brkOff >= 0 ? math.max(open[bo], close[bo]) : na
+    float brkBot = brkOff >= 0 ? math.min(open[bo], close[bo]) : na
+    bool  brkOK  = brkOff >= 0 and brkTop < close and brkTop > bullExt
+    bool  fvgOK  = not na(fTop)
+    bool  obOK   = obOff >= 0
+    if fvgOK and (obOK or brkOK)
+        float e = brkOK ? brkTop : (fTop + fBot) / 2
+        float dist = math.min(e - (bullExt - slBufPts * pointSize), maxSlPts * pointSize)
+        float risk = riskMode == "Currency" ? dist * syminfo.pointvalue * qtyUnits : dist / pointSize
+        if e < close and dist > 0 and risk <= maxRisk
+            setupOK  := true
+            setupDir := 1
+            sEntry   := math.round_to_mintick(e)
+            sSL      := math.round_to_mintick(e - dist)
+            sTP      := math.round_to_mintick(e + tpPts * pointSize)
+            sWhy     := brkOK ? "Breaker body" : "FVG 50%"
+        dFvgTop := fTop
+        dFvgBot := fBot
+        dFvgLeft := bar_index - fK - 2
+        if brkOK
+            dZoneTop := brkTop
+            dZoneBot := brkBot
+            dZoneLeft := bar_index - brkOff
+            dZoneTxt := "Bull breaker"
+        else
+            dZoneTop := high[math.max(obOff, 0)]
+            dZoneBot := low[math.max(obOff, 0)]
+            dZoneLeft := bar_index - obOff
+            dZoneTxt := "Bull OB"
+        dMssLvl := bullMss
+        dMssLeft := bullMssBar
+
+// ───────────────────────────── Order placement ─────────────────────────────
+bool placed = false
+if setupOK and canTrade
+    // a fresh setup replaces any older unfilled entry
+    strategy.cancel("Long")
+    strategy.cancel("Short")
+    if setupDir == 1
+        strategy.entry("Long", strategy.long, qty = qtyUnits, limit = sEntry, comment = "Buy @ " + sWhy)
+        strategy.exit("Long X", from_entry = "Long", stop = sSL, limit = sTP, comment_loss = "SL", comment_profit = "TP")
+    else
+        strategy.entry("Short", strategy.short, qty = qtyUnits, limit = sEntry, comment = "Sell @ " + sWhy)
+        strategy.exit("Short X", from_entry = "Short", stop = sSL, limit = sTP, comment_loss = "SL", comment_profit = "TP")
+    pending   := true
+    pendDir   := setupDir
+    pendBar   := bar_index
+    pendEntry := sEntry
+    pendSL    := sSL
+    pendTP    := sTP
+    placed    := true
+    alert(syminfo.ticker + (setupDir == 1 ? " BUY limit " : " SELL limit ") + str.tostring(sEntry) +
+         " | SL " + str.tostring(sSL) + " | TP " + str.tostring(sTP) + " | " + sWhy, alert.freq_once_per_bar_close)
+
+if flatAtEnd and not inTradeSess and strategy.position_size != 0
+    strategy.close_all(comment = "Session end")
+
+// ──────────────────────────────── Visuals ──────────────────────────────────
+bgcolor(showSess and useAsia and inAsia ? color.new(color.purple, 92) : na, title = "Asia session")
+bgcolor(showSess and useNY and inNY ? color.new(color.blue, 92) : na, title = "NY session")
+plotshape(bslSwept, "BSL sweep", shape.xcross, location.abovebar, color.new(color.red, 0), size = size.tiny)
+plotshape(sslSwept, "SSL sweep", shape.xcross, location.belowbar, color.new(color.green, 0), size = size.tiny)
+
+if showDraw and placed
+    color dc = setupDir == 1 ? color.teal : color.red
+    line.new(dMssLeft, dMssLvl, bar_index, dMssLvl, color = dc, style = line.style_dashed, width = 1)
+    label.new(bar_index, dMssLvl, "MSS", style = label.style_none, textcolor = dc, size = size.small)
+    if not na(dFvgTop)
+        box.new(dFvgLeft, dFvgTop, bar_index + expiryBars, dFvgBot, border_color = color.new(color.orange, 40),
+             bgcolor = color.new(color.orange, 85), text = "FVG", text_size = size.tiny, text_color = color.orange)
+    if not na(dZoneTop)
+        box.new(dZoneLeft, dZoneTop, bar_index + expiryBars, dZoneBot, border_color = color.new(dc, 40),
+             bgcolor = color.new(dc, 85), text = dZoneTxt, text_size = size.tiny, text_color = dc)
+    line.new(bar_index, sEntry, bar_index + expiryBars, sEntry, color = color.gray, width = 2)
+    line.new(bar_index, sSL, bar_index + expiryBars, sSL, color = color.red, width = 1)
+    line.new(bar_index, sTP, bar_index + expiryBars, sTP, color = color.green, width = 1)
+
+var table info = table.new(position.top_right, 2, 6, bgcolor = color.new(color.black, 20), border_width = 1)
+if showTable and barstate.islast
+    string sess = useAsia and inAsia ? "Asia" : useNY and inNY ? "New York" : "Closed"
+    table.cell(info, 0, 0, "Session", text_color = color.white, text_size = size.small)
+    table.cell(info, 1, 0, sess, text_color = inTradeSess ? color.lime : color.gray, text_size = size.small)
+    table.cell(info, 0, 1, "Trades today", text_color = color.white, text_size = size.small)
+    table.cell(info, 1, 1, str.tostring(tradesToday) + " / " + str.tostring(maxTrades), text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 2, "Pending", text_color = color.white, text_size = size.small)
+    table.cell(info, 1, 2, pending ? (pendDir == 1 ? "BUY " : "SELL ") + str.tostring(pendEntry) : "-", text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 3, "SL / TP", text_color = color.white, text_size = size.small)
+    table.cell(info, 1, 3, pending ? str.tostring(pendSL) + " / " + str.tostring(pendTP) : "-", text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 4, "Point value", text_color = color.white, text_size = size.small)
+    table.cell(info, 1, 4, str.tostring(syminfo.pointvalue), text_color = color.white, text_size = size.small)
+    if timeframe.period != "5"
+        table.cell(info, 0, 5, "WARNING", text_color = color.yellow, text_size = size.small)
+        table.cell(info, 1, 5, "Built for the 5m chart", text_color = color.yellow, text_size = size.small)
