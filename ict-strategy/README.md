@@ -78,7 +78,24 @@ TradingView only sees the high and low of each candle, so it moves the stop to b
   * Only untouched liquidity is shown. Each level is a **solid** line from the candle that made it, extending to the right edge of the chart. BSL lines (old highs) are red; SSL lines (old lows) are green.
   * Labels show the type: `BSL` / `SSL` for swing points, `Asia H` / `Asia L` for the Asia range, `PDH` / `PDL` for the previous day's high/low.
   * When a level is swept, or is older than 24 hours, its line and label are removed.
+* **Entry / SL / TP with prices:** when an order is placed, three lines are drawn with price labels at their right end, and they follow the trade bar by bar:
+  * Entry (blue), e.g. `SELL LIMIT 2649.00 | Breaker body | RR 1:1.11`. It changes to `SELL 2649.00 filled` on fill, with a ▼ SELL / ▲ BUY marker.
+  * SL (red), e.g. `SL 2662.50 (-13.5 pts)`. TP (green), e.g. `TP 2634.00 (+15 pts)`.
+  * Red shading marks the risk area (entry to SL) and green shading the reward area (entry to TP).
+* **Stop modifications:** when the stop moves to breakeven, the old stop line turns dotted and ends there, a new SL line starts at the entry price, an `SL → BE 2649.00` marker is placed on that candle and the SL label changes to `(moved to BE)`.
+* **Result:** when the trade closes, the lines stop and the entry label shows the outcome, e.g. `Closed (TP) @ 2634.00 +15 pts`, `Closed (SL) ...` or `Closed (BE) ...`. An entry that never fills is marked `cancelled` (or `replaced` if a newer setup took its place).
 * Colours, and turning each drawing on or off, are under **Visuals** in the settings.
+
+## Using it on other instruments (TradingView)
+The script runs on any symbol. **Point size → Auto** picks what "1 point" means:
+
+| Instrument | 1 point = |
+|---|---|
+| Gold (XAUUSD, GOLD, GC, MGC) | 1.00 of price |
+| Forex (EURUSD, GBPUSD, USDJPY, ...) | 1 pip (0.0001, or 0.01 on JPY pairs) |
+| Futures, indices, crypto, stocks | 1.00 of price |
+
+So 15-point TP/SL means 15 pips on forex and 15.00 of price elsewhere. Choose **Custom** to set your own. The info panel shows the point size in use. Risk in **Auto** mode is measured in points on XAU symbols and in account currency on everything else, so on large contracts (e.g. ES at $50 a point) a 150 limit will skip most trades: raise **Max risk per trade** or switch it to **Points**. Margin checks are turned off in the strategy settings, so 1 lot / contract is always taken in the backtest whatever the starting capital.
 
 ## Main inputs (both versions)
 

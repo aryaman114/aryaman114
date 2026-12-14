@@ -17,10 +17,13 @@
 //  TARGET: 15 points.  1 lot / contract.  Max 2 trades per day.
 //  Max risk per trade: 150 (Auto: points on XAUUSD, account currency otherwise).
 //  Trades only in the Asia and New York sessions (New York time).
+//  Works on any instrument: the point size is detected automatically
+//  (1.00 of price for gold / futures / indices / crypto / stocks, 1 pip on forex).
+//  Entry, SL and TP are drawn with their prices; SL modifications (breakeven) are shown.
 // ============================================================================
 strategy("ICT Sweep MSS FVG/OB/Breaker | XAUUSD & MGC (5m)", shorttitle = "ICT MSS 5m",
      overlay = true, initial_capital = 10000, currency = currency.USD,
-     default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 0,
+     default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 0, margin_long = 0, margin_short = 0,
      max_bars_back = 500, max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
 
 // ─────────────────────────────── Inputs ────────────────────────────────────
@@ -35,8 +38,9 @@ dayReset   = input.int(18, "New trading day starts at hour", minval = 0, maxval 
 flatAtEnd  = input.bool(false, "Close an open trade when the session ends", group = grpS)
 
 grpR = "Risk & trade management"
-pointSize  = input.float(1.0, "1 point = price units", minval = 0.0001, group = grpR,
-     tooltip = "XAUUSD and MGC: 1 point = 1.00 of price (2650.00 → 2651.00). Change only if you count points differently.")
+ptMode     = input.string("Auto", "Point size", options = ["Auto", "Custom"], group = grpR,
+     tooltip = "Auto: 1 point = 1.00 of price on gold, futures, indices, crypto and stocks (XAUUSD 2650.00 → 2651.00); 1 point = 1 pip on forex (EURUSD 0.0001, USDJPY 0.01).\nCustom: use the value below.")
+ptCustom   = input.float(1.0, "Custom point size (price units)", minval = 0.0000001, group = grpR)
 tpPts      = input.float(15, "Take profit (points)", minval = 0.1, group = grpR)
 maxSlPts   = input.float(15, "Max stop loss (points)", minval = 0.1, group = grpR)
 slBufPts   = input.float(0.0, "Stop buffer beyond the swing (points)", minval = 0, group = grpR)
@@ -75,11 +79,23 @@ showLiq    = input.bool(true, "Draw BSL / SSL liquidity lines", group = grpV)
 showLiqTxt = input.bool(true, "Label liquidity lines", group = grpV)
 bslCol     = input.color(color.red, "BSL line", inline = "lq", group = grpV)
 sslCol     = input.color(color.green, "SSL line", inline = "lq", group = grpV)
-showDraw   = input.bool(true, "Draw MSS / FVG / OB / breaker / levels", group = grpV)
+showDraw   = input.bool(true, "Draw MSS / FVG / OB / breaker zones", group = grpV)
+showLevels = input.bool(true, "Draw entry / SL / TP with prices", group = grpV)
+showRR     = input.bool(true, "Shade risk (red) and reward (green) areas", group = grpV)
+entCol     = input.color(color.blue, "Entry", inline = "lv", group = grpV)
+slCol      = input.color(color.red, "SL", inline = "lv", group = grpV)
+tpCol      = input.color(color.green, "TP", inline = "lv", group = grpV)
 showTable  = input.bool(true, "Show info panel", group = grpV)
 
 // ─────────────────────────────── Helpers ───────────────────────────────────
 qtyUnits = lots * unitsPerLot
+
+// Point size for the current instrument
+string tkU    = str.upper(syminfo.ticker)
+bool   isGold = str.contains(tkU, "XAU") or str.contains(tkU, "GOLD") or syminfo.root == "GC" or syminfo.root == "MGC"
+int    mtDec  = math.round(-math.log10(syminfo.mintick))
+float  pipSz  = syminfo.mintick * (mtDec >= 3 and mtDec % 2 == 1 ? 10 : 1)
+float  pointSize = ptMode == "Custom" ? ptCustom : isGold ? 1.0 : syminfo.type == "forex" ? pipSz : 1.0
 usePointsRisk = riskMode == "Points" or (riskMode == "Auto" and str.contains(str.upper(syminfo.ticker), "XAU"))
 minFvg   = minFvgPts * pointSize
 
@@ -188,7 +204,10 @@ if newDay
     tradesToday := 0
 
 totalTrades = strategy.closedtrades + strategy.opentrades
-if totalTrades > prevTotal
+bool fillNow   = totalTrades > prevTotal
+bool cancelNow = false
+bool closeNow  = strategy.closedtrades > strategy.closedtrades[1]
+if fillNow
     tradesToday += totalTrades - prevTotal
     pending     := false          // the pending entry was filled
 prevTotal := totalTrades
@@ -198,7 +217,8 @@ if pending
     bool kill    = bar_index - pendBar >= expiryBars or not inTradeSess or tradesToday >= maxTrades or ranAway
     if kill
         strategy.cancel(pendDir == 1 ? "Long" : "Short")
-        pending := false
+        pending   := false
+        cancelNow := true
 
 // ───────────────────────────── Liquidity pools ─────────────────────────────
 var array<float> bslPrice = array.new<float>()   // buy-side liquidity (old highs)
@@ -494,6 +514,7 @@ if setupOK and canTrade
 
 // Breakeven: once price is beTrigPts in profit, move the stop to entry (+ offset)
 var bool beDone = false
+float beMoved = na              // new stop price on the bar the stop is modified
 if strategy.position_size == 0
     beDone := false
 else if useBE and not beDone
@@ -507,10 +528,8 @@ else if useBE and not beDone
             strategy.exit("Long X", from_entry = "Long", stop = beStop, limit = pendTP, comment_loss = "BE", comment_profit = "TP")
         else
             strategy.exit("Short X", from_entry = "Short", stop = beStop, limit = pendTP, comment_loss = "BE", comment_profit = "TP")
-        beDone := true
-        if showDraw
-            label.new(bar_index, beStop, "BE", style = label.style_label_left, color = color.new(color.gray, 20),
-                 textcolor = color.white, size = size.tiny)
+        beDone  := true
+        beMoved := beStop
 
 if flatAtEnd and not inTradeSess and strategy.position_size != 0
     strategy.close_all(comment = "Session end")
@@ -550,11 +569,116 @@ if showDraw and placed
     if not na(dZoneTop)
         box.new(dZoneLeft, dZoneTop, bar_index + expiryBars, dZoneBot, border_color = color.new(dc, 40),
              bgcolor = color.new(dc, 85), text = dZoneTxt, text_size = size.tiny, text_color = dc)
-    line.new(bar_index, sEntry, bar_index + expiryBars, sEntry, color = color.gray, width = 2)
-    line.new(bar_index, sSL, bar_index + expiryBars, sSL, color = color.red, width = 1)
-    line.new(bar_index, sTP, bar_index + expiryBars, sTP, color = color.green, width = 1)
 
-var table info = table.new(position.top_right, 2, 6, bgcolor = color.new(color.black, 20), border_width = 1)
+// ───────────────── Entry / SL / TP with prices (live, any instrument) ──────────────
+f_px(float p) => str.tostring(p, format.mintick)
+f_pt(float d) => str.tostring(math.abs(d) / pointSize, "#.##") + " pts"
+
+// Closes the current trade drawing at this bar and writes the outcome on the entry label
+f_tradeEnd(line e, line s, line t, box r, box w, label le, label ls, label lt, string txt, color c) =>
+    line.set_x2(e, bar_index)
+    line.set_x2(s, bar_index)
+    line.set_x2(t, bar_index)
+    if not na(r)
+        box.set_right(r, bar_index)
+    if not na(w)
+        box.set_right(w, bar_index)
+    label.set_x(le, bar_index)
+    label.set_x(ls, bar_index)
+    label.set_x(lt, bar_index)
+    label.set_text(le, txt)
+    label.set_color(le, c)
+    txt
+
+var line  tE  = na
+var line  tS  = na
+var line  tT  = na
+var label tLE = na
+var label tLS = na
+var label tLT = na
+var box   tBR = na            // risk shading (entry → SL)
+var box   tBW = na            // reward shading (entry → TP)
+var bool  tLive   = false     // a drawing is following a pending order / open trade
+var bool  tFilled = false
+var int   tDir    = 0
+var float tEn     = na
+
+// 1) pending order cancelled before it filled
+if tLive and not tFilled and cancelNow
+    f_tradeEnd(tE, tS, tT, tBR, tBW, tLE, tLS, tLT, (tDir == 1 ? "BUY LIMIT " : "SELL LIMIT ") + f_px(tEn) + "  cancelled", color.gray)
+    tLive := false
+
+// keep the live drawing running to the current bar
+if tLive
+    line.set_x2(tE, bar_index)
+    line.set_x2(tS, bar_index)
+    line.set_x2(tT, bar_index)
+    if not na(tBR)
+        box.set_right(tBR, bar_index)
+    if not na(tBW)
+        box.set_right(tBW, bar_index)
+    label.set_x(tLE, bar_index)
+    label.set_x(tLS, bar_index)
+    label.set_x(tLT, bar_index)
+
+// 2) order filled
+if tLive and not tFilled and fillNow
+    tFilled := true
+    float fp = strategy.opentrades > 0 ? strategy.opentrades.entry_price(strategy.opentrades - 1) : strategy.closedtrades.entry_price(strategy.closedtrades - 1)
+    label.set_text(tLE, (tDir == 1 ? "BUY " : "SELL ") + f_px(fp) + "  filled")
+    label.new(bar_index, fp, tDir == 1 ? "▲ BUY" : "▼ SELL", style = tDir == 1 ? label.style_label_up : label.style_label_down,
+         color = entCol, textcolor = color.white, size = size.tiny, yloc = tDir == 1 ? yloc.belowbar : yloc.abovebar)
+
+// 3) stop modified (breakeven) → old stop dotted, new stop drawn from here
+if tLive and tFilled and not na(beMoved)
+    line.set_style(tS, line.style_dotted)
+    line.set_width(tS, 1)
+    tS := line.new(bar_index, beMoved, bar_index, beMoved, color = slCol, width = 2)
+    if not na(tBR)
+        box.set_right(tBR, bar_index)
+        tBR := na
+    label.set_y(tLS, beMoved)
+    label.set_text(tLS, "SL " + f_px(beMoved) + "  (moved to BE)")
+    label.new(bar_index, beMoved, "SL → BE " + f_px(beMoved), style = tDir == 1 ? label.style_label_up : label.style_label_down,
+         color = color.new(slCol, 20), textcolor = color.white, size = size.tiny)
+
+// 4) trade closed → result on the entry label
+if tLive and tFilled and closeNow
+    int   n   = strategy.closedtrades - 1
+    float ex  = strategy.closedtrades.exit_price(n)
+    float dif = (ex - strategy.closedtrades.entry_price(n)) * tDir
+    string why = strategy.closedtrades.exit_comment(n)
+    color rc  = dif > 0 ? tpCol : dif < 0 ? slCol : color.gray
+    f_tradeEnd(tE, tS, tT, tBR, tBW, tLE, tLS, tLT, "Closed (" + why + ") @ " + f_px(ex) + "  " + (dif >= 0 ? "+" : "-") + f_pt(dif), rc)
+    tLive := false
+
+// 5) new order placed → draw entry, SL, TP with prices
+if placed and showLevels
+    if tLive
+        f_tradeEnd(tE, tS, tT, tBR, tBW, tLE, tLS, tLT, (tDir == 1 ? "BUY LIMIT " : "SELL LIMIT ") + f_px(tEn) + "  replaced", color.gray)
+    tLive   := true
+    tFilled := false
+    tDir    := setupDir
+    tEn     := sEntry
+    float rr = math.abs(sTP - sEntry) / math.abs(sEntry - sSL)
+    tE  := line.new(bar_index, sEntry, bar_index, sEntry, color = entCol, width = 2)
+    tS  := line.new(bar_index, sSL, bar_index, sSL, color = slCol, width = 2)
+    tT  := line.new(bar_index, sTP, bar_index, sTP, color = tpCol, width = 2)
+    tLE := label.new(bar_index, sEntry, (setupDir == 1 ? "BUY LIMIT " : "SELL LIMIT ") + f_px(sEntry) + "  | " + sWhy + "  | RR 1:" + str.tostring(rr, "#.##"),
+         style = label.style_label_left, color = entCol, textcolor = color.white, size = size.small)
+    tLS := label.new(bar_index, sSL, "SL " + f_px(sSL) + "  (-" + f_pt(sEntry - sSL) + ")",
+         style = label.style_label_left, color = slCol, textcolor = color.white, size = size.small)
+    tLT := label.new(bar_index, sTP, "TP " + f_px(sTP) + "  (+" + f_pt(sTP - sEntry) + ")",
+         style = label.style_label_left, color = tpCol, textcolor = color.white, size = size.small)
+    tBR := na
+    tBW := na
+    if showRR
+        tBR := box.new(bar_index, math.max(sEntry, sSL), bar_index, math.min(sEntry, sSL),
+             border_color = color.new(slCol, 100), bgcolor = color.new(slCol, 85))
+        tBW := box.new(bar_index, math.max(sEntry, sTP), bar_index, math.min(sEntry, sTP),
+             border_color = color.new(tpCol, 100), bgcolor = color.new(tpCol, 85))
+
+var table info = table.new(position.top_right, 2, 7, bgcolor = color.new(color.black, 20), border_width = 1)
 if showTable and barstate.islast
     string sess = useAsia and inAsia ? "Asia" : useNY and inNY ? "New York" : "Closed"
     table.cell(info, 0, 0, "Session", text_color = color.white, text_size = size.small)
@@ -565,8 +689,10 @@ if showTable and barstate.islast
     table.cell(info, 1, 2, pending ? (pendDir == 1 ? "BUY " : "SELL ") + str.tostring(pendEntry) : "-", text_color = color.white, text_size = size.small)
     table.cell(info, 0, 3, "SL / TP", text_color = color.white, text_size = size.small)
     table.cell(info, 1, 3, pending ? str.tostring(pendSL) + " / " + str.tostring(pendTP) : "-", text_color = color.white, text_size = size.small)
-    table.cell(info, 0, 4, "Point value", text_color = color.white, text_size = size.small)
-    table.cell(info, 1, 4, str.tostring(syminfo.pointvalue), text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 4, "1 point =", text_color = color.white, text_size = size.small)
+    table.cell(info, 1, 4, str.tostring(pointSize) + " price", text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 5, "Point value", text_color = color.white, text_size = size.small)
+    table.cell(info, 1, 5, str.tostring(syminfo.pointvalue), text_color = color.white, text_size = size.small)
     if timeframe.period != "5"
-        table.cell(info, 0, 5, "WARNING", text_color = color.yellow, text_size = size.small)
-        table.cell(info, 1, 5, "Built for the 5m chart", text_color = color.yellow, text_size = size.small)
+        table.cell(info, 0, 6, "WARNING", text_color = color.yellow, text_size = size.small)
+        table.cell(info, 1, 6, "Built for the 5m chart", text_color = color.yellow, text_size = size.small)
