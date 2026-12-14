@@ -7,6 +7,26 @@ A TradingView **Pine Script v6 strategy**, `ICT_Sweep_MSS_XAUUSD_MGC.pine`, with
 2. Open Pine Editor, paste the file, click **Add to chart**.
 3. Open the Strategy Tester to see the backtest. To get alerts, create an alert on the strategy (order fills) or use the "SELL/BUY limit" `alert()` messages.
 
+## MetaTrader 5 version
+The same strategy is available as an MT5 Expert Advisor: `ICT_Sweep_MSS_XAUUSD_MGC.mq5`.
+
+1. In MT5, go to **File → Open Data Folder → MQL5 → Experts** and copy the `.mq5` file there.
+2. Open it in MetaEditor (F4) and press **Compile** (F7).
+3. Attach it to a **M5** chart of XAUUSD (or MGC if your broker offers it), and enable **Algo Trading**.
+4. To backtest it, use the Strategy Tester with the "Every tick based on real ticks" or "1 minute OHLC" model.
+
+**Set this input first: "Broker server time minus New York time".** MT5 runs on your broker's server clock, so the EA needs this offset to find the sessions.
+* Most brokers run on GMT+2 in winter and GMT+3 in summer, which is **7 hours ahead of New York** all year. That's the default.
+* To check yours, compare the time in Market Watch with the current New York time.
+* The info panel on the chart shows the New York time the EA is using, so you can confirm it's right.
+
+MT5-specific behaviour:
+* **Points:** in the EA, "point" means a **$1.00 price move**, not MT5's internal `_Point` (0.01 on gold).
+* **Market fill:** if price is already at or through the entry when the setup confirms, the EA enters at market with the same SL and TP. This matches TradingView, which fills such orders at the bar open.
+* **Trade count:** trades per day are counted from your deal history, so the count survives a restart. If the EA is restarted, it also picks up its own unfilled order again.
+* **Warm-up:** on start, the EA replays the last 1,000 bars to rebuild the liquidity levels before it trades.
+* **Max risk:** in "Account currency" mode, the EA uses `OrderCalcProfit`, so it uses your broker's real contract size. On XAUUSD, 1 lot is usually 100 oz, so a 15-point stop risks about $1,500. Use **Points** mode or 0.1 lot if you want trades with a full 15-point stop to be allowed (see the table below).
+
 ## Rules implemented
 
 | Step | SELL setup | BUY setup |

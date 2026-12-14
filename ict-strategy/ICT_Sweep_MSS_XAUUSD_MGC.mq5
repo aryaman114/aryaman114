@@ -1,0 +1,721 @@
+//+------------------------------------------------------------------+
+//|                                   ICT_Sweep_MSS_XAUUSD_MGC.mq5   |
+//|  ICT Liquidity Sweep -> MSS -> FVG + OB / Breaker  (5-minute)    |
+//|                                                                  |
+//|  BUY : sell-side liquidity (old low) swept -> bullish MSS (close |
+//|        above the last swing high) -> MSS leg holds a bullish FVG |
+//|        AND a bullish order block or breaker block.               |
+//|  SELL: buy-side liquidity (old high) swept -> bearish MSS (close |
+//|        below the last swing low) -> MSS leg holds a bearish FVG  |
+//|        AND a bearish order block or breaker block.               |
+//|  ENTRY: limit at the breaker body (if a breaker exists),         |
+//|         otherwise at the FVG midpoint.                           |
+//|  STOP : sweep swing low/high, max 15 points. TARGET: 15 points.  |
+//|  1 lot, max 2 trades/day, max risk 150, Asia + New York only.    |
+//+------------------------------------------------------------------+
+#property copyright   "aryaman114"
+#property version     "1.00"
+#property description "ICT liquidity sweep + MSS + FVG/OB/Breaker strategy for XAUUSD and MGC (5m)."
+
+#include <Trade/Trade.mqh>
+
+enum ENUM_RISK_MODE
+  {
+   RISK_CURRENCY = 0, // Account currency
+   RISK_POINTS   = 1  // Points
+  };
+
+//--------------------------------------------------------------------- inputs
+input group "Sessions (New York time)"
+input int    InpServerMinusNY  = 7;     // Broker server time minus New York time (hours)
+input bool   InpUseAsia        = true;  // Trade Asia session
+input int    InpAsiaStart      = 2000;  // Asia start (HHMM, New York)
+input int    InpAsiaEnd        = 2400;  // Asia end (HHMM, New York)
+input bool   InpUseNY          = true;  // Trade New York session
+input int    InpNYStart        = 700;   // New York start (HHMM, New York)
+input int    InpNYEnd          = 1100;  // New York end (HHMM, New York)
+input int    InpDayResetHour   = 18;    // New trading day starts at hour (New York)
+input bool   InpFlatAtEnd      = false; // Close an open trade when the session ends
+
+input group "Risk & trade management"
+input double InpPointSize      = 1.0;   // 1 point = price units (gold: 1.00 = $1 move)
+input double InpTPPts          = 15;    // Take profit (points)
+input double InpMaxSLPts       = 15;    // Max stop loss (points)
+input double InpSLBufPts       = 0.0;   // Stop buffer beyond the swing (points)
+input double InpLots           = 1.0;   // Lots / contracts per trade
+input ENUM_RISK_MODE InpRiskMode = RISK_CURRENCY; // Max risk measured in
+input double InpMaxRisk        = 150;   // Max risk per trade
+input int    InpMaxTrades      = 2;     // Max trades per day
+input ulong  InpMagic          = 26051401; // Magic number
+input int    InpDeviation      = 50;    // Max slippage for market fills (MT5 points)
+
+input group "Setup detection"
+input ENUM_TIMEFRAMES InpTF    = PERIOD_M5; // Setup timeframe
+input int    InpLiqLen         = 5;     // Liquidity swing strength (bars each side)
+input int    InpLiqAge         = 288;   // Liquidity lookback (bars)
+input bool   InpUseHTFLiq      = true;  // Also use Asia H/L and previous-day H/L as liquidity
+input int    InpMsLen          = 2;     // Structure swing strength for MSS
+input int    InpMssWindow      = 24;    // Max bars from sweep to MSS
+input double InpMinFvgPts      = 0.5;   // Min FVG size (points)
+input int    InpObDepth        = 10;    // Order block search depth (bars)
+input int    InpBrkDepth       = 5;     // Breaker search depth (bars)
+input int    InpExpiryBars     = 24;    // Cancel unfilled entry after (bars)
+input int    InpWarmupBars     = 1000;  // History bars replayed at start (builds liquidity map)
+
+input group "Visuals"
+input bool   InpDraw           = true;  // Draw sweeps, MSS, FVG, OB/breaker, levels
+input bool   InpShowPanel      = true;  // Show info panel (chart comment)
+
+//-------------------------------------------------------------------- globals
+struct LiqLevel
+  {
+   double   price;
+   datetime t;
+  };
+
+CTrade    trade;
+MqlRates  R[];
+int       g_rates   = 0;
+int       g_b       = 1;      // shift of the bar being processed (1 = last closed bar)
+datetime  g_lastBar = 0;
+string    PFX       = "ICTMSS_";
+
+LiqLevel  g_bsl[];            // buy-side liquidity (old highs)
+LiqLevel  g_ssl[];            // sell-side liquidity (old lows)
+
+double    g_lastSH = 0;  datetime g_lastSHT = 0;
+double    g_lastSL = 0;  datetime g_lastSLT = 0;
+
+bool      g_bearArmed = false; double g_bearExt = 0; datetime g_bearExtT = 0; double g_bearMss = 0; datetime g_bearMssT = 0;
+bool      g_bullArmed = false; double g_bullExt = 0; datetime g_bullExtT = 0; double g_bullMss = 0; datetime g_bullMssT = 0;
+
+bool      g_asiaHas = false; double g_asiaHi = 0, g_asiaLo = 0;
+bool      g_dayHas  = false; double g_dayHi  = 0, g_dayLo  = 0;
+
+ulong     g_pendTicket = 0;
+int       g_pendDir    = 0;
+datetime  g_pendBarT   = 0;
+double    g_pendEntry  = 0, g_pendSL = 0, g_pendTP = 0;
+
+//==================================================================== helpers
+datetime ToNY(const datetime srv)          { return (datetime)((long)srv - (long)InpServerMinusNY * 3600); }
+int      HHMMtoMin(const int hhmm)         { return (hhmm / 100) * 60 + hhmm % 100; }
+
+int NYMinutes(const datetime srv)
+  {
+   long ny = (long)ToNY(srv);
+   long s  = ((ny % 86400) + 86400) % 86400;
+   return (int)(s / 60);
+  }
+
+bool InWindow(const int m, const int startHHMM, const int endHHMM)
+  {
+   int s = HHMMtoMin(startHHMM), e = HHMMtoMin(endHHMM);
+   if(s == e) return false;
+   if(s < e)  return (m >= s && m < e);
+   return (m >= s || m < e);                       // window wraps past midnight
+  }
+
+bool InAsia(const datetime t)      { return InWindow(NYMinutes(t), InpAsiaStart, InpAsiaEnd); }
+bool InNY(const datetime t)        { return InWindow(NYMinutes(t), InpNYStart, InpNYEnd); }
+bool InTradeSess(const datetime t) { return (InpUseAsia && InAsia(t)) || (InpUseNY && InNY(t)); }
+
+long DayKey(const datetime srv)
+  {
+   long shifted = (long)ToNY(srv) + (long)(24 - InpDayResetHour) * 3600;
+   return shifted / 86400;
+  }
+
+datetime DayStartServer(const datetime srv)
+  {
+   long shift   = (long)(24 - InpDayResetHour) * 3600;
+   long shifted = (long)ToNY(srv) + shift;
+   long nyStart = (shifted / 86400) * 86400 - shift;
+   return (datetime)(nyStart + (long)InpServerMinusNY * 3600);
+  }
+
+// Bars between the processed bar and time t (like Pine: bar_index - barOf(t))
+int Off(const datetime t) { return iBarShift(_Symbol, InpTF, t, false) - g_b; }
+
+double NormPrice(const double p)
+  {
+   double tick = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
+   if(tick <= 0) tick = _Point;
+   return NormalizeDouble(MathRound(p / tick) * tick, _Digits);
+  }
+
+double NormVol(const double v)
+  {
+   double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
+   double vmin = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+   double vmax = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
+   double x = (step > 0) ? MathFloor(v / step + 1e-9) * step : v;
+   x = MathMax(vmin, MathMin(vmax, x));
+   return NormalizeDouble(x, 8);
+  }
+
+void AddLevel(LiqLevel &a[], const double p, const datetime t)
+  {
+   int n = ArraySize(a);
+   ArrayResize(a, n + 1);
+   a[n].price = p;
+   a[n].t     = t;
+  }
+
+void RemoveAt(LiqLevel &a[], const int i)
+  {
+   int n = ArraySize(a);
+   for(int j = i; j < n - 1; j++) a[j] = a[j + 1];
+   ArrayResize(a, n - 1);
+  }
+
+bool IsPivotHigh(const int p, const int len)
+  {
+   if(p + len >= g_rates || p - len < g_b) return false;
+   double h = R[p].high;
+   for(int j = 1; j <= len; j++)
+     {
+      if(R[p + j].high >= h) return false;   // left side
+      if(R[p - j].high >  h) return false;   // right side
+     }
+   return true;
+  }
+
+bool IsPivotLow(const int p, const int len)
+  {
+   if(p + len >= g_rates || p - len < g_b) return false;
+   double l = R[p].low;
+   for(int j = 1; j <= len; j++)
+     {
+      if(R[p + j].low <= l) return false;
+      if(R[p - j].low <  l) return false;
+     }
+   return true;
+  }
+
+// Most recent untouched FVG within the last d bars (MSS leg). k = offset of 3rd candle.
+bool FindFVG(const bool bull, const int d, const double minSize, double &top, double &bot, int &kOut)
+  {
+   top = 0; bot = 0; kOut = -1;
+   if(d < 2) return false;
+   double runHi = -DBL_MAX, runLo = DBL_MAX;
+   for(int k = 0; k <= d - 2; k++)
+     {
+      int i = g_b + k;
+      if(i + 2 >= g_rates) break;
+      double t = 0, b = 0;
+      bool   f = false;
+      if(bull && R[i].low > R[i + 2].high)        { t = R[i].low;      b = R[i + 2].high; f = true; }
+      else if(!bull && R[i].high < R[i + 2].low)  { t = R[i + 2].low;  b = R[i].high;     f = true; }
+      if(f && t - b >= minSize)
+        {
+         double mid = (t + b) / 2.0;
+         bool untouched = bull ? (runLo > mid) : (runHi < mid);
+         if(untouched) { top = t; bot = b; kOut = k; return true; }
+        }
+      runHi = MathMax(runHi, R[i].high);
+      runLo = MathMin(runLo, R[i].low);
+     }
+   return false;
+  }
+
+// Offset of the first up-close (wantUp) / down-close candle at or before fromOff
+int LastCandle(const int fromOff, const int depth, const bool wantUp)
+  {
+   if(fromOff < 0) return -1;
+   for(int k = fromOff; k <= fromOff + depth; k++)
+     {
+      int i = g_b + k;
+      if(i >= g_rates) break;
+      bool ok = wantUp ? (R[i].close > R[i].open) : (R[i].close < R[i].open);
+      if(ok) return k;
+     }
+   return -1;
+  }
+
+//============================================================ trading helpers
+bool HasPosition()
+  {
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong tk = PositionGetTicket(i);
+      if(tk == 0) continue;
+      if(PositionGetString(POSITION_SYMBOL) == _Symbol && (ulong)PositionGetInteger(POSITION_MAGIC) == InpMagic)
+         return true;
+     }
+   return false;
+  }
+
+void CloseOurPositions(const string why)
+  {
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong tk = PositionGetTicket(i);
+      if(tk == 0) continue;
+      if(PositionGetString(POSITION_SYMBOL) == _Symbol && (ulong)PositionGetInteger(POSITION_MAGIC) == InpMagic)
+        {
+         if(trade.PositionClose(tk)) Print("Closed position ", tk, ": ", why);
+        }
+     }
+  }
+
+int TradesToday()
+  {
+   datetime now  = TimeCurrent();
+   datetime from = DayStartServer(now);
+   if(!HistorySelect(from, now + 3600)) return 0;
+   int n = 0;
+   for(int i = HistoryDealsTotal() - 1; i >= 0; i--)
+     {
+      ulong d = HistoryDealGetTicket(i);
+      if(d == 0) continue;
+      if(HistoryDealGetString(d, DEAL_SYMBOL) != _Symbol) continue;
+      if((ulong)HistoryDealGetInteger(d, DEAL_MAGIC) != InpMagic) continue;
+      if(HistoryDealGetInteger(d, DEAL_ENTRY) == DEAL_ENTRY_IN) n++;
+     }
+   return n;
+  }
+
+void DeleteOurPendings()
+  {
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+     {
+      ulong tk = OrderGetTicket(i);
+      if(tk == 0) continue;
+      if(OrderGetString(ORDER_SYMBOL) == _Symbol && (ulong)OrderGetInteger(ORDER_MAGIC) == InpMagic)
+         trade.OrderDelete(tk);
+     }
+   g_pendTicket = 0;
+   g_pendDir    = 0;
+  }
+
+// Pick up a pending order left by a previous run of this EA
+void RecoverPending()
+  {
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+     {
+      ulong tk = OrderGetTicket(i);
+      if(tk == 0) continue;
+      if(OrderGetString(ORDER_SYMBOL) != _Symbol || (ulong)OrderGetInteger(ORDER_MAGIC) != InpMagic) continue;
+      ENUM_ORDER_TYPE ty = (ENUM_ORDER_TYPE)OrderGetInteger(ORDER_TYPE);
+      g_pendTicket = tk;
+      g_pendDir    = (ty == ORDER_TYPE_BUY_LIMIT) ? 1 : -1;
+      g_pendBarT   = (datetime)OrderGetInteger(ORDER_TIME_SETUP);
+      g_pendEntry  = OrderGetDouble(ORDER_PRICE_OPEN);
+      g_pendSL     = OrderGetDouble(ORDER_SL);
+      g_pendTP     = OrderGetDouble(ORDER_TP);
+      return;
+     }
+  }
+
+bool RiskOK(const int dir, const double entry, const double sl, double &risk)
+  {
+   double dist = MathAbs(entry - sl);
+   if(InpRiskMode == RISK_POINTS)
+     {
+      risk = dist / InpPointSize;
+      return risk <= InpMaxRisk + 1e-9;
+     }
+   double vol = NormVol(InpLots), profit = 0;
+   ENUM_ORDER_TYPE t = (dir == 1) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+   if(OrderCalcProfit(t, _Symbol, vol, entry, sl, profit))
+      risk = MathAbs(profit);
+   else
+     {
+      double tv = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE);
+      double ts = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
+      risk = (ts > 0) ? dist / ts * tv * vol : 0;
+     }
+   return risk <= InpMaxRisk + 1e-6;
+  }
+
+// Place the entry. Returns true if an order (limit or market) was sent.
+bool PlaceEntry(const int dir, double entry, double sl, double tp, const string why)
+  {
+   if(!InTradeSess(TimeCurrent()))           { Print("Setup skipped: outside trading session"); return false; }
+   if(HasPosition())                         { Print("Setup skipped: a trade is already open"); return false; }
+   if(TradesToday() >= InpMaxTrades)         { Print("Setup skipped: max trades for today reached"); return false; }
+
+   DeleteOurPendings();                       // a fresh setup replaces an older unfilled one
+
+   entry = NormPrice(entry); sl = NormPrice(sl); tp = NormPrice(tp);
+   double vol     = NormVol(InpLots);
+   double ask     = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+   double bid     = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   double minDist = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
+   string cmt     = (dir == 1 ? "ICT Buy @ " : "ICT Sell @ ") + why;
+   bool   ok      = false;
+
+   if(MathAbs(entry - sl) < minDist || MathAbs(tp - entry) < minDist)
+     { Print("Setup skipped: SL/TP closer than broker stops level"); return false; }
+
+   if(dir == 1)
+     {
+      if(entry < ask - minDist)
+         ok = trade.BuyLimit(vol, entry, _Symbol, sl, tp, ORDER_TIME_GTC, 0, cmt);
+      else if(ask <= entry && ask - sl >= minDist && tp - ask >= minDist)
+         ok = trade.Buy(vol, _Symbol, ask, sl, tp, cmt + " (mkt)");   // price already at/through entry
+      else
+        { Print("Setup skipped: entry too close to current price"); return false; }
+     }
+   else
+     {
+      if(entry > bid + minDist)
+         ok = trade.SellLimit(vol, entry, _Symbol, sl, tp, ORDER_TIME_GTC, 0, cmt);
+      else if(bid >= entry && sl - bid >= minDist && bid - tp >= minDist)
+         ok = trade.Sell(vol, _Symbol, bid, sl, tp, cmt + " (mkt)");
+      else
+        { Print("Setup skipped: entry too close to current price"); return false; }
+     }
+
+   uint rc = trade.ResultRetcode();
+   if(!ok || (rc != TRADE_RETCODE_DONE && rc != TRADE_RETCODE_PLACED && rc != TRADE_RETCODE_DONE_PARTIAL))
+     {
+      Print("Order failed: ", rc, " ", trade.ResultRetcodeDescription());
+      return false;
+     }
+
+   if(trade.RequestType() == ORDER_TYPE_BUY_LIMIT || trade.RequestType() == ORDER_TYPE_SELL_LIMIT)
+     {
+      g_pendTicket = trade.ResultOrder();
+      g_pendDir    = dir;
+      g_pendBarT   = R[g_b].time;
+      g_pendEntry  = entry; g_pendSL = sl; g_pendTP = tp;
+     }
+   string msg = _Symbol + (dir == 1 ? " BUY " : " SELL ") + DoubleToString(entry, _Digits) +
+                " | SL " + DoubleToString(sl, _Digits) + " | TP " + DoubleToString(tp, _Digits) + " | " + why;
+   Print(msg);
+   if(!MQLInfoInteger(MQL_TESTER)) Alert(msg);
+   return true;
+  }
+
+// Housekeeping for the unfilled order, run on every new bar
+void ManagePendingBar()
+  {
+   if(g_pendTicket == 0) return;
+   if(!OrderSelect(g_pendTicket)) { g_pendTicket = 0; g_pendDir = 0; return; }   // filled or removed
+   bool expired = Off(g_pendBarT) >= InpExpiryBars;
+   bool offSess = !InTradeSess(TimeCurrent());
+   bool maxed   = TradesToday() >= InpMaxTrades;
+   if(expired || offSess || maxed)
+     {
+      Print("Pending entry cancelled: ", expired ? "expired" : offSess ? "session ended" : "daily trade limit");
+      DeleteOurPendings();
+     }
+  }
+
+// Cancel the unfilled order if price reaches the target first (checked every tick)
+void ManagePendingTick()
+  {
+   if(g_pendTicket == 0) return;
+   if(!OrderSelect(g_pendTicket)) { g_pendTicket = 0; g_pendDir = 0; return; }
+   double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   bool ranAway = (g_pendDir == 1) ? (bid >= g_pendTP) : (bid <= g_pendTP);
+   if(ranAway)
+     {
+      Print("Pending entry cancelled: price reached the target before filling");
+      DeleteOurPendings();
+     }
+  }
+
+//=================================================================== drawing
+void DrawLine(const string name, datetime t1, double p1, datetime t2, double p2, color c, int width, ENUM_LINE_STYLE st)
+  {
+   if(ObjectFind(0, name) >= 0) ObjectDelete(0, name);
+   ObjectCreate(0, name, OBJ_TREND, 0, t1, p1, t2, p2);
+   ObjectSetInteger(0, name, OBJPROP_COLOR, c);
+   ObjectSetInteger(0, name, OBJPROP_WIDTH, width);
+   ObjectSetInteger(0, name, OBJPROP_STYLE, st);
+   ObjectSetInteger(0, name, OBJPROP_RAY_RIGHT, false);
+   ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
+  }
+
+void DrawBox(const string name, datetime t1, double p1, datetime t2, double p2, color c, const string txt)
+  {
+   if(ObjectFind(0, name) >= 0) ObjectDelete(0, name);
+   ObjectCreate(0, name, OBJ_RECTANGLE, 0, t1, p1, t2, p2);
+   ObjectSetInteger(0, name, OBJPROP_COLOR, c);
+   ObjectSetInteger(0, name, OBJPROP_FILL, true);
+   ObjectSetInteger(0, name, OBJPROP_BACK, true);
+   ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
+   ObjectSetString(0, name, OBJPROP_TOOLTIP, txt);
+   string lbl = name + "_t";
+   if(ObjectFind(0, lbl) >= 0) ObjectDelete(0, lbl);
+   ObjectCreate(0, lbl, OBJ_TEXT, 0, t1, MathMax(p1, p2));
+   ObjectSetString(0, lbl, OBJPROP_TEXT, txt);
+   ObjectSetInteger(0, lbl, OBJPROP_COLOR, c);
+   ObjectSetInteger(0, lbl, OBJPROP_FONTSIZE, 7);
+   ObjectSetInteger(0, lbl, OBJPROP_ANCHOR, ANCHOR_LEFT_LOWER);
+  }
+
+void DrawSweep(const bool high, datetime t, double price)
+  {
+   if(!InpDraw) return;
+   string name = PFX + (high ? "bsl_" : "ssl_") + IntegerToString((long)t);
+   if(ObjectFind(0, name) >= 0) return;
+   ObjectCreate(0, name, OBJ_ARROW, 0, t, price);
+   ObjectSetInteger(0, name, OBJPROP_ARROWCODE, 251);
+   ObjectSetInteger(0, name, OBJPROP_COLOR, high ? clrRed : clrLime);
+   ObjectSetInteger(0, name, OBJPROP_ANCHOR, high ? ANCHOR_BOTTOM : ANCHOR_TOP);
+   ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
+  }
+
+void DrawSetup(const int dir, datetime mssT, double mssLvl, datetime fvgT, double fTop, double fBot,
+               datetime zoneT, double zTop, double zBot, const string zTxt, double e, double sl, double tp)
+  {
+   if(!InpDraw) return;
+   datetime now = R[g_b].time;
+   datetime end = (datetime)((long)now + (long)InpExpiryBars * PeriodSeconds(InpTF));
+   string   id  = PFX + IntegerToString((long)now) + "_";
+   color    dc  = (dir == 1) ? clrTeal : clrCrimson;
+   DrawLine(id + "mss", mssT, mssLvl, now, mssLvl, dc, 1, STYLE_DASH);
+   DrawBox(id + "fvg", fvgT, fTop, end, fBot, clrOrange, "FVG");
+   DrawBox(id + "zone", zoneT, zTop, end, zBot, dc, zTxt);
+   DrawLine(id + "entry", now, e, end, e, clrSilver, 2, STYLE_SOLID);
+   DrawLine(id + "sl", now, sl, end, sl, clrRed, 1, STYLE_SOLID);
+   DrawLine(id + "tp", now, tp, end, tp, clrLime, 1, STYLE_SOLID);
+  }
+
+//============================================================== bar engine
+// Processes bar R[g_b] exactly like one Pine bar. live=false during warm-up (no trading).
+void ProcessBar(const bool live)
+  {
+   const int b       = g_b;
+   const datetime bt = R[b].time;
+   const double ps   = InpPointSize;
+
+   if(live) ManagePendingBar();
+
+   //--- liquidity pools: swing points
+   int p = b + InpLiqLen;
+   if(IsPivotHigh(p, InpLiqLen)) AddLevel(g_bsl, R[p].high, bt);
+   if(IsPivotLow(p, InpLiqLen))  AddLevel(g_ssl, R[p].low,  bt);
+
+   //--- Asia range high / low (added when Asia ends)
+   bool inA     = InAsia(bt);
+   bool inAprev = (b + 1 < g_rates) && InAsia(R[b + 1].time);
+   if(inA && !inAprev)      { g_asiaHi = R[b].high; g_asiaLo = R[b].low; g_asiaHas = true; }
+   else if(inA && g_asiaHas){ g_asiaHi = MathMax(g_asiaHi, R[b].high); g_asiaLo = MathMin(g_asiaLo, R[b].low); }
+   if(InpUseHTFLiq && !inA && inAprev && g_asiaHas)
+     {
+      AddLevel(g_bsl, g_asiaHi, bt);
+      AddLevel(g_ssl, g_asiaLo, bt);
+     }
+
+   //--- previous trading-day high / low (added at the day roll)
+   long dk  = DayKey(bt);
+   long dkp = (b + 1 < g_rates) ? DayKey(R[b + 1].time) : dk;
+   if(dk != dkp)
+     {
+      if(InpUseHTFLiq && g_dayHas) { AddLevel(g_bsl, g_dayHi, bt); AddLevel(g_ssl, g_dayLo, bt); }
+      g_dayHi = R[b].high; g_dayLo = R[b].low; g_dayHas = true;
+     }
+   else if(!g_dayHas) { g_dayHi = R[b].high; g_dayLo = R[b].low; g_dayHas = true; }
+   else               { g_dayHi = MathMax(g_dayHi, R[b].high); g_dayLo = MathMin(g_dayLo, R[b].low); }
+
+   //--- drop stale levels
+   while(ArraySize(g_bsl) > 0 && Off(g_bsl[0].t) > InpLiqAge) RemoveAt(g_bsl, 0);
+   while(ArraySize(g_ssl) > 0 && Off(g_ssl[0].t) > InpLiqAge) RemoveAt(g_ssl, 0);
+
+   //--- sweeps
+   bool bslSwept = false, sslSwept = false;
+   for(int i = ArraySize(g_bsl) - 1; i >= 0; i--)
+      if(R[b].high > g_bsl[i].price) { bslSwept = true; RemoveAt(g_bsl, i); }
+   for(int j = ArraySize(g_ssl) - 1; j >= 0; j--)
+      if(R[b].low < g_ssl[j].price)  { sslSwept = true; RemoveAt(g_ssl, j); }
+   if(live && bslSwept) DrawSweep(true,  bt, R[b].high);
+   if(live && sslSwept) DrawSweep(false, bt, R[b].low);
+
+   //--- internal structure
+   int q = b + InpMsLen;
+   if(IsPivotHigh(q, InpMsLen)) { g_lastSH = R[q].high; g_lastSHT = R[q].time; }
+   if(IsPivotLow(q, InpMsLen))  { g_lastSL = R[q].low;  g_lastSLT = R[q].time; }
+
+   //--- sweep -> MSS state machines
+   if(bslSwept && !g_bearArmed && g_lastSLT != 0)
+     { g_bearArmed = true; g_bearExt = R[b].high; g_bearExtT = bt; g_bearMss = g_lastSL; g_bearMssT = g_lastSLT; }
+   else if(g_bearArmed && R[b].high > g_bearExt)
+     { g_bearExt = R[b].high; g_bearExtT = bt; g_bearMss = g_lastSL; g_bearMssT = g_lastSLT; }
+
+   if(sslSwept && !g_bullArmed && g_lastSHT != 0)
+     { g_bullArmed = true; g_bullExt = R[b].low; g_bullExtT = bt; g_bullMss = g_lastSH; g_bullMssT = g_lastSHT; }
+   else if(g_bullArmed && R[b].low < g_bullExt)
+     { g_bullExt = R[b].low; g_bullExtT = bt; g_bullMss = g_lastSH; g_bullMssT = g_lastSHT; }
+
+   if(g_bearArmed && Off(g_bearExtT) > InpMssWindow) g_bearArmed = false;
+   if(g_bullArmed && Off(g_bullExtT) > InpMssWindow) g_bullArmed = false;
+
+   bool bearMSS = g_bearArmed && Off(g_bearExtT) > 0 && R[b].close < g_bearMss;
+   bool bullMSS = g_bullArmed && Off(g_bullExtT) > 0 && R[b].close > g_bullMss;
+
+   bool setupOK = false;
+   double minFvg = InpMinFvgPts * ps;
+
+   //--- SELL setup
+   if(bearMSS)
+     {
+      g_bearArmed = false;
+      int d = Off(g_bearExtT);
+      double fTop = 0, fBot = 0; int fK = -1;
+      bool fvgOK  = FindFVG(false, d, minFvg, fTop, fBot, fK);
+      int  obOff  = LastCandle(d, InpObDepth, true);                     // last up-close candle before the drop
+      int  brkOff = LastCandle(Off(g_bearMssT), InpBrkDepth, true);      // up-close candle in the broken swing low
+      bool brkOK  = false; double brkTop = 0, brkBot = 0;
+      if(brkOff >= 0)
+        {
+         int i = b + brkOff;
+         brkTop = MathMax(R[i].open, R[i].close);
+         brkBot = MathMin(R[i].open, R[i].close);
+         brkOK  = brkBot > R[b].close && brkBot < g_bearExt;
+        }
+      bool obOK = obOff >= 0;
+      if(fvgOK && (obOK || brkOK))
+        {
+         double e    = brkOK ? brkBot : (fTop + fBot) / 2.0;
+         double dist = MathMin(g_bearExt + InpSLBufPts * ps - e, InpMaxSLPts * ps);
+         double risk = 0;
+         if(e > R[b].close && dist > 0)
+           {
+            double sl = e + dist, tp = e - InpTPPts * ps;
+            if(RiskOK(-1, e, sl, risk))
+              {
+               setupOK = true;
+               if(live)
+                 {
+                  string why = brkOK ? "Breaker body" : "FVG 50%";
+                  if(PlaceEntry(-1, e, sl, tp, why))
+                    {
+                     int zi = b + (brkOK ? brkOff : obOff);
+                     DrawSetup(-1, g_bearMssT, g_bearMss, R[b + fK + 2].time, fTop, fBot, R[zi].time,
+                               brkOK ? brkTop : R[zi].high, brkOK ? brkBot : R[zi].low,
+                               brkOK ? "Bear breaker" : "Bear OB", e, sl, tp);
+                    }
+                 }
+              }
+            else if(live) Print("Sell setup skipped: risk ", DoubleToString(risk, 2), " > max ", DoubleToString(InpMaxRisk, 2));
+           }
+        }
+     }
+
+   //--- BUY setup
+   if(bullMSS && !setupOK)
+     {
+      g_bullArmed = false;
+      int d = Off(g_bullExtT);
+      double fTop = 0, fBot = 0; int fK = -1;
+      bool fvgOK  = FindFVG(true, d, minFvg, fTop, fBot, fK);
+      int  obOff  = LastCandle(d, InpObDepth, false);                    // last down-close candle before the rally
+      int  brkOff = LastCandle(Off(g_bullMssT), InpBrkDepth, false);     // down-close candle in the broken swing high
+      bool brkOK  = false; double brkTop = 0, brkBot = 0;
+      if(brkOff >= 0)
+        {
+         int i = b + brkOff;
+         brkTop = MathMax(R[i].open, R[i].close);
+         brkBot = MathMin(R[i].open, R[i].close);
+         brkOK  = brkTop < R[b].close && brkTop > g_bullExt;
+        }
+      bool obOK = obOff >= 0;
+      if(fvgOK && (obOK || brkOK))
+        {
+         double e    = brkOK ? brkTop : (fTop + fBot) / 2.0;
+         double dist = MathMin(e - (g_bullExt - InpSLBufPts * ps), InpMaxSLPts * ps);
+         double risk = 0;
+         if(e < R[b].close && dist > 0)
+           {
+            double sl = e - dist, tp = e + InpTPPts * ps;
+            if(RiskOK(1, e, sl, risk))
+              {
+               setupOK = true;
+               if(live)
+                 {
+                  string why = brkOK ? "Breaker body" : "FVG 50%";
+                  if(PlaceEntry(1, e, sl, tp, why))
+                    {
+                     int zi = b + (brkOK ? brkOff : obOff);
+                     DrawSetup(1, g_bullMssT, g_bullMss, R[b + fK + 2].time, fTop, fBot, R[zi].time,
+                               brkOK ? brkTop : R[zi].high, brkOK ? brkBot : R[zi].low,
+                               brkOK ? "Bull breaker" : "Bull OB", e, sl, tp);
+                    }
+                 }
+              }
+            else if(live) Print("Buy setup skipped: risk ", DoubleToString(risk, 2), " > max ", DoubleToString(InpMaxRisk, 2));
+           }
+        }
+     }
+  }
+
+void UpdatePanel()
+  {
+   if(!InpShowPanel) return;
+   datetime now = TimeCurrent();
+   string sess = (InpUseAsia && InAsia(now)) ? "Asia" : (InpUseNY && InNY(now)) ? "New York" : "Closed";
+   string pend = "-";
+   if(g_pendTicket != 0)
+      pend = (g_pendDir == 1 ? "BUY " : "SELL ") + DoubleToString(g_pendEntry, _Digits) +
+             "  SL " + DoubleToString(g_pendSL, _Digits) + "  TP " + DoubleToString(g_pendTP, _Digits);
+   Comment("ICT Sweep/MSS EA  (", EnumToString(InpTF), ")\n",
+           "New York time: ", TimeToString(ToNY(now), TIME_DATE | TIME_MINUTES), "\n",
+           "Session: ", sess, "\n",
+           "Trades today: ", TradesToday(), " / ", InpMaxTrades, "\n",
+           "Pending: ", pend, "\n",
+           "Liquidity levels: ", ArraySize(g_bsl), " highs, ", ArraySize(g_ssl), " lows");
+  }
+
+//================================================================ handlers
+int OnInit()
+  {
+   if(InpPointSize <= 0 || InpLots <= 0 || InpMaxTrades < 1)
+     { Print("Invalid inputs"); return INIT_PARAMETERS_INCORRECT; }
+
+   trade.SetExpertMagicNumber(InpMagic);
+   trade.SetDeviationInPoints(InpDeviation);
+   trade.SetTypeFillingBySymbol(_Symbol);
+
+   if(_Period != InpTF)
+      Print("Note: the chart is ", EnumToString(_Period), " but setups are read from ", EnumToString(InpTF), ".");
+
+   // Warn if a full-size stop would exceed the risk limit
+   double px = SymbolInfoDouble(_Symbol, SYMBOL_BID), risk = 0;
+   if(px > 0 && !RiskOK(-1, px, px + InpMaxSLPts * InpPointSize, risk))
+      PrintFormat("Warning: a %.1f-point stop with %.2f lots risks %.2f, above the max %.2f. Setups with wider stops will be skipped.",
+                  InpMaxSLPts, NormVol(InpLots), risk, InpMaxRisk);
+
+   RecoverPending();
+   g_lastBar = 0;
+   return INIT_SUCCEEDED;
+  }
+
+void OnDeinit(const int reason)
+  {
+   ObjectsDeleteAll(0, PFX);
+   Comment("");
+  }
+
+void OnTick()
+  {
+   ManagePendingTick();
+   if(InpFlatAtEnd && !InTradeSess(TimeCurrent()) && HasPosition())
+      CloseOurPositions("session ended");
+
+   datetime bt = iTime(_Symbol, InpTF, 0);
+   if(bt == 0 || bt == g_lastBar) return;
+
+   ArraySetAsSeries(R, true);
+   int need = InpWarmupBars + InpLiqAge + 100;
+   g_rates  = CopyRates(_Symbol, InpTF, 0, need, R);
+   if(g_rates < 100) return;                         // history not ready yet, retry next tick
+
+   bool first = (g_lastBar == 0);
+   g_lastBar  = bt;
+
+   if(first)
+     {
+      // replay history to build the liquidity map and structure (no trading)
+      int start = MathMin(InpWarmupBars, g_rates - InpLiqLen - InpMsLen - 5);
+      for(g_b = start; g_b >= 2; g_b--) ProcessBar(false);
+     }
+   g_b = 1;
+   ProcessBar(true);
+   UpdatePanel();
+  }
+//+------------------------------------------------------------------+
