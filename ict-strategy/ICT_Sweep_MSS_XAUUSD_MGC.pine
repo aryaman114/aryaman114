@@ -83,7 +83,6 @@ bslCol     = input.color(color.red, "BSL line", inline = "lq", group = grpV)
 sslCol     = input.color(color.green, "SSL line", inline = "lq", group = grpV)
 showDraw   = input.bool(true, "Draw MSS / FVG / OB / breaker zones", group = grpV)
 showLevels = input.bool(true, "Draw entry / SL / TP with prices", group = grpV)
-showRR     = input.bool(true, "Shade risk (red) and reward (green) areas", group = grpV)
 entCol     = input.color(color.blue, "Entry", inline = "lv", group = grpV)
 slCol      = input.color(color.red, "SL", inline = "lv", group = grpV)
 tpCol      = input.color(color.green, "TP", inline = "lv", group = grpV)
@@ -591,14 +590,10 @@ f_px(float p) => str.tostring(p, format.mintick)
 f_pt(float d) => str.tostring(math.abs(d) / pointSize, "#.##") + " pts"
 
 // Closes the current trade drawing at this bar and writes the outcome on the entry label
-f_tradeEnd(line e, line s, line t, box r, box w, label le, label ls, label lt, string txt, color c) =>
+f_tradeEnd(line e, line s, line t, label le, label ls, label lt, string txt, color c) =>
     line.set_x2(e, bar_index)
     line.set_x2(s, bar_index)
     line.set_x2(t, bar_index)
-    if not na(r)
-        box.set_right(r, bar_index)
-    if not na(w)
-        box.set_right(w, bar_index)
     label.set_x(le, bar_index)
     label.set_x(ls, bar_index)
     label.set_x(lt, bar_index)
@@ -612,8 +607,6 @@ var line  tT  = na
 var label tLE = na
 var label tLS = na
 var label tLT = na
-var box   tBR = na            // risk shading (entry → SL)
-var box   tBW = na            // reward shading (entry → TP)
 var bool  tLive   = false     // a drawing is following a pending order / open trade
 var bool  tFilled = false
 var int   tDir    = 0
@@ -621,7 +614,7 @@ var float tEn     = na
 
 // 1) pending order cancelled before it filled
 if tLive and not tFilled and cancelNow
-    f_tradeEnd(tE, tS, tT, tBR, tBW, tLE, tLS, tLT, (tDir == 1 ? "BUY LIMIT " : "SELL LIMIT ") + f_px(tEn) + "  cancelled", color.gray)
+    f_tradeEnd(tE, tS, tT, tLE, tLS, tLT, (tDir == 1 ? "BUY LIMIT " : "SELL LIMIT ") + f_px(tEn) + "  cancelled", color.gray)
     tLive := false
 
 // keep the live drawing running to the current bar
@@ -629,10 +622,6 @@ if tLive
     line.set_x2(tE, bar_index)
     line.set_x2(tS, bar_index)
     line.set_x2(tT, bar_index)
-    if not na(tBR)
-        box.set_right(tBR, bar_index)
-    if not na(tBW)
-        box.set_right(tBW, bar_index)
     label.set_x(tLE, bar_index)
     label.set_x(tLS, bar_index)
     label.set_x(tLT, bar_index)
@@ -650,9 +639,6 @@ if tLive and tFilled and not na(beMoved)
     line.set_style(tS, line.style_dotted)
     line.set_width(tS, 1)
     tS := line.new(bar_index, beMoved, bar_index, beMoved, color = slCol, width = 2)
-    if not na(tBR)
-        box.set_right(tBR, bar_index)
-        tBR := na
     label.set_y(tLS, beMoved)
     label.set_text(tLS, "SL " + f_px(beMoved) + "  (moved to BE)")
     label.new(bar_index, beMoved, "SL → BE " + f_px(beMoved), style = tDir == 1 ? label.style_label_up : label.style_label_down,
@@ -665,13 +651,13 @@ if tLive and tFilled and closeNow
     float dif = (ex - strategy.closedtrades.entry_price(n)) * tDir
     string why = strategy.closedtrades.exit_comment(n)
     color rc  = dif > 0 ? tpCol : dif < 0 ? slCol : color.gray
-    f_tradeEnd(tE, tS, tT, tBR, tBW, tLE, tLS, tLT, "Closed (" + why + ") @ " + f_px(ex) + "  " + (dif >= 0 ? "+" : "-") + f_pt(dif), rc)
+    f_tradeEnd(tE, tS, tT, tLE, tLS, tLT, "Closed (" + why + ") @ " + f_px(ex) + "  " + (dif >= 0 ? "+" : "-") + f_pt(dif), rc)
     tLive := false
 
 // 5) new order placed → draw entry, SL, TP with prices
 if placed and showLevels
     if tLive
-        f_tradeEnd(tE, tS, tT, tBR, tBW, tLE, tLS, tLT, (tDir == 1 ? "BUY LIMIT " : "SELL LIMIT ") + f_px(tEn) + "  replaced", color.gray)
+        f_tradeEnd(tE, tS, tT, tLE, tLS, tLT, (tDir == 1 ? "BUY LIMIT " : "SELL LIMIT ") + f_px(tEn) + "  replaced", color.gray)
     tLive   := true
     tFilled := false
     tDir    := setupDir
@@ -686,13 +672,6 @@ if placed and showLevels
          style = label.style_label_left, color = slCol, textcolor = color.white, size = size.small)
     tLT := label.new(bar_index, sTP, "TP " + f_px(sTP) + "  (+" + f_pt(sTP - sEntry) + ")",
          style = label.style_label_left, color = tpCol, textcolor = color.white, size = size.small)
-    tBR := na
-    tBW := na
-    if showRR
-        tBR := box.new(bar_index, math.max(sEntry, sSL), bar_index, math.min(sEntry, sSL),
-             border_color = color.new(slCol, 100), bgcolor = color.new(slCol, 85))
-        tBW := box.new(bar_index, math.max(sEntry, sTP), bar_index, math.min(sEntry, sTP),
-             border_color = color.new(tpCol, 100), bgcolor = color.new(tpCol, 85))
 
 var table info = table.new(position.top_right, 2, 8, bgcolor = color.new(color.black, 20), border_width = 1)
 if showTable and barstate.islast

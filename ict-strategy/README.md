@@ -81,7 +81,7 @@ TradingView only sees the high and low of each candle, so it moves the stop to b
 * **Entry / SL / TP with prices:** when an order is placed, three lines are drawn with price labels at their right end, and they follow the trade bar by bar:
   * Entry (blue), e.g. `SELL LIMIT 2649.00 | Breaker body | RR 1:1.11`. It changes to `SELL 2649.00 filled` on fill, with a ▼ SELL / ▲ BUY marker.
   * SL (red), e.g. `SL 2662.50 (-13.5 pts)`. TP (green), e.g. `TP 2634.00 (+15 pts)`.
-  * Red shading marks the risk area (entry to SL) and green shading the reward area (entry to TP).
+  * Only lines and price text are drawn, no shaded boxes.
 * **Stop modifications:** when the stop moves to breakeven, the old stop line turns dotted and ends there, a new SL line starts at the entry price, an `SL → BE 2649.00` marker is placed on that candle and the SL label changes to `(moved to BE)`.
 * **Result:** when the trade closes, the lines stop and the entry label shows the outcome, e.g. `Closed (TP) @ 2634.00 +15 pts`, `Closed (SL) ...` or `Closed (BE) ...`. An entry that never fills is marked `cancelled` (or `replaced` if a newer setup took its place).
 * Colours, and turning each drawing on or off, are under **Visuals** in the settings.
