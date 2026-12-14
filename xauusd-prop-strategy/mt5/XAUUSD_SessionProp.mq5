@@ -9,6 +9,7 @@
 //|      (optional: FVG or order-block limit entry instead)          |
 //|      NY: if price keeps moving after the MSS -> FVG entry,       |
 //|      stop at the first order block high (sell) / low (buy)       |
+//|      Order block = first candle of the first FVG after the sweep |
 //|   4. Partial at 1R, runner to the opposite liquidity             |
 //|  Bias: last closed M15 close above EMA 14 = buys, below = sells. |
 //|  Risk drops after a loss.                                        |
@@ -16,7 +17,7 @@
 //|  news filter, spread filter, trade caps, session flattening.     |
 //+------------------------------------------------------------------+
 #property copyright "aryaman114"
-#property version   "3.30"
+#property version   "3.40"
 #property description "XAUUSD EA: liquidity sweep -> MSS -> EMA 14 pullback entry"
 #property description "built for prop-firm rules. Trades ONLY Asia and NY killzones."
 
@@ -152,8 +153,8 @@ input color InpColMSS       = clrGold;           // Market structure shift
 input color InpColFVGBear   = C'110,30,30';      // Bearish FVG
 input color InpColFVGBull   = C'20,90,45';       // Bullish FVG
 input bool  InpDrawOB       = true;              // Mark the order block (OB) of each setup
-input color InpColOBBear    = C'85,35,95';       // Bearish OB (last up-candle before the drop)
-input color InpColOBBull    = C'30,70,110';      // Bullish OB (last down-candle before the rally)
+input color InpColOBBear    = C'85,35,95';       // Bearish OB (first candle of the bearish FVG)
+input color InpColOBBull    = C'30,70,110';      // Bullish OB (first candle of the bullish FVG)
 input color InpColEntry     = clrOrange;         // Entry line
 input color InpColSL        = clrRed;            // Stop-loss line
 input color InpColTP        = clrLime;           // Take-profit line
@@ -1248,20 +1249,24 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
          DrawText(mnm + "_t", r[pIdx].time, swing, "MSS", InpColMSS, dir < 0 ? ANCHOR_LEFT_UPPER : ANCHOR_LEFT_LOWER);
         }
 
-      // 3b) Order block (marker, and the entry zone when InpEntryZone = ZONE_OB):
-      //     bearish OB = last up-close candle at/before the sweep extreme that started the drop,
-      //     bullish OB = last down-close candle at/before the sweep extreme that started the rally.
-      int xe = s;
+      // 3b) Order block (marker, the trend-entry stop, and the entry zone when InpEntryZone = ZONE_OB):
+      //     the FIRST candle of the first displacement FVG after the sweep extreme
+      //     (sell: first candle of the bearish FVG, buy: first candle of the bullish FVG).
+      int xe = s;                                  // sweep extreme up to the MSS (a new extreme resets the OB)
       for(int i = s; i <= m; i++)
          if(dir < 0 ? (r[i].high > r[xe].high) : (r[i].low < r[xe].low))
             xe = i;
       int ob = -1;
-      for(int i = xe; i >= MathMax(0, xe - 5); i--)
-         if(dir < 0 ? (r[i].close > r[i].open) : (r[i].close < r[i].open))
+      int obLast = MathMin(n - 1, m + InpFVGExpiryBars);
+      for(int i = MathMax(s + 2, xe + 1); i <= obLast; i++)
+        {
+         double ot = 0, obt = 0;
+         if(FVGAt(r, i, dir, atr, ot, obt))
            {
-            ob = i;
+            ob = i - 2;                            // first candle of the FVG
             break;
            }
+        }
       bool obEntry  = (InpEntryZone == ZONE_OB);
       bool emaEntry = (InpEntryZone == ZONE_EMA);
       if(obEntry && ob < 0)
@@ -1301,6 +1306,8 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
 
       // confirmation bar: the MSS candle (EMA entry) or the later of MSS and FVG
       int cb = emaEntry ? m : MathMax(m, j);
+      if(obEntry && ob + 2 > cb)
+         continue;               // OB entry: the OB's FVG must be complete by the confirmation bar
 
       // EMA entry: the MSS candle must close on the trade side of the EMA, then a limit
       // order sits on the EMA (re-priced every bar) until price pulls back and touches it.
@@ -1329,7 +1336,7 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
 
       // 4b) NY trend mode: if price keeps moving after the MSS (no pullback to the EMA), the
       //     entry switches to the latest displacement FVG and the stop goes to the high (sell) /
-      //     low (buy) of the FIRST order block: the one at the sweep that started the move.
+      //     low (buy) of the FIRST order block: the first candle of the first FVG after the sweep.
       bool   trend = false;
       int    tj = -1;
       double tTop = 0, tBot = 0;

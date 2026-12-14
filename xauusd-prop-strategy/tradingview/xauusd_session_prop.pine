@@ -4,6 +4,7 @@
 //  2. MSS             : a close through the last swing point, beyond the 5m EMA 14
 //  3. Entry           : when price pulls back and touches the 5m EMA 14 (or FVG / OB limit - see "Entry")
 //                       NY: if price keeps moving after the MSS -> FVG entry, stop at the first order block high/low
+//  Order block      : the first candle of the first FVG after the sweep (sell: bearish FVG, buy: bullish FVG)
 //  4. Exits           : 50% partial at 1R (stop to break-even), runner to the opposite liquidity
 //  Filters: bias = last closed 15-minute candle vs its EMA 14 (above = buys only, below = sells only). Risk drops after a losing trade. Max 2 trades per day.
 // Use on XAUUSD, 5-MINUTE chart: sweep, MSS, EMA touch, FVG and OB all use 5m candles; only the bias uses 15m. All session times are New York time.
@@ -46,7 +47,7 @@ minTgtRR  = input.float(1.5, "Liquidity target: min reward:risk", minval = 0.5, 
 maxTgtRR  = input.float(5.0, "Liquidity target: cap at reward:risk", minval = 1.0, step = 0.5, group = grpI)
 tgtBuf    = input.float(0.05, "Liquidity target: exit before the level (ATR x)", minval = 0.0, step = 0.05, group = grpI)
 fvgExpiry = input.int(24, "Cancel unfilled limit after N bars", minval = 1, group = grpI, tooltip = "24 x 5m = 2 h")
-trendFvg  = input.bool(true, "NY: FVG entry + OB stop when price moves continuously", group = grpI, tooltip = "EMA-touch entry only. In the NY killzone, if price keeps falling (sell) / rising (buy) after the MSS instead of pulling back to the EMA, the order moves to the latest displacement FVG and the stop goes to the high (sell) / low (buy) of the FIRST order block - the one at the sweep that started the move.")
+trendFvg  = input.bool(true, "NY: FVG entry + OB stop when price moves continuously", group = grpI, tooltip = "EMA-touch entry only. In the NY killzone, if price keeps falling (sell) / rising (buy) after the MSS instead of pulling back to the EMA, the order moves to the latest displacement FVG and the stop goes to the high (sell) / low (buy) of the FIRST order block = the first candle of the first FVG after the sweep.")
 trendBars = input.int(3, "Continuous move = N closes in a row", minval = 1, group = grpI, tooltip = "N closes in a row lower (sell) / higher (buy), with the close below a falling EMA (sell) / above a rising EMA (buy).")
 obSlBuf   = input.float(0.0, "Trend FVG entry: stop buffer beyond the first OB (ATR x)", minval = 0.0, step = 0.05, group = grpI)
 usePD     = input.bool(true, "Previous-day high/low as liquidity", group = grpI)
@@ -406,28 +407,13 @@ if not na(ph)
 bearFvg = low[2] > high and (low[2] - high) >= minFvg * atr and close[1] < open[1] and math.abs(close[1] - open[1]) >= dispBody * atr
 bullFvg = high[2] < low and (low - high[2]) >= minFvg * atr and close[1] > open[1] and math.abs(close[1] - open[1]) >= dispBody * atr
 
-// Order block candidates: last up-close candle (bearish OB) and last down-close candle (bullish OB)
-var int   upBar = na
-var float upHi  = na
-var float upLo  = na
-var int   dnBar = na
-var float dnHi  = na
-var float dnLo  = na
-if close > open
-    upBar := bar_index
-    upHi := high
-    upLo := low
-if close < open
-    dnBar := bar_index
-    dnHi := high
-    dnLo := low
+// Order block = the FIRST candle of the first displacement FVG after the sweep
+// (sell: first candle of the bearish FVG, buy: first candle of the bullish FVG). Box = that candle's high to low.
 var int   obBar = na
 var float obHi  = na
 var float obLo  = na
-setOB(d) =>
-    int   b  = d < 0 ? upBar : dnBar
-    bool  ok = not na(b) and bar_index - b <= 5
-    [ok ? b : na, ok ? (d < 0 ? upHi : dnHi) : na, ok ? (d < 0 ? upLo : dnLo) : na]
+drawOB(int d) =>
+    box.new(obBar, obHi, bar_index, obLo, border_color = noFill, bgcolor = d < 0 ? colOBBear : colOBBull, extend = ext, text = d < 0 ? "Bearish OB" : "Bullish OB", text_size = size.tiny, text_color = color.gray, text_halign = text.align_left, text_valign = d < 0 ? text.align_top : text.align_bottom)
 
 // ---------------------------------------------------------------- Model
 // 1) cancel an unfilled limit: expired, target reached first, or killzone over
@@ -442,16 +428,23 @@ if orderLive and strategy.position_size == 0
 
 flat = strategy.position_size == 0
 
+// order block: first FVG of the setup -> its first candle (bar_index - 2) is the OB
+if setDir != 0 and flat and na(obBar) and bar_index - 2 >= sweepBar and (setDir < 0 ? bearFvg : bullFvg)
+    obBar := bar_index - 2
+    obHi := high[2]
+    obLo := low[2]
+    if showDraw and mssOk and (showOB or entryZone == "Order block")   // before the MSS it is drawn on the MSS candle
+        liveBoxes.push(drawOB(setDir))
+
 // 2) progress an armed setup (before arming, so the sweep bar itself is not used for MSS)
 if setDir != 0 and not orderLive and bar_index > sweepBar
     if fvgBar > 0
         postHi := na(postHi) ? high : math.max(postHi, high)
         postLo := na(postLo) ? low : math.min(postLo, low)
     if not mssOk and (setDir < 0 ? high > sweepExt : low < sweepExt)
-        [nb, nh, nl2] = setOB(setDir)   // new extreme before the MSS -> the OB moves with it
-        obBar := nb
-        obHi := nh
-        obLo := nl2
+        obBar := na     // new extreme before the MSS -> the OB comes from the next FVG
+        obHi := na
+        obLo := na
     if setDir < 0
         sweepExt := math.max(sweepExt, high)
         legOpp := math.min(legOpp, low)
@@ -479,8 +472,7 @@ if setDir != 0 and not orderLive and bar_index > sweepBar
                 line.new(mssPivBar, mssLvl, bar_index, mssLvl, color = colMSS, width = 2)
                 label.new(mssPivBar, mssLvl, "MSS", style = setDir < 0 ? label.style_label_upper_left : label.style_label_lower_left, color = noFill, textcolor = colMSS, size = size.tiny)
                 if (showOB or entryZone == "Order block") and not na(obBar)
-                    obx = box.new(obBar, obHi, bar_index, obLo, border_color = noFill, bgcolor = setDir < 0 ? colOBBear : colOBBull, extend = ext, text = setDir < 0 ? "Bearish OB" : "Bullish OB", text_size = size.tiny, text_color = color.gray, text_halign = text.align_left, text_valign = setDir < 0 ? text.align_top : text.align_bottom)
-                    liveBoxes.push(obx)
+                    liveBoxes.push(drawOB(setDir))
         else if bar_index - sweepBar >= maxToMSS
             setDir := 0
     if setDir != 0 and mssOk and fvgBar == 0 and bar_index > mssBar + 1 and not emaEntry
@@ -498,10 +490,9 @@ if flat and not orderLive and (armShort or armLong)
     setMod := inNYKZ ? "NY" : "ASIA"
     sweepBar := bar_index
     dSweep += 1
-    [b0, h0, l0] = setOB(setDir)
-    obBar := b0
-    obHi := h0
-    obLo := l0
+    obBar := na
+    obHi := na
+    obLo := na
     mssOk := false
     mssBar := 0
     trendMode := false

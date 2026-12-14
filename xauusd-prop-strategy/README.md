@@ -110,17 +110,17 @@ Read from **yesterday's daily candle**:
 In the **New York killzone**, a strong move often runs straight down (or up) after the MSS and never pulls back to the EMA 14, so the EMA order is missed. When that happens the setup switches to an **FVG entry**:
 
 ![NY trend entry: FVG entry with the stop at the first order block](images/ny-trend-fvg-entry.png)
-*Illustration, made-up prices: what the TradingView strategy draws for a NY trend entry, with the script's default settings on the right. Not a TradingView screenshot and not a backtest. Drawn with 15-minute candles for readability; the script runs on 5m candles and its bar counts (18 to MSS, 24 to cancel) are set for M5. In the example: sweep of the Asia high, first OB 2649.00–2655.00, MSS at 07:45, three lower closes switch the order to the FVG at 08:00, sell fills at 2644.60 at 09:15, stop 2655.00 (1R = $10.40), partial at 2634.20, target London low 2620.25 (2.3R).*
+*Illustration, made-up prices: what the TradingView strategy draws for a NY trend entry, with the script's default settings on the right. Not a TradingView screenshot and not a backtest. Drawn with 15-minute candles for readability; the script runs on 5m candles and its bar counts (18 to MSS, 24 to cancel) are set for M5. In the example: sweep of the Asia high; the first bearish FVG (2648.40–2649.00) starts on the sweep candle, so that candle is the OB (2649.00–2655.00); MSS at 07:45, three lower closes switch the order to the FVG at 08:00, sell fills at 2644.60 at 09:15, stop 2655.00 (1R = $10.40), partial at 2634.20, target London low 2620.25 (2.3R).*
 
 | | Sell (price falling continuously) | Buy (price rising continuously) |
 |---|---|---|
 | **Trigger** | After the MSS, **3 closes in a row each lower** than the one before, the close **below the EMA 14** and the EMA **falling** | 3 closes in a row each higher, the close above a **rising** EMA 14 |
 | **Entry** | Sell limit at the **latest bearish FVG** in the move: its bottom edge, or its 50% if the FVG is taller than $5 | Buy limit at the latest bullish FVG: its top edge, or its 50% if taller than $5 |
-| **Stop loss** | **High of the first order block**: the OB at the sweep that started the move (the last up-close candle at or before the sweep high). Later OBs inside the move are ignored | **Low of the first order block**: the last down-close candle at or before the sweep low |
+| **Stop loss** | **High of the first order block**: candle 1 of the **first bearish FVG** after the sweep. Later FVGs and OBs inside the move are ignored | **Low of the first order block**: candle 1 of the **first bullish FVG** after the sweep |
 | **Exits** | Same as always: 50% at 1R, stop to break-even, runner to the opposite liquidity | Same |
 
 - The switch only happens **before the EMA order fills**, within 24 candles (2 h) of the MSS. Once switched, the setup stays an FVG trade. It is cancelled if price doesn't return to the FVG within 24 candles of the switch, or when the killzone ends.
-- If the sweep has no order block (no opposite candle within 5 candles of the sweep extreme), the normal stop beyond the sweep extreme is used.
+- If there is no order block (the first FVG formed before a new sweep extreme and no FVG came after it), the normal stop beyond the sweep extreme is used.
 - The FVG must still be untouched, and the bias, min/max stop (0.3–4 ATR) and risk rules still apply. Position size is based on the OB stop. If the FVG is far below (above) the first OB, the stop can get wider than 4 ATR and the setup is skipped.
 - **Asia is not affected.** It always uses the EMA-touch entry.
 - **On the chart:** an *FVG (trend entry)* box, the first OB box (*Bearish OB* / *Bullish OB*, or *OB (stop)* if OB marking is off), and the labels `SELL limit FVG trend edge …` and `SL OB high …` (`BUY` / `OB low` for buys).
@@ -258,7 +258,7 @@ Both the EA and the TradingView script draw every step of the model:
 | **Liquidity lines** (red = highs, green = lows) | Session highs/lows and PDH/PDL. Solid = live, dashed + arrow/label = swept in the killzone, grey dotted = already taken before the killzone |
 | **MSS line** (gold) | From the swing point to the candle that closed through it |
 | **FVG box** (red = bearish, green = bullish) | The displacement gap, if one forms. The entry zone only with *Entry = FVG* |
-| **OB box** (purple = bearish, blue = bullish) | The order block: the last opposite candle before the displacement. A marker, or the entry zone with *Entry = Order block*, see 7a |
+| **OB box** (purple = bearish, blue = bullish) | The order block: candle 1 of the first FVG after the sweep. A marker, the stop for the NY trend entry, or the entry zone with *Entry = Order block*, see 7a |
 | **Entry / SL / TP lines** (orange / red / green) | The limit order, stop and final target with its liquidity name and R:R. With the EMA-touch entry they move with the EMA until the order fills |
 | **Partial line** (green dotted) | Where 50% is taken at 1R and the stop moves to break-even |
 | **Bias** (killzone box title / EA panel) | EMA 14 mode: `price above -> BUY only` or `price below -> SELL only`. Daily mode: BULLISH / BEARISH / NEUTRAL |
@@ -287,22 +287,24 @@ The EA and the TradingView script mark both zones for you. The rules below are w
   - If the box is taller than **$5.00** (`InpLargeFVG` / *Large FVG*), the order goes at its **50% midpoint** (CE) instead.
 - A gap that price fills before the entry, or that is older than 24 candles, is not traded.
 
-**Order block (OB): the last opposite candle before the move**
+**Order block (OB): the first candle of the first FVG**
 
 | | Bearish OB (sell setup) | Bullish OB (buy setup) |
 |---|---|---|
-| Candle | Last **up-close** (green) candle at or before the sweep high | Last **down-close** (red) candle at or before the sweep low |
-| Why it matters | Smart money sold into it; price broke down from there | Smart money bought into it; price rallied from there |
-| Box | That candle's high to low | That candle's high to low |
-| Drawn when | The MSS is confirmed (a sweep with no MSS gets no OB) | Same |
+| Candle | **Candle 1 of the first bearish FVG** after the sweep: the candle just before the big bearish displacement candle | **Candle 1 of the first bullish FVG** after the sweep: the candle just before the big bullish displacement candle |
+| Why it matters | Price broke down from it and left a gap: the move started there | Price rallied from it and left a gap |
+| Box | That candle's high to low. Its **low is the FVG's top** | That candle's high to low. Its **high is the FVG's bottom** |
+| Drawn when | The MSS is confirmed, or as soon as the FVG forms if that comes after the MSS | Same |
 
-- The search looks back at most 5 candles from the sweep extreme. If price makes a new extreme before the MSS, the OB moves to the new swing.
+- Only the **first** FVG after the sweep counts. Candle 1 can be the sweep candle itself. Later FVGs in the move don't create a new OB.
+- If price makes a new sweep extreme before the MSS, the OB is reset and the next FVG after the new extreme sets it.
+- No FVG after the sweep = no OB.
 - The box is labelled *Bearish OB* or *Bullish OB*. It stops at the killzone end, or extends right in *Extended* mode.
 - Turn it off with `InpDrawOB = false` or by unticking *Mark order blocks (OB)*.
 
 **How OB and FVG work together**
 
-- The OB sits at the top of the sell move (or the bottom of the buy move). The FVG sits inside the displacement leg below it (or above it).
+- The OB sits right on top of the first FVG for a sell (right below it for a buy): its low (high) is the FVG's far edge.
 - With *Entry = FVG*, the FVG is the entry and the OB is context (see *Entry zone* below to enter on the OB instead):
   - **Stop:** the stop goes above the sweep high (below the sweep low). That also places it beyond the OB, so the OB being respected = the trade idea still holds.
   - **Confluence:** when the FVG overlaps or touches the OB, the setup is stronger.
@@ -314,7 +316,7 @@ The EA and the TradingView script mark both zones for you. The rules below are w
 |---|---|---|---|
 | **EMA touch** (default) | `InpEntryZone = ZONE_EMA` | *Entry = EMA touch* | On the EMA 14, re-priced every candle until price touches it. No FVG needed. In NY, a continuous move switches it to the latest FVG with the stop at the first OB (see section 2) |
 | **FVG** | `InpEntryZone = ZONE_FVG` | *Entry = FVG* | FVG near edge: bottom for a sell, top for a buy |
-| **Order block** | `InpEntryZone = ZONE_OB` | *Entry = Order block* | OB near edge: OB **low** for a sell, OB **high** for a buy |
+| **Order block** | `InpEntryZone = ZONE_OB` | *Entry = Order block* | OB near edge: OB **low** for a sell, OB **high** for a buy (= the far edge of the first FVG) |
 
 - The FVG and OB modes need the full model first: sweep, MSS **and** a displacement FVG. With *Order block*, the FVG is the confirmation and the order sits deeper, at the OB.
 - *Entry inside the zone* (`InpFVGEntry` / *Edge* or *50% (CE)*) and the **$5 large-zone rule** (`InpLargeFVG`) work for both zones. An OB taller than $5 is entered at its 50% level (the "mean threshold").
@@ -334,8 +336,8 @@ Backtest both on your broker's data before you choose. If OB entries fill too ra
 
 1. Find the liquidity sweep: a wick through a session high/low or the PDH/PDL inside the killzone.
 2. Wait for the MSS: a candle body closing through the last swing low (sell) or swing high (buy).
-3. **OB:** from the sweep extreme, step back to the last opposite-colored candle. Draw a rectangle from its high to its low and extend it right.
-4. **FVG:** in the displacement leg, find three candles where candle 1's wick and candle 3's wick don't overlap. Draw a rectangle over the empty space between them.
+3. **FVG:** in the displacement leg, find three candles where candle 1's wick and candle 3's wick don't overlap. Draw a rectangle over the empty space between them.
+4. **OB:** take candle 1 of the **first** FVG after the sweep. Draw a rectangle from its high to its low and extend it right.
 5. Put a limit order at the FVG edge (or its midpoint if the FVG is taller than $5). Put the stop beyond the sweep extreme.
 
 **Display mode:**
