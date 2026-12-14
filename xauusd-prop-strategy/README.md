@@ -8,7 +8,7 @@ A rule-based gold (XAUUSD) strategy built on three things: a **liquidity sweep**
 | [`tradingview/xauusd_session_prop.pine`](tradingview/xauusd_session_prop.pine) | TradingView Pine v6 strategy for quick visual backtests |
 | [`tradingview/long_entry_module.pine`](tradingview/long_entry_module.pine) | TradingView buy-only entry module (see section 6) |
 | [`tradingview/short_entry_module.pine`](tradingview/short_entry_module.pine) | TradingView sell-only entry module (see section 6) |
-| [`images/`](images) | Sell and buy setup charts (section 2) and the entry / stop loss / target chart (section 3) |
+| [`images/`](images) | Sell and buy setup charts and the NY trend entry chart (section 2), entry / stop loss / target chart (section 3) |
 
 > ⚠️ **Not financial advice.** Nothing here has been backtested on your broker's data yet. Before risking a paid challenge, run the backtest and forward-test steps in the checklist at the bottom.
 
@@ -104,6 +104,9 @@ Read from **yesterday's daily candle**:
 ### NY trend entry: price keeps moving → FVG entry, stop at the first order block
 
 In the **New York killzone**, a strong move often runs straight down (or up) after the MSS and never pulls back to the EMA 14, so the EMA order is missed. When that happens the setup switches to an **FVG entry**:
+
+![NY trend entry: FVG entry with the stop at the first order block](images/ny-trend-fvg-entry.png)
+*Illustration, made-up prices: what the TradingView strategy draws for a NY trend entry, with the script's default settings on the right. Not a TradingView screenshot and not a backtest. In the example: sweep of the Asia high, first OB 2649.00–2655.00, MSS at 07:45, three lower closes switch the order to the FVG at 08:00, sell fills at 2644.60 at 09:15, stop 2655.00 (1R = $10.40), partial at 2634.20, target London low 2620.25 (2.3R).*
 
 | | Sell (price falling continuously) | Buy (price rising continuously) |
 |---|---|---|
