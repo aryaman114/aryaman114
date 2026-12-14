@@ -6,6 +6,9 @@ A rule-based gold (XAUUSD) strategy built on three things: a **liquidity sweep**
 |---|---|
 | [`mt5/XAUUSD_SessionProp.mq5`](mt5/XAUUSD_SessionProp.mq5) | MetaTrader 5 Expert Advisor (live / demo / Strategy Tester) |
 | [`tradingview/xauusd_session_prop.pine`](tradingview/xauusd_session_prop.pine) | TradingView Pine v6 strategy for quick visual backtests |
+| [`tradingview/long_entry_module.pine`](tradingview/long_entry_module.pine) | TradingView buy-only entry module (see section 6) |
+| [`tradingview/short_entry_module.pine`](tradingview/short_entry_module.pine) | TradingView sell-only entry module (see section 6) |
+| [`images/`](images) | Sell and buy setup charts used in section 2 |
 
 > ⚠️ **Not financial advice.** Nothing here has been backtested on your broker's data yet. Before risking a paid challenge, run the backtest and forward-test steps in the checklist at the bottom.
 
@@ -165,6 +168,7 @@ The EA saves its state (day start equity, high-water mark, halts) in terminal gl
 1. Open **XAUUSD on a 15-minute chart** (OANDA, FOREXCOM or your broker's feed).
 2. **Pine Editor → paste `xauusd_session_prop.pine` → Add to chart.**
 3. Settings → Properties: set the initial capital to your challenge size. Commission is preset to $7 per lot ($0.07 per oz).
+4. *Trade direction* (Both / Long only / Short only) limits the script to one side. All other defaults match the EA: EMA-touch entry, M15 EMA 14 bias, 0.5% risk.
 
 The Pine version follows the bars forward, while the EA re-scans the killzone on every new candle, so a few trades may differ. The news filter exists only in the MT5 EA.
 
@@ -321,7 +325,7 @@ Other drawing settings:
 1. **Backtest** in the MT5 Strategy Tester. Use *Every tick based on real ticks*, 2+ years, your prop firm's broker data, and real commission. Look for:
    - Profit factor > 1.3, max drawdown well under 8%, worst losing day under 3%.
    - Results that hold up **per session**. Test Asia only, then NY only (toggle `InpAsiaEnabled` / `InpNYEnabled`).
-   - Compare different large-FVG thresholds ($3 / $5 / $8) EMA-touch vs FVG vs order-block entry, edge vs always-50% entry, liquidity target vs fixed 2R, partial on/off, and EMA 14 bias vs daily bias vs off.
+   - Compare different large-FVG thresholds ($3 / $5 / $8), EMA-touch vs FVG vs order-block entry, edge vs always-50% entry, liquidity target vs fixed 2R, partial on/off, and EMA 14 bias vs daily bias vs off.
 2. **Out-of-sample:** tune on e.g. 2023–2024, then confirm on 2025–2026 without changing anything. If it only works on the tuned period, it is curve-fit.
 3. **Forward test 2–4 weeks on a free trial or demo** from the same prop firm, to confirm their spreads, execution and server time.
 4. **Read your firm's rules.** Check news trading, minimum trading days, consistency rules, EA/copy-trading permissions and whether the daily loss counts from balance or equity. Then adjust the inputs.
