@@ -25,7 +25,7 @@ MT5-specific behaviour:
 * **Market fill:** if price is already at or through the entry when the setup confirms, the EA enters at market with the same SL and TP. This matches TradingView, which fills such orders at the bar open.
 * **Trade count:** trades per day are counted from your deal history, so the count survives a restart. If the EA is restarted, it also picks up its own unfilled order again.
 * **Warm-up:** on start, the EA replays the last 1,000 bars to rebuild the liquidity levels before it trades.
-* **Max risk:** in "Account currency" mode, the EA uses `OrderCalcProfit`, so it uses your broker's real contract size. On XAUUSD, 1 lot is usually 100 oz, so a 15-point stop risks about $1,500. Use **Points** mode or 0.1 lot if you want trades with a full 15-point stop to be allowed (see the table below).
+* **Max risk:** the default **Auto** mode checks risk in **points on XAUUSD** (150 points) and in **account currency on other symbols** such as MGC ($150, using `OrderCalcProfit` so your broker's real contract size is used).
 
 ## Rules implemented
 
@@ -57,7 +57,9 @@ MT5-specific behaviour:
 | $ per point, 1 lot | $10 | $100 |
 | 15-point stop, 1 lot | **$150** | **$1,500** |
 
-With MGC, the 15-point stop on 1 contract is exactly the $150 max risk. With 1 standard lot of XAUUSD, a 15-point stop is $1,500. In that case, either set **Max risk measured in = Points** (150 points), or trade 0.1 lot.
+With MGC, the 15-point stop on 1 contract is exactly the $150 max risk. With 1 standard lot of XAUUSD, a 15-point stop is $1,500, so on XAUUSD the risk limit is checked in **points** instead.
+
+**Max risk measured in** (both versions) defaults to **Auto**: points on any symbol containing "XAU", account currency on everything else. You can still force **Currency** or **Points**.
 
 ## Not financial advice
 This is a mechanical interpretation of the ICT concepts you described. Backtest it on your own data and forward-test it before risking money.

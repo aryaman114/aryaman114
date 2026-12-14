@@ -41,7 +41,8 @@ slBufPts   = input.float(0.0, "Stop buffer beyond the swing (points)", minval = 
 lots       = input.float(1, "Lots / contracts per trade", minval = 0.01, group = grpR)
 unitsPerLot= input.float(1, "Units per lot", minval = 0.0001, group = grpR,
      tooltip = "MGC futures: 1 (one contract = 10 oz, the point value is handled by the symbol).\nXAUUSD CFD on TradingView is traded in ounces: 1 standard lot = 100.")
-riskMode   = input.string("Currency", "Max risk measured in", options = ["Currency", "Points"], group = grpR)
+riskMode   = input.string("Auto", "Max risk measured in", options = ["Auto", "Currency", "Points"], group = grpR,
+     tooltip = "Auto = Points on XAUUSD, account currency on other symbols (e.g. MGC).")
 maxRisk    = input.float(150, "Max risk per trade", minval = 0, group = grpR,
      tooltip = "Setups whose stop would risk more than this are skipped.\nCurrency: stop distance × point value × quantity (MGC: 15 pts × $10 × 1 = $150).\nPoints: stop distance in points.")
 maxTrades  = input.int(2, "Max trades per day", minval = 1, group = grpR)
@@ -64,6 +65,7 @@ showTable  = input.bool(true, "Show info panel", group = grpV)
 
 // ─────────────────────────────── Helpers ───────────────────────────────────
 qtyUnits = lots * unitsPerLot
+usePointsRisk = riskMode == "Points" or (riskMode == "Auto" and str.contains(str.upper(syminfo.ticker), "XAU"))
 minFvg   = minFvgPts * pointSize
 
 // Most recent unfilled FVG inside the last `d` bars (MSS leg).
@@ -306,7 +308,7 @@ if bearMSS
     if fvgOK and (obOK or brkOK)
         float e = brkOK ? brkBot : (fTop + fBot) / 2
         float dist = math.min(bearExt + slBufPts * pointSize - e, maxSlPts * pointSize)
-        float risk = riskMode == "Currency" ? dist * syminfo.pointvalue * qtyUnits : dist / pointSize
+        float risk = usePointsRisk ? dist / pointSize : dist * syminfo.pointvalue * qtyUnits
         if e > close and dist > 0 and risk <= maxRisk
             setupOK  := true
             setupDir := -1
@@ -345,7 +347,7 @@ if bullMSS and not setupOK
     if fvgOK and (obOK or brkOK)
         float e = brkOK ? brkTop : (fTop + fBot) / 2
         float dist = math.min(e - (bullExt - slBufPts * pointSize), maxSlPts * pointSize)
-        float risk = riskMode == "Currency" ? dist * syminfo.pointvalue * qtyUnits : dist / pointSize
+        float risk = usePointsRisk ? dist / pointSize : dist * syminfo.pointvalue * qtyUnits
         if e < close and dist > 0 and risk <= maxRisk
             setupOK  := true
             setupDir := 1

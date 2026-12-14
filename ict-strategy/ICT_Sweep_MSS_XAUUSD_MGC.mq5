@@ -21,6 +21,7 @@
 
 enum ENUM_RISK_MODE
   {
+   RISK_AUTO     = 2, // Auto: Points on XAUUSD, account currency otherwise
    RISK_CURRENCY = 0, // Account currency
    RISK_POINTS   = 1  // Points
   };
@@ -43,7 +44,7 @@ input double InpTPPts          = 15;    // Take profit (points)
 input double InpMaxSLPts       = 15;    // Max stop loss (points)
 input double InpSLBufPts       = 0.0;   // Stop buffer beyond the swing (points)
 input double InpLots           = 1.0;   // Lots / contracts per trade
-input ENUM_RISK_MODE InpRiskMode = RISK_CURRENCY; // Max risk measured in
+input ENUM_RISK_MODE InpRiskMode = RISK_AUTO; // Max risk measured in
 input double InpMaxRisk        = 150;   // Max risk per trade
 input int    InpMaxTrades      = 2;     // Max trades per day
 input ulong  InpMagic          = 26051401; // Magic number
@@ -308,10 +309,20 @@ void RecoverPending()
      }
   }
 
+bool IsXAU()
+  {
+   string sym = _Symbol;
+   StringToUpper(sym);
+   return StringFind(sym, "XAU") >= 0;
+  }
+
+// Points mode when chosen, or in Auto mode on XAUUSD; account currency otherwise (e.g. MGC)
+bool UsePointsRisk() { return InpRiskMode == RISK_POINTS || (InpRiskMode == RISK_AUTO && IsXAU()); }
+
 bool RiskOK(const int dir, const double entry, const double sl, double &risk)
   {
    double dist = MathAbs(entry - sl);
-   if(InpRiskMode == RISK_POINTS)
+   if(UsePointsRisk())
      {
       risk = dist / InpPointSize;
       return risk <= InpMaxRisk + 1e-9;
@@ -680,6 +691,7 @@ int OnInit()
       PrintFormat("Warning: a %.1f-point stop with %.2f lots risks %.2f, above the max %.2f. Setups with wider stops will be skipped.",
                   InpMaxSLPts, NormVol(InpLots), risk, InpMaxRisk);
 
+   Print("Max risk check: ", DoubleToString(InpMaxRisk, 2), UsePointsRisk() ? " points" : " account currency", " on ", _Symbol);
    RecoverPending();
    g_lastBar = 0;
    return INIT_SUCCEEDED;
