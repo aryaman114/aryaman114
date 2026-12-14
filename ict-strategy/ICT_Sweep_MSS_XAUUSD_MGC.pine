@@ -116,12 +116,13 @@ f_fvg(bool bull, int d, float minSize) =>
 // Offset of the first up-close (wantUp) / down-close candle at or before `fromOff`.
 f_lastCandle(int fromOff, int depth, bool wantUp) =>
     int found = -1
-    for k = fromOff to fromOff + depth
-        bool isUp = close[k] > open[k]
-        bool isDn = close[k] < open[k]
-        if wantUp ? isUp : isDn
-            found := k
-            break
+    if fromOff >= 0 and fromOff + depth <= 480        // stay inside max_bars_back
+        for k = fromOff to fromOff + depth
+            bool isUp = close[k] > open[k]
+            bool isDn = close[k] < open[k]
+            if wantUp ? isUp : isDn
+                found := k
+                break
     found
 
 // Breaker zone: the breaker candle at `off` plus the same-colour continuation candles
@@ -130,7 +131,7 @@ f_breakerZone(int off, bool up, int maxRun) =>
     float top    = na
     float bot    = na
     int   oldest = off
-    if off >= 0
+    if off >= 0 and off + maxRun - 1 <= 480
         for k = off to off + maxRun - 1
             bool same = up ? close[k] > open[k] : close[k] < open[k]
             if not same
@@ -153,6 +154,7 @@ f_addLevel(array<float> prices, array<int> bars, array<line> lines, float price,
             label.new(x1, price, txt, style = isB ? label.style_label_lower_left : label.style_label_upper_left,
                  color = color.new(color.black, 100), textcolor = c, size = size.tiny)
     lines.push(ln)
+    ln
 
 // Ends a liquidity line at the current bar (swept = dotted)
 f_endLine(line ln, bool swept) =>
@@ -161,6 +163,7 @@ f_endLine(line ln, bool swept) =>
         line.set_extend(ln, extend.none)
         if swept
             line.set_style(ln, line.style_dotted)
+    ln
 
 // ─────────────────────────── Sessions & day ────────────────────────────────
 inAsia      = not na(time(timeframe.period, asiaSess, tz))
@@ -254,11 +257,15 @@ else
         dayLoBar := bar_index
 
 // Drop stale levels
-while bslBar.size() > 0 and bar_index - bslBar.first() > liqAge
+while bslBar.size() > 0
+    if bar_index - bslBar.first() <= liqAge
+        break
     bslBar.shift()
     bslPrice.shift()
     f_endLine(bslLine.shift(), false)
-while sslBar.size() > 0 and bar_index - sslBar.first() > liqAge
+while sslBar.size() > 0
+    if bar_index - sslBar.first() <= liqAge
+        break
     sslBar.shift()
     sslPrice.shift()
     f_endLine(sslLine.shift(), false)
@@ -362,13 +369,34 @@ int    dMssLeft  = na
 
 canTrade = inTradeSess and strategy.position_size == 0 and tradesToday < maxTrades
 
+// Pattern scans run on every bar (outside the if-blocks) so TradingView evaluates them consistently
+int bearD    = bearArmed ? bar_index - bearExtBar : 0
+int bullD    = bullArmed ? bar_index - bullExtBar : 0
+int bearMOff = bearArmed ? bar_index - bearMssBar : -1
+int bullMOff = bullArmed ? bar_index - bullMssBar : -1
+[bfTop, bfBot, bfK] = f_fvg(false, bearD, minFvg)
+[ufTop, ufBot, ufK] = f_fvg(true, bullD, minFvg)
+int bObOff  = f_lastCandle(bearD, obDepth, true)          // bear OB: last up-close candle before the drop
+int uObOff  = f_lastCandle(bullD, obDepth, false)         // bull OB: last down-close candle before the rally
+int bBrkOff = f_lastCandle(bearMOff, brkDepth, true)      // bear breaker: up-close candle in the broken swing low
+int uBrkOff = f_lastCandle(bullMOff, brkDepth, false)     // bull breaker: down-close candle in the broken swing high
+[bBrkTop, bBrkBot, bBrkOld] = f_breakerZone(bBrkOff, true, brkRun)    // body to body, incl. continuation candles
+[uBrkTop, uBrkBot, uBrkOld] = f_breakerZone(uBrkOff, false, brkRun)
+float bObHi = high[math.max(bObOff, 0)]
+float bObLo = low[math.max(bObOff, 0)]
+float uObHi = high[math.max(uObOff, 0)]
+float uObLo = low[math.max(uObOff, 0)]
+
 if bearMSS
     bearArmed := false
-    int d = bar_index - bearExtBar
-    [fTop, fBot, fK] = f_fvg(false, d, minFvg)
-    int obOff  = f_lastCandle(d, obDepth, true)                    // last up-close candle before the drop
-    int brkOff = f_lastCandle(bar_index - bearMssBar, brkDepth, true) // up-close candle in the broken swing low
-    [brkTop, brkBot, brkOld] = f_breakerZone(brkOff, true, brkRun)   // body to body, incl. continuation candles
+    float fTop = bfTop
+    float fBot = bfBot
+    int   fK   = bfK
+    int   obOff  = bObOff
+    int   brkOff = bBrkOff
+    float brkTop = bBrkTop
+    float brkBot = bBrkBot
+    int   brkOld = bBrkOld
     bool  brkOK  = brkOff >= 0 and brkBot > close and brkBot < bearExt
     bool  fvgOK  = not na(fTop)
     bool  obOK   = obOff >= 0
@@ -392,8 +420,8 @@ if bearMSS
             dZoneLeft := bar_index - brkOld
             dZoneTxt := "Bear breaker"
         else
-            dZoneTop := high[math.max(obOff, 0)]
-            dZoneBot := low[math.max(obOff, 0)]
+            dZoneTop := bObHi
+            dZoneBot := bObLo
             dZoneLeft := bar_index - obOff
             dZoneTxt := "Bear OB"
         dMssLvl := bearMss
@@ -401,11 +429,14 @@ if bearMSS
 
 if bullMSS and not setupOK
     bullArmed := false
-    int d = bar_index - bullExtBar
-    [fTop, fBot, fK] = f_fvg(true, d, minFvg)
-    int obOff  = f_lastCandle(d, obDepth, false)                   // last down-close candle before the rally
-    int brkOff = f_lastCandle(bar_index - bullMssBar, brkDepth, false) // down-close candle in the broken swing high
-    [brkTop, brkBot, brkOld] = f_breakerZone(brkOff, false, brkRun)   // body to body, incl. continuation candles
+    float fTop = ufTop
+    float fBot = ufBot
+    int   fK   = ufK
+    int   obOff  = uObOff
+    int   brkOff = uBrkOff
+    float brkTop = uBrkTop
+    float brkBot = uBrkBot
+    int   brkOld = uBrkOld
     bool  brkOK  = brkOff >= 0 and brkTop < close and brkTop > bullExt
     bool  fvgOK  = not na(fTop)
     bool  obOK   = obOff >= 0
@@ -429,8 +460,8 @@ if bullMSS and not setupOK
             dZoneLeft := bar_index - brkOld
             dZoneTxt := "Bull breaker"
         else
-            dZoneTop := high[math.max(obOff, 0)]
-            dZoneBot := low[math.max(obOff, 0)]
+            dZoneTop := uObHi
+            dZoneBot := uObLo
             dZoneLeft := bar_index - obOff
             dZoneTxt := "Bull OB"
         dMssLvl := bullMss
