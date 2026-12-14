@@ -73,6 +73,7 @@ If there's no breaker, the entry is the **FVG midpoint**: (candle 1 edge + candl
 TradingView only sees the high and low of each candle, so it moves the stop to breakeven from the bar after the one that reached +10 points. If one candle reaches +10 and then hits the original stop, the backtest counts it as a loss. The MT5 EA moves the stop on the tick, so it doesn't have this limitation.
 
 ## Chart drawings (TradingView)
+* **Breaker / FVG / OB boxes:** a breaker block only counts, and is only marked, if all its candles formed inside the Asia or New York session (setting: *Breaker must form inside the session*). The boxes run only while the entry order is waiting and stop when it fills, is cancelled or the session ends, so nothing is drawn outside the session.
 * **Session boxes:** each Asia (purple) and New York (blue) session is drawn as a box from its first to its last candle, spanning the session's high and low.
 * **BSL / SSL lines:**
   * Only untouched liquidity is shown. Each level is a **solid** line from the candle that made it, extending to the right edge of the chart. BSL lines (old highs) are red; SSL lines (old lows) are green.

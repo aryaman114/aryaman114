@@ -66,6 +66,7 @@ input double InpMinFvgPts      = 0.5;   // Min FVG size (points)
 input int    InpObDepth        = 10;    // Order block search depth (bars)
 input int    InpBrkDepth       = 5;     // Breaker search depth (bars)
 input int    InpBrkRun         = 5;     // Max candles in breaker (incl. continuation candles)
+input bool   InpBrkInSession   = true;  // Breaker must form inside the session
 input int    InpExpiryBars     = 24;    // Cancel unfilled entry after (bars)
 input int    InpWarmupBars     = 1000;  // History bars replayed at start (builds liquidity map)
 
@@ -262,6 +263,19 @@ int BreakerZone(const int off, const bool up, double &top, double &bot)
       oldest = k;
      }
    return oldest;
+  }
+
+// True if every candle of the breaker (offsets off..oldest) is inside the trading session
+bool BreakerInSession(const int off, const int oldest)
+  {
+   if(!InpBrkInSession) return true;
+   if(off < 0) return false;
+   for(int k = off; k <= oldest; k++)
+     {
+      int i = g_b + k;
+      if(i >= g_rates || !InTradeSess(R[i].time)) return false;
+     }
+   return true;
   }
 
 //============================================================ trading helpers
@@ -557,7 +571,13 @@ void DrawSetup(const int dir, datetime mssT, double mssLvl, datetime fvgT, doubl
   {
    if(!InpDraw) return;
    datetime now = R[g_b].time;
-   datetime end = (datetime)((long)now + (long)InpExpiryBars * PeriodSeconds(InpTF));
+   datetime end = now;                                // boxes stop at the session end
+   for(int j = 1; j <= InpExpiryBars; j++)
+     {
+      datetime t = (datetime)((long)now + (long)j * PeriodSeconds(InpTF));
+      if(!InTradeSess(t)) break;
+      end = t;
+     }
    string   id  = PFX + IntegerToString((long)now) + "_";
    color    dc  = (dir == 1) ? clrTeal : clrCrimson;
    DrawLine(id + "mss", mssT, mssLvl, now, mssLvl, dc, 1, STYLE_DASH);
@@ -655,7 +675,7 @@ void ProcessBar(const bool live)
       bool brkOK  = false; double brkTop = 0, brkBot = 0;
       int  brkOld = BreakerZone(brkOff, true, brkTop, brkBot);         // body to body, incl. continuation candles
       if(brkOff >= 0)
-         brkOK = brkBot > R[b].close && brkBot < g_bearExt;
+         brkOK = brkBot > R[b].close && brkBot < g_bearExt && BreakerInSession(brkOff, brkOld);
       bool obOK = obOff >= 0;
       if(fvgOK && (obOK || brkOK))
         {
@@ -697,7 +717,7 @@ void ProcessBar(const bool live)
       bool brkOK  = false; double brkTop = 0, brkBot = 0;
       int  brkOld = BreakerZone(brkOff, false, brkTop, brkBot);         // body to body, incl. continuation candles
       if(brkOff >= 0)
-         brkOK = brkTop < R[b].close && brkTop > g_bullExt;
+         brkOK = brkTop < R[b].close && brkTop > g_bullExt && BreakerInSession(brkOff, brkOld);
       bool obOK = obOff >= 0;
       if(fvgOK && (obOK || brkOK))
         {
