@@ -127,7 +127,7 @@ So 15-point TP/SL means 15 pips on forex and 15.00 of price elsewhere. Choose **
 * **Breaker block:** for a sell, the **bearish** (down-close) candle at the swing low that the MSS broke. For a buy, the **bullish** (up-close) candle at the swing high that the MSS broke. It is picked only from candles after the session start:
   * If the broken swing formed inside the session, the breaker is the first breaker-colour candle at or before the swing (up to 5 candles back, never before the session's first candle).
   * If the broken swing formed before the session started, the breaker is the first breaker-colour candle after the session start, before the sweep.
-  * **Continuation candles:** if that candle has same-colour candles right before it, they're all merged into one breaker. The zone runs **body to body**, from the lowest body to the highest body of the group, ignoring wicks. Up to 5 candles are merged; you can change this with "Max candles in breaker".
+  * **Continuation candles:** same-colour candles right next to it (inside the session) are all merged into one breaker. The zone runs **body to body**, from the lowest body to the highest body of the group, ignoring wicks. Up to 5 candles are merged; you can change this with "Max candles in breaker".
   * **Entry:** at the edge of the merged zone that price reaches first. For a sell, that's the bottom of the lowest body; for a buy, the top of the highest body.
 
 ## Not financial advice
