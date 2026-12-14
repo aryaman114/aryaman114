@@ -8,7 +8,7 @@ A rule-based gold (XAUUSD) strategy built on three things: a **liquidity sweep**
 | [`tradingview/xauusd_session_prop.pine`](tradingview/xauusd_session_prop.pine) | TradingView Pine v6 strategy for quick visual backtests |
 | [`tradingview/long_entry_module.pine`](tradingview/long_entry_module.pine) | TradingView buy-only entry module (see section 6) |
 | [`tradingview/short_entry_module.pine`](tradingview/short_entry_module.pine) | TradingView sell-only entry module (see section 6) |
-| [`images/`](images) | Sell and buy setup charts used in section 2 |
+| [`images/`](images) | Sell and buy setup charts (section 2) and the entry / stop loss / target chart (section 3) |
 
 > ⚠️ **Not financial advice.** Nothing here has been backtested on your broker's data yet. Before risking a paid challenge, run the backtest and forward-test steps in the checklist at the bottom.
 
@@ -109,6 +109,10 @@ Read from **yesterday's daily candle**:
 ---
 
 ## 3. Trade management
+
+![Entry, stop loss and target for a sell and a buy trade](images/entry-sl-target.png)
+*Illustration, made-up prices: where the entry, stop loss, 1R partial, break-even stop and target go, with the position size and the three possible results at 0.5% risk.*
+
 - **Partial take-profit:** 50% of the position closes at +1R and the stop moves to entry + 0.05R. The EA remembers this across restarts, so it never takes a partial twice.
 - **Runner** exits at the opposite liquidity (or 2R fallback), at break-even, or at session close.
 - **Optional ATR trailing stop** after break-even. It is off by default.
