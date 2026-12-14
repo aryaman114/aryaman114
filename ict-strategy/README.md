@@ -30,7 +30,7 @@ If there's no breaker, the entry is the **FVG midpoint**: (candle 1 edge + candl
 |---|---|---|
 | 1. Liquidity sweep | Wick above an untouched old high (swing high, Asia high or previous-day high) | Wick below an untouched old low (swing low, Asia low or previous-day low) |
 | 2. Reverse + MSS | Within 24 bars, a candle closes below the last swing low before the sweep | Within 24 bars, a candle closes above the last swing high before the sweep |
-| 3. Confluence in the MSS move | Bearish FVG **and** (bearish order block **or** bearish breaker) | Bullish FVG **and** (bullish order block **or** bullish breaker) |
+| 3. Confluence in the MSS move | Bearish FVG **and** (bearish order block **or** breaker of **bearish** candles, after the session start) | Bullish FVG **and** (bullish order block **or** breaker of **bullish** candles, after the session start) |
 | 4. Entry (limit order) | Breaker body (lower edge) if there is a breaker, otherwise FVG midpoint | Breaker body (upper edge) if there is a breaker, otherwise FVG midpoint |
 | 5. Stop loss | Sweep swing high. If that is more than 15 points away, the stop is entry + 15 | Sweep swing low. If that is more than 15 points away, the stop is entry − 15 |
 | 6. Target | Entry − 15 points | Entry + 15 points |
@@ -118,6 +118,8 @@ So 15-point TP/SL means 15 pips on forex and 15.00 of price elsewhere. Choose **
 | Cancel unfilled entry after | 24 bars |
 | Min FVG size | 0.5 points |
 | Max candles in breaker (incl. continuation candles) | 5 |
+| Breaker only from candles after the session start | On |
+| Point size (TradingView) | Auto (gold 1.00, forex 1 pip) |
 
 ## Definitions used
 * **Liquidity:** untouched swing highs/lows (5 bars on each side), plus the Asia range high/low and the previous day's high/low. Levels older than 288 bars (24 hours) are dropped.
