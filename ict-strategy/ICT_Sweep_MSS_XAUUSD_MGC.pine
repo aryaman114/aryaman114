@@ -21,7 +21,7 @@
 strategy("ICT Sweep MSS FVG/OB/Breaker | XAUUSD & MGC (5m)", shorttitle = "ICT MSS 5m",
      overlay = true, initial_capital = 10000, currency = currency.USD,
      default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 0,
-     max_bars_back = 500, max_boxes_count = 300, max_lines_count = 400, max_labels_count = 300)
+     max_bars_back = 500, max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
 
 // ─────────────────────────────── Inputs ────────────────────────────────────
 grpS = "Sessions (time zone below)"
@@ -67,7 +67,14 @@ brkRun     = input.int(5, "Max candles in breaker (incl. continuation candles)",
 expiryBars = input.int(24, "Cancel unfilled entry after (bars)", minval = 1, group = grpD)
 
 grpV = "Visuals"
-showSess   = input.bool(true, "Shade trading sessions", group = grpV)
+showSessBox= input.bool(true, "Session boxes (high to low of each session)", group = grpV)
+asiaCol    = input.color(color.purple, "Asia box", inline = "sc", group = grpV)
+nyCol      = input.color(color.blue, "New York box", inline = "sc", group = grpV)
+showSess   = input.bool(false, "Shade session background", group = grpV)
+showLiq    = input.bool(true, "Draw BSL / SSL liquidity lines", group = grpV)
+showLiqTxt = input.bool(true, "Label liquidity lines", group = grpV)
+bslCol     = input.color(color.red, "BSL line", inline = "lq", group = grpV)
+sslCol     = input.color(color.green, "SSL line", inline = "lq", group = grpV)
 showDraw   = input.bool(true, "Draw MSS / FVG / OB / breaker / levels", group = grpV)
 showTable  = input.bool(true, "Show info panel", group = grpV)
 
@@ -133,6 +140,28 @@ f_breakerZone(int off, bool up, int maxRun) =>
             oldest := k
     [top, bot, oldest]
 
+// Adds a liquidity level and draws it: a line from its origin bar extending right
+// until it is swept (BSL = old high above price, SSL = old low below price).
+f_addLevel(array<float> prices, array<int> bars, array<line> lines, float price, int x1, bool isB, string txt) =>
+    prices.push(price)
+    bars.push(bar_index)
+    line ln = na
+    if showLiq
+        color c = isB ? bslCol : sslCol
+        ln := line.new(x1, price, bar_index, price, color = c, width = 1, extend = extend.right)
+        if showLiqTxt
+            label.new(x1, price, txt, style = isB ? label.style_label_lower_left : label.style_label_upper_left,
+                 color = color.new(color.black, 100), textcolor = c, size = size.tiny)
+    lines.push(ln)
+
+// Ends a liquidity line at the current bar (swept = dotted)
+f_endLine(line ln, bool swept) =>
+    if not na(ln)
+        line.set_x2(ln, bar_index)
+        line.set_extend(ln, extend.none)
+        if swept
+            line.set_style(ln, line.style_dotted)
+
 // ─────────────────────────── Sessions & day ────────────────────────────────
 inAsia      = not na(time(timeframe.period, asiaSess, tz))
 inNY        = not na(time(timeframe.period, nySess, tz))
@@ -172,53 +201,67 @@ var array<float> bslPrice = array.new<float>()   // buy-side liquidity (old high
 var array<int>   bslBar   = array.new<int>()
 var array<float> sslPrice = array.new<float>()   // sell-side liquidity (old lows)
 var array<int>   sslBar   = array.new<int>()
+var array<line>  bslLine  = array.new<line>()
+var array<line>  sslLine  = array.new<line>()
 
 ph = ta.pivothigh(high, liqLen, liqLen)
 pl = ta.pivotlow(low, liqLen, liqLen)
 if not na(ph)
-    bslPrice.push(ph)
-    bslBar.push(bar_index)
+    f_addLevel(bslPrice, bslBar, bslLine, ph, bar_index - liqLen, true, "BSL")
 if not na(pl)
-    sslPrice.push(pl)
-    sslBar.push(bar_index)
+    f_addLevel(sslPrice, sslBar, sslLine, pl, bar_index - liqLen, false, "SSL")
 
 // Asia range high / low (added when the Asia session ends)
 var float asiaHi = na
 var float asiaLo = na
+var int   asiaHiBar = na
+var int   asiaLoBar = na
 if inAsia and not inAsia[1]
-    asiaHi := high
-    asiaLo := low
+    asiaHi    := high
+    asiaLo    := low
+    asiaHiBar := bar_index
+    asiaLoBar := bar_index
 else if inAsia
-    asiaHi := math.max(asiaHi, high)
-    asiaLo := math.min(asiaLo, low)
+    if high > asiaHi
+        asiaHi    := high
+        asiaHiBar := bar_index
+    if low < asiaLo
+        asiaLo    := low
+        asiaLoBar := bar_index
 if useHTFLiq and not inAsia and inAsia[1] and not na(asiaHi)
-    bslPrice.push(asiaHi)
-    bslBar.push(bar_index)
-    sslPrice.push(asiaLo)
-    sslBar.push(bar_index)
+    f_addLevel(bslPrice, bslBar, bslLine, asiaHi, asiaHiBar, true, "BSL Asia H")
+    f_addLevel(sslPrice, sslBar, sslLine, asiaLo, asiaLoBar, false, "SSL Asia L")
 
 // Previous trading-day high / low (added at the day roll)
 var float dayHi = na
 var float dayLo = na
+var int   dayHiBar = na
+var int   dayLoBar = na
 if newDay
     if useHTFLiq and not na(dayHi)
-        bslPrice.push(dayHi)
-        bslBar.push(bar_index)
-        sslPrice.push(dayLo)
-        sslBar.push(bar_index)
-    dayHi := high
-    dayLo := low
+        f_addLevel(bslPrice, bslBar, bslLine, dayHi, dayHiBar, true, "BSL PDH")
+        f_addLevel(sslPrice, sslBar, sslLine, dayLo, dayLoBar, false, "SSL PDL")
+    dayHi    := high
+    dayLo    := low
+    dayHiBar := bar_index
+    dayLoBar := bar_index
 else
-    dayHi := math.max(nz(dayHi, high), high)
-    dayLo := math.min(nz(dayLo, low), low)
+    if na(dayHi) or high > dayHi
+        dayHi    := high
+        dayHiBar := bar_index
+    if na(dayLo) or low < dayLo
+        dayLo    := low
+        dayLoBar := bar_index
 
 // Drop stale levels
 while bslBar.size() > 0 and bar_index - bslBar.first() > liqAge
     bslBar.shift()
     bslPrice.shift()
+    f_endLine(bslLine.shift(), false)
 while sslBar.size() > 0 and bar_index - sslBar.first() > liqAge
     sslBar.shift()
     sslPrice.shift()
+    f_endLine(sslLine.shift(), false)
 
 // Sweep detection (wick through an untouched level)
 bool bslSwept = false
@@ -229,12 +272,14 @@ if bslPrice.size() > 0
             bslSwept := true
             bslPrice.remove(i)
             bslBar.remove(i)
+            f_endLine(bslLine.remove(i), true)
 if sslPrice.size() > 0
     for i = sslPrice.size() - 1 to 0
         if low < sslPrice.get(i)
             sslSwept := true
             sslPrice.remove(i)
             sslBar.remove(i)
+            f_endLine(sslLine.remove(i), true)
 
 // ──────────────────────────── Internal structure ───────────────────────────
 var float lastSH = na
@@ -437,8 +482,29 @@ if flatAtEnd and not inTradeSess and strategy.position_size != 0
     strategy.close_all(comment = "Session end")
 
 // ──────────────────────────────── Visuals ──────────────────────────────────
-bgcolor(showSess and useAsia and inAsia ? color.new(color.purple, 92) : na, title = "Asia session")
-bgcolor(showSess and useNY and inNY ? color.new(color.blue, 92) : na, title = "NY session")
+// Session boxes: start to end of each session, high to low
+f_sessBox(box b, bool inS, bool inSPrev, color c, string txt) =>
+    box out = b
+    if inS and not inSPrev
+        out := box.new(bar_index, high, bar_index, low, border_color = color.new(c, 30), bgcolor = color.new(c, 90),
+             text = txt, text_size = size.small, text_color = c, text_halign = text.align_left, text_valign = text.align_top)
+    else if inS and not na(b)
+        box.set_right(b, bar_index)
+        box.set_top(b, math.max(box.get_top(b), high))
+        box.set_bottom(b, math.min(box.get_bottom(b), low))
+    out
+
+bool inAsiaPrev = inAsia[1]
+bool inNYPrev   = inNY[1]
+var box asiaBox = na
+var box nyBox   = na
+if showSessBox and useAsia
+    asiaBox := f_sessBox(asiaBox, inAsia, inAsiaPrev, asiaCol, "Asia")
+if showSessBox and useNY
+    nyBox := f_sessBox(nyBox, inNY, inNYPrev, nyCol, "New York")
+
+bgcolor(showSess and useAsia and inAsia ? color.new(asiaCol, 92) : na, title = "Asia session")
+bgcolor(showSess and useNY and inNY ? color.new(nyCol, 92) : na, title = "NY session")
 plotshape(bslSwept, "BSL sweep", shape.xcross, location.abovebar, color.new(color.red, 0), size = size.tiny)
 plotshape(sslSwept, "SSL sweep", shape.xcross, location.belowbar, color.new(color.green, 0), size = size.tiny)
 
