@@ -671,9 +671,9 @@ void ProcessBar(const bool live)
       double fTop = 0, fBot = 0; int fK = -1;
       bool fvgOK  = FindFVG(false, d, minFvg, fTop, fBot, fK);
       int  obOff  = LastCandle(d, InpObDepth, true);                     // last up-close candle before the drop
-      int  brkOff = LastCandle(Off(g_bearMssT), InpBrkDepth, true);      // up-close candle in the broken swing low
+      int  brkOff = LastCandle(Off(g_bearMssT), InpBrkDepth, false);     // SELL breaker: bearish candle at the broken swing low
       bool brkOK  = false; double brkTop = 0, brkBot = 0;
-      int  brkOld = BreakerZone(brkOff, true, brkTop, brkBot);         // body to body, incl. continuation candles
+      int  brkOld = BreakerZone(brkOff, false, brkTop, brkBot);         // body to body, incl. continuation candles
       if(brkOff >= 0)
          brkOK = brkBot > R[b].close && brkBot < g_bearExt && BreakerInSession(brkOff, brkOld);
       bool obOK = obOff >= 0;
@@ -713,9 +713,9 @@ void ProcessBar(const bool live)
       double fTop = 0, fBot = 0; int fK = -1;
       bool fvgOK  = FindFVG(true, d, minFvg, fTop, fBot, fK);
       int  obOff  = LastCandle(d, InpObDepth, false);                    // last down-close candle before the rally
-      int  brkOff = LastCandle(Off(g_bullMssT), InpBrkDepth, false);     // down-close candle in the broken swing high
+      int  brkOff = LastCandle(Off(g_bullMssT), InpBrkDepth, true);      // BUY breaker: bullish candle at the broken swing high
       bool brkOK  = false; double brkTop = 0, brkBot = 0;
-      int  brkOld = BreakerZone(brkOff, false, brkTop, brkBot);         // body to body, incl. continuation candles
+      int  brkOld = BreakerZone(brkOff, true, brkTop, brkBot);         // body to body, incl. continuation candles
       if(brkOff >= 0)
          brkOK = brkTop < R[b].close && brkTop > g_bullExt && BreakerInSession(brkOff, brkOld);
       bool obOK = obOff >= 0;

@@ -8,6 +8,7 @@
 //  SELL : buy-side liquidity (old high) is swept → price reverses → bearish MSS
 //         (close below the last swing low) → the MSS leg must contain a bearish
 //         FVG AND a bearish order block or breaker block.
+//  BREAKER: sell = bearish candle(s), buy = bullish candle(s), formed inside the session.
 //  ENTRY: limit order at the breaker-block body (if a breaker exists; same-colour
 //         continuation candles are merged into it, body to body), otherwise at
 //         the FVG midpoint.
@@ -421,10 +422,10 @@ int bullMOff = bullArmed ? bar_index - bullMssBar : -1
 [ufTop, ufBot, ufK] = f_fvg(true, bullD, minFvg)
 int bObOff  = f_lastCandle(bearD, obDepth, true)          // bear OB: last up-close candle before the drop
 int uObOff  = f_lastCandle(bullD, obDepth, false)         // bull OB: last down-close candle before the rally
-int bBrkOff = f_lastCandle(bearMOff, brkDepth, true)      // bear breaker: up-close candle in the broken swing low
-int uBrkOff = f_lastCandle(bullMOff, brkDepth, false)     // bull breaker: down-close candle in the broken swing high
-[bBrkTop, bBrkBot, bBrkOld, bBrkIn] = f_breakerZone(bBrkOff, true, brkRun, inTradeSess)    // body to body, incl. continuation candles
-[uBrkTop, uBrkBot, uBrkOld, uBrkIn] = f_breakerZone(uBrkOff, false, brkRun, inTradeSess)
+int bBrkOff = f_lastCandle(bearMOff, brkDepth, false)     // SELL breaker: bearish (down-close) candle at the broken swing low
+int uBrkOff = f_lastCandle(bullMOff, brkDepth, true)      // BUY breaker: bullish (up-close) candle at the broken swing high
+[bBrkTop, bBrkBot, bBrkOld, bBrkIn] = f_breakerZone(bBrkOff, false, brkRun, inTradeSess)   // bearish candles, body to body
+[uBrkTop, uBrkBot, uBrkOld, uBrkIn] = f_breakerZone(uBrkOff, true, brkRun, inTradeSess)    // bullish candles, body to body
 float bObHi = high[math.max(bObOff, 0)]
 float bObLo = low[math.max(bObOff, 0)]
 float uObHi = high[math.max(uObOff, 0)]

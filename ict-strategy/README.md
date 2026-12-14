@@ -44,7 +44,7 @@ If there's no breaker, the entry is the **FVG midpoint**: (candle 1 edge + candl
 * **Breakeven:** once a trade is 10 points in profit, the stop moves to the entry price, so the trade can no longer lose (apart from spread or slippage). It moves once and is not trailed further. "Breakeven offset" can place it slightly beyond entry, e.g. 0.3 points to cover spread.
 * **Unfilled orders are cancelled** when the session ends, after 24 bars, or if price reaches the target before the entry fills.
 
-**Example (from the sell diagram):** the breaker is two up-close candles, marked body to body from 2649.00 to 2651.00. The entry is a sell limit at 2649.00, the bottom of that zone. The sweep high is 2662.50, which is 13.5 points away, so the stop goes at 2662.50. The target is 2649.00 − 15 = 2634.00. When price reaches 2639.00 (+10 points), the stop moves from 2662.50 to 2649.00. If the sweep high had been at 2670, which is 21 points away, the stop would be capped at 2649 + 15 = 2664.00.
+**Example (from the sell diagram):** the breaker is two bearish (down-close) candles at the swing low, marked body to body from 2649.00 to 2651.00. The entry is a sell limit at 2649.00, the bottom of that zone. The sweep high is 2662.50, which is 13.5 points away, so the stop goes at 2662.50. The target is 2649.00 − 15 = 2634.00. When price reaches 2639.00 (+10 points), the stop moves from 2662.50 to 2649.00. If the sweep high had been at 2670, which is 21 points away, the stop would be capped at 2649 + 15 = 2664.00.
 
 ## Install on MetaTrader 5
 1. In MT5, go to **File → Open Data Folder → MQL5 → Experts** and copy `ICT_Sweep_MSS_XAUUSD_MGC.mq5` there.
@@ -124,7 +124,7 @@ So 15-point TP/SL means 15 pips on forex and 15.00 of price elsewhere. Choose **
 * **MSS (market structure shift):** a candle closes beyond the last short-term swing point (2 bars on each side) that formed before the sweep.
 * **FVG (fair value gap):** a 3-candle gap inside the MSS move, at least 0.5 points wide, whose midpoint hasn't been traded through yet. If there is more than one, the most recent is used.
 * **Order block:** for a sell, the last up-close candle before the drop from the sweep high. For a buy, the last down-close candle before the rally from the sweep low.
-* **Breaker block** (ICT's definition): for a sell, the up-close candle in the swing low that the MSS broke. For a buy, the down-close candle in the swing high that the MSS broke.
+* **Breaker block:** for a sell, the **bearish** (down-close) candle at the swing low that the MSS broke. For a buy, the **bullish** (up-close) candle at the swing high that the MSS broke. It must form inside the Asia or New York session.
   * **Continuation candles:** if that candle has same-colour candles right before it, they're all merged into one breaker. The zone runs **body to body**, from the lowest body to the highest body of the group, ignoring wicks. Up to 5 candles are merged; you can change this with "Max candles in breaker".
   * **Entry:** at the edge of the merged zone that price reaches first. For a sell, that's the bottom of the lowest body; for a buy, the top of the highest body.
 
