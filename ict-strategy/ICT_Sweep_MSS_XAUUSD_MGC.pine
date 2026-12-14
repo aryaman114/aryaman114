@@ -536,8 +536,6 @@ if showSessBox and useNY
 
 bgcolor(showSess and useAsia and inAsia ? color.new(asiaCol, 92) : na, title = "Asia session")
 bgcolor(showSess and useNY and inNY ? color.new(nyCol, 92) : na, title = "NY session")
-plotshape(bslSwept, "BSL sweep", shape.xcross, location.abovebar, color.new(color.red, 0), size = size.tiny)
-plotshape(sslSwept, "SSL sweep", shape.xcross, location.belowbar, color.new(color.green, 0), size = size.tiny)
 
 if showDraw and placed
     color dc = setupDir == 1 ? color.teal : color.red

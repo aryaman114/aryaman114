@@ -77,7 +77,7 @@ TradingView only sees the high and low of each candle, so it moves the stop to b
 * **BSL / SSL lines:**
   * Each untouched liquidity level is drawn as a line from the candle that made it, extending right. BSL lines (old highs) are red; SSL lines (old lows) are green.
   * Labels show the type: `BSL` / `SSL` for swing points, `Asia H` / `Asia L` for the Asia range, `PDH` / `PDL` for the previous day's high/low.
-  * When a level is swept, its line stops at the sweep candle and turns dotted. An ✕ marks the sweep.
+  * When a level is swept, its line stops at the sweep candle and turns dotted.
 * Colours, and turning each drawing on or off, are under **Visuals** in the settings.
 
 ## Main inputs (both versions)
