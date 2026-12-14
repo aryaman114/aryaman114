@@ -1,65 +1,86 @@
 # ICT Sweep → MSS → FVG / OB / Breaker (XAUUSD & MGC, 5-minute)
 
-A TradingView **Pine Script v6 strategy**, `ICT_Sweep_MSS_XAUUSD_MGC.pine`, with buy and sell setups.
+An ICT strategy that takes both buy and sell setups on gold, in two versions:
 
-## How to load it
-1. Open a **5-minute** chart of `XAUUSD` (e.g. OANDA:XAUUSD) or `MGC1!` (COMEX micro gold).
-2. Open Pine Editor, paste the file, click **Add to chart**.
-3. Open the Strategy Tester to see the backtest. To get alerts, create an alert on the strategy (order fills) or use the "SELL/BUY limit" `alert()` messages.
+| File | Platform |
+|---|---|
+| `ICT_Sweep_MSS_XAUUSD_MGC.mq5` | MetaTrader 5 Expert Advisor |
+| `ICT_Sweep_MSS_XAUUSD_MGC.pine` | TradingView Pine Script v6 strategy |
+| `images/sell_setup.png`, `images/buy_setup.png` | Diagrams of the entry, stop loss and target |
 
-## MetaTrader 5 version
-The same strategy is available as an MT5 Expert Advisor: `ICT_Sweep_MSS_XAUUSD_MGC.mq5`.
+## Entry, stop loss and target
 
-1. In MT5, go to **File → Open Data Folder → MQL5 → Experts** and copy the `.mq5` file there.
-2. Open it in MetaEditor (F4) and press **Compile** (F7).
-3. Attach it to a **M5** chart of XAUUSD (or MGC if your broker offers it), and enable **Algo Trading**.
-4. To backtest it, use the Strategy Tester with the "Every tick based on real ticks" or "1 minute OHLC" model.
+### SELL setup
+![Sell setup](images/sell_setup.png)
 
-**Set this input first: "Broker server time minus New York time".** MT5 runs on your broker's server clock, so the EA needs this offset to find the sessions.
-* Most brokers run on GMT+2 in winter and GMT+3 in summer, which is **7 hours ahead of New York** all year. That's the default.
-* To check yours, compare the time in Market Watch with the current New York time.
-* The info panel on the chart shows the New York time the EA is using, so you can confirm it's right.
+### BUY setup
+![Buy setup](images/buy_setup.png)
 
-MT5-specific behaviour:
-* **Points:** in the EA, "point" means a **$1.00 price move**, not MT5's internal `_Point` (0.01 on gold).
-* **Market fill:** if price is already at or through the entry when the setup confirms, the EA enters at market with the same SL and TP. This matches TradingView, which fills such orders at the bar open.
-* **Trade count:** trades per day are counted from your deal history, so the count survives a restart. If the EA is restarted, it also picks up its own unfilled order again.
-* **Warm-up:** on start, the EA replays the last 1,000 bars to rebuild the liquidity levels before it trades.
-* **Max risk:** the default **Auto** mode checks risk in **points on XAUUSD** (150 points) and in **account currency on other symbols** such as MGC ($150, using `OrderCalcProfit` so your broker's real contract size is used).
+## Rules
 
-## Rules implemented
-
-| Step | SELL setup | BUY setup |
+| Step | SELL | BUY |
 |---|---|---|
 | 1. Liquidity sweep | Wick above an untouched old high (swing high, Asia high or previous-day high) | Wick below an untouched old low (swing low, Asia low or previous-day low) |
-| 2. Reverse + MSS | Close below the last internal swing low before the sweep, within 24 bars | Close above the last internal swing high before the sweep, within 24 bars |
-| 3. Confluence in the MSS leg | Bearish FVG **and** (bearish order block **or** bearish breaker) | Bullish FVG **and** (bullish order block **or** bullish breaker) |
-| 4. Entry (limit) | Breaker body (lower edge) if a breaker exists, else FVG midpoint | Breaker body (upper edge) if a breaker exists, else FVG midpoint |
-| 5. Stop loss | Sweep swing high. Capped at 15 points | Sweep swing low. Capped at 15 points |
+| 2. Reverse + MSS | Within 24 bars, a candle closes below the last swing low before the sweep | Within 24 bars, a candle closes above the last swing high before the sweep |
+| 3. Confluence in the MSS move | Bearish FVG **and** (bearish order block **or** bearish breaker) | Bullish FVG **and** (bullish order block **or** bullish breaker) |
+| 4. Entry (limit order) | Breaker body (lower edge) if there is a breaker, otherwise FVG midpoint | Breaker body (upper edge) if there is a breaker, otherwise FVG midpoint |
+| 5. Stop loss | Sweep swing high. If that is more than 15 points away, the stop is entry + 15 | Sweep swing low. If that is more than 15 points away, the stop is entry − 15 |
 | 6. Target | Entry − 15 points | Entry + 15 points |
 
-* **Sessions:** a setup is only placed, and only fills, during the Asia session (default 20:00–24:00 New York time) or the New York session (default 07:00–11:00). Unfilled orders are cancelled when the session ends. Both sessions can be changed in the inputs.
-* **Max 2 trades per day.** The day starts at 18:00 New York time (the CME gold day roll).
-* **1 lot / contract per trade**, one position at a time.
-* **Max risk 150 per trade.** A setup whose stop would risk more is skipped.
-* An unfilled order is also cancelled after 24 bars, or if price reaches the target without filling it.
+**Trade management**
+* **Sessions:** trades are only placed and filled during Asia (20:00–24:00 New York time) or New York (07:00–11:00 New York time). Both windows can be changed in the inputs.
+* **Max 2 trades per day.** The trading day starts at 18:00 New York time.
+* **1 lot / contract per trade**, one trade open at a time.
+* **Max risk 150 per trade.** On XAUUSD this is measured in points (150 points); on other symbols such as MGC it is measured in account currency ($150). A setup that breaks the limit is skipped.
+* **Unfilled orders are cancelled** when the session ends, after 24 bars, or if price reaches the target before the entry fills.
+
+**Example (from the sell diagram):** the entry is a sell limit at 2649.00, the bottom of the breaker body. The sweep high is 2662.50, which is 13.5 points away, so the stop goes at 2662.50. The target is 2649.00 − 15 = 2634.00. If the sweep high had been at 2670, which is 21 points away, the stop would be capped at 2649 + 15 = 2664.00.
+
+## Install on MetaTrader 5
+1. In MT5, go to **File → Open Data Folder → MQL5 → Experts** and copy `ICT_Sweep_MSS_XAUUSD_MGC.mq5` there.
+2. Open it in MetaEditor (F4) and press **Compile** (F7).
+3. Attach it to an **XAUUSD M5** chart and turn on **Algo Trading**.
+4. To backtest it, open the Strategy Tester and pick the "Every tick based on real ticks" or "1 minute OHLC" model.
+
+**Set "Broker server time minus New York time" first.** MT5 runs on your broker's server clock, so the EA needs this to find the sessions.
+* The default is **7**. That's right for most brokers whose server is on GMT+2 in winter and GMT+3 in summer.
+* To check yours, compare the time in Market Watch with the current New York time.
+* The panel on the chart shows the New York time the EA is using.
+
+**How the MT5 version behaves**
+* **Points:** 1 point means a **$1.00 move in the gold price**, not MT5's internal point (0.01).
+* **Entry already passed:** if price is already at or past the entry when the setup confirms, the EA enters at market with the same stop loss and target.
+* **Restarts:** trades per day are counted from your account history. After a restart, the EA also picks up its own unfilled order again.
+* **Start-up:** when attached, the EA reads the last 1,000 bars to find old highs and lows before it trades.
+* Every setup it places or skips is printed in the **Experts** tab, along with the reason.
+
+## Install on TradingView
+1. Open a **5-minute** chart of `XAUUSD` (e.g. OANDA:XAUUSD) or `MGC1!` (COMEX micro gold).
+2. Open the Pine Editor, paste the `.pine` file and click **Add to chart**.
+3. The results appear in the Strategy Tester. For XAUUSD, set **Units per lot = 100**, because TradingView trades XAUUSD in ounces.
+
+## Main inputs (both versions)
+
+| Input | Default |
+|---|---|
+| Asia session (New York time) | 20:00–24:00 |
+| New York session (New York time) | 07:00–11:00 |
+| Take profit | 15 points |
+| Max stop loss | 15 points |
+| Lots per trade | 1 |
+| Max risk per trade | 150 |
+| Max risk measured in | **Auto** (points on XAUUSD, account currency otherwise) |
+| Max trades per day | 2 |
+| Max bars from sweep to MSS | 24 |
+| Cancel unfilled entry after | 24 bars |
+| Min FVG size | 0.5 points |
 
 ## Definitions used
+* **Liquidity:** untouched swing highs/lows (5 bars on each side), plus the Asia range high/low and the previous day's high/low. Levels older than 288 bars (24 hours) are dropped.
+* **MSS (market structure shift):** a candle closes beyond the last short-term swing point (2 bars on each side) that formed before the sweep.
+* **FVG (fair value gap):** a 3-candle gap inside the MSS move, at least 0.5 points wide, whose midpoint hasn't been traded through yet. If there is more than one, the most recent is used.
 * **Order block:** for a sell, the last up-close candle before the drop from the sweep high. For a buy, the last down-close candle before the rally from the sweep low.
 * **Breaker block** (ICT's definition): for a sell, the up-close candle in the swing low that the MSS broke. For a buy, the down-close candle in the swing high that the MSS broke.
-* **FVG:** a 3-candle gap inside the MSS leg, at least 0.5 points, whose midpoint has not been traded through yet. The most recent one is used.
-
-## Settings to check per instrument
-| | MGC | XAUUSD (CFD) |
-|---|---|---|
-| 1 point | $1.00 price move | $1.00 price move |
-| Units per lot | 1 | 100 (TradingView trades XAUUSD in ounces) |
-| $ per point, 1 lot | $10 | $100 |
-| 15-point stop, 1 lot | **$150** | **$1,500** |
-
-With MGC, the 15-point stop on 1 contract is exactly the $150 max risk. With 1 standard lot of XAUUSD, a 15-point stop is $1,500, so on XAUUSD the risk limit is checked in **points** instead.
-
-**Max risk measured in** (both versions) defaults to **Auto**: points on any symbol containing "XAU", account currency on everything else. You can still force **Currency** or **Points**.
 
 ## Not financial advice
-This is a mechanical interpretation of the ICT concepts you described. Backtest it on your own data and forward-test it before risking money.
+This is a mechanical version of the ICT rules described above. Backtest it and run it on a demo account before risking real money.
