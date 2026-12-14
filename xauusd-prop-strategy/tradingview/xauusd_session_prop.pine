@@ -3,6 +3,7 @@
 //  1. Liquidity sweep : price trades through a session high/low or previous-day high/low
 //  2. MSS             : a close through the last swing point, beyond the EMA 14
 //  3. Entry           : when price pulls back and touches the EMA 14 (or FVG / OB limit - see "Entry")
+//                       NY: if price keeps moving after the MSS -> FVG entry, stop at the order block high/low
 //  4. Exits           : 50% partial at 1R (stop to break-even), runner to the opposite liquidity
 //  Filters: bias (default: 15-minute close above EMA 14 = buys only, below = sells only). Risk drops after a losing trade. Max 2 trades per day.
 // Use on XAUUSD, 15-minute chart (the EMA is calculated on the chart timeframe). All session times are New York time.
@@ -45,6 +46,9 @@ minTgtRR  = input.float(1.5, "Liquidity target: min reward:risk", minval = 0.5, 
 maxTgtRR  = input.float(5.0, "Liquidity target: cap at reward:risk", minval = 1.0, step = 0.5, group = grpI)
 tgtBuf    = input.float(0.05, "Liquidity target: exit before the level (ATR x)", minval = 0.0, step = 0.05, group = grpI)
 fvgExpiry = input.int(8, "Cancel unfilled limit after N bars", minval = 1, group = grpI)
+trendFvg  = input.bool(true, "NY: FVG entry + OB stop when price moves continuously", group = grpI, tooltip = "EMA-touch entry only. In the NY killzone, if price keeps falling (sell) / rising (buy) after the MSS instead of pulling back to the EMA, the order moves to the latest displacement FVG and the stop goes to the order block high (sell) / low (buy).")
+trendBars = input.int(3, "Continuous move = N closes in a row", minval = 1, group = grpI, tooltip = "N closes in a row lower (sell) / higher (buy), with the close below a falling EMA (sell) / above a rising EMA (buy).")
+obSlBuf   = input.float(0.0, "Trend FVG entry: stop buffer beyond the OB (ATR x)", minval = 0.0, step = 0.05, group = grpI)
 usePD     = input.bool(true, "Previous-day high/low as liquidity", group = grpI)
 premDisc  = input.bool(false, "Premium/discount filter", group = grpI)
 biasMode  = input.string("M15 EMA", "Bias filter", options = ["M15 EMA", "Daily", "H1 EMA", "Off"], group = grpI, tooltip = "M15 EMA: 15-minute close above the EMA = buy trades only, below = sell trades only.")
@@ -208,6 +212,18 @@ var int dOther   = 0
 var int dPlaced  = 0
 var int dFilled  = 0
 var int dExpired = 0
+var int dTrend   = 0
+// NY trend mode (price moves continuously after the MSS -> FVG entry, stop at the OB)
+var bool  trendMode  = false
+var int   tSwitchBar = 0
+var int   tFvgBar    = 0
+var float tFvgTop    = na
+var float tFvgBot    = na
+var int   tObBar     = 0
+var float tObHi      = na
+var float tObLo      = na
+var float tPostHi    = na
+var float tPostLo    = na
 var bool  ddHit  = false
 var int   ddTime = 0
 var float peakEq = strategy.initial_capital
@@ -488,6 +504,8 @@ if flat and not orderLive and (armShort or armLong)
     obLo := l0
     mssOk := false
     mssBar := 0
+    trendMode := false
+    tFvgBar := 0
     fvgBar := 0
     fvgTop := na
     fvgBot := na
@@ -497,21 +515,64 @@ if flat and not orderLive and (armShort or armLong)
 // 4) place the limit order once sweep + MSS (+ FVG for FVG/OB entries) are in.
 //    EMA touch: placed on the MSS candle's close, then re-priced to the EMA every bar until filled.
 emaLine = ta.ema(close, biasEmaLen)
+
+// NY trend mode. Continuous move: trendBars closes in a row lower (sell) / higher (buy),
+// close below a falling EMA (sell) / above a rising EMA (buy).
+bool runDn = true
+bool runUp = true
+for ti = 0 to trendBars - 1
+    if close[ti] >= close[ti + 1]
+        runDn := false
+    if close[ti] <= close[ti + 1]
+        runUp := false
+trendDn = runDn and close < emaLine and emaLine < emaLine[1]
+trendUp = runUp and close > emaLine and emaLine > emaLine[1]
+// latest displacement FVG since the sweep + the order block that started it
+if setDir != 0 and emaEntry and trendFvg and not trendMode
+    if bar_index - 2 >= sweepBar and (setDir < 0 ? bearFvg : bullFvg)
+        tFvgTop := setDir < 0 ? low[2] : low
+        tFvgBot := setDir < 0 ? high : high[2]
+        tFvgBar := bar_index
+        tPostHi := na
+        tPostLo := na
+        int k0 = 2                       // fallback: FVG candle 1
+        for k = 2 to 7
+            if setDir < 0 ? close[k] > open[k] : close[k] < open[k]
+                k0 := k
+                break
+        tObBar := bar_index - k0
+        tObHi := high[k0]
+        tObLo := low[k0]
+if setDir != 0 and tFvgBar > 0 and bar_index > tFvgBar
+    tPostHi := na(tPostHi) ? high : math.max(tPostHi, high)
+    tPostLo := na(tPostLo) ? low : math.min(tPostLo, low)
+// switch: NY setup, after the MSS, price still moving (no EMA pullback yet) and an FVG exists
+if setDir != 0 and emaEntry and trendFvg and not trendMode and mssOk and setMod == "NY" and tFvgBar > 0 and flat and bar_index - mssBar <= fvgExpiry and (setDir < 0 ? trendDn : trendUp)
+    trendMode := true
+    tSwitchBar := bar_index
+    dTrend += 1
+    if showDraw
+        if tFvgBar != fvgBar
+            liveBoxes.push(box.new(tFvgBar - 2, tFvgTop, bar_index, tFvgBot, border_color = noFill, bgcolor = setDir < 0 ? colFvgBear : colFvgBull, extend = ext, text = "FVG (trend entry)", text_size = size.tiny, text_color = color.gray, text_halign = text.align_left))
+        liveBoxes.push(box.new(tObBar, tObHi, bar_index, tObLo, border_color = noFill, bgcolor = setDir < 0 ? colOBBear : colOBBull, extend = ext, text = "OB (stop)", text_size = size.tiny, text_color = color.gray, text_halign = text.align_left, text_valign = setDir < 0 ? text.align_top : text.align_bottom))
 var array<label> tradeLabels = array.new<label>()
 if setDir != 0 and flat and mssOk and (emaEntry ? true : (fvgBar > 0 and not orderLive))
     isShort = setDir < 0
     firstPlace = not orderLive
-    cBar = emaEntry ? mssBar : fvgBar
+    cBar = trendMode ? tSwitchBar : emaEntry ? mssBar : fvgBar
+    useEma = emaEntry and not trendMode
     // EMA entry: the MSS candle must close on the trade side of the EMA
     emaSideOk = not emaEntry or bar_index != mssBar or (isShort ? close < emaLine : close > emaLine)
     // entry zone: EMA, FVG, or order block (deeper, better price, fewer fills)
     obEntry = entryZone == "Order block"
-    zTop = obEntry ? obHi : fvgTop
-    zBot = obEntry ? obLo : fvgBot
+    zTop = trendMode ? tFvgTop : obEntry ? obHi : fvgTop
+    zBot = trendMode ? tFvgBot : obEntry ? obLo : fvgBot
     // large zone (> largeFvg in price, e.g. $5) -> 50% (CE / mean threshold), else the chosen mode
-    useCE = not emaEntry and (entryMode != "Edge" or (largeFvg > 0 and zTop - zBot > largeFvg))
-    entry = emaEntry ? emaLine : useCE ? (zTop + zBot) / 2 : (isShort ? zBot : zTop)
+    useCE = not useEma and (entryMode != "Edge" or (largeFvg > 0 and zTop - zBot > largeFvg))
+    entry = useEma ? emaLine : useCE ? (zTop + zBot) / 2 : (isShort ? zBot : zTop)
     sl = isShort ? sweepExt + slBuf * atr : sweepExt - slBuf * atr
+    if trendMode       // trend FVG entry: stop at the order block high (sell) / low (buy)
+        sl := isShort ? tObHi + obSlBuf * atr : tObLo - obSlBuf * atr
     risk = isShort ? sl - entry : entry - sl
     if risk > 0 and risk < minSl * atr
         risk := minSl * atr
@@ -544,7 +605,7 @@ if setDir != 0 and flat and mssOk and (emaEntry ? true : (fvgBar > 0 and not ord
     eqm = (sweepExt + legOpp) / 2
     pdOk = not premDisc or (isShort ? entry >= eqm : entry <= eqm)
     biasOk = biasMode == "Off" or (biasNow == 0 ? (biasMode == "Daily" and tradeNeut) : (isShort ? biasNow < 0 : biasNow > 0))
-    untouched = emaEntry or (isShort ? (na(postHi) or postHi < entry) and (na(postLo) or postLo > tp) : (na(postLo) or postLo > entry) and (na(postHi) or postHi < tp))
+    untouched = trendMode ? (isShort ? (na(tPostHi) or tPostHi < entry) and (na(tPostLo) or tPostLo > tp) : (na(tPostLo) or tPostLo > entry) and (na(tPostHi) or tPostHi < tp)) : emaEntry or (isShort ? (na(postHi) or postHi < entry) and (na(postLo) or postLo > tp) : (na(postLo) or postLo > entry) and (na(postHi) or postHi < tp))
     priceOk = isShort ? close < entry : close > entry
     q = risk > 0 ? qtyFor(risk, riskNow) : 0.0
     kzOn = setMod == "ASIA" ? asiaOk : nyOk
@@ -563,8 +624,8 @@ if setDir != 0 and flat and mssOk and (emaEntry ? true : (fvgBar > 0 and not ord
         tgtName := tName
         if showDraw
             pp = isShort ? entry - partialR * risk : entry + partialR * risk
-            eTxt = (isShort ? "SELL limit " : "BUY limit ") + (emaEntry ? "EMA" + str.tostring(biasEmaLen) + " touch " : (obEntry ? "OB " : "FVG ") + (useCE ? "50% " : "edge ")) + str.tostring(entry, format.mintick)
-            sTxt = "SL " + str.tostring(sl, format.mintick)
+            eTxt = (isShort ? "SELL limit " : "BUY limit ") + (useEma ? "EMA" + str.tostring(biasEmaLen) + " touch " : (trendMode ? "FVG trend " : obEntry ? "OB " : "FVG ") + (useCE ? "50% " : "edge ")) + str.tostring(entry, format.mintick)
+            sTxt = "SL " + (trendMode ? (isShort ? "OB high " : "OB low ") : "") + str.tostring(sl, format.mintick)
             tTxt = "TP " + tName + " " + str.tostring(tp, format.mintick)
             pTxt = "Partial " + str.tostring(partialPct) + "% at " + str.tostring(partialR) + "R, SL to BE"
             if firstPlace
@@ -645,13 +706,13 @@ if not ddHit and (peakEq - strategy.equity) / peakEq * 100 >= maxDDPct
         label.new(bar_index, high, "Max drawdown " + str.tostring(maxDDPct) + "% reached" + (stopAtDD ? " - trading stopped" : ""), style = label.style_label_down, color = color.new(#7c3aed, 0), textcolor = color.white, size = size.small)
 
 if showDiag and barstate.islast
-    var table tb = table.new(position.top_right, 2, 14, bgcolor = color.new(#0b1220, 10), border_color = color.new(#334155, 0), border_width = 1, frame_color = color.new(#334155, 0), frame_width = 1)
+    var table tb = table.new(position.top_right, 2, 15, bgcolor = color.new(#0b1220, 10), border_color = color.new(#334155, 0), border_width = 1, frame_color = color.new(#334155, 0), frame_width = 1)
     tfOk = timeframe.period == "15"
-    rows = array.from("Chart timeframe", "Point value", "Liquidity sweeps", "MSS confirmed", "Skip: MSS not beyond EMA", "Skip: bias", "Skip: stop > max SL", "Skip: size rounds to 0", "Skip: other", "Orders placed", "Filled (trades)", "No EMA touch / cancelled", "Max drawdown")
-    vals = array.from(timeframe.period + (tfOk ? " OK" : "  -> use 15"), str.tostring(syminfo.pointvalue), str.tostring(dSweep), str.tostring(dMss), str.tostring(dEmaSide), str.tostring(dBias), str.tostring(dWide), str.tostring(dQty), str.tostring(dOther), str.tostring(dPlaced), str.tostring(dFilled), str.tostring(dExpired), ddHit ? ("hit " + str.format_time(ddTime, "yyyy-MM-dd", TZ) + (stopAtDD ? " (stopped)" : "")) : "not hit")
+    rows = array.from("Chart timeframe", "Point value", "Liquidity sweeps", "MSS confirmed", "Skip: MSS not beyond EMA", "Skip: bias", "Skip: stop > max SL", "Skip: size rounds to 0", "Skip: other", "Orders placed", "Filled (trades)", "No EMA touch / cancelled", "NY trend -> FVG entry", "Max drawdown")
+    vals = array.from(timeframe.period + (tfOk ? " OK" : "  -> use 15"), str.tostring(syminfo.pointvalue), str.tostring(dSweep), str.tostring(dMss), str.tostring(dEmaSide), str.tostring(dBias), str.tostring(dWide), str.tostring(dQty), str.tostring(dOther), str.tostring(dPlaced), str.tostring(dFilled), str.tostring(dExpired), str.tostring(dTrend), ddHit ? ("hit " + str.format_time(ddTime, "yyyy-MM-dd", TZ) + (stopAtDD ? " (stopped)" : "")) : "not hit")
     table.cell(tb, 0, 0, "Diagnostics", text_color = color.white, text_size = size.small)
     table.cell(tb, 1, 0, "", text_size = size.small)
     for i = 0 to rows.size() - 1
-        bad = (i == 0 and not tfOk) or (i == 7 and dQty > 0) or (i == 12 and ddHit and stopAtDD)
+        bad = (i == 0 and not tfOk) or (i == 7 and dQty > 0) or (i == 13 and ddHit and stopAtDD)
         table.cell(tb, 0, i + 1, rows.get(i), text_color = color.new(#cbd5e1, 0), text_size = size.small, text_halign = text.align_left)
         table.cell(tb, 1, i + 1, vals.get(i), text_color = bad ? color.new(#f87171, 0) : color.white, text_size = size.small, text_halign = text.align_right)

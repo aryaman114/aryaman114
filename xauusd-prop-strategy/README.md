@@ -22,7 +22,7 @@ Every trade is taken inside the **Asia or New York killzone** and follows the sa
 
 1. **Liquidity sweep:** price trades through a level where stops sit (a session high/low or the previous day's high/low).
 2. **Market structure shift (MSS):** price reverses and a candle **closes through the last swing point** in the other direction **and beyond the 15-minute EMA 14**. That close sets the direction: above the EMA → **buy only**, below → **sell only**.
-3. **Entry: pullback to the EMA 14.** After the MSS, price usually pulls back. The trade is entered when price **touches the EMA 14**.
+3. **Entry: pullback to the EMA 14.** After the MSS, price usually pulls back. The trade is entered when price **touches the EMA 14**. In the NY killzone, if price keeps moving without pulling back, the entry moves to the latest **FVG** with the stop at the **order block** (see [NY trend entry](#ny-trend-entry-price-keeps-moving--fvg-entry-stop-at-the-order-block)).
 4. **Exits:** stop beyond the sweep's extreme. **50% partial at 1R** and the stop moves to break-even. The **runner targets the opposite liquidity**.
 
 | Killzone (New York time) | Liquidity it hunts | Close all trades at |
@@ -100,6 +100,23 @@ Read from **yesterday's daily candle**:
 6. **Exits:**
    - **50% partial at 1R**, then the stop moves to break-even.
    - **Runner** goes to the **nearest untaken buy-side liquidity** above (Asia H, London H, NY H or PDH), with the same 1.5R minimum, 5R cap and 2R fallback.
+
+### NY trend entry: price keeps moving → FVG entry, stop at the order block
+
+In the **New York killzone**, a strong move often runs straight down (or up) after the MSS and never pulls back to the EMA 14, so the EMA order is missed. When that happens the setup switches to an **FVG entry**:
+
+| | Sell (price falling continuously) | Buy (price rising continuously) |
+|---|---|---|
+| **Trigger** | After the MSS, **3 closes in a row each lower** than the one before, the close **below the EMA 14** and the EMA **falling** | 3 closes in a row each higher, the close above a **rising** EMA 14 |
+| **Entry** | Sell limit at the **latest bearish FVG** in the move: its bottom edge, or its 50% if the FVG is taller than $5 | Buy limit at the latest bullish FVG: its top edge, or its 50% if taller than $5 |
+| **Stop loss** | **High of the order block**: the last up-close candle before that FVG's displacement (up to 5 candles back from FVG candle 1; FVG candle 1 if there is none) | **Low of the order block**: the last down-close candle before the displacement |
+| **Exits** | Same as always: 50% at 1R, stop to break-even, runner to the opposite liquidity | Same |
+
+- The switch only happens **before the EMA order fills**, within 8 candles of the MSS. Once switched, the setup stays an FVG trade. It is cancelled if price doesn't return to the FVG within 8 candles of the switch, or when the killzone ends.
+- The FVG must still be untouched, and the bias, min/max stop (0.3–4 ATR) and risk rules still apply. Position size is based on the OB stop, which is usually tighter, so the lot size is bigger for the same 0.5% risk.
+- **Asia is not affected.** It always uses the EMA-touch entry.
+- **On the chart:** an *FVG (trend entry)* box, an *OB (stop)* box, and the labels `SELL limit FVG trend edge …` and `SL OB high …` (`BUY` / `OB low` for buys).
+- **Settings:** `InpTrendFVG`, `InpTrendBars` (3) and `InpTrendOBBufATR` (stop buffer beyond the OB, default 0) in the EA; *NY: FVG entry + OB stop when price moves continuously*, *Continuous move = N closes in a row* and *Trend FVG entry: stop buffer beyond the OB* in TradingView. Turn it off to always use the EMA touch.
 
 **For both setups:**
 - The EMA limit is **cancelled** if price doesn't touch the EMA within **8 candles (2 h)** of the MSS (`InpFVGExpiryBars` / *Cancel unfilled limit after N bars*), if price reaches the target first, or when the killzone ends.
@@ -215,6 +232,7 @@ The script shows a **Diagnostics** panel (top right) that counts every step. Eac
 | Skip: MSS not beyond EMA | MSS candles close on the wrong side of the EMA 14 | Expected; this is the EMA filter |
 | Skip: stop > max SL | The EMA is too far from the sweep | Raise *Max SL distance* (default 4 ATR) |
 | No EMA touch / cancelled | Price never pulled back to the EMA within 8 candles | Raise *Cancel unfilled limit after N bars* |
+| NY trend -> FVG entry | How many NY setups switched to the FVG entry with the OB stop | Lower *Continuous move = N closes in a row* for more switches, raise it for fewer |
 | Max drawdown | "hit … (stopped)" | The 8% drawdown was reached and trading stopped. *Stop trading for good after max drawdown* is **off** by default in TradingView so later entries stay visible |
 
 Also make sure trade markers are on: strategy settings → **Style** → tick **Trades on chart**.
@@ -286,7 +304,7 @@ The EA and the TradingView script mark both zones for you. The rules below are w
 
 | Setting | EA | TradingView | Limit order goes at |
 |---|---|---|---|
-| **EMA touch** (default) | `InpEntryZone = ZONE_EMA` | *Entry = EMA touch* | On the EMA 14, re-priced every candle until price touches it. No FVG needed |
+| **EMA touch** (default) | `InpEntryZone = ZONE_EMA` | *Entry = EMA touch* | On the EMA 14, re-priced every candle until price touches it. No FVG needed. In NY, a continuous move switches it to the latest FVG with the stop at the OB (see section 2) |
 | **FVG** | `InpEntryZone = ZONE_FVG` | *Entry = FVG* | FVG near edge: bottom for a sell, top for a buy |
 | **Order block** | `InpEntryZone = ZONE_OB` | *Entry = Order block* | OB near edge: OB **low** for a sell, OB **high** for a buy |
 

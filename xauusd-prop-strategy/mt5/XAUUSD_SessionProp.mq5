@@ -6,6 +6,8 @@
 //|   2. Market structure shift (MSS) closing beyond the M15 EMA 14  |
 //|   3. Entry when price pulls back and touches the EMA 14          |
 //|      (optional: FVG or order-block limit entry instead)          |
+//|      NY: if price keeps moving after the MSS -> FVG entry,       |
+//|      stop at the order block high (sell) / low (buy)             |
 //|   4. Partial at 1R, runner to the opposite liquidity             |
 //|  Bias: M15 close above EMA 14 = buys, below = sells.             |
 //|  Risk drops after a loss.                                        |
@@ -13,7 +15,7 @@
 //|  news filter, spread filter, trade caps, session flattening.     |
 //+------------------------------------------------------------------+
 #property copyright "aryaman114"
-#property version   "3.10"
+#property version   "3.20"
 #property description "XAUUSD EA: liquidity sweep -> MSS -> EMA 14 pullback entry"
 #property description "built for prop-firm rules. Trades ONLY Asia and NY killzones."
 
@@ -104,6 +106,9 @@ input double          InpMinTargetRR    = 1.5;            // Liquidity target: m
 input double          InpMaxTargetRR    = 5.0;            // Liquidity target: cap at this reward:risk
 input double          InpTargetBufATR   = 0.05;           // Liquidity target: exit just before the level (ATR x)
 input int             InpFVGExpiryBars  = 8;              // Cancel unfilled limit after N bars (8 x M15 = 2 h)
+input bool            InpTrendFVG       = true;           // NY: price moves continuously after the MSS -> FVG entry, stop at the OB
+input int             InpTrendBars      = 3;              // Continuous move = N closes in a row lower (sell) / higher (buy), beyond a falling / rising EMA
+input double          InpTrendOBBufATR  = 0.0;            // Trend FVG entry: stop buffer beyond the OB high / low (ATR x)
 input bool            InpUsePDLevels    = true;           // Previous-day high/low as liquidity
 input bool            InpPremiumDiscount = false;         // Sell only in premium / buy only in discount
 input ENUM_BIAS_MODE  InpBiasMode       = BIAS_M15_EMA;   // Bias filter
@@ -1041,6 +1046,22 @@ bool FVGAt(const MqlRates &r[], const int q, const int dir, const double atr, do
    return false;
   }
 
+// Continuous move at closed bar i: InpTrendBars closes in a row lower (dir<0) / higher (dir>0),
+// and the close is below a falling EMA (sell) / above a rising EMA (buy).
+bool TrendAt(const MqlRates &r[], const int i, const int dir)
+  {
+   int nb = MathMax(1, InpTrendBars);
+   if(i - nb < 0)
+      return false;
+   for(int b = 0; b < nb; b++)
+      if(dir < 0 ? (r[i - b].close >= r[i - b - 1].close) : (r[i - b].close <= r[i - b - 1].close))
+         return false;
+   double e0 = EmaOn(r[i].time), e1 = EmaOn(r[i - 1].time);
+   if(e0 == EMPTY_VALUE || e1 == EMPTY_VALUE)
+      return false;
+   return dir < 0 ? (r[i].close < e0 && e0 < e1) : (r[i].close > e0 && e0 > e1);
+  }
+
 // Final target: nearest untaken opposite liquidity giving at least InpMinTargetRR,
 // capped at InpMaxTargetRR. Falls back to the fixed reward:risk.
 double ChooseTarget(const int dir, const double entry, const double risk, const LiqLevel &lv[],
@@ -1293,6 +1314,61 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
             continue;
         }
 
+      // 4b) NY trend mode: if price keeps moving after the MSS (no pullback to the EMA), the
+      //     entry switches to the latest displacement FVG and the stop goes to the high (sell) /
+      //     low (buy) of the order block that started that FVG's displacement.
+      bool   trend = false;
+      int    tj = -1, tob = -1;
+      double tTop = 0, tBot = 0;
+      if(emaEntry && InpTrendFVG && mod == MOD_NY)
+        {
+         int    lastQ = -1;
+         double qt = 0, qb = 0;
+         int    last = (touch >= 0) ? touch - 1 : n - 1;   // must switch before the EMA order fills
+         for(int i = s + 2; i <= last; i++)
+           {
+            double ft = 0, fb = 0;
+            if(FVGAt(r, i, dir, atr, ft, fb))
+              {
+               lastQ = i;
+               qt    = ft;
+               qb    = fb;
+              }
+            if(i >= m && i - m <= InpFVGExpiryBars && lastQ >= 0 && TrendAt(r, i, dir))
+              {
+               trend = true;
+               cb    = i;              // switch bar
+               tj    = lastQ;
+               tTop  = qt;
+               tBot  = qb;
+               break;
+              }
+           }
+         if(trend)
+           {
+            tob = tj - 2;              // fallback: FVG candle 1
+            for(int i = tj - 2; i >= MathMax(0, tj - 7); i--)
+               if(dir < 0 ? (r[i].close > r[i].open) : (r[i].close < r[i].open))
+                 {
+                  tob = i;
+                  break;
+                 }
+            if(draw)
+              {
+               string tfn = ObjKey("TF", kzStart, tag);
+               DrawRect(tfn, r[tj - 2].time, tTop, InpDrawExtended ? FarRight(kzEnd) : kzEnd, tBot,
+                        dir < 0 ? InpColFVGBear : InpColFVGBull, true);
+               DrawText(tfn + "_t", r[tj - 2].time, tTop, "FVG (trend entry)", clrSilver, ANCHOR_LEFT_LOWER);
+               string ton = ObjKey("TO", kzStart, tag);
+               color  oc  = (dir < 0) ? InpColOBBear : InpColOBBull;
+               DrawRect(ton, r[tob].time, r[tob].high, InpDrawExtended ? FarRight(kzEnd) : kzEnd, r[tob].low, oc, true);
+               DrawText(ton + "_t", r[tob].time, dir < 0 ? r[tob].high : r[tob].low, "OB (stop)", oc,
+                        dir < 0 ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
+              }
+           }
+        }
+      bool useEma = emaEntry && !trend;
+
       // sweep extreme and opposite end of the leg (sweep -> confirmation)
       double ext = (dir < 0) ? r[s].high : r[s].low;
       double opp = (dir < 0) ? r[s].low : r[s].high;
@@ -1304,13 +1380,15 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
 
       // 5) orders
       // entry zone: the FVG, or the order block (deeper, better price, fewer fills)
-      double zTop  = obEntry ? r[ob].high : top;   // (unused with the EMA entry)
-      double zBot  = obEntry ? r[ob].low : bot;
+      double zTop  = trend ? tTop : (obEntry ? r[ob].high : top);   // (unused with the EMA entry)
+      double zBot  = trend ? tBot : (obEntry ? r[ob].low : bot);
       // large zone (> InpLargeFVG in price, e.g. $5) -> 50% (CE / mean threshold), else the chosen mode
-      bool   useCE = !emaEntry && ((InpFVGEntry == FVG_ENTRY_CE) || (InpLargeFVG > 0 && zTop - zBot > InpLargeFVG));
-      double entry = emaEntry ? emaPx : (useCE ? (zTop + zBot) / 2.0 : (dir < 0 ? zBot : zTop));
+      bool   useCE = !useEma && ((InpFVGEntry == FVG_ENTRY_CE) || (InpLargeFVG > 0 && zTop - zBot > InpLargeFVG));
+      double entry = useEma ? emaPx : (useCE ? (zTop + zBot) / 2.0 : (dir < 0 ? zBot : zTop));
       double buf   = InpSLBufferATR * atr;
       double sl    = (dir < 0) ? ext + buf : ext - buf;
+      if(trend)                                     // trend FVG entry: stop at the OB high / low
+         sl = (dir < 0) ? r[tob].high + InpTrendOBBufATR * atr : r[tob].low - InpTrendOBBufATR * atr;
       double risk  = (dir < 0) ? sl - entry : entry - sl;
       if(risk <= 0)
          continue;
@@ -1342,9 +1420,9 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
          DrawLine(en, a, flatEnd, entry, InpColEntry, STYLE_SOLID, 1, InpDrawExtended);
          DrawLine(sn, a, flatEnd, sl, InpColSL, STYLE_SOLID, 1, InpDrawExtended);
          DrawLine(tn, a, flatEnd, tp, InpColTP, STYLE_SOLID, 1, InpDrawExtended);
-         DrawText(en + "_t", a, entry, (dir > 0 ? "BUY limit " : "SELL limit ") + (emaEntry ? StringFormat("EMA%d touch ", InpBiasEMA) : (obEntry ? "OB " : "FVG ") + (useCE ? "50% " : "edge ")) + DoubleToString(entry, _Digits),
+         DrawText(en + "_t", a, entry, (dir > 0 ? "BUY limit " : "SELL limit ") + (useEma ? StringFormat("EMA%d touch ", InpBiasEMA) : (trend ? "FVG trend " : (obEntry ? "OB " : "FVG ")) + (useCE ? "50% " : "edge ")) + DoubleToString(entry, _Digits),
                   InpColEntry, dir > 0 ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
-         DrawText(sn + "_t", a, sl, "SL " + DoubleToString(sl, _Digits), InpColSL,
+         DrawText(sn + "_t", a, sl, "SL " + (trend ? (dir < 0 ? "OB high " : "OB low ") : "") + DoubleToString(sl, _Digits), InpColSL,
                   dir > 0 ? ANCHOR_LEFT_UPPER : ANCHOR_LEFT_LOWER);
          DrawText(tn + "_t", a, tp, "TP " + tname + " " + DoubleToString(tp, _Digits), InpColTP,
                   dir > 0 ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
@@ -1359,12 +1437,12 @@ bool FindSetup(const int mod, const datetime kzStart, IctSetup &best)
         }
 
       // 6) still valid: not expired, entry not yet touched, target not already hit
-      bool ok = (n - 1 - cb) <= InpFVGExpiryBars && touch < 0;
-      for(int i = cb + 1; i < n && ok; i++)
+      bool ok = (n - 1 - cb) <= InpFVGExpiryBars && (!useEma || touch < 0);
+      for(int i = (trend ? tj : cb) + 1; i < n && ok; i++)
         {
-         if(dir < 0 && ((!emaEntry && r[i].high >= entry) || r[i].low <= tp))
+         if(dir < 0 && ((!useEma && r[i].high >= entry) || r[i].low <= tp))
             ok = false;
-         if(dir > 0 && ((!emaEntry && r[i].low <= entry) || r[i].high >= tp))
+         if(dir > 0 && ((!useEma && r[i].low <= entry) || r[i].high >= tp))
             ok = false;
         }
       if(!ok)
