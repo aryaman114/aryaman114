@@ -34,7 +34,7 @@ An ICT strategy that takes both buy and sell setups on gold, in two versions:
 * **Max risk 150 per trade.** On XAUUSD this is measured in points (150 points); on other symbols such as MGC it is measured in account currency ($150). A setup that breaks the limit is skipped.
 * **Unfilled orders are cancelled** when the session ends, after 24 bars, or if price reaches the target before the entry fills.
 
-**Example (from the sell diagram):** the entry is a sell limit at 2649.00, the bottom of the breaker body. The sweep high is 2662.50, which is 13.5 points away, so the stop goes at 2662.50. The target is 2649.00 − 15 = 2634.00. If the sweep high had been at 2670, which is 21 points away, the stop would be capped at 2649 + 15 = 2664.00.
+**Example (from the sell diagram):** the breaker is two up-close candles, marked body to body from 2649.00 to 2651.00. The entry is a sell limit at 2649.00, the bottom of that zone. The sweep high is 2662.50, which is 13.5 points away, so the stop goes at 2662.50. The target is 2649.00 − 15 = 2634.00. If the sweep high had been at 2670, which is 21 points away, the stop would be capped at 2649 + 15 = 2664.00.
 
 ## Install on MetaTrader 5
 1. In MT5, go to **File → Open Data Folder → MQL5 → Experts** and copy `ICT_Sweep_MSS_XAUUSD_MGC.mq5` there.
@@ -74,6 +74,7 @@ An ICT strategy that takes both buy and sell setups on gold, in two versions:
 | Max bars from sweep to MSS | 24 |
 | Cancel unfilled entry after | 24 bars |
 | Min FVG size | 0.5 points |
+| Max candles in breaker (incl. continuation candles) | 5 |
 
 ## Definitions used
 * **Liquidity:** untouched swing highs/lows (5 bars on each side), plus the Asia range high/low and the previous day's high/low. Levels older than 288 bars (24 hours) are dropped.
@@ -81,6 +82,8 @@ An ICT strategy that takes both buy and sell setups on gold, in two versions:
 * **FVG (fair value gap):** a 3-candle gap inside the MSS move, at least 0.5 points wide, whose midpoint hasn't been traded through yet. If there is more than one, the most recent is used.
 * **Order block:** for a sell, the last up-close candle before the drop from the sweep high. For a buy, the last down-close candle before the rally from the sweep low.
 * **Breaker block** (ICT's definition): for a sell, the up-close candle in the swing low that the MSS broke. For a buy, the down-close candle in the swing high that the MSS broke.
+  * **Continuation candles:** if that candle has same-colour candles right before it, they're all merged into one breaker. The zone runs **body to body**, from the lowest body to the highest body of the group, ignoring wicks. Up to 5 candles are merged; you can change this with "Max candles in breaker".
+  * **Entry:** at the edge of the merged zone that price reaches first. For a sell, that's the bottom of the lowest body; for a buy, the top of the highest body.
 
 ## Not financial advice
 This is a mechanical version of the ICT rules described above. Backtest it and run it on a demo account before risking real money.

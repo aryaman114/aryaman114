@@ -60,6 +60,7 @@ input int    InpMssWindow      = 24;    // Max bars from sweep to MSS
 input double InpMinFvgPts      = 0.5;   // Min FVG size (points)
 input int    InpObDepth        = 10;    // Order block search depth (bars)
 input int    InpBrkDepth       = 5;     // Breaker search depth (bars)
+input int    InpBrkRun         = 5;     // Max candles in breaker (incl. continuation candles)
 input int    InpExpiryBars     = 24;    // Cancel unfilled entry after (bars)
 input int    InpWarmupBars     = 1000;  // History bars replayed at start (builds liquidity map)
 
@@ -232,6 +233,27 @@ int LastCandle(const int fromOff, const int depth, const bool wantUp)
       if(ok) return k;
      }
    return -1;
+  }
+
+// Breaker zone: the breaker candle at offset `off` plus the same-colour continuation
+// candles right before it, measured body to body. Returns the offset of the oldest candle.
+int BreakerZone(const int off, const bool up, double &top, double &bot)
+  {
+   top = 0; bot = 0;
+   int oldest = off;
+   if(off < 0) return -1;
+   for(int k = off; k < off + InpBrkRun; k++)
+     {
+      int i = g_b + k;
+      if(i >= g_rates) break;
+      bool same = up ? (R[i].close > R[i].open) : (R[i].close < R[i].open);
+      if(!same) break;
+      double bt = MathMax(R[i].open, R[i].close), bb = MathMin(R[i].open, R[i].close);
+      top    = (k == off) ? bt : MathMax(top, bt);
+      bot    = (k == off) ? bb : MathMin(bot, bb);
+      oldest = k;
+     }
+   return oldest;
   }
 
 //============================================================ trading helpers
@@ -572,13 +594,9 @@ void ProcessBar(const bool live)
       int  obOff  = LastCandle(d, InpObDepth, true);                     // last up-close candle before the drop
       int  brkOff = LastCandle(Off(g_bearMssT), InpBrkDepth, true);      // up-close candle in the broken swing low
       bool brkOK  = false; double brkTop = 0, brkBot = 0;
+      int  brkOld = BreakerZone(brkOff, true, brkTop, brkBot);         // body to body, incl. continuation candles
       if(brkOff >= 0)
-        {
-         int i = b + brkOff;
-         brkTop = MathMax(R[i].open, R[i].close);
-         brkBot = MathMin(R[i].open, R[i].close);
-         brkOK  = brkBot > R[b].close && brkBot < g_bearExt;
-        }
+         brkOK = brkBot > R[b].close && brkBot < g_bearExt;
       bool obOK = obOff >= 0;
       if(fvgOK && (obOK || brkOK))
         {
@@ -596,7 +614,7 @@ void ProcessBar(const bool live)
                   string why = brkOK ? "Breaker body" : "FVG 50%";
                   if(PlaceEntry(-1, e, sl, tp, why))
                     {
-                     int zi = b + (brkOK ? brkOff : obOff);
+                     int zi = b + (brkOK ? brkOld : obOff);
                      DrawSetup(-1, g_bearMssT, g_bearMss, R[b + fK + 2].time, fTop, fBot, R[zi].time,
                                brkOK ? brkTop : R[zi].high, brkOK ? brkBot : R[zi].low,
                                brkOK ? "Bear breaker" : "Bear OB", e, sl, tp);
@@ -618,13 +636,9 @@ void ProcessBar(const bool live)
       int  obOff  = LastCandle(d, InpObDepth, false);                    // last down-close candle before the rally
       int  brkOff = LastCandle(Off(g_bullMssT), InpBrkDepth, false);     // down-close candle in the broken swing high
       bool brkOK  = false; double brkTop = 0, brkBot = 0;
+      int  brkOld = BreakerZone(brkOff, false, brkTop, brkBot);         // body to body, incl. continuation candles
       if(brkOff >= 0)
-        {
-         int i = b + brkOff;
-         brkTop = MathMax(R[i].open, R[i].close);
-         brkBot = MathMin(R[i].open, R[i].close);
-         brkOK  = brkTop < R[b].close && brkTop > g_bullExt;
-        }
+         brkOK = brkTop < R[b].close && brkTop > g_bullExt;
       bool obOK = obOff >= 0;
       if(fvgOK && (obOK || brkOK))
         {
@@ -642,7 +656,7 @@ void ProcessBar(const bool live)
                   string why = brkOK ? "Breaker body" : "FVG 50%";
                   if(PlaceEntry(1, e, sl, tp, why))
                     {
-                     int zi = b + (brkOK ? brkOff : obOff);
+                     int zi = b + (brkOK ? brkOld : obOff);
                      DrawSetup(1, g_bullMssT, g_bullMss, R[b + fK + 2].time, fTop, fBot, R[zi].time,
                                brkOK ? brkTop : R[zi].high, brkOK ? brkBot : R[zi].low,
                                brkOK ? "Bull breaker" : "Bull OB", e, sl, tp);

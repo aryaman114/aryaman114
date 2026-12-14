@@ -56,6 +56,8 @@ mssWindow  = input.int(24, "Max bars from sweep to MSS", minval = 2, group = grp
 minFvgPts  = input.float(0.5, "Min FVG size (points)", minval = 0, group = grpD)
 obDepth    = input.int(10, "Order block search depth (bars)", minval = 1, group = grpD)
 brkDepth   = input.int(5, "Breaker search depth (bars)", minval = 1, group = grpD)
+brkRun     = input.int(5, "Max candles in breaker (incl. continuation candles)", minval = 1, group = grpD,
+     tooltip = "If the breaker candle has same-colour continuation candles right before it, they are merged into one breaker zone, measured body to body.")
 expiryBars = input.int(24, "Cancel unfilled entry after (bars)", minval = 1, group = grpD)
 
 grpV = "Visuals"
@@ -108,6 +110,22 @@ f_lastCandle(int fromOff, int depth, bool wantUp) =>
             found := k
             break
     found
+
+// Breaker zone: the breaker candle at `off` plus the same-colour continuation candles
+// right before it, measured body to body. Returns [top, bottom, offset of the oldest candle].
+f_breakerZone(int off, bool up, int maxRun) =>
+    float top    = na
+    float bot    = na
+    int   oldest = off
+    if off >= 0
+        for k = off to off + maxRun - 1
+            bool same = up ? close[k] > open[k] : close[k] < open[k]
+            if not same
+                break
+            top    := na(top) ? math.max(open[k], close[k]) : math.max(top, open[k], close[k])
+            bot    := na(bot) ? math.min(open[k], close[k]) : math.min(bot, open[k], close[k])
+            oldest := k
+    [top, bot, oldest]
 
 // ─────────────────────────── Sessions & day ────────────────────────────────
 inAsia      = not na(time(timeframe.period, asiaSess, tz))
@@ -299,9 +317,7 @@ if bearMSS
     [fTop, fBot, fK] = f_fvg(false, d, minFvg)
     int obOff  = f_lastCandle(d, obDepth, true)                    // last up-close candle before the drop
     int brkOff = f_lastCandle(bar_index - bearMssBar, brkDepth, true) // up-close candle in the broken swing low
-    int   bo     = math.max(brkOff, 0)
-    float brkTop = brkOff >= 0 ? math.max(open[bo], close[bo]) : na
-    float brkBot = brkOff >= 0 ? math.min(open[bo], close[bo]) : na
+    [brkTop, brkBot, brkOld] = f_breakerZone(brkOff, true, brkRun)   // body to body, incl. continuation candles
     bool  brkOK  = brkOff >= 0 and brkBot > close and brkBot < bearExt
     bool  fvgOK  = not na(fTop)
     bool  obOK   = obOff >= 0
@@ -322,7 +338,7 @@ if bearMSS
         if brkOK
             dZoneTop := brkTop
             dZoneBot := brkBot
-            dZoneLeft := bar_index - brkOff
+            dZoneLeft := bar_index - brkOld
             dZoneTxt := "Bear breaker"
         else
             dZoneTop := high[math.max(obOff, 0)]
@@ -338,9 +354,7 @@ if bullMSS and not setupOK
     [fTop, fBot, fK] = f_fvg(true, d, minFvg)
     int obOff  = f_lastCandle(d, obDepth, false)                   // last down-close candle before the rally
     int brkOff = f_lastCandle(bar_index - bullMssBar, brkDepth, false) // down-close candle in the broken swing high
-    int   bo     = math.max(brkOff, 0)
-    float brkTop = brkOff >= 0 ? math.max(open[bo], close[bo]) : na
-    float brkBot = brkOff >= 0 ? math.min(open[bo], close[bo]) : na
+    [brkTop, brkBot, brkOld] = f_breakerZone(brkOff, false, brkRun)   // body to body, incl. continuation candles
     bool  brkOK  = brkOff >= 0 and brkTop < close and brkTop > bullExt
     bool  fvgOK  = not na(fTop)
     bool  obOK   = obOff >= 0
@@ -361,7 +375,7 @@ if bullMSS and not setupOK
         if brkOK
             dZoneTop := brkTop
             dZoneBot := brkBot
-            dZoneLeft := bar_index - brkOff
+            dZoneLeft := bar_index - brkOld
             dZoneTxt := "Bull breaker"
         else
             dZoneTop := high[math.max(obOff, 0)]
