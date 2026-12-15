@@ -1,4 +1,4 @@
-# ICT Sweep → MSS → FVG / OB / Breaker (XAUUSD & MGC, 5-minute)
+# ICT Sweep → MSS → FVG or Breaker (XAUUSD & MGC, 5-minute)
 
 An ICT strategy that takes both buy and sell setups on gold, in two versions:
 
@@ -7,7 +7,7 @@ An ICT strategy that takes both buy and sell setups on gold, in two versions:
 | `ICT_Sweep_MSS_XAUUSD_MGC.mq5` | MetaTrader 5 Expert Advisor |
 | `ICT_Sweep_MSS_XAUUSD_MGC.pine` | TradingView Pine Script v6 strategy |
 | `ICTSweepMSS.cs` | NinjaTrader 8 strategy (NinjaScript C#), for MGC / GC futures |
-| `images/sell_setup.png`, `images/buy_setup.png` | Diagrams: entry at the FVG midpoint (breaker as confluence), stop loss, breakeven, target |
+| `images/sell_setup.png`, `images/buy_setup.png` | Diagrams: entry at the FVG midpoint (breaker also present), stop loss, breakeven, target |
 | `images/fvg_sell_setup.png`, `images/fvg_buy_setup.png` | Diagrams: entry at the FVG midpoint with an order block (no breaker), stop loss, breakeven, target |
 
 ## Entry, stop loss and target
@@ -18,8 +18,13 @@ An ICT strategy that takes both buy and sell setups on gold, in two versions:
 ### BUY setup (breaker as confluence)
 ![Buy setup](images/buy_setup.png)
 
-### FVG entry with an order block (no breaker)
-The entry is always the **FVG midpoint**: (candle 1 edge + candle 3 edge) / 2. The breaker or order block is confluence: one of them must be present, but it does not set the entry price.
+### Entry: FVG or breaker, whichever is present
+A setup needs an **FVG or a breaker block** (one of them is enough). The entry uses whichever one is there:
+* **FVG present:** limit at the **FVG midpoint**: (candle 1 edge + candle 3 edge) / 2.
+* **No FVG, breaker present:** limit at the **breaker body** (sell: bottom of the lowest body; buy: top of the highest body).
+* **Both present:** FVG midpoint by default. Set *Entry at = Breaker body* (MT5: `InpBreakerEntry = true`; NinjaTrader: *Prefer breaker body when FVG and breaker*) to use the breaker instead.
+
+An order block is no longer required. It is only drawn when there is an FVG but no breaker.
 
 ![Sell setup, FVG entry](images/fvg_sell_setup.png)
 
@@ -31,8 +36,8 @@ The entry is always the **FVG midpoint**: (candle 1 edge + candle 3 edge) / 2. T
 |---|---|---|
 | 1. Liquidity sweep | Wick above an untouched old high (swing high, Asia high or previous-day high) | Wick below an untouched old low (swing low, Asia low or previous-day low) |
 | 2. Reverse + MSS | Within 24 bars, a candle closes below the last swing low before the sweep | Within 24 bars, a candle closes above the last swing high before the sweep |
-| 3. Confluence in the MSS move | Bearish FVG **and** (bearish order block **or** breaker of **bearish** candles, after the session start) | Bullish FVG **and** (bullish order block **or** breaker of **bullish** candles, after the session start) |
-| 4. Entry (limit order) | **FVG midpoint.** The FVG must be inside the session and within 10 points of the session high | **FVG midpoint.** The FVG must be inside the session and within 10 points of the session low |
+| 3. Entry zone in the MSS move | Bearish FVG **or** breaker of **bearish** candles (after the session start) | Bullish FVG **or** breaker of **bullish** candles (after the session start) |
+| 4. Entry (limit order) | **FVG midpoint** (FVG inside the session, within 10 points of the session high). No FVG: **breaker body bottom** | **FVG midpoint** (FVG inside the session, within 10 points of the session low). No FVG: **breaker body top** |
 | 5. Stop loss | Sweep swing high. If that is more than 15 points away, the stop is entry + 15 | Sweep swing low. If that is more than 15 points away, the stop is entry − 15 |
 | 6. Target | Entry − 15 points | Entry + 15 points |
 | 7. Breakeven | When price reaches entry − 10 points, the stop moves to the entry price | When price reaches entry + 10 points, the stop moves to the entry price |
@@ -126,7 +131,7 @@ The basic rules gave a negative backtest, so the TradingView version has filters
 | Panel row | Setting to loosen if this number is large |
 |---|---|
 | Outside column (sweeps / MSS) | Session times (*Asia session*, *New York session*) |
-| No session FVG or no OB / breaker | *FVG max distance from session high / low* → 15, or *FVG only from candles inside the session* → off |
+| No session FVG and no breaker | *FVG max distance from session high / low* → 15, or *FVG only from candles inside the session* → off |
 | Against HTF bias | Bias timeframe or EMA length, or the bias filter off |
 | MSS candle too small | *MSS candle body at least ATR ×* (Asia or New York column → that session's setting): lower it by 0.1–0.2, or displacement off |
 | Stop wider than 15 pts | Only counts with *Skip capped stops* on |
@@ -149,7 +154,7 @@ Change one setting at a time and keep it only if the **Per week** net points in 
 |---|---|
 | Asia session (New York time) | 20:00–24:00 |
 | New York session (New York time) | 07:00–11:00 |
-| Entry at | **FVG midpoint** (option: breaker body) |
+| Entry at | **FVG midpoint (breaker body if no FVG)**; option: breaker body when both are present |
 | Take profit | 15 points |
 | Max stop loss | 15 points |
 | Lots per trade | 1 |
@@ -181,7 +186,7 @@ Change one setting at a time and keep it only if the **Per week** net points in 
   * If the broken swing formed inside the session, the breaker is the first breaker-colour candle at or before the swing (up to 5 candles back, never before the session's first candle).
   * If the broken swing formed before the session started, the breaker is the first breaker-colour candle after the session start, before the sweep.
   * **Continuation candles:** same-colour candles right next to it (inside the session) are all merged into one breaker. The zone runs **body to body**, from the lowest body to the highest body of the group, ignoring wicks. Up to 5 candles are merged; you can change this with "Max candles in breaker".
-  * **Use:** confluence only by default (the entry is the FVG midpoint). With *Entry at = Breaker body*, the entry is at the edge of the merged zone that price reaches first: for a sell, the bottom of the lowest body; for a buy, the top of the highest body.
+  * **Use:** the entry when there is no FVG (or when both are present and *Entry at = Breaker body*). The entry is at the edge of the merged zone that price reaches first: for a sell, the bottom of the lowest body; for a buy, the top of the highest body.
 
 ## Not financial advice
 This is a mechanical version of the ICT rules described above. Backtest it and run it on a demo account before risking real money.

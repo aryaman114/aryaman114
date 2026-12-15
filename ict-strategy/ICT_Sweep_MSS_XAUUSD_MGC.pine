@@ -1,17 +1,18 @@
 //@version=6
 // ============================================================================
-//  ICT Liquidity Sweep → MSS → FVG + OB / Breaker  |  XAUUSD & MGC  |  5-minute
+//  ICT Liquidity Sweep → MSS → FVG or Breaker  |  XAUUSD & MGC  |  5-minute
 // ----------------------------------------------------------------------------
 //  BUY  : sell-side liquidity (old low) is swept → price reverses → bullish MSS
-//         (close above the last swing high) → the MSS leg must contain a bullish
-//         FVG AND a bullish order block or breaker block.
+//         (close above the last swing high) → a bullish FVG OR a bullish breaker
+//         block must be present.
 //  SELL : buy-side liquidity (old high) is swept → price reverses → bearish MSS
-//         (close below the last swing low) → the MSS leg must contain a bearish
-//         FVG AND a bearish order block or breaker block.
+//         (close below the last swing low) → a bearish FVG OR a bearish breaker
+//         block must be present.
 //  BREAKER: sell = bearish candle(s), buy = bullish candle(s), picked only from candles
 //           after the session start.
-//  ENTRY: limit order at the FVG midpoint (FVG inside the session, near the session
-//         high / low). Option: breaker body instead (breaker = confluence by default).
+//  ENTRY: limit order at whichever is present: the FVG midpoint (FVG inside the
+//         session, near the session high / low), or the breaker body if there is no
+//         FVG. Both present: FVG midpoint (option: breaker body).
 //  STOP : the swing extreme of the sweep (swing low for buys / swing high for
 //         sells). If that is more than 15 points away, the stop is 15 points.
 //  BREAKEVEN: once price moves 10 points in profit, the stop moves to entry.
@@ -44,8 +45,8 @@ grpR = "Risk & trade management"
 ptMode     = input.string("Auto", "Point size", options = ["Auto", "Custom"], group = grpR,
      tooltip = "Auto: 1 point = 1.00 of price on gold, futures, indices, crypto and stocks (XAUUSD 2650.00 → 2651.00); 1 point = 1 pip on forex (EURUSD 0.0001, USDJPY 0.01).\nCustom: use the value below.")
 ptCustom   = input.float(1.0, "Custom point size (price units)", minval = 0.0000001, group = grpR)
-entryAt    = input.string("FVG midpoint", "Entry at", options = ["FVG midpoint", "Breaker body (FVG midpoint if no breaker)"], group = grpR,
-     tooltip = "FVG midpoint: always enter at the 50% of the session FVG; the breaker / order block is confluence only.")
+entryAt    = input.string("FVG midpoint (breaker body if no FVG)", "Entry at", options = ["FVG midpoint (breaker body if no FVG)", "Breaker body (FVG midpoint if no breaker)"], group = grpR,
+     tooltip = "A setup needs an FVG OR a breaker block; the entry uses whichever is present. This only decides which one is used when both are present.")
 tpPts      = input.float(15, "Take profit (points)", minval = 0.1, group = grpR)
 maxSlPts   = input.float(15, "Max stop loss (points)", minval = 0.1, group = grpR)
 slBufPts   = input.float(0.0, "Stop buffer beyond the swing (points)", minval = 0, group = grpR)
@@ -118,7 +119,7 @@ showTable  = input.bool(true, "Show info panel", group = grpV)
 
 // ─────────────────────────────── Helpers ───────────────────────────────────
 qtyUnits = lots * unitsPerLot
-brkEntry = entryAt != "FVG midpoint"
+brkEntry = str.startswith(entryAt, "Breaker")
 
 // Point size for the current instrument
 string tkU    = str.upper(syminfo.ticker)
@@ -268,7 +269,7 @@ newWeek = newDay and dayofweek(tShift, tz) <= dayofweek(tShift[1], tz)
 // (one setup can fail several rules)
 var array<int> cSweep  = array.new<int>(3, 0)   // sweeps that started a setup
 var array<int> cMss    = array.new<int>(3, 0)   // MSS confirmed
-var array<int> rjPat   = array.new<int>(3, 0)   // no FVG near the session high / low, or no OB / breaker
+var array<int> rjPat   = array.new<int>(3, 0)   // no FVG near the session high / low and no breaker
 var array<int> rjBias  = array.new<int>(3, 0)
 var array<int> rjDisp  = array.new<int>(3, 0)
 var array<int> rjStop  = array.new<int>(3, 0)   // stop wider than the max (when skipping capped stops)
@@ -576,9 +577,10 @@ if bearMSS
     bool  brkOK  = brkOff >= 0 and brkBot > close and brkBot < bearExt
     bool  fvgOK  = not na(fTop)
     bool  obOK   = obOff >= 0
-    f_inc(rjPat, curSess, tradeWin and not (fvgOK and (obOK or brkOK)))
-    if fvgOK and (obOK or brkOK)
-        float e = brkOK and brkEntry ? brkBot : (fTop + fBot) / 2      // entry: FVG midpoint
+    f_inc(rjPat, curSess, tradeWin and not (fvgOK or brkOK))
+    if fvgOK or brkOK                                           // FVG or breaker present
+        bool useBrk = brkOK and (brkEntry or not fvgOK)         // breaker body if no FVG
+        float e = useBrk ? brkBot : (fTop + fBot) / 2            // else FVG midpoint
         float dist = math.min(bearExt + slBufPts * pointSize - e, maxSlPts * pointSize)
         float risk = usePointsRisk ? dist / pointSize : dist * syminfo.pointvalue * qtyUnits
         bool capOK = not skipCapped or bearExt + slBufPts * pointSize - e <= maxSlPts * pointSize
@@ -594,7 +596,7 @@ if bearMSS
             sEntry   := math.round_to_mintick(e)
             sSL      := math.round_to_mintick(e + dist)
             sTP      := math.round_to_mintick(e - tpPts * pointSize)
-            sWhy     := brkOK and brkEntry ? "Breaker body" : "FVG 50%"
+            sWhy     := useBrk ? "Breaker body" : "FVG 50%"
         dFvgTop := fTop
         dFvgBot := fBot
         dFvgLeft := bar_index - fK - 2
@@ -603,7 +605,7 @@ if bearMSS
             dZoneBot := brkBot
             dZoneLeft := bar_index - brkOld
             dZoneTxt := "Bear breaker"
-        else
+        else if obOK
             dZoneTop := bObHi
             dZoneBot := bObLo
             dZoneLeft := bar_index - obOff
@@ -625,9 +627,10 @@ if bullMSS and not setupOK
     bool  brkOK  = brkOff >= 0 and brkTop < close and brkTop > bullExt
     bool  fvgOK  = not na(fTop)
     bool  obOK   = obOff >= 0
-    f_inc(rjPat, curSess, tradeWin and not (fvgOK and (obOK or brkOK)))
-    if fvgOK and (obOK or brkOK)
-        float e = brkOK and brkEntry ? brkTop : (fTop + fBot) / 2      // entry: FVG midpoint
+    f_inc(rjPat, curSess, tradeWin and not (fvgOK or brkOK))
+    if fvgOK or brkOK                                           // FVG or breaker present
+        bool useBrk = brkOK and (brkEntry or not fvgOK)         // breaker body if no FVG
+        float e = useBrk ? brkTop : (fTop + fBot) / 2            // else FVG midpoint
         float dist = math.min(e - (bullExt - slBufPts * pointSize), maxSlPts * pointSize)
         float risk = usePointsRisk ? dist / pointSize : dist * syminfo.pointvalue * qtyUnits
         bool capOK = not skipCapped or e - (bullExt - slBufPts * pointSize) <= maxSlPts * pointSize
@@ -643,7 +646,7 @@ if bullMSS and not setupOK
             sEntry   := math.round_to_mintick(e)
             sSL      := math.round_to_mintick(e - dist)
             sTP      := math.round_to_mintick(e + tpPts * pointSize)
-            sWhy     := brkOK and brkEntry ? "Breaker body" : "FVG 50%"
+            sWhy     := useBrk ? "Breaker body" : "FVG 50%"
         dFvgTop := fTop
         dFvgBot := fBot
         dFvgLeft := bar_index - fK - 2
@@ -652,7 +655,7 @@ if bullMSS and not setupOK
             dZoneBot := brkBot
             dZoneLeft := bar_index - brkOld
             dZoneTxt := "Bull breaker"
-        else
+        else if obOK
             dZoneTop := uObHi
             dZoneBot := uObLo
             dZoneLeft := bar_index - obOff
@@ -935,7 +938,7 @@ if showSkip and barstate.islast
     table.cell(skipTbl, 3, 0, "Outside", text_color = color.yellow, text_size = size.small)
     f_skipRow(skipTbl, 1, "Liquidity sweeps", cSweep, color.white, true)
     f_skipRow(skipTbl, 2, "MSS confirmed", cMss, color.white, true)
-    f_skipRow(skipTbl, 3, "No session FVG or no OB / breaker", rjPat, color.orange, false)
+    f_skipRow(skipTbl, 3, "No session FVG and no breaker", rjPat, color.orange, false)
     f_skipRow(skipTbl, 4, "Against HTF bias", rjBias, color.orange, false)
     f_skipRow(skipTbl, 5, "MSS candle too small", rjDisp, color.orange, false)
     f_skipRow(skipTbl, 6, "Stop wider than " + str.tostring(maxSlPts) + " pts", rjStop, color.orange, false)

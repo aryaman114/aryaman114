@@ -1,15 +1,15 @@
 //+------------------------------------------------------------------+
 //|                                   ICT_Sweep_MSS_XAUUSD_MGC.mq5   |
-//|  ICT Liquidity Sweep -> MSS -> FVG + OB / Breaker  (5-minute)    |
+//|  ICT Liquidity Sweep -> MSS -> FVG or Breaker  (5-minute)        |
 //|                                                                  |
 //|  BUY : sell-side liquidity (old low) swept -> bullish MSS (close |
-//|        above the last swing high) -> MSS leg holds a bullish FVG |
-//|        AND a bullish order block or breaker block.               |
+//|        above the last swing high) -> a bullish FVG OR a bullish  |
+//|        breaker block is present.                                 |
 //|  SELL: buy-side liquidity (old high) swept -> bearish MSS (close |
-//|        below the last swing low) -> MSS leg holds a bearish FVG  |
-//|        AND a bearish order block or breaker block.               |
-//|  ENTRY: limit at the FVG midpoint (session FVG near the session  |
-//|         high/low). InpBreakerEntry = true: breaker body instead. |
+//|        below the last swing low) -> a bearish FVG OR a bearish   |
+//|        breaker block is present.                                 |
+//|  ENTRY: limit at whichever is present: FVG midpoint, or breaker  |
+//|         body if no FVG. Both: FVG (InpBreakerEntry = breaker).   |
 //|  STOP : sweep swing low/high, max 15 points. TARGET: 15 points.  |
 //|  1 lot, max 2 trades/day (1 order per session), max risk 150,    |
 //|  Asia 20:00-24:00 + New York 07:00-11:00 (New York time) only.   |
@@ -17,7 +17,7 @@
 //+------------------------------------------------------------------+
 #property copyright   "aryaman114"
 #property version     "1.00"
-#property description "ICT liquidity sweep + MSS + FVG/OB/Breaker strategy for XAUUSD and MGC (5m)."
+#property description "ICT liquidity sweep + MSS + FVG or Breaker strategy for XAUUSD and MGC (5m)."
 
 #include <Trade/Trade.mqh>
 
@@ -41,7 +41,7 @@ input bool   InpFlatAtEnd      = false; // Close an open trade when the session 
 
 input group "Risk & trade management"
 input double InpPointSize      = 1.0;   // 1 point = price units (gold: 1.00 = $1 move)
-input bool   InpBreakerEntry   = false; // Entry at breaker body (false = FVG midpoint, breaker = confluence)
+input bool   InpBreakerEntry   = false; // When FVG AND breaker: enter at breaker body (false = FVG midpoint)
 input double InpTPPts          = 15;    // Take profit (points)
 input double InpMaxSLPts       = 15;    // Max stop loss (points)
 input double InpSLBufPts       = 0.0;   // Stop buffer beyond the swing (points)
@@ -708,8 +708,8 @@ void DrawSetup(const int dir, datetime mssT, double mssLvl, datetime fvgT, doubl
    string   id  = PFX + IntegerToString((long)now) + "_";
    color    dc  = (dir == 1) ? clrTeal : clrCrimson;
    DrawLine(id + "mss", mssT, mssLvl, now, mssLvl, dc, 1, STYLE_DASH);
-   DrawBox(id + "fvg", fvgT, fTop, end, fBot, clrOrange, "FVG");
-   DrawBox(id + "zone", zoneT, zTop, end, zBot, dc, zTxt);
+   if(fvgT != 0)  DrawBox(id + "fvg", fvgT, fTop, end, fBot, clrOrange, "FVG");        // no FVG -> no box
+   if(zoneT != 0) DrawBox(id + "zone", zoneT, zTop, end, zBot, dc, zTxt);
    DrawLine(id + "entry", now, e, end, e, clrSilver, 2, STYLE_SOLID);
    DrawLine(id + "sl", now, sl, end, sl, clrRed, 1, STYLE_SOLID);
    DrawLine(id + "tp", now, tp, end, tp, clrLime, 1, STYLE_SOLID);
@@ -810,9 +810,10 @@ void ProcessBar(const bool live)
       if(brkOff >= 0)
          brkOK = brkBot > R[b].close && brkBot < g_bearExt;
       bool obOK = obOff >= 0;
-      if(fvgOK && (obOK || brkOK))
+      if(fvgOK || brkOK)                                                 // FVG or breaker present
         {
-         double e    = (brkOK && InpBreakerEntry) ? brkBot : (fTop + fBot) / 2.0;   // entry: FVG midpoint
+         bool   useBrk = brkOK && (InpBreakerEntry || !fvgOK);          // breaker body if no FVG
+         double e    = useBrk ? brkBot : (fTop + fBot) / 2.0;            // else FVG midpoint
          double raw  = g_bearExt + InpSLBufPts * ps - e;
          double dist = MathMin(raw, InpMaxSLPts * ps);
          double risk = 0;
@@ -827,12 +828,13 @@ void ProcessBar(const bool live)
                setupOK = true;
                if(live)
                  {
-                  string why = (brkOK && InpBreakerEntry) ? "Breaker body" : "FVG 50%";
+                  string why = useBrk ? "Breaker body" : "FVG 50%";
                   if(PlaceEntry(-1, e, sl, tp, why))
                     {
-                     int zi = b + (brkOK ? brkOld : obOff);
-                     DrawSetup(-1, g_bearMssT, g_bearMss, R[b + fK + 2].time, fTop, fBot, R[zi].time,
-                               brkOK ? brkTop : R[zi].high, brkOK ? brkBot : R[zi].low,
+                     int zi = brkOK ? b + brkOld : (obOK ? b + obOff : -1);
+                     DrawSetup(-1, g_bearMssT, g_bearMss, fvgOK ? R[b + fK + 2].time : (datetime)0, fTop, fBot,
+                               zi >= 0 ? R[zi].time : (datetime)0,
+                               brkOK ? brkTop : (zi >= 0 ? R[zi].high : 0.0), brkOK ? brkBot : (zi >= 0 ? R[zi].low : 0.0),
                                brkOK ? "Bear breaker" : "Bear OB", e, sl, tp);
                     }
                  }
@@ -855,9 +857,10 @@ void ProcessBar(const bool live)
       if(brkOff >= 0)
          brkOK = brkTop < R[b].close && brkTop > g_bullExt;
       bool obOK = obOff >= 0;
-      if(fvgOK && (obOK || brkOK))
+      if(fvgOK || brkOK)                                                 // FVG or breaker present
         {
-         double e    = (brkOK && InpBreakerEntry) ? brkTop : (fTop + fBot) / 2.0;   // entry: FVG midpoint
+         bool   useBrk = brkOK && (InpBreakerEntry || !fvgOK);          // breaker body if no FVG
+         double e    = useBrk ? brkTop : (fTop + fBot) / 2.0;            // else FVG midpoint
          double raw  = e - (g_bullExt - InpSLBufPts * ps);
          double dist = MathMin(raw, InpMaxSLPts * ps);
          double risk = 0;
@@ -872,12 +875,13 @@ void ProcessBar(const bool live)
                setupOK = true;
                if(live)
                  {
-                  string why = (brkOK && InpBreakerEntry) ? "Breaker body" : "FVG 50%";
+                  string why = useBrk ? "Breaker body" : "FVG 50%";
                   if(PlaceEntry(1, e, sl, tp, why))
                     {
-                     int zi = b + (brkOK ? brkOld : obOff);
-                     DrawSetup(1, g_bullMssT, g_bullMss, R[b + fK + 2].time, fTop, fBot, R[zi].time,
-                               brkOK ? brkTop : R[zi].high, brkOK ? brkBot : R[zi].low,
+                     int zi = brkOK ? b + brkOld : (obOK ? b + obOff : -1);
+                     DrawSetup(1, g_bullMssT, g_bullMss, fvgOK ? R[b + fK + 2].time : (datetime)0, fTop, fBot,
+                               zi >= 0 ? R[zi].time : (datetime)0,
+                               brkOK ? brkTop : (zi >= 0 ? R[zi].high : 0.0), brkOK ? brkBot : (zi >= 0 ? R[zi].low : 0.0),
                                brkOK ? "Bull breaker" : "Bull OB", e, sl, tp);
                     }
                  }

@@ -1,17 +1,18 @@
 // ============================================================================
-//  ICT Liquidity Sweep -> MSS -> FVG + OB / Breaker  |  MGC / GC  |  5-minute
+//  ICT Liquidity Sweep -> MSS -> FVG or Breaker  |  MGC / GC  |  5-minute
 //  NinjaTrader 8 strategy (NinjaScript, C#). Same rules as the TradingView script.
 // ----------------------------------------------------------------------------
 //  BUY  : sell-side liquidity (old low) is swept -> price reverses -> bullish MSS
-//         (close above the last swing high) -> the MSS leg must contain a bullish
-//         FVG AND a bullish order block or breaker block.
+//         (close above the last swing high) -> a bullish FVG OR a bullish breaker
+//         block must be present.
 //  SELL : buy-side liquidity (old high) is swept -> price reverses -> bearish MSS
-//         (close below the last swing low) -> the MSS leg must contain a bearish
-//         FVG AND a bearish order block or breaker block.
+//         (close below the last swing low) -> a bearish FVG OR a bearish breaker
+//         block must be present.
 //  BREAKER: sell = bearish candle(s), buy = bullish candle(s), picked only from
 //           candles after the session start.
-//  ENTRY: limit order at the FVG midpoint (FVG inside the session, near the
-//         session high / low). Option: breaker body instead.
+//  ENTRY: limit order at whichever is present: the FVG midpoint (FVG inside the
+//         session, near the session high / low), or the breaker body if there is
+//         no FVG. Both present: FVG midpoint (option: breaker body).
 //  STOP : the swing extreme of the sweep, max 15 points. TARGET: 15 points.
 //  BREAKEVEN: once price moves 10 points in profit, the stop moves to entry.
 //  1 contract, max 2 trades per day, max 1 order per session, max risk 150 (currency).
@@ -151,7 +152,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "ICT liquidity sweep -> MSS -> FVG + OB / breaker, Asia and New York sessions (5-minute gold futures).";
+                Description = "ICT liquidity sweep -> MSS -> FVG or breaker, Asia and New York sessions (5-minute gold futures).";
                 Name        = "ICTSweepMSS";
                 Calculate   = Calculate.OnBarClose;
                 EntriesPerDirection          = 1;
@@ -690,10 +691,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 int  brkOff = PickBreaker(CurrentBar - bearMssBar, d, sOffB, BrkDepth, false, BrkRun, out brkTop, out brkBot, out brkOld);
                 bool brkOK  = brkOff >= 0 && brkBot > Close[0] && brkBot < bearExt;
                 bool obOK   = obOff >= 0;
-                Inc(rjPat, curSess, tradeWin && !(fvgOK && (obOK || brkOK)));
-                if (fvgOK && (obOK || brkOK))
+                Inc(rjPat, curSess, tradeWin && !(fvgOK || brkOK));
+                if (fvgOK || brkOK)                                          // FVG or breaker present
                 {
-                    double e     = brkOK && BreakerEntry ? brkBot : (fTop + fBot) / 2;   // entry: FVG midpoint
+                    bool useBrk = brkOK && (BreakerEntry || !fvgOK);          // breaker body if no FVG
+                    double e     = useBrk ? brkBot : (fTop + fBot) / 2;             // else FVG midpoint
                     double raw   = bearExt + SlBufPts * ps - e;
                     double dist  = Math.Min(raw, MaxSlPts * ps);
                     risk         = RiskInPoints ? dist / ps : dist * Instrument.MasterInstrument.PointValue * Contracts;
@@ -714,11 +716,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                         sEntry   = Rnd(e);
                         sSL      = Rnd(e + dist);
                         sTP      = Rnd(e - TpPts * ps);
-                        sWhy     = brkOK && BreakerEntry ? "Breaker body" : "FVG 50%";
+                        sWhy     = useBrk ? "Breaker body" : "FVG 50%";
                     }
-                    dFvgTop = fTop; dFvgBot = fBot; dFvgLeft = CurrentBar - fK - 2;
+                    if (fvgOK) { dFvgTop = fTop; dFvgBot = fBot; dFvgLeft = CurrentBar - fK - 2; }
                     if (brkOK) { dZoneTop = brkTop; dZoneBot = brkBot; dZoneLeft = CurrentBar - brkOld; dZoneTxt = "Bear breaker"; }
-                    else       { dZoneTop = High[obOff]; dZoneBot = Low[obOff]; dZoneLeft = CurrentBar - obOff; dZoneTxt = "Bear OB"; }
+                    else if (obOK) { dZoneTop = High[obOff]; dZoneBot = Low[obOff]; dZoneLeft = CurrentBar - obOff; dZoneTxt = "Bear OB"; }
                     dMssLvl = bearMss; dMssLeft = bearMssBar;
                 }
             }
@@ -736,10 +738,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 int  brkOff = PickBreaker(CurrentBar - bullMssBar, d, sOffB, BrkDepth, true, BrkRun, out brkTop, out brkBot, out brkOld);
                 bool brkOK  = brkOff >= 0 && brkTop < Close[0] && brkTop > bullExt;
                 bool obOK   = obOff >= 0;
-                Inc(rjPat, curSess, tradeWin && !(fvgOK && (obOK || brkOK)));
-                if (fvgOK && (obOK || brkOK))
+                Inc(rjPat, curSess, tradeWin && !(fvgOK || brkOK));
+                if (fvgOK || brkOK)                                          // FVG or breaker present
                 {
-                    double e     = brkOK && BreakerEntry ? brkTop : (fTop + fBot) / 2;   // entry: FVG midpoint
+                    bool useBrk = brkOK && (BreakerEntry || !fvgOK);          // breaker body if no FVG
+                    double e     = useBrk ? brkTop : (fTop + fBot) / 2;             // else FVG midpoint
                     double raw   = e - (bullExt - SlBufPts * ps);
                     double dist  = Math.Min(raw, MaxSlPts * ps);
                     risk         = RiskInPoints ? dist / ps : dist * Instrument.MasterInstrument.PointValue * Contracts;
@@ -760,11 +763,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                         sEntry   = Rnd(e);
                         sSL      = Rnd(e - dist);
                         sTP      = Rnd(e + TpPts * ps);
-                        sWhy     = brkOK && BreakerEntry ? "Breaker body" : "FVG 50%";
+                        sWhy     = useBrk ? "Breaker body" : "FVG 50%";
                     }
-                    dFvgTop = fTop; dFvgBot = fBot; dFvgLeft = CurrentBar - fK - 2;
+                    if (fvgOK) { dFvgTop = fTop; dFvgBot = fBot; dFvgLeft = CurrentBar - fK - 2; }
                     if (brkOK) { dZoneTop = brkTop; dZoneBot = brkBot; dZoneLeft = CurrentBar - brkOld; dZoneTxt = "Bull breaker"; }
-                    else       { dZoneTop = High[obOff]; dZoneBot = Low[obOff]; dZoneLeft = CurrentBar - obOff; dZoneTxt = "Bull OB"; }
+                    else if (obOK) { dZoneTop = High[obOff]; dZoneBot = Low[obOff]; dZoneLeft = CurrentBar - obOff; dZoneTxt = "Bull OB"; }
                     dMssLvl = bullMss; dMssLeft = bullMssBar;
                 }
             }
@@ -963,7 +966,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             sb.AppendLine(string.Format("{0,-34}{1,6}{2,10}{3,9}", "Skipped setups", "Asia", "New York", "Outside"));
             AddSkip(sb, "Liquidity sweeps", cSweep, true);
             AddSkip(sb, "MSS confirmed", cMss, true);
-            AddSkip(sb, "No session FVG or no OB / breaker", rjPat, false);
+            AddSkip(sb, "No session FVG and no breaker", rjPat, false);
             AddSkip(sb, "Against HTF bias", rjBias, false);
             AddSkip(sb, "MSS candle too small", rjDisp, false);
             AddSkip(sb, "Stop wider than " + MaxSlPts + " pts", rjStop, false);
@@ -1020,7 +1023,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public double PointSize { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Entry at breaker body (instead of FVG midpoint)", Order = 2, GroupName = "2. Risk & trade management")]
+        [Display(Name = "Prefer breaker body when FVG and breaker", Description = "A setup needs an FVG or a breaker; the entry uses whichever is present. On: when both are present, enter at the breaker body instead of the FVG midpoint.", Order = 2, GroupName = "2. Risk & trade management")]
         public bool BreakerEntry { get; set; }
 
         [NinjaScriptProperty]
