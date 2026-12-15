@@ -434,7 +434,7 @@ if not na(spl)
 // Skipped-setups counters (one setup can fail several rules)
 var int cSweep = 0       // sweeps that started a setup
 var int cMss   = 0       // MSS confirmed
-var int rjWin  = 0       // MSS outside the trading window / skipped day
+var int rjWin  = 0       // MSS outside the sessions
 var int rjPat  = 0       // no FVG near the session high / low, or no OB / breaker
 var int rjBias = 0
 var int rjDisp = 0
