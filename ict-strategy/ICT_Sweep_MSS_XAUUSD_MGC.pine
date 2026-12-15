@@ -17,7 +17,7 @@
 //  BREAKEVEN: once price moves 10 points in profit, the stop moves to entry.
 //  TARGET: 15 points.  1 lot / contract.  Max 2 trades per day, max 1 order per session.
 //  Max risk per trade: 150 (Auto: points on XAUUSD, account currency otherwise).
-//  Trades only in the Asia (20:00-03:00) and New York (07:00-11:00) sessions, New York time.
+//  Trades only in the Asia (20:00-24:00) and New York (07:00-11:00) sessions, New York time.
 //  Asia uses a lower displacement (0.7 x ATR) because Asia candles are smaller.
 //  Works on any instrument: the point size is detected automatically
 //  (1.00 of price for gold / futures / indices / crypto / stocks, 1 pip on forex).
@@ -35,7 +35,7 @@ strategy("ICT Sweep MSS FVG/OB/Breaker | XAUUSD & MGC (5m)", shorttitle = "ICT M
 grpS = "Sessions (time zone below)"
 tz         = input.string("America/New_York", "Session time zone", group = grpS)
 useAsia    = input.bool(true, "Asia session", inline = "as", group = grpS)
-asiaSess   = input.session("2000-0300", "", inline = "as", group = grpS)
+asiaSess   = input.session("2000-2359", "", inline = "as", group = grpS)
 useNY      = input.bool(true, "New York session", inline = "ny", group = grpS)
 nySess     = input.session("0700-1100", "", inline = "ny", group = grpS)
 flatAtEnd  = input.bool(false, "Close an open trade when the session ends", group = grpS)

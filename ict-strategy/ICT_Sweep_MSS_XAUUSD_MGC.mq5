@@ -12,7 +12,7 @@
 //|         high/low). InpBreakerEntry = true: breaker body instead. |
 //|  STOP : sweep swing low/high, max 15 points. TARGET: 15 points.  |
 //|  1 lot, max 2 trades/day (1 order per session), max risk 150,    |
-//|  Asia 20:00-03:00 + New York 07:00-11:00 (New York time) only.   |
+//|  Asia 20:00-24:00 + New York 07:00-11:00 (New York time) only.   |
 //|  FILTERS: 1H EMA 50 bias + MSS body >= 1.0 x ATR(14) (both on).  |
 //+------------------------------------------------------------------+
 #property copyright   "aryaman114"
@@ -33,7 +33,7 @@ input group "Sessions (New York time)"
 input int    InpServerMinusNY  = 7;     // Broker server time minus New York time (hours)
 input bool   InpUseAsia        = true;  // Trade Asia session
 input int    InpAsiaStart      = 2000;  // Asia start (HHMM, New York)
-input int    InpAsiaEnd        = 300;   // Asia end (HHMM, New York; past midnight is fine)
+input int    InpAsiaEnd        = 2400;  // Asia end (HHMM, New York; 2400 = midnight)
 input bool   InpUseNY          = true;  // Trade New York session
 input int    InpNYStart        = 700;   // New York start (HHMM, New York)
 input int    InpNYEnd          = 1100;  // New York end (HHMM, New York)

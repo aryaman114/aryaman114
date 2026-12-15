@@ -15,7 +15,7 @@
 //  STOP : the swing extreme of the sweep, max 15 points. TARGET: 15 points.
 //  BREAKEVEN: once price moves 10 points in profit, the stop moves to entry.
 //  1 contract, max 2 trades per day, max 1 order per session, max risk 150 (currency).
-//  Trades only in the Asia (20:00-03:00) and New York (07:00-11:00) sessions,
+//  Trades only in the Asia (20:00-24:00) and New York (07:00-11:00) sessions,
 //  New York time. The trading day starts at 18:00 New York (CME gold day roll).
 //  FILTERS: 1-hour EMA 50 bias + MSS displacement (on), min RR / skip capped stops (off).
 //  Panels: info (top right), results (bottom right), skipped setups per session
@@ -171,7 +171,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 IsInstantiatedOnEachOptimizationIteration = true;
 
                 // sessions (HHMM, New York time)
-                UseAsia   = true;  AsiaStart = 2000; AsiaEnd = 300;
+                UseAsia   = true;  AsiaStart = 2000; AsiaEnd = 2400;
                 UseNY     = true;  NYStart   = 700;  NYEnd   = 1100;
                 FlatAtEnd = false;
 
