@@ -23,6 +23,8 @@
 //  Works on any instrument: the point size is detected automatically
 //  (1.00 of price for gold / futures / indices / crypto / stocks, 1 pip on forex).
 //  Entry, SL and TP are drawn with their prices; SL modifications (breakeven) are shown.
+//  Every FVG and breaker block found after the session start is drawn as a box that
+//  ends at the session end (or earlier, when the FVG is filled / the breaker is broken).
 //  FILTERS: higher-timeframe bias + MSS displacement (on), min RR / skip capped stops (off).
 //  A results panel shows which part of the strategy makes or loses points.
 //  A "Skipped setups" panel shows which rule rejected each setup.
@@ -74,16 +76,12 @@ useHTFLiq  = input.bool(true, "Also use Asia high/low and previous-day high/low 
 msLen      = input.int(1, "Structure swing strength for MSS", minval = 1, group = grpD)
 mssWindow  = input.int(24, "Max bars from sweep to MSS", minval = 2, group = grpD)
 minFvgPts  = input.float(0.5, "Min FVG size (points)", minval = 0, group = grpD)
-fvgInSess  = input.bool(true, "FVG only from candles inside the session", group = grpD,
-     tooltip = "All 3 candles of the FVG must be after the Asia / New York session start.")
 fvgNearPts = input.float(10, "FVG max distance from session high (sells) / low (buys), points (0 = off)", minval = 0, group = grpD,
      tooltip = "Sells: the FVG top must be within this distance of the session high. Buys: the FVG bottom must be within this distance of the session low.")
 obDepth    = input.int(10, "Order block search depth (bars)", minval = 1, group = grpD)
 brkDepth   = input.int(5, "Breaker search depth (bars)", minval = 1, group = grpD)
 brkRun     = input.int(5, "Max candles in breaker (incl. continuation candles)", minval = 1, group = grpD,
      tooltip = "If the breaker candle has same-colour continuation candles right before it, they are merged into one breaker zone, measured body to body.")
-brkInSess  = input.bool(true, "Breaker only from candles after the session start", group = grpD,
-     tooltip = "The breaker is picked only from candles after the Asia / New York session start. If the broken swing formed before the session, the first breaker-colour candle after the session start is used.")
 expiryBars = input.int(24, "Cancel unfilled entry after (bars)", minval = 1, group = grpD)
 
 grpF = "Filters (to improve results)"
@@ -110,7 +108,11 @@ showLiq    = input.bool(true, "Draw BSL / SSL liquidity lines", group = grpV)
 showLiqTxt = input.bool(true, "Label liquidity lines", group = grpV)
 bslCol     = input.color(color.red, "BSL line", inline = "lq", group = grpV)
 sslCol     = input.color(color.green, "SSL line", inline = "lq", group = grpV)
-showDraw   = input.bool(true, "Draw MSS / FVG / OB / breaker zones", group = grpV)
+showDraw   = input.bool(true, "Draw MSS / FVG / OB / breaker zones of each order", group = grpV)
+showSFvg   = input.bool(true, "Draw every FVG found in the session", group = grpV,
+     tooltip = "All FVGs whose 3 candles are after the session start. The box ends when the gap is filled or the session ends.")
+showSBrk   = input.bool(true, "Draw every breaker block found in the session", group = grpV,
+     tooltip = "The breaker of every MSS inside the session (candles after the session start). The box ends when price closes through it or the session ends.")
 showLevels = input.bool(true, "Draw entry / SL / TP with prices", group = grpV)
 entCol     = input.color(color.blue, "Entry", inline = "lv", group = grpV)
 slCol      = input.color(color.red, "SL", inline = "lv", group = grpV)
@@ -515,6 +517,12 @@ float sSL    = na
 float sTP    = na
 string sWhy  = ""
 
+// Breaker found at this bar's MSS (drawn by the session boxes)
+float  nbTop  = na
+float  nbBot  = na
+int    nbLeft = na
+int    nbDir  = 0
+
 // Drawing coordinates for the confirmed setup
 float  dFvgTop   = na
 float  dFvgBot   = na
@@ -546,15 +554,15 @@ int bullD    = bullArmed ? bar_index - bullExtBar : 0
 int bearMOff = bearArmed ? bar_index - bearMssBar : -1
 int bullMOff = bullArmed ? bar_index - bullMssBar : -1
 // FVGs: only candles inside the session, near the session high (sells) / low (buys)
-int bearFD = fvgInSess ? math.min(bearD, sOff) : bearD
-int bullFD = fvgInSess ? math.min(bullD, sOff) : bullD
+int bearFD = math.min(bearD, sOff)       // all 3 FVG candles after the session start
+int bullFD = math.min(bullD, sOff)
 [bfTop, bfBot, bfK] = f_fvg(false, bearFD, minFvg, sessHi, fvgNearPts * pointSize)
 [ufTop, ufBot, ufK] = f_fvg(true, bullFD, minFvg, sessLo, fvgNearPts * pointSize)
 int bObOff  = f_lastCandle(bearD, obDepth, true)          // bear OB: last up-close candle before the drop
 int uObOff  = f_lastCandle(bullD, obDepth, false)         // bull OB: last down-close candle before the rally
 int bearXOff = bearArmed ? bar_index - bearExtBar : -1
 int bullXOff = bullArmed ? bar_index - bullExtBar : -1
-int sOffB    = brkInSess ? sOff : 480
+int sOffB    = sOff                       // breakers only from candles after the session start
 // SELL breaker: bearish candles at the broken swing low; BUY breaker: bullish candles at the broken swing high
 [bBrkTop, bBrkBot, bBrkOld, bBrkOff] = f_breaker(bearMOff, bearXOff, sOffB, brkDepth, false, brkRun)
 [uBrkTop, uBrkBot, uBrkOld, uBrkOff] = f_breaker(bullMOff, bullXOff, sOffB, brkDepth, true, brkRun)
@@ -577,6 +585,11 @@ if bearMSS
     bool  brkOK  = brkOff >= 0 and brkBot > close and brkBot < bearExt
     bool  fvgOK  = not na(fTop)
     bool  obOK   = obOff >= 0
+    if brkOK and curSess != 0
+        nbTop  := brkTop
+        nbBot  := brkBot
+        nbLeft := bar_index - brkOld
+        nbDir  := -1
     f_inc(rjPat, curSess, tradeWin and not (fvgOK or brkOK))
     if fvgOK or brkOK                                           // FVG or breaker present
         bool useBrk = brkOK and (brkEntry or not fvgOK)         // breaker body if no FVG
@@ -627,6 +640,11 @@ if bullMSS and not setupOK
     bool  brkOK  = brkOff >= 0 and brkTop < close and brkTop > bullExt
     bool  fvgOK  = not na(fTop)
     bool  obOK   = obOff >= 0
+    if brkOK and curSess != 0
+        nbTop  := brkTop
+        nbBot  := brkBot
+        nbLeft := bar_index - brkOld
+        nbDir  := 1
     f_inc(rjPat, curSess, tradeWin and not (fvgOK or brkOK))
     if fvgOK or brkOK                                           // FVG or breaker present
         bool useBrk = brkOK and (brkEntry or not fvgOK)         // breaker body if no FVG
@@ -740,6 +758,59 @@ if showSessBox and useNY
 bgcolor(showSess and useAsia and inAsia ? color.new(asiaCol, 92) : na, title = "Asia session")
 bgcolor(showSess and useNY and inNY ? color.new(nyCol, 92) : na, title = "NY session")
 
+// Session FVG / breaker boxes: found only after the session start, drawn only inside
+// the session. Each box ends when the FVG is filled / the breaker is broken, or at the
+// session end (never drawn outside the session).
+var array<box>   zsBox  = array.new<box>()
+var array<int>   zsKind = array.new<int>()     // 0 = FVG, 1 = breaker
+var array<int>   zsDir  = array.new<int>()     // 1 = bullish, -1 = bearish
+var array<float> zsEdge = array.new<float>()   // FVG: far edge (filled); breaker: close beyond it (broken)
+var int lastBrkB = -1                          // avoid drawing the same breaker twice
+var int lastBrkU = -1
+
+f_zsAdd(int left, float top, float bot, int kind, int dir, float edge, string txt, color c) =>
+    box bx = box.new(left, top, bar_index, bot, border_color = color.new(c, 30), bgcolor = color.new(c, 85),
+         text = txt, text_size = size.tiny, text_color = c, text_halign = text.align_left, text_valign = text.align_top)
+    zsBox.push(bx)
+    zsKind.push(kind)
+    zsDir.push(dir)
+    zsEdge.push(edge)
+    bx
+
+if curSess == 0 or curSess != curSess[1]       // session ended: stop all boxes at the last session candle
+    zsBox.clear()
+    zsKind.clear()
+    zsDir.clear()
+    zsEdge.clear()
+else if zsBox.size() > 0
+    for i = zsBox.size() - 1 to 0
+        box.set_right(zsBox.get(i), bar_index)
+        int   kd = zsKind.get(i)
+        int   dr = zsDir.get(i)
+        float ed = zsEdge.get(i)
+        bool  done = kd == 0 ? (dr == 1 ? low <= ed : high >= ed) : (dr == 1 ? close < ed : close > ed)
+        if done
+            zsBox.remove(i)
+            zsKind.remove(i)
+            zsDir.remove(i)
+            zsEdge.remove(i)
+
+// new FVG on this bar: all 3 candles after the session start
+if showSFvg and curSess != 0 and not na(sessStartBar) and bar_index - 2 >= sessStartBar
+    if low > high[2] and low - high[2] >= minFvg
+        f_zsAdd(bar_index - 2, low, high[2], 0, 1, high[2], "Bull FVG", color.green)
+    if high < low[2] and low[2] - high >= minFvg
+        f_zsAdd(bar_index - 2, low[2], high, 0, -1, low[2], "Bear FVG", color.orange)
+
+// breaker of this bar's MSS (picked from candles after the session start)
+if showSBrk and curSess != 0 and not na(nbTop)
+    if nbDir == -1 and nbLeft != lastBrkB
+        f_zsAdd(nbLeft, nbTop, nbBot, 1, -1, nbTop, "Bear breaker", color.red)
+        lastBrkB := nbLeft
+    else if nbDir == 1 and nbLeft != lastBrkU
+        f_zsAdd(nbLeft, nbTop, nbBot, 1, 1, nbBot, "Bull breaker", color.teal)
+        lastBrkU := nbLeft
+
 // FVG and breaker / OB boxes run only while the entry order is waiting, so they stop
 // when it fills, is cancelled or the session ends (never drawn on past the session)
 var box zFvg  = na
@@ -759,10 +830,10 @@ if showDraw and placed
     label.new(bar_index, dMssLvl, "MSS", style = label.style_none, textcolor = dc, size = size.small)
     zFvg  := na
     zZone := na
-    if not na(dFvgTop)
+    if not na(dFvgTop) and not showSFvg            // already drawn by the session FVG boxes
         zFvg := box.new(dFvgLeft, dFvgTop, bar_index, dFvgBot, border_color = color.new(color.orange, 40),
              bgcolor = color.new(color.orange, 85), text = "FVG", text_size = size.tiny, text_color = color.orange)
-    if not na(dZoneTop)
+    if not na(dZoneTop) and not (showSBrk and str.contains(dZoneTxt, "breaker"))
         zZone := box.new(dZoneLeft, dZoneTop, bar_index, dZoneBot, border_color = color.new(dc, 40),
              bgcolor = color.new(dc, 85), text = dZoneTxt, text_size = size.tiny, text_color = dc)
     zLive := true

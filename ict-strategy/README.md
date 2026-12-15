@@ -91,7 +91,11 @@ Notes:
 TradingView only sees the high and low of each candle, so it moves the stop to breakeven from the bar after the one that reached +10 points. If one candle reaches +10 and then hits the original stop, the backtest counts it as a loss. The MT5 EA moves the stop on the tick, so it doesn't have this limitation.
 
 ## Chart drawings (TradingView)
-* **Breaker / FVG / OB boxes:** FVGs and breaker blocks are picked only from candles after the Asia / New York session start, and FVGs must sit near the session high (sells) or low (buys) (setting: *Breaker only from candles after the session start*). The boxes run only while the entry order is waiting and stop when it fills, is cancelled or the session ends, so nothing is drawn outside the session.
+* **Session FVG / breaker boxes:** FVGs and breaker blocks are always found only from candles after the Asia / New York session start (an FVG needs all 3 candles after it). Every one found is drawn on the chart:
+  * **FVG:** every bullish (green, "Bull FVG") and bearish (orange, "Bear FVG") gap in the session. The box ends when the gap is filled or the session ends.
+  * **Breaker:** the breaker of every MSS inside the session (teal "Bull breaker", red "Bear breaker"). The box ends when price closes through it or the session ends.
+  * Nothing is drawn outside the session. Settings: *Draw every FVG found in the session*, *Draw every breaker block found in the session* (MT5: `InpDrawSessFvg`, `InpDrawSessBrk`).
+  * For the entry, an FVG must also sit near the session high (sells) or low (buys). The order block of an order (when there is no breaker) is drawn while the order waits.
 * **Session boxes:** each Asia (purple) and New York (blue) session is drawn as a box from its first to its last candle, spanning the session's high and low.
 * **BSL / SSL lines:**
   * Only untouched liquidity is shown. Each level is a **solid** line from the candle that made it, extending to the right edge of the chart. BSL lines (old highs) are red; SSL lines (old lows) are green.
@@ -131,7 +135,7 @@ The basic rules gave a negative backtest, so the TradingView version has filters
 | Panel row | Setting to loosen if this number is large |
 |---|---|
 | Outside column (sweeps / MSS) | Session times (*Asia session*, *New York session*) |
-| No session FVG and no breaker | *FVG max distance from session high / low* → 15, or *FVG only from candles inside the session* → off |
+| No session FVG and no breaker | *FVG max distance from session high / low* → 15 |
 | Against HTF bias | Bias timeframe or EMA length, or the bias filter off |
 | MSS candle too small | *MSS candle body at least ATR ×* (Asia or New York column → that session's setting): lower it by 0.1–0.2, or displacement off |
 | Stop wider than 15 pts | Only counts with *Skip capped stops* on |
@@ -168,11 +172,11 @@ Change one setting at a time and keep it only if the **Per week** net points in 
 | Max bars from sweep to MSS | 24 |
 | Cancel unfilled entry after | 24 bars |
 | Min FVG size | 0.5 points |
-| FVG only from candles inside the session | On |
+| FVG and breaker search | Always from candles after the session start |
 | FVG max distance from session high (sells) / low (buys) | 10 points |
 | Structure swing strength for MSS | 1 bar each side |
 | Max candles in breaker (incl. continuation candles) | 5 |
-| Breaker only from candles after the session start | On |
+| Draw every FVG / breaker block found in the session | On / On |
 | Point size (TradingView) | Auto (gold 1.00, forex 1 pip) |
 
 ## Definitions used

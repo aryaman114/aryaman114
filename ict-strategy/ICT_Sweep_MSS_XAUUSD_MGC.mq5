@@ -65,12 +65,10 @@ input bool   InpUseHTFLiq      = true;  // Also use Asia H/L and previous-day H/
 input int    InpMsLen          = 1;     // Structure swing strength for MSS
 input int    InpMssWindow      = 24;    // Max bars from sweep to MSS
 input double InpMinFvgPts      = 0.5;   // Min FVG size (points)
-input bool   InpFvgInSession   = true;  // FVG only from candles inside the session
 input double InpFvgNearPts     = 10;    // FVG max distance from session high (sells) / low (buys), points (0 = off)
 input int    InpObDepth        = 10;    // Order block search depth (bars)
 input int    InpBrkDepth       = 5;     // Breaker search depth (bars)
 input int    InpBrkRun         = 5;     // Max candles in breaker (incl. continuation candles)
-input bool   InpBrkInSession   = true;  // Breaker only from candles after the session start
 input int    InpExpiryBars     = 24;    // Cancel unfilled entry after (bars)
 input int    InpWarmupBars     = 1000;  // History bars replayed at start (builds liquidity map)
 
@@ -84,6 +82,8 @@ input double InpAsiaDispMult   = 0.7;   // MSS candle body at least ATR(14) x (A
 
 input group "Visuals"
 input bool   InpDraw           = true;  // Draw sweeps, MSS, FVG, OB/breaker, levels
+input bool   InpDrawSessFvg    = true;  // Draw every FVG found in the session (until filled / session end)
+input bool   InpDrawSessBrk    = true;  // Draw every breaker found in the session (until broken / session end)
 input bool   InpShowPanel      = true;  // Show info panel (chart comment)
 
 #define DAY_RESET_HOUR 18   // trading day starts at 18:00 New York (CME gold day roll)
@@ -121,6 +121,16 @@ datetime  g_pendBarT   = 0;
 datetime  g_sessStartT  = 0;     // first candle of the current session
 double    g_sessHi = 0, g_sessLo = 0;   // running high / low of the current session
 double    g_pendEntry  = 0, g_pendSL = 0, g_pendTP = 0;
+
+struct SessZone                  // FVG / breaker box found inside the current session
+  {
+   string   name;
+   int      kind;                // 0 = FVG, 1 = breaker
+   int      dir;                 // 1 = bullish, -1 = bearish
+   double   edge;                // FVG: far edge (filled); breaker: close beyond it (broken)
+  };
+SessZone  g_zs[];
+datetime  g_lastBrkB = 0, g_lastBrkU = 0;   // avoid drawing the same breaker twice
 
 //==================================================================== helpers
 datetime ToNY(const datetime srv)          { return (datetime)((long)srv - (long)InpServerMinusNY * 3600); }
@@ -352,10 +362,9 @@ int PickBreaker(const int mOff, const int xOff, const int sOff, const bool up, d
    return newest;
   }
 
-// FVG search depth: the MSS leg, cut at the session start when InpFvgInSession is on
+// FVG search depth: the MSS leg, cut at the session start (all 3 candles after it)
 int FvgDepth(const int d)
   {
-   if(!InpFvgInSession) return d;
    if(g_sessStartT <= 0 || SessionOf(R[g_b].time) == 0) return -1;
    return MathMin(d, Off(g_sessStartT));
   }
@@ -363,7 +372,6 @@ int FvgDepth(const int d)
 // Offset of the first candle of the current session (breaker search limit)
 int SessOff()
   {
-   if(!InpBrkInSession) return 100000;
    if(g_sessStartT <= 0) return -1;
    return Off(g_sessStartT);
   }
@@ -693,6 +701,53 @@ void DrawSweep(const bool high, datetime t, double price)
    ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
   }
 
+//--- session FVG / breaker boxes: found only after the session start, drawn only inside
+//    the session; each box ends when the FVG is filled / the breaker is broken, or at the session end
+void AddSessZone(datetime t1, double top, datetime t2, double bot, int kind, int dir, double edge, const string txt, color c)
+  {
+   if(!InpDraw) return;
+   string name = PFX + "sz" + IntegerToString(kind) + (dir == 1 ? "u" : "d") + IntegerToString((long)t1);
+   DrawBox(name, t1, top, t2, bot, c, txt);
+   int n = ArraySize(g_zs);
+   ArrayResize(g_zs, n + 1);
+   g_zs[n].name = name; g_zs[n].kind = kind; g_zs[n].dir = dir; g_zs[n].edge = edge;
+  }
+
+void SessZonesBar(const int b, const int cs, const int csPrev)
+  {
+   if(!InpDraw) return;
+   datetime bt = R[b].time;
+   if(cs == 0 || cs != csPrev) { ArrayResize(g_zs, 0); }    // session ended: boxes stop at its last candle
+   else
+      for(int i = ArraySize(g_zs) - 1; i >= 0; i--)
+        {
+         ObjectSetInteger(0, g_zs[i].name, OBJPROP_TIME, 1, bt);
+         bool done = (g_zs[i].kind == 0)
+                     ? (g_zs[i].dir == 1 ? R[b].low <= g_zs[i].edge : R[b].high >= g_zs[i].edge)
+                     : (g_zs[i].dir == 1 ? R[b].close < g_zs[i].edge : R[b].close > g_zs[i].edge);
+         if(done)
+           {
+            int last = ArraySize(g_zs) - 1;
+            for(int k = i; k < last; k++) g_zs[k] = g_zs[k + 1];
+            ArrayResize(g_zs, last);
+           }
+        }
+   //--- new FVG on this bar: all 3 candles after the session start
+   if(!InpDrawSessFvg || cs == 0 || g_sessStartT <= 0 || b + 2 >= g_rates || R[b + 2].time < g_sessStartT) return;
+   double minFvg = InpMinFvgPts * InpPointSize;
+   if(R[b].low > R[b + 2].high && R[b].low - R[b + 2].high >= minFvg)
+      AddSessZone(R[b + 2].time, R[b].low, bt, R[b + 2].high, 0, 1, R[b + 2].high, "Bull FVG", clrGreen);
+   if(R[b].high < R[b + 2].low && R[b + 2].low - R[b].high >= minFvg)
+      AddSessZone(R[b + 2].time, R[b + 2].low, bt, R[b].high, 0, -1, R[b + 2].low, "Bear FVG", clrOrange);
+  }
+
+void AddSessBreaker(const int dir, datetime t1, double top, double bot)
+  {
+   if(!InpDrawSessBrk) return;
+   if(dir == -1) { if(t1 == g_lastBrkB) return; g_lastBrkB = t1; AddSessZone(t1, top, R[g_b].time, bot, 1, -1, top, "Bear breaker", clrRed); }
+   else          { if(t1 == g_lastBrkU) return; g_lastBrkU = t1; AddSessZone(t1, top, R[g_b].time, bot, 1, 1, bot, "Bull breaker", clrTeal); }
+  }
+
 void DrawSetup(const int dir, datetime mssT, double mssLvl, datetime fvgT, double fTop, double fBot,
                datetime zoneT, double zTop, double zBot, const string zTxt, double e, double sl, double tp)
   {
@@ -708,8 +763,9 @@ void DrawSetup(const int dir, datetime mssT, double mssLvl, datetime fvgT, doubl
    string   id  = PFX + IntegerToString((long)now) + "_";
    color    dc  = (dir == 1) ? clrTeal : clrCrimson;
    DrawLine(id + "mss", mssT, mssLvl, now, mssLvl, dc, 1, STYLE_DASH);
-   if(fvgT != 0)  DrawBox(id + "fvg", fvgT, fTop, end, fBot, clrOrange, "FVG");        // no FVG -> no box
-   if(zoneT != 0) DrawBox(id + "zone", zoneT, zTop, end, zBot, dc, zTxt);
+   bool isBrk = StringFind(zTxt, "breaker") >= 0;
+   if(fvgT != 0 && !InpDrawSessFvg)  DrawBox(id + "fvg", fvgT, fTop, end, fBot, clrOrange, "FVG");   // else drawn by the session boxes
+   if(zoneT != 0 && !(isBrk && InpDrawSessBrk)) DrawBox(id + "zone", zoneT, zTop, end, zBot, dc, zTxt);
    DrawLine(id + "entry", now, e, end, e, clrSilver, 2, STYLE_SOLID);
    DrawLine(id + "sl", now, sl, end, sl, clrRed, 1, STYLE_SOLID);
    DrawLine(id + "tp", now, tp, end, tp, clrLime, 1, STYLE_SOLID);
@@ -729,6 +785,7 @@ void ProcessBar(const bool live)
    int cs = SessionOf(bt), csPrev = (b + 1 < g_rates) ? SessionOf(R[b + 1].time) : 0;
    if(cs != 0 && cs != csPrev) { g_sessStartT = bt; g_sessHi = R[b].high; g_sessLo = R[b].low; }
    else if(cs != 0)            { g_sessHi = MathMax(g_sessHi, R[b].high); g_sessLo = MathMin(g_sessLo, R[b].low); }
+   SessZonesBar(b, cs, csPrev);
 
    //--- liquidity pools: swing points
    int p = b + InpLiqLen;
@@ -809,6 +866,7 @@ void ProcessBar(const bool live)
       int  brkOff = PickBreaker(Off(g_bearMssT), d, SessOff(), false, brkTop, brkBot, brkOld);   // SELL: bearish candles after the session start
       if(brkOff >= 0)
          brkOK = brkBot > R[b].close && brkBot < g_bearExt;
+      if(brkOK && cs != 0) AddSessBreaker(-1, R[b + brkOld].time, brkTop, brkBot);
       bool obOK = obOff >= 0;
       if(fvgOK || brkOK)                                                 // FVG or breaker present
         {
@@ -856,6 +914,7 @@ void ProcessBar(const bool live)
       int  brkOff = PickBreaker(Off(g_bullMssT), d, SessOff(), true, brkTop, brkBot, brkOld);    // BUY: bullish candles after the session start
       if(brkOff >= 0)
          brkOK = brkTop < R[b].close && brkTop > g_bullExt;
+      if(brkOK && cs != 0) AddSessBreaker(1, R[b + brkOld].time, brkTop, brkBot);
       bool obOK = obOff >= 0;
       if(fvgOK || brkOK)                                                 // FVG or breaker present
         {

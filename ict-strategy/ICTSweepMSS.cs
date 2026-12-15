@@ -9,7 +9,9 @@
 //         (close below the last swing low) -> a bearish FVG OR a bearish breaker
 //         block must be present.
 //  BREAKER: sell = bearish candle(s), buy = bullish candle(s), picked only from
-//           candles after the session start.
+//           candles after the session start (FVGs too: all 3 candles after it).
+//  CHART: every FVG and breaker block found in the session is drawn as a box that
+//         ends at the session end (or when the FVG is filled / the breaker is broken).
 //  ENTRY: limit order at whichever is present: the FVG midpoint (FVG inside the
 //         session, near the session high / low), or the breaker body if there is
 //         no FVG. Both present: FVG midpoint (option: breaker body).
@@ -122,6 +124,17 @@ namespace NinjaTrader.NinjaScript.Strategies
         private string tText = "", tSLText = "", tTPText = "";
         private Brush  tTextBrush = Brushes.DodgerBlue;
 
+        // session FVG / breaker boxes (found after the session start, end at the session end)
+        private class SessZone
+        {
+            public string Tag;
+            public int    Left, Kind, Dir;     // Kind 0 = FVG, 1 = breaker; Dir 1 = bullish, -1 = bearish
+            public double Top, Bot, Edge;      // Edge: FVG filled / breaker broken beyond this price
+            public Brush  Fill;
+        }
+        private readonly List<SessZone> sessZones = new List<SessZone>();
+        private int lastBrkB = -1, lastBrkU = -1;   // avoid drawing the same breaker twice
+
         // FVG / zone boxes while the entry is waiting
         private bool   zLive;
         private string zFvgTag = "", zZoneTag = "";
@@ -199,12 +212,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MsLen      = 1;
                 MssWindow  = 24;
                 MinFvgPts  = 0.5;
-                FvgInSess  = true;
                 FvgNearPts = 10;
                 ObDepth    = 10;
                 BrkDepth   = 5;
                 BrkRun     = 5;
-                BrkInSess  = true;
                 ExpiryBars = 24;
 
                 // filters
@@ -222,6 +233,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowLiq     = true;
                 ShowLiqText = true;
                 ShowDraw    = true;
+                ShowSessFvg = true;
+                ShowSessBrk = true;
                 ShowLevels  = true;
                 ShowPanels  = true;
             }
@@ -669,13 +682,15 @@ namespace NinjaTrader.NinjaScript.Strategies
             double dFvgTop = double.NaN, dFvgBot = 0, dZoneTop = double.NaN, dZoneBot = 0, dMssLvl = 0;
             int    dFvgLeft = 0, dZoneLeft = 0, dMssLeft = 0;
             string dZoneTxt = "";
+            double nbTop = double.NaN, nbBot = 0;     // breaker of this bar's MSS (session boxes)
+            int    nbLeft = -1, nbDir = 0;
 
             int  asiaUsed   = SessCountOrders ? asiaOrders : asiaTrades;
             int  nyUsed     = SessCountOrders ? nyOrders : nyTrades;
             int  sessTrades = curSess == 1 ? asiaUsed : curSess == 2 ? nyUsed : 0;
             bool canTrade   = tradeWin && Position.MarketPosition == MarketPosition.Flat && tradesToday < MaxTrades && sessTrades < MaxPerSess;
             double minFvg   = MinFvgPts * ps;
-            int    sOffB    = BrkInSess ? sOff : Math.Min(480, CurrentBar);
+            int    sOffB    = sOff;                  // breakers only from candles after the session start
             double risk;
 
             if (bearMSS)
@@ -683,13 +698,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                 bearArmed = false;
                 Inc(cMss, curSess, true);
                 int d  = CurrentBar - bearExtBar;
-                int fd = FvgInSess ? Math.Min(d, sOff) : d;
+                int fd = Math.Min(d, sOff);                               // all 3 FVG candles after the session start
                 double fTop, fBot; int fK;
                 bool fvgOK = FindFvg(false, fd, minFvg, sessHi, FvgNearPts * ps, out fTop, out fBot, out fK);
                 int  obOff = LastCandle(d, ObDepth, true);                // last up-close candle before the drop
                 double brkTop, brkBot; int brkOld;
                 int  brkOff = PickBreaker(CurrentBar - bearMssBar, d, sOffB, BrkDepth, false, BrkRun, out brkTop, out brkBot, out brkOld);
                 bool brkOK  = brkOff >= 0 && brkBot > Close[0] && brkBot < bearExt;
+                if (brkOK && curSess != 0) { nbTop = brkTop; nbBot = brkBot; nbLeft = CurrentBar - brkOld; nbDir = -1; }
                 bool obOK   = obOff >= 0;
                 Inc(rjPat, curSess, tradeWin && !(fvgOK || brkOK));
                 if (fvgOK || brkOK)                                          // FVG or breaker present
@@ -730,13 +746,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                 bullArmed = false;
                 Inc(cMss, curSess, true);
                 int d  = CurrentBar - bullExtBar;
-                int fd = FvgInSess ? Math.Min(d, sOff) : d;
+                int fd = Math.Min(d, sOff);                               // all 3 FVG candles after the session start
                 double fTop, fBot; int fK;
                 bool fvgOK = FindFvg(true, fd, minFvg, sessLo, FvgNearPts * ps, out fTop, out fBot, out fK);
                 int  obOff = LastCandle(d, ObDepth, false);               // last down-close candle before the rally
                 double brkTop, brkBot; int brkOld;
                 int  brkOff = PickBreaker(CurrentBar - bullMssBar, d, sOffB, BrkDepth, true, BrkRun, out brkTop, out brkBot, out brkOld);
                 bool brkOK  = brkOff >= 0 && brkTop < Close[0] && brkTop > bullExt;
+                if (brkOK && curSess != 0) { nbTop = brkTop; nbBot = brkBot; nbLeft = CurrentBar - brkOld; nbDir = 1; }
                 bool obOK   = obOff >= 0;
                 Inc(rjPat, curSess, tradeWin && !(fvgOK || brkOK));
                 if (fvgOK || brkOK)                                          // FVG or breaker present
@@ -853,6 +870,40 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
             }
 
+            // session FVG / breaker boxes: found only after the session start, drawn only inside
+            // the session; each box ends when the FVG is filled / the breaker is broken, or at the session end
+            if (curSess == 0 || curSess != prevSess)
+                sessZones.Clear();                                 // session ended: boxes stop at its last candle
+            else
+                for (int i = sessZones.Count - 1; i >= 0; i--)
+                {
+                    SessZone z = sessZones[i];
+                    Draw.Rectangle(this, z.Tag, false, CurrentBar - z.Left, z.Top, 0, z.Bot, z.Fill, z.Fill, 15);
+                    bool done = z.Kind == 0 ? (z.Dir == 1 ? Low[0] <= z.Edge : High[0] >= z.Edge)
+                                            : (z.Dir == 1 ? Close[0] < z.Edge : Close[0] > z.Edge);
+                    if (done) sessZones.RemoveAt(i);
+                }
+            if (ShowSessFvg && curSess != 0 && sessStartBar >= 0 && CurrentBar - 2 >= sessStartBar)
+            {
+                if (Low[0] > High[2] && Low[0] - High[2] >= minFvg)
+                    AddSessZone(CurrentBar - 2, Low[0], High[2], 0, 1, High[2], "Bull FVG", Brushes.LimeGreen);
+                if (High[0] < Low[2] && Low[2] - High[0] >= minFvg)
+                    AddSessZone(CurrentBar - 2, Low[2], High[0], 0, -1, Low[2], "Bear FVG", Brushes.Orange);
+            }
+            if (ShowSessBrk && curSess != 0 && !double.IsNaN(nbTop))
+            {
+                if (nbDir == -1 && nbLeft != lastBrkB)
+                {
+                    AddSessZone(nbLeft, nbTop, nbBot, 1, -1, nbTop, "Bear breaker", Brushes.Red);
+                    lastBrkB = nbLeft;
+                }
+                else if (nbDir == 1 && nbLeft != lastBrkU)
+                {
+                    AddSessZone(nbLeft, nbTop, nbBot, 1, 1, nbBot, "Bull breaker", Brushes.Teal);
+                    lastBrkU = nbLeft;
+                }
+            }
+
             // FVG and breaker / OB boxes run only while the entry order is waiting
             if (zLive)
             {
@@ -867,13 +918,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Draw.Line(this, id + "mss", false, CurrentBar - dMssLeft, dMssLvl, 0, dMssLvl, zBrush, DashStyleHelper.Dash, 1);
                 Draw.Text(this, id + "msst", false, "MSS", 0, dMssLvl, 8, zBrush, smallFont, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
                 zFvgTag = ""; zZoneTag = "";
-                if (!double.IsNaN(dFvgTop))
+                if (!double.IsNaN(dFvgTop) && !ShowSessFvg)               // else drawn by the session boxes
                 {
                     zFvgTag = id + "fvg"; zFvgLeft = dFvgLeft; zFvgTop = dFvgTop; zFvgBot = dFvgBot;
                     Draw.Rectangle(this, zFvgTag, false, CurrentBar - zFvgLeft, zFvgTop, 0, zFvgBot, Brushes.Orange, Brushes.Orange, 15);
                     Draw.Text(this, zFvgTag + "t", false, "FVG", CurrentBar - zFvgLeft, zFvgTop, 8, Brushes.Orange, smallFont, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
                 }
-                if (!double.IsNaN(dZoneTop))
+                if (!double.IsNaN(dZoneTop) && !(ShowSessBrk && dZoneTxt.Contains("breaker")))
                 {
                     zZoneTag = id + "zone"; zZoneLeft = dZoneLeft; zZoneTop = dZoneTop; zZoneBot = dZoneBot;
                     Draw.Rectangle(this, zZoneTag, false, CurrentBar - zZoneLeft, zZoneTop, 0, zZoneBot, zBrush, zBrush, 15);
@@ -926,6 +977,16 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             prevInAsia = inAsia;
             prevSess   = curSess;
+        }
+
+        private void AddSessZone(int left, double top, double bot, int kind, int dir, double edge, string txt, Brush c)
+        {
+            SessZone z = new SessZone { Tag = "sz" + kind + (dir == 1 ? "u" : "d") + left, Left = left, Kind = kind, Dir = dir,
+                                        Top = top, Bot = bot, Edge = edge, Fill = c };
+            Draw.Rectangle(this, z.Tag, false, CurrentBar - left, top, 0, bot, c, c, 15);
+            Draw.Text(this, z.Tag + "t", false, txt, CurrentBar - left, top, 8, c, smallFont, TextAlignment.Left,
+                Brushes.Transparent, Brushes.Transparent, 0);
+            sessZones.Add(z);
         }
 
         private void DrawPanels(int curSess, bool tradeWin)
@@ -1113,10 +1174,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         public double MinFvgPts { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "FVG only from candles inside the session", Order = 7, GroupName = "3. Setup detection")]
-        public bool FvgInSess { get; set; }
-
-        [NinjaScriptProperty]
         [Range(0, double.MaxValue)]
         [Display(Name = "FVG max distance from session high / low (points, 0 = off)", Order = 8, GroupName = "3. Setup detection")]
         public double FvgNearPts { get; set; }
@@ -1135,10 +1192,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(1, int.MaxValue)]
         [Display(Name = "Max candles in breaker", Order = 11, GroupName = "3. Setup detection")]
         public int BrkRun { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "Breaker only from candles after the session start", Order = 12, GroupName = "3. Setup detection")]
-        public bool BrkInSess { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, int.MaxValue)]
@@ -1191,13 +1244,19 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Label liquidity lines", Order = 3, GroupName = "5. Visuals")]
         public bool ShowLiqText { get; set; }
 
-        [Display(Name = "MSS / FVG / OB / breaker zones", Order = 4, GroupName = "5. Visuals")]
+        [Display(Name = "MSS / FVG / OB / breaker zones of each order", Order = 4, GroupName = "5. Visuals")]
         public bool ShowDraw { get; set; }
 
-        [Display(Name = "Entry / SL / TP with prices", Order = 5, GroupName = "5. Visuals")]
+        [Display(Name = "Every FVG found in the session", Description = "All FVGs whose 3 candles are after the session start. The box ends when the gap is filled or the session ends.", Order = 5, GroupName = "5. Visuals")]
+        public bool ShowSessFvg { get; set; }
+
+        [Display(Name = "Every breaker block found in the session", Description = "The breaker of every MSS inside the session (candles after the session start). The box ends when price closes through it or the session ends.", Order = 6, GroupName = "5. Visuals")]
+        public bool ShowSessBrk { get; set; }
+
+        [Display(Name = "Entry / SL / TP with prices", Order = 7, GroupName = "5. Visuals")]
         public bool ShowLevels { get; set; }
 
-        [Display(Name = "Info, results and skipped-setups panels", Order = 6, GroupName = "5. Visuals")]
+        [Display(Name = "Info, results and skipped-setups panels", Order = 8, GroupName = "5. Visuals")]
         public bool ShowPanels { get; set; }
         #endregion
     }
