@@ -37,7 +37,6 @@ input int    InpAsiaEnd        = 2400;  // Asia end (HHMM, New York)
 input bool   InpUseNY          = true;  // Trade New York session
 input int    InpNYStart        = 700;   // New York start (HHMM, New York)
 input int    InpNYEnd          = 1100;  // New York end (HHMM, New York)
-input int    InpDayResetHour   = 18;    // New trading day starts at hour (New York)
 input bool   InpFlatAtEnd      = false; // Close an open trade when the session ends
 
 input group "Risk & trade management"
@@ -84,6 +83,8 @@ input double InpDispMult       = 1.0;   // MSS candle body at least ATR(14) x
 input group "Visuals"
 input bool   InpDraw           = true;  // Draw sweeps, MSS, FVG, OB/breaker, levels
 input bool   InpShowPanel      = true;  // Show info panel (chart comment)
+
+#define DAY_RESET_HOUR 18   // trading day starts at 18:00 New York (CME gold day roll)
 
 //-------------------------------------------------------------------- globals
 struct LiqLevel
@@ -147,14 +148,14 @@ string SessName(const int s)       { return s == 1 ? "Asia" : s == 2 ? "New York
 
 long DayKey(const datetime srv)
   {
-   long shifted = (long)ToNY(srv) + (long)(24 - InpDayResetHour) * 3600;
+   long shifted = (long)ToNY(srv) + (long)(24 - DAY_RESET_HOUR) * 3600;
    return shifted / 86400;
   }
 
-// Start of the trading week (Sunday dayReset hour, New York) in server time
+// Start of the trading week (Sunday 18:00 New York) in server time
 datetime WeekStartServer(const datetime srv)
   {
-   long shift   = (long)(24 - InpDayResetHour) * 3600;
+   long shift   = (long)(24 - DAY_RESET_HOUR) * 3600;
    long shifted = (long)ToNY(srv) + shift;
    long dk      = shifted / 86400;
    long wk      = dk - ((dk + 3) % 7);            // back to Monday of the shifted calendar
@@ -163,7 +164,7 @@ datetime WeekStartServer(const datetime srv)
 
 datetime DayStartServer(const datetime srv)
   {
-   long shift   = (long)(24 - InpDayResetHour) * 3600;
+   long shift   = (long)(24 - DAY_RESET_HOUR) * 3600;
    long shifted = (long)ToNY(srv) + shift;
    long nyStart = (shifted / 86400) * 86400 - shift;
    return (datetime)(nyStart + (long)InpServerMinusNY * 3600);

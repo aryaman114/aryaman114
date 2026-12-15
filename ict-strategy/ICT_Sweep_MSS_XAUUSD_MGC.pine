@@ -37,8 +37,6 @@ useAsia    = input.bool(true, "Asia session", inline = "as", group = grpS)
 asiaSess   = input.session("2000-2359", "", inline = "as", group = grpS)
 useNY      = input.bool(true, "New York session", inline = "ny", group = grpS)
 nySess     = input.session("0700-1100", "", inline = "ny", group = grpS)
-dayReset   = input.int(18, "New trading day starts at hour", minval = 0, maxval = 23, group = grpS,
-     tooltip = "Used for the 'max trades per day' counter. 18 = 6 pm New York (CME gold day roll).")
 flatAtEnd  = input.bool(false, "Close an open trade when the session ends", group = grpS)
 
 grpR = "Risk & trade management"
@@ -256,7 +254,7 @@ inNY        = not na(time(timeframe.period, nySess, tz))
 inTradeSess = (useAsia and inAsia) or (useNY and inNY)
 tradeWin    = inTradeSess          // where new orders may be placed / stay open
 
-int tShift  = time + (24 - dayReset) * 3600000       // trading day: starts at dayReset (18:00 NY)
+int tShift  = time + 6 * 3600000       // trading day starts at 18:00 New York (CME gold day roll)
 tdKey   = dayofmonth(tShift, tz)
 newDay  = tdKey != tdKey[1]
 newWeek = newDay and dayofweek(tShift, tz) <= dayofweek(tShift[1], tz)
