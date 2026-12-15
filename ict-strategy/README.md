@@ -108,11 +108,11 @@ The basic rules gave a negative backtest, so the TradingView version has filters
 | Min reward : risk | Off (0) | e.g. 1.5 skips setups whose stop is wider than 10 points (with a 15-point target). |
 | Skip capped stops | Off | Skips the setup instead of capping the stop at 15 points when the sweep swing is further away. |
 
-**Skipped-setups panel** (bottom left) counts how many setups each rule rejected. A setup can fail several rules, so the numbers can add up to more than the setups found. If one number is large, that rule is costing the most trades:
+**Skipped-setups panel** (bottom left) counts how many setups each rule rejected, in separate **Asia** and **New York** columns (the **Outside** column counts sweeps and MSS outside both sessions, which can't trade). A setup can fail several rules, so the numbers can add up to more than the setups found. It also shows orders placed and orders filled: an order that is placed but not filled was cancelled at the session end, after 24 bars, or because price reached the target first. If one number is large, that rule is costing the most trades:
 
 | Panel row | Setting to loosen if this number is large |
 |---|---|
-| Outside the sessions | Session times (*Asia session*, *New York session*) |
+| Outside column (sweeps / MSS) | Session times (*Asia session*, *New York session*) |
 | No session FVG or no OB / breaker | *FVG max distance from session high / low* → 15, or *FVG only from candles inside the session* → off |
 | Against HTF bias | Bias timeframe or EMA length, or the bias filter off |
 | MSS candle too small | *MSS candle body at least ATR ×* → 0.8, or displacement off |

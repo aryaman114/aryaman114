@@ -259,6 +259,23 @@ tdKey   = dayofmonth(tShift, tz)
 newDay  = tdKey != tdKey[1]
 newWeek = newDay and dayofweek(tShift, tz) <= dayofweek(tShift[1], tz)
 
+// Skipped-setups counters per session: index 0 = outside the sessions, 1 = Asia, 2 = New York
+// (one setup can fail several rules)
+var array<int> cSweep  = array.new<int>(3, 0)   // sweeps that started a setup
+var array<int> cMss    = array.new<int>(3, 0)   // MSS confirmed
+var array<int> rjPat   = array.new<int>(3, 0)   // no FVG near the session high / low, or no OB / breaker
+var array<int> rjBias  = array.new<int>(3, 0)
+var array<int> rjDisp  = array.new<int>(3, 0)
+var array<int> rjStop  = array.new<int>(3, 0)   // stop wider than the max (when skipping capped stops)
+var array<int> rjOther = array.new<int>(3, 0)   // price already past the entry, risk or min RR
+var array<int> rjLim   = array.new<int>(3, 0)   // valid setup, but a trade limit / open trade blocked it
+var array<int> cTaken  = array.new<int>(3, 0)   // orders placed
+var array<int> cFilled = array.new<int>(3, 0)   // orders filled
+f_inc(array<int> a, int i, bool cond) =>
+    if cond
+        a.set(i, a.get(i) + 1)
+    cond
+
 // ─────────────────────── Trade counter & pending order ─────────────────────
 var int   tradesToday = 0
 var int   prevTotal   = 0
@@ -312,6 +329,7 @@ if fillNow
     else if pendSess == 2
         nyTrades += totalTrades - prevTotal
     trSess      := pendSess
+    f_inc(cFilled, pendSess, true)
     trBrk       := pendWhy == "Breaker body"
     pending     := false          // the pending entry was filled
 prevTotal := totalTrades
@@ -429,18 +447,6 @@ if not na(spl)
     lastSL    := spl
     lastSLBar := bar_index - msLen
 
-// Skipped-setups counters (one setup can fail several rules)
-var int cSweep = 0       // sweeps that started a setup
-var int cMss   = 0       // MSS confirmed
-var int rjWin  = 0       // MSS outside the sessions
-var int rjPat  = 0       // no FVG near the session high / low, or no OB / breaker
-var int rjBias = 0
-var int rjDisp = 0
-var int rjStop = 0       // stop wider than the max (when skipping capped stops)
-var int rjOther = 0      // price already past the entry, risk or min RR
-var int rjLim  = 0       // valid setup, but a trade limit / open trade blocked it
-var int cTaken = 0
-
 // ───────────────────────── Sweep → MSS state machines ──────────────────────
 // SELL side: buy-side liquidity swept, waiting for a close below the last swing low
 var bool  bearArmed = false
@@ -458,7 +464,7 @@ bool bearTrig = bslSwept
 bool bullTrig = sslSwept
 
 if bearTrig and not bearArmed and not na(lastSL)
-    cSweep     += 1
+    f_inc(cSweep, curSess, true)
     bearArmed  := true
     bearExt    := high
     bearExtBar := bar_index
@@ -471,7 +477,7 @@ else if bearArmed and high > bearExt
     bearMssBar := lastSLBar
 
 if bullTrig and not bullArmed and not na(lastSH)
-    cSweep     += 1
+    f_inc(cSweep, curSess, true)
     bullArmed  := true
     bullExt    := low
     bullExtBar := bar_index
@@ -547,7 +553,7 @@ float uObLo = low[math.max(uObOff, 0)]
 
 if bearMSS
     bearArmed := false
-    cMss      += 1
+    f_inc(cMss, curSess, true)
     float fTop = bfTop
     float fBot = bfBot
     int   fK   = bfK
@@ -559,10 +565,7 @@ if bearMSS
     bool  brkOK  = brkOff >= 0 and brkBot > close and brkBot < bearExt
     bool  fvgOK  = not na(fTop)
     bool  obOK   = obOff >= 0
-    if not tradeWin
-        rjWin += 1
-    else if not (fvgOK and (obOK or brkOK))
-        rjPat += 1
+    f_inc(rjPat, curSess, tradeWin and not (fvgOK and (obOK or brkOK)))
     if fvgOK and (obOK or brkOK)
         float e = brkOK and brkEntry ? brkBot : (fTop + fBot) / 2      // entry: FVG midpoint
         float dist = math.min(bearExt + slBufPts * pointSize - e, maxSlPts * pointSize)
@@ -570,10 +573,10 @@ if bearMSS
         bool capOK = not skipCapped or bearExt + slBufPts * pointSize - e <= maxSlPts * pointSize
         bool rrOK  = minRR <= 0 or (dist > 0 and tpPts * pointSize / dist >= minRR)
         if tradeWin
-            rjBias  += biasDn ? 0 : 1
-            rjDisp  += dispOK ? 0 : 1
-            rjStop  += capOK ? 0 : 1
-            rjOther += (e > close and dist > 0 and risk <= maxRisk and rrOK) ? 0 : 1
+            f_inc(rjBias, curSess, not biasDn)
+            f_inc(rjDisp, curSess, not dispOK)
+            f_inc(rjStop, curSess, not capOK)
+            f_inc(rjOther, curSess, not (e > close and dist > 0 and risk <= maxRisk and rrOK))
         if e > close and dist > 0 and risk <= maxRisk and biasDn and dispOK and capOK and rrOK
             setupOK  := true
             setupDir := -1
@@ -599,7 +602,7 @@ if bearMSS
 
 if bullMSS and not setupOK
     bullArmed := false
-    cMss      += 1
+    f_inc(cMss, curSess, true)
     float fTop = ufTop
     float fBot = ufBot
     int   fK   = ufK
@@ -611,10 +614,7 @@ if bullMSS and not setupOK
     bool  brkOK  = brkOff >= 0 and brkTop < close and brkTop > bullExt
     bool  fvgOK  = not na(fTop)
     bool  obOK   = obOff >= 0
-    if not tradeWin
-        rjWin += 1
-    else if not (fvgOK and (obOK or brkOK))
-        rjPat += 1
+    f_inc(rjPat, curSess, tradeWin and not (fvgOK and (obOK or brkOK)))
     if fvgOK and (obOK or brkOK)
         float e = brkOK and brkEntry ? brkTop : (fTop + fBot) / 2      // entry: FVG midpoint
         float dist = math.min(e - (bullExt - slBufPts * pointSize), maxSlPts * pointSize)
@@ -622,10 +622,10 @@ if bullMSS and not setupOK
         bool capOK = not skipCapped or e - (bullExt - slBufPts * pointSize) <= maxSlPts * pointSize
         bool rrOK  = minRR <= 0 or (dist > 0 and tpPts * pointSize / dist >= minRR)
         if tradeWin
-            rjBias  += biasUp ? 0 : 1
-            rjDisp  += dispOK ? 0 : 1
-            rjStop  += capOK ? 0 : 1
-            rjOther += (e < close and dist > 0 and risk <= maxRisk and rrOK) ? 0 : 1
+            f_inc(rjBias, curSess, not biasUp)
+            f_inc(rjDisp, curSess, not dispOK)
+            f_inc(rjStop, curSess, not capOK)
+            f_inc(rjOther, curSess, not (e < close and dist > 0 and risk <= maxRisk and rrOK))
         if e < close and dist > 0 and risk <= maxRisk and biasUp and dispOK and capOK and rrOK
             setupOK  := true
             setupDir := 1
@@ -651,8 +651,7 @@ if bullMSS and not setupOK
 
 // ───────────────────────────── Order placement ─────────────────────────────
 bool placed = false
-if setupOK and tradeWin and not canTrade
-    rjLim += 1
+f_inc(rjLim, curSess, setupOK and tradeWin and not canTrade)
 if setupOK and canTrade
     // a fresh setup replaces any older unfilled entry
     strategy.cancel("Long")
@@ -672,7 +671,7 @@ if setupOK and canTrade
     pendTP    := sTP
     pendWhy   := sWhy
     placed    := true
-    cTaken    += 1
+    f_inc(cTaken, curSess, true)
     alert(syminfo.ticker + (setupDir == 1 ? " BUY limit " : " SELL limit ") + str.tostring(sEntry) +
          " | SL " + str.tostring(sSL) + " | TP " + str.tostring(sTP) + " | " + sWhy, alert.freq_once_per_bar_close)
 
@@ -906,25 +905,31 @@ if showStats and barstate.islast
     table.cell(stats, 3, 9, str.tostring(wkP, "#.##"), text_color = wkP > 0 ? color.lime : wkP < 0 ? color.red : color.gray, text_size = size.small)
     table.cell(stats, 4, 9, "pts / week", text_color = color.white, text_size = size.small)
 
-// Skipped-setups panel: how many setups each rule rejected
-var table skipTbl = table.new(position.bottom_left, 2, 11, bgcolor = color.new(color.black, 20), border_width = 1)
-f_skipRow(table t, int r, string txt, int n, color c) =>
+// Skipped-setups panel: how many setups each rule rejected, per session
+var table skipTbl = table.new(position.bottom_left, 4, 12, bgcolor = color.new(color.black, 20), border_width = 1)
+f_skipRow(table t, int r, string txt, array<int> a, color c, bool showOut) =>
     table.cell(t, 0, r, txt, text_color = color.white, text_size = size.small, text_halign = text.align_left)
-    table.cell(t, 1, r, str.tostring(n), text_color = c, text_size = size.small)
-    n
+    table.cell(t, 1, r, str.tostring(a.get(1)), text_color = c, text_size = size.small)
+    table.cell(t, 2, r, str.tostring(a.get(2)), text_color = c, text_size = size.small)
+    table.cell(t, 3, r, showOut ? str.tostring(a.get(0)) : "-", text_color = color.gray, text_size = size.small)
+    r
 if showSkip and barstate.islast
     table.cell(skipTbl, 0, 0, "Skipped setups (one can fail several rules)", text_color = color.yellow, text_size = size.small)
-    table.cell(skipTbl, 1, 0, "", text_size = size.small)
-    f_skipRow(skipTbl, 1, "Liquidity sweeps", cSweep, color.white)
-    f_skipRow(skipTbl, 2, "MSS confirmed", cMss, color.white)
-    f_skipRow(skipTbl, 3, "Outside the sessions", rjWin, color.orange)
-    f_skipRow(skipTbl, 4, "No session FVG or no OB / breaker", rjPat, color.orange)
-    f_skipRow(skipTbl, 5, "Against HTF bias", rjBias, color.orange)
-    f_skipRow(skipTbl, 6, "MSS candle too small", rjDisp, color.orange)
-    f_skipRow(skipTbl, 7, "Stop wider than " + str.tostring(maxSlPts) + " pts", rjStop, color.orange)
-    f_skipRow(skipTbl, 8, "Price past entry / risk / RR", rjOther, color.orange)
-    f_skipRow(skipTbl, 9, "Trade limit or open trade", rjLim, color.orange)
-    f_skipRow(skipTbl, 10, "Orders placed", cTaken, color.lime)
+    table.cell(skipTbl, 1, 0, "Asia", text_color = color.yellow, text_size = size.small)
+    table.cell(skipTbl, 2, 0, "New York", text_color = color.yellow, text_size = size.small)
+    table.cell(skipTbl, 3, 0, "Outside", text_color = color.yellow, text_size = size.small)
+    f_skipRow(skipTbl, 1, "Liquidity sweeps", cSweep, color.white, true)
+    f_skipRow(skipTbl, 2, "MSS confirmed", cMss, color.white, true)
+    f_skipRow(skipTbl, 3, "No session FVG or no OB / breaker", rjPat, color.orange, false)
+    f_skipRow(skipTbl, 4, "Against HTF bias", rjBias, color.orange, false)
+    f_skipRow(skipTbl, 5, "MSS candle too small", rjDisp, color.orange, false)
+    f_skipRow(skipTbl, 6, "Stop wider than " + str.tostring(maxSlPts) + " pts", rjStop, color.orange, false)
+    f_skipRow(skipTbl, 7, "Price past entry / risk / RR", rjOther, color.orange, false)
+    f_skipRow(skipTbl, 8, "Trade limit or open trade", rjLim, color.orange, false)
+    f_skipRow(skipTbl, 9, "Orders placed", cTaken, color.lime, false)
+    f_skipRow(skipTbl, 10, "Orders filled", cFilled, color.lime, false)
+    table.cell(skipTbl, 0, 11, "Placed but not filled = cancelled (session end, " + str.tostring(expiryBars) + " bars or target hit first)",
+         text_color = color.gray, text_size = size.tiny, text_halign = text.align_left)
 
 var table info = table.new(position.top_right, 2, 9, bgcolor = color.new(color.black, 20), border_width = 1)
 if showTable and barstate.islast
