@@ -29,7 +29,7 @@ The A+ model takes fewer, stronger trades. It is on by default in both versions 
 
 | # | A+ rule | Default |
 |---|---|---|
-| 1 | **Trading window:** new orders only inside the New York AM window. An unfilled order is cancelled when the window ends. | 08:30–11:00 New York time |
+| 1 | **Trading window:** new orders only inside the New York AM window. An unfilled order is cancelled when the window ends. | 07:00–10:00 New York time |
 | 2 | **Major liquidity only:** the sweep must take an Asia, London or previous-day high/low. Sweeps of small swing points don't count. | London = 02:00–05:00 New York time |
 | 3 | **Bias:** buys only above, sells only below the 1-hour EMA 50 (last closed 1-hour candle). | On |
 | 4 | **Displacement:** the MSS candle body is at least 1.5 × ATR(14). The MSS must come within 10 bars of the sweep. | 1.5 × ATR, 10 bars |

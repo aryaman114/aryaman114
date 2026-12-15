@@ -23,7 +23,7 @@
 //  Entry, SL and TP are drawn with their prices; SL modifications (breakeven) are shown.
 //  FILTERS: higher-timeframe bias + MSS displacement (on), min RR / skip capped stops (off).
 //  A results panel shows which part of the strategy makes or loses points.
-//  A+ MODEL (on by default): about 3 trades a week. New York AM window (08:30-11:00) only,
+//  A+ MODEL (on by default): about 3 trades a week. New York AM window (07:00-10:00) only,
 //  only sweeps of Asia / London / previous-day highs and lows, MSS candle body >= 1.5 x ATR,
 //  FVG entry in premium / discount of the sweep -> MSS move, room to the 15-point target,
 //  max 10-point stop, max 1 trade a day and 3 a week.
@@ -102,7 +102,7 @@ showStats  = input.bool(true, "Show results panel (where the losses come from)",
 grpA = "A+ model (about 3 trades a week)"
 apMode     = input.bool(true, "A+ model: use the rules below", group = grpA,
      tooltip = "Fewer, stronger trades: trading window only, major liquidity only, strong displacement, entry in premium / discount, room to the target, tighter stop, trade limits per day and week. Also turns the higher-timeframe bias filter on.")
-apWin      = input.session("0830-1100", "Trading window (session time zone)", group = grpA)
+apWin      = input.session("0700-1000", "Trading window (session time zone)", group = grpA)
 apMajor    = input.bool(true, "Only sweeps of Asia / London / previous-day high or low", group = grpA)
 londonSess = input.session("0200-0500", "London session (for its high / low)", group = grpA)
 apDisp     = input.float(1.5, "MSS candle body at least ATR(14) ×", minval = 0, step = 0.1, group = grpA)
