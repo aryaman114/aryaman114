@@ -11,7 +11,7 @@
 //  BREAKER: sell = bearish candle(s), buy = bullish candle(s), picked only from candles
 //           after the session start.
 //  ENTRY: limit order at whichever is present: the FVG midpoint (FVG inside the
-//         session, near the session high / low), or the breaker body if there is no
+//         session), or the breaker body if there is no
 //         FVG. Both present: FVG midpoint (option: breaker body).
 //  STOP : the swing extreme of the sweep (swing low for buys / swing high for
 //         sells). If that is more than 15 points away, the stop is 15 points.
@@ -19,15 +19,13 @@
 //  TARGET: 15 points.  1 lot / contract.  Max 2 trades per day, max 1 order per session.
 //  Max risk per trade: 150 (Auto: points on XAUUSD, account currency otherwise).
 //  Trades only in the Asia (20:00-24:00) and New York (07:00-11:00) sessions, New York time.
-//  Asia uses a lower displacement (0.7 x ATR) because Asia candles are smaller.
 //  Works on any instrument: the point size is detected automatically
 //  (1.00 of price for gold / futures / indices / crypto / stocks, 1 pip on forex).
 //  Entry, SL and TP are drawn with their prices; SL modifications (breakeven) are shown.
 //  Every FVG and breaker block found after the session start is drawn as a box that
 //  ends at the session end (or earlier, when the FVG is filled / the breaker is broken).
-//  FILTERS: higher-timeframe bias, MSS displacement, min reward:risk 1.5, premium /
-//           discount entry (sell above / buy below the 50% of the sweep-to-MSS range),
-//           cancel the entry if price reaches the target first (all on); skip capped stops (off).
+//  NO FILTERS: every valid setup inside the Asia / New York sessions is taken
+//  (only the daily / per-session order limits apply).
 //  A results panel shows which part of the strategy makes or loses points.
 //  A "Skipped setups" panel shows which rule rejected each setup.
 // ============================================================================
@@ -78,34 +76,15 @@ useHTFLiq  = input.bool(true, "Also use Asia high/low and previous-day high/low 
 msLen      = input.int(1, "Structure swing strength for MSS", minval = 1, group = grpD)
 mssWindow  = input.int(24, "Max bars from sweep to MSS", minval = 2, group = grpD)
 minFvgPts  = input.float(0.5, "Min FVG size (points)", minval = 0, group = grpD)
-fvgNearPts = input.float(10, "FVG max distance from session high (sells) / low (buys), points (0 = off)", minval = 0, group = grpD,
-     tooltip = "Sells: the FVG top must be within this distance of the session high. Buys: the FVG bottom must be within this distance of the session low.")
 obDepth    = input.int(10, "Order block search depth (bars)", minval = 1, group = grpD)
 brkDepth   = input.int(5, "Breaker search depth (bars)", minval = 1, group = grpD)
 brkRun     = input.int(5, "Max candles in breaker (incl. continuation candles)", minval = 1, group = grpD,
      tooltip = "If the breaker candle has same-colour continuation candles right before it, they are merged into one breaker zone, measured body to body.")
 expiryBars = input.int(24, "Cancel unfilled entry after (bars)", minval = 1, group = grpD)
 
-grpF = "Filters (to improve results)"
-useBias    = input.bool(true, "Higher-timeframe bias: buy only above, sell only below the EMA", group = grpF,
-     tooltip = "Uses the last closed candle of the bias timeframe, so it does not repaint.")
-biasTf     = input.timeframe("60", "Bias timeframe", group = grpF)
-biasLen    = input.int(50, "Bias EMA length", minval = 1, group = grpF)
-useDisp    = input.bool(true, "Require displacement on the MSS candle", group = grpF)
-dispMult   = input.float(1.0, "MSS candle body at least ATR(14) × (New York)", minval = 0, step = 0.1, group = grpF)
-dispAsia   = input.float(0.7, "MSS candle body at least ATR(14) × (Asia)", minval = 0, step = 0.1, group = grpF,
-     tooltip = "Asia candles are smaller, so Asia uses a lower displacement requirement.")
-minRR      = input.float(1.5, "Min reward : risk (0 = off)", minval = 0, step = 0.1, group = grpF,
-     tooltip = "1.5 = skip setups whose stop is more than TP / 1.5 (10 points with a 15-point target).")
-usePD      = input.bool(true, "Premium / discount entry: sell above, buy below the 50% of the sweep-to-MSS range", group = grpF,
-     tooltip = "Range = sweep high to the lowest low since the sweep (sells), or sweep low to the highest high since the sweep (buys). Sells must enter in the upper half (premium), buys in the lower half (discount).")
-cxAtTgt    = input.bool(true, "Cancel the entry if price reaches the target first", group = grpF,
-     tooltip = "The unfilled limit is cancelled once price touches the target, and a setup is skipped if price already reached the target after the MSS.")
-skipCapped = input.bool(false, "Skip setup when the swing is beyond the max stop (instead of capping)", group = grpF)
-showStats  = input.bool(true, "Show results panel (where the losses come from)", group = grpF)
-showSkip   = input.bool(true, "Show skipped-setups panel (which rule rejects setups)", group = grpF)
-
 grpV = "Visuals"
+showStats  = input.bool(true, "Show results panel (where the losses come from)", group = grpV)
+showSkip   = input.bool(true, "Show skipped-setups panel (why a setup was not taken)", group = grpV)
 showSessBox= input.bool(true, "Session boxes (high to low of each session)", group = grpV)
 asiaCol    = input.color(color.purple, "Asia box", inline = "sc", group = grpV)
 nyCol      = input.color(color.blue, "New York box", inline = "sc", group = grpV)
@@ -138,10 +117,9 @@ float  pointSize = ptMode == "Custom" ? ptCustom : isGold ? 1.0 : syminfo.type =
 usePointsRisk = riskMode == "Points" or (riskMode == "Auto" and str.contains(str.upper(syminfo.ticker), "XAU"))
 minFvg   = minFvgPts * pointSize
 
-// Most recent unfilled FVG inside the last `d` bars (MSS leg) that is near `ref`
-// (session high for bearish FVGs, session low for bullish FVGs; maxDist <= 0 = no limit).
+// Most recent unfilled FVG inside the last `d` bars (MSS leg).
 // Returns [top, bottom, offset of the 3rd candle] or [na, na, -1].
-f_fvg(bool bull, int d, float minSize, float ref, float maxDist) =>
+f_fvg(bool bull, int d, float minSize) =>
     float top   = na
     float bot   = na
     int   kOut  = -1
@@ -160,8 +138,7 @@ f_fvg(bool bull, int d, float minSize, float ref, float maxDist) =>
             if not na(t) and t - b >= minSize
                 float mid = (t + b) / 2
                 bool untouched = bull ? (na(runLo) or runLo > mid) : (na(runHi) or runHi < mid)
-                bool nearOK    = maxDist <= 0 or na(ref) or (bull ? b - ref <= maxDist : ref - t <= maxDist)
-                if untouched and nearOK
+                if untouched
                     top  := t
                     bot  := b
                     kOut := k
@@ -277,15 +254,8 @@ newWeek = newDay and dayofweek(tShift, tz) <= dayofweek(tShift[1], tz)
 // (one setup can fail several rules)
 var array<int> cSweep  = array.new<int>(3, 0)   // sweeps that started a setup
 var array<int> cMss    = array.new<int>(3, 0)   // MSS confirmed
-var array<int> rjPat   = array.new<int>(3, 0)   // no FVG near the session high / low and no breaker
-var array<int> rjBias  = array.new<int>(3, 0)
-var array<int> rjDisp  = array.new<int>(3, 0)
-var array<int> rjStop  = array.new<int>(3, 0)   // stop wider than the max (when skipping capped stops)
-var array<int> rjPD    = array.new<int>(3, 0)   // entry not in premium (sells) / discount (buys)
-var array<int> rjRR    = array.new<int>(3, 0)   // reward : risk below the minimum
-var array<int> rjTgt   = array.new<int>(3, 0)   // price already reached the target after the MSS
+var array<int> rjPat   = array.new<int>(3, 0)   // no session FVG and no breaker
 var array<int> rjOther = array.new<int>(3, 0)   // price already past the entry or risk too high
-var array<int> cCxTgt  = array.new<int>(3, 0)   // orders cancelled: target hit before the fill
 var array<int> rjLim   = array.new<int>(3, 0)   // valid setup, but a trade limit / open trade blocked it
 var array<int> cTaken  = array.new<int>(3, 0)   // orders placed
 var array<int> cFilled = array.new<int>(3, 0)   // orders filled
@@ -358,15 +328,13 @@ prevTotal := totalTrades
 
 string cancelWhy = ""
 if pending
-    bool ranAway = cxAtTgt and (pendDir == 1 ? high >= pendTP : low <= pendTP)   // target reached before the fill
     bool expired = bar_index - pendBar >= expiryBars
-    bool kill    = expired or not tradeWin or tradesToday >= maxTrades or ranAway
+    bool kill    = expired or not tradeWin or tradesToday >= maxTrades
     if kill
         strategy.cancel(pendDir == 1 ? "Long" : "Short")
         pending   := false
         cancelNow := true
-        cancelWhy := ranAway ? "target hit first" : not tradeWin ? "session end" : expired ? "expired" : "trade limit"
-        f_inc(cCxTgt, pendSess, ranAway)
+        cancelWhy := not tradeWin ? "session end" : expired ? "expired" : "trade limit"
 
 // ───────────────────────────── Liquidity pools ─────────────────────────────
 var array<float> bslPrice = array.new<float>()   // buy-side liquidity (old highs)
@@ -554,27 +522,16 @@ int  sessTrades = curSess == 1 ? asiaUsed : curSess == 2 ? nyUsed : 0
 bool sessOK     = sessTrades < maxPerSess          // one order (or trade) per session
 canTrade = tradeWin and strategy.position_size == 0 and tradesToday < maxTrades and sessOK
 
-// Filters
-float htfC   = request.security(syminfo.tickerid, biasTf, close[1], lookahead = barmerge.lookahead_on)
-float htfE   = request.security(syminfo.tickerid, biasTf, ta.ema(close, biasLen)[1], lookahead = barmerge.lookahead_on)
-bool  biasUp = not useBias or htfC > htfE
-bool  biasDn = not useBias or htfC < htfE
-float atr14  = ta.atr(14)
-bool  dispOK = not useDisp or math.abs(close - open) >= (curSess == 1 ? dispAsia : dispMult) * atr14
-
 // Pattern scans run on every bar (outside the if-blocks) so TradingView evaluates them consistently
 int bearD    = bearArmed ? bar_index - bearExtBar : 0
 int bullD    = bullArmed ? bar_index - bullExtBar : 0
-// Sweep-to-MSS range (premium / discount and "target already reached")
-float bLegLo = ta.lowest(low, math.max(bearD, 0) + 1)     // lowest low since the sweep high
-float uLegHi = ta.highest(high, math.max(bullD, 0) + 1)   // highest high since the sweep low
 int bearMOff = bearArmed ? bar_index - bearMssBar : -1
 int bullMOff = bullArmed ? bar_index - bullMssBar : -1
-// FVGs: only candles inside the session, near the session high (sells) / low (buys)
+// FVGs: only candles inside the session
 int bearFD = math.min(bearD, sOff)       // all 3 FVG candles after the session start
 int bullFD = math.min(bullD, sOff)
-[bfTop, bfBot, bfK] = f_fvg(false, bearFD, minFvg, sessHi, fvgNearPts * pointSize)
-[ufTop, ufBot, ufK] = f_fvg(true, bullFD, minFvg, sessLo, fvgNearPts * pointSize)
+[bfTop, bfBot, bfK] = f_fvg(false, bearFD, minFvg)
+[ufTop, ufBot, ufK] = f_fvg(true, bullFD, minFvg)
 int bObOff  = f_lastCandle(bearD, obDepth, true)          // bear OB: last up-close candle before the drop
 int uObOff  = f_lastCandle(bullD, obDepth, false)         // bull OB: last down-close candle before the rally
 int bearXOff = bearArmed ? bar_index - bearExtBar : -1
@@ -613,19 +570,8 @@ if bearMSS
         float e = useBrk ? brkBot : (fTop + fBot) / 2            // else FVG midpoint
         float dist = math.min(bearExt + slBufPts * pointSize - e, maxSlPts * pointSize)
         float risk = usePointsRisk ? dist / pointSize : dist * syminfo.pointvalue * qtyUnits
-        bool capOK = not skipCapped or bearExt + slBufPts * pointSize - e <= maxSlPts * pointSize
-        bool rrOK  = minRR <= 0 or (dist > 0 and tpPts * pointSize / dist >= minRR)
-        bool pdOK  = not usePD or e >= (bearExt + bLegLo) / 2         // sell from premium
-        bool tgtOK = not cxAtTgt or bLegLo > e - tpPts * pointSize    // target not reached yet
-        if tradeWin
-            f_inc(rjBias, curSess, not biasDn)
-            f_inc(rjDisp, curSess, not dispOK)
-            f_inc(rjPD, curSess, not pdOK)
-            f_inc(rjStop, curSess, not capOK)
-            f_inc(rjRR, curSess, not rrOK)
-            f_inc(rjTgt, curSess, not tgtOK)
-            f_inc(rjOther, curSess, not (e > close and dist > 0 and risk <= maxRisk))
-        if e > close and dist > 0 and risk <= maxRisk and biasDn and dispOK and capOK and rrOK and pdOK and tgtOK
+        f_inc(rjOther, curSess, tradeWin and not (e > close and dist > 0 and risk <= maxRisk))
+        if e > close and dist > 0 and risk <= maxRisk
             setupOK  := true
             setupDir := -1
             sEntry   := math.round_to_mintick(e)
@@ -673,19 +619,8 @@ if bullMSS and not setupOK
         float e = useBrk ? brkTop : (fTop + fBot) / 2            // else FVG midpoint
         float dist = math.min(e - (bullExt - slBufPts * pointSize), maxSlPts * pointSize)
         float risk = usePointsRisk ? dist / pointSize : dist * syminfo.pointvalue * qtyUnits
-        bool capOK = not skipCapped or e - (bullExt - slBufPts * pointSize) <= maxSlPts * pointSize
-        bool rrOK  = minRR <= 0 or (dist > 0 and tpPts * pointSize / dist >= minRR)
-        bool pdOK  = not usePD or e <= (bullExt + uLegHi) / 2         // buy from discount
-        bool tgtOK = not cxAtTgt or uLegHi < e + tpPts * pointSize    // target not reached yet
-        if tradeWin
-            f_inc(rjBias, curSess, not biasUp)
-            f_inc(rjDisp, curSess, not dispOK)
-            f_inc(rjPD, curSess, not pdOK)
-            f_inc(rjStop, curSess, not capOK)
-            f_inc(rjRR, curSess, not rrOK)
-            f_inc(rjTgt, curSess, not tgtOK)
-            f_inc(rjOther, curSess, not (e < close and dist > 0 and risk <= maxRisk))
-        if e < close and dist > 0 and risk <= maxRisk and biasUp and dispOK and capOK and rrOK and pdOK and tgtOK
+        f_inc(rjOther, curSess, tradeWin and not (e < close and dist > 0 and risk <= maxRisk))
+        if e < close and dist > 0 and risk <= maxRisk
             setupOK  := true
             setupDir := 1
             sEntry   := math.round_to_mintick(e)
@@ -1022,7 +957,7 @@ if showStats and barstate.islast
     table.cell(stats, 4, 9, "pts / week", text_color = color.white, text_size = size.small)
 
 // Skipped-setups panel: how many setups each rule rejected, per session
-var table skipTbl = table.new(position.bottom_left, 4, 16, bgcolor = color.new(color.black, 20), border_width = 1)
+var table skipTbl = table.new(position.bottom_left, 4, 9, bgcolor = color.new(color.black, 20), border_width = 1)
 f_skipRow(table t, int r, string txt, array<int> a, color c, bool showOut) =>
     table.cell(t, 0, r, txt, text_color = color.white, text_size = size.small, text_halign = text.align_left)
     table.cell(t, 1, r, str.tostring(a.get(1)), text_color = c, text_size = size.small)
@@ -1037,18 +972,11 @@ if showSkip and barstate.islast
     f_skipRow(skipTbl, 1, "Liquidity sweeps", cSweep, color.white, true)
     f_skipRow(skipTbl, 2, "MSS confirmed", cMss, color.white, true)
     f_skipRow(skipTbl, 3, "No session FVG and no breaker", rjPat, color.orange, false)
-    f_skipRow(skipTbl, 4, "Against HTF bias", rjBias, color.orange, false)
-    f_skipRow(skipTbl, 5, "MSS candle too small", rjDisp, color.orange, false)
-    f_skipRow(skipTbl, 6, "Entry not in premium / discount", rjPD, color.orange, false)
-    f_skipRow(skipTbl, 7, "Stop wider than " + str.tostring(maxSlPts) + " pts", rjStop, color.orange, false)
-    f_skipRow(skipTbl, 8, "Reward : risk below " + str.tostring(minRR), rjRR, color.orange, false)
-    f_skipRow(skipTbl, 9, "Target already reached after MSS", rjTgt, color.orange, false)
-    f_skipRow(skipTbl, 10, "Price past entry / risk", rjOther, color.orange, false)
-    f_skipRow(skipTbl, 11, "Trade limit or open trade", rjLim, color.orange, false)
-    f_skipRow(skipTbl, 12, "Orders placed", cTaken, color.lime, false)
-    f_skipRow(skipTbl, 13, "Orders filled", cFilled, color.lime, false)
-    f_skipRow(skipTbl, 14, "Cancelled: target hit first", cCxTgt, color.gray, false)
-    table.cell(skipTbl, 0, 15, "Placed but not filled = cancelled (session end, " + str.tostring(expiryBars) + " bars or target hit first)",
+    f_skipRow(skipTbl, 4, "Price already past entry / risk", rjOther, color.orange, false)
+    f_skipRow(skipTbl, 5, "Trade limit or open trade", rjLim, color.orange, false)
+    f_skipRow(skipTbl, 6, "Orders placed", cTaken, color.lime, false)
+    f_skipRow(skipTbl, 7, "Orders filled", cFilled, color.lime, false)
+    table.cell(skipTbl, 0, 8, "Placed but not filled = cancelled (session end or after " + str.tostring(expiryBars) + " bars)",
          text_color = color.gray, text_size = size.tiny, text_halign = text.align_left)
 
 var table info = table.new(position.top_right, 2, 9, bgcolor = color.new(color.black, 20), border_width = 1)

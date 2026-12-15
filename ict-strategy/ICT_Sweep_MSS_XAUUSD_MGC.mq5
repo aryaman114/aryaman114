@@ -13,8 +13,7 @@
 //|  STOP : sweep swing low/high, max 15 points. TARGET: 15 points.  |
 //|  1 lot, max 2 trades/day (1 order per session), max risk 150,    |
 //|  Asia 20:00-24:00 + New York 07:00-11:00 (New York time) only.   |
-//|  FILTERS: 1H EMA 50 bias, MSS body >= 1.0 x ATR(14), min RR 1.5, |
-//|  premium/discount entry, cancel if the target is hit before fill.|
+//|  NO FILTERS: every valid setup inside the sessions is taken.     |
 //+------------------------------------------------------------------+
 #property copyright   "aryaman114"
 #property version     "1.00"
@@ -66,23 +65,11 @@ input bool   InpUseHTFLiq      = true;  // Also use Asia H/L and previous-day H/
 input int    InpMsLen          = 1;     // Structure swing strength for MSS
 input int    InpMssWindow      = 24;    // Max bars from sweep to MSS
 input double InpMinFvgPts      = 0.5;   // Min FVG size (points)
-input double InpFvgNearPts     = 10;    // FVG max distance from session high (sells) / low (buys), points (0 = off)
 input int    InpObDepth        = 10;    // Order block search depth (bars)
 input int    InpBrkDepth       = 5;     // Breaker search depth (bars)
 input int    InpBrkRun         = 5;     // Max candles in breaker (incl. continuation candles)
 input int    InpExpiryBars     = 24;    // Cancel unfilled entry after (bars)
 input int    InpWarmupBars     = 1000;  // History bars replayed at start (builds liquidity map)
-
-input group "Filters"
-input bool   InpUseBias        = true;  // Higher-timeframe bias: buy only above, sell only below the EMA
-input ENUM_TIMEFRAMES InpBiasTF = PERIOD_H1; // Bias timeframe
-input int    InpBiasLen        = 50;    // Bias EMA length
-input bool   InpUseDisp        = true;  // Require displacement on the MSS candle
-input double InpDispMult       = 1.0;   // MSS candle body at least ATR(14) x (New York)
-input double InpAsiaDispMult   = 0.7;   // MSS candle body at least ATR(14) x (Asia)
-input double InpMinRR          = 1.5;   // Min reward : risk (0 = off; 1.5 = stop max 10 pts with a 15-pt target)
-input bool   InpUsePD          = true;  // Premium / discount: sell above, buy below the 50% of the sweep-to-MSS range
-input bool   InpCancelAtTgt    = true;  // Cancel the entry if price reaches the target first
 
 input group "Visuals"
 input bool   InpDraw           = true;  // Draw sweeps, MSS, FVG, OB/breaker, levels
@@ -116,7 +103,6 @@ bool      g_bearArmed = false; double g_bearExt = 0; datetime g_bearExtT = 0; do
 bool      g_bullArmed = false; double g_bullExt = 0; datetime g_bullExtT = 0; double g_bullMss = 0; datetime g_bullMssT = 0;
 
 bool      g_asiaHas = false; double g_asiaHi = 0, g_asiaLo = 0;
-int       g_emaH     = INVALID_HANDLE;
 bool      g_dayHas  = false; double g_dayHi  = 0, g_dayLo  = 0;
 
 ulong     g_pendTicket = 0;
@@ -214,60 +200,6 @@ void AddLevel(LiqLevel &a[], const double p, const datetime t)
    a[n].t     = t;
   }
 
-// Higher-timeframe bias from the last closed bias-timeframe candle: 1 = up, -1 = down, 0 = unknown
-int BiasDir(const datetime t)
-  {
-   if(g_emaH == INVALID_HANDLE) return 0;
-   int sh = iBarShift(_Symbol, InpBiasTF, t, false);
-   if(sh < 0) return 0;
-   double c = iClose(_Symbol, InpBiasTF, sh + 1);
-   double buf[];
-   if(c <= 0 || CopyBuffer(g_emaH, 0, sh + 1, 1, buf) != 1) return 0;
-   return c > buf[0] ? 1 : c < buf[0] ? -1 : 0;
-  }
-
-// Displacement: body of bar i at least mult x ATR(14)
-bool DispOK(const int i, const double mult)
-  {
-   if(i + 15 >= g_rates) return false;
-   double sum = 0;
-   for(int k = i; k < i + 14; k++)
-      sum += MathMax(R[k].high - R[k].low, MathMax(MathAbs(R[k].high - R[k + 1].close), MathAbs(R[k].low - R[k + 1].close)));
-   return MathAbs(R[i].close - R[i].open) >= mult * sum / 14.0;
-  }
-
-// Filters for a setup (dir 1 = buy, -1 = sell); why = reason when it fails
-// Lowest low (dir = -1) / highest high (dir = 1) from bar b back to the sweep bar (d bars ago)
-double LegExtreme(const int dir, const int b, const int d)
-  {
-   double x = (dir == -1) ? R[b].low : R[b].high;
-   for(int i = 1; i <= d && b + i < g_rates; i++)
-      x = (dir == -1) ? MathMin(x, R[b + i].low) : MathMax(x, R[b + i].high);
-   return x;
-  }
-
-// Min reward : risk, premium / discount entry, and "target already reached after the MSS"
-bool EntryRulesOK(const int dir, const double e, const double dist, const double ext, const double legX, string &why)
-  {
-   double tpd = InpTPPts * InpPointSize;
-   if(InpMinRR > 0 && (dist <= 0 || tpd / dist < InpMinRR))
-     { why = "reward : risk " + DoubleToString(dist > 0 ? tpd / dist : 0, 2) + " below " + DoubleToString(InpMinRR, 2); return false; }
-   double eq = (ext + legX) / 2.0;                         // 50% of the sweep-to-MSS range
-   if(InpUsePD && (dir == -1 ? e < eq : e > eq))
-     { why = (dir == -1) ? "entry not in premium" : "entry not in discount"; return false; }
-   if(InpCancelAtTgt && (dir == -1 ? legX <= e - tpd : legX >= e + tpd))
-     { why = "price already reached the target after the MSS"; return false; }
-   return true;
-  }
-
-bool FiltersOK(const int dir, const int b, string &why)
-  {
-   if(InpUseBias && BiasDir(R[b].time) != dir) { why = "against the " + EnumToString(InpBiasTF) + " bias"; return false; }
-   double dm = SessionOf(R[b].time) == 1 ? InpAsiaDispMult : InpDispMult;   // Asia candles are smaller
-   if(InpUseDisp && !DispOK(b, dm))            { why = "MSS candle without displacement"; return false; }
-   return true;
-  }
-
 void RemoveAt(LiqLevel &a[], const int i)
   {
    int n = ArraySize(a);
@@ -302,8 +234,7 @@ bool IsPivotLow(const int p, const int len)
 // Most recent untouched FVG within the last d bars (MSS leg). k = offset of 3rd candle.
 // Most recent unfilled FVG in the last d bars that is near ref (session high for bearish,
 // session low for bullish FVGs; maxDist <= 0 = no limit)
-bool FindFVG(const bool bull, const int d, const double minSize, const double ref, const double maxDist,
-             double &top, double &bot, int &kOut)
+bool FindFVG(const bool bull, const int d, const double minSize, double &top, double &bot, int &kOut)
   {
    top = 0; bot = 0; kOut = -1;
    if(d < 2) return false;
@@ -320,8 +251,7 @@ bool FindFVG(const bool bull, const int d, const double minSize, const double re
         {
          double mid = (t + b) / 2.0;
          bool untouched = bull ? (runLo > mid) : (runHi < mid);
-         bool nearOK    = maxDist <= 0 || (bull ? b - ref <= maxDist : ref - t <= maxDist);
-         if(untouched && nearOK) { top = t; bot = b; kOut = k; return true; }
+         if(untouched) { top = t; bot = b; kOut = k; return true; }
         }
       runHi = MathMax(runHi, R[i].high);
       runLo = MathMin(runLo, R[i].low);
@@ -637,20 +567,6 @@ void ManagePendingBar()
      }
   }
 
-// Cancel the unfilled order if price reaches the target first (checked every tick)
-void ManagePendingTick()
-  {
-   if(g_pendTicket == 0 || !InpCancelAtTgt) return;
-   if(!OrderSelect(g_pendTicket)) { g_pendTicket = 0; g_pendDir = 0; return; }
-   double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
-   bool ranAway = (g_pendDir == 1) ? (bid >= g_pendTP) : (bid <= g_pendTP);
-   if(ranAway)
-     {
-      Print("Pending entry cancelled: price reached the target before filling");
-      DeleteOurPendings();
-     }
-  }
-
 // Breakeven: once price is InpBETriggerPts in profit, move the stop to entry (+ offset)
 void ManageBreakeven()
   {
@@ -887,7 +803,7 @@ void ProcessBar(const bool live)
       g_bearArmed = false;
       int d = Off(g_bearExtT);
       double fTop = 0, fBot = 0; int fK = -1;
-      bool fvgOK  = FindFVG(false, FvgDepth(d), minFvg, g_sessHi, InpFvgNearPts * ps, fTop, fBot, fK);   // in session, near the session high
+      bool fvgOK  = FindFVG(false, FvgDepth(d), minFvg, fTop, fBot, fK);   // all 3 candles in the session
       int  obOff  = LastCandle(d, InpObDepth, true);                     // last up-close candle before the drop
       bool brkOK  = false; double brkTop = 0, brkBot = 0; int brkOld = -1;
       int  brkOff = PickBreaker(Off(g_bearMssT), d, SessOff(), false, brkTop, brkBot, brkOld);   // SELL: bearish candles after the session start
@@ -902,13 +818,7 @@ void ProcessBar(const bool live)
          double raw  = g_bearExt + InpSLBufPts * ps - e;
          double dist = MathMin(raw, InpMaxSLPts * ps);
          double risk = 0;
-         string fWhy = "";
-         bool   fOK  = FiltersOK(-1, b, fWhy);
-         if(!fOK && live) Print("Sell setup skipped: ", fWhy);
-         string eWhy = "";
-         bool   eOK  = EntryRulesOK(-1, e, dist, g_bearExt, LegExtreme(-1, b, d), eWhy);
-         if(fOK && !eOK && live) Print("Sell setup skipped: ", eWhy);
-         if(fOK && eOK && e > R[b].close && dist > 0)
+         if(e > R[b].close && dist > 0)
            {
             double sl = e + dist, tp = e - InpTPPts * ps;
             if(RiskOK(-1, e, sl, risk))
@@ -938,7 +848,7 @@ void ProcessBar(const bool live)
       g_bullArmed = false;
       int d = Off(g_bullExtT);
       double fTop = 0, fBot = 0; int fK = -1;
-      bool fvgOK  = FindFVG(true, FvgDepth(d), minFvg, g_sessLo, InpFvgNearPts * ps, fTop, fBot, fK);    // in session, near the session low
+      bool fvgOK  = FindFVG(true, FvgDepth(d), minFvg, fTop, fBot, fK);    // all 3 candles in the session
       int  obOff  = LastCandle(d, InpObDepth, false);                    // last down-close candle before the rally
       bool brkOK  = false; double brkTop = 0, brkBot = 0; int brkOld = -1;
       int  brkOff = PickBreaker(Off(g_bullMssT), d, SessOff(), true, brkTop, brkBot, brkOld);    // BUY: bullish candles after the session start
@@ -953,13 +863,7 @@ void ProcessBar(const bool live)
          double raw  = e - (g_bullExt - InpSLBufPts * ps);
          double dist = MathMin(raw, InpMaxSLPts * ps);
          double risk = 0;
-         string fWhy = "";
-         bool   fOK  = FiltersOK(1, b, fWhy);
-         if(!fOK && live) Print("Buy setup skipped: ", fWhy);
-         string eWhy = "";
-         bool   eOK  = EntryRulesOK(1, e, dist, g_bullExt, LegExtreme(1, b, d), eWhy);
-         if(fOK && !eOK && live) Print("Buy setup skipped: ", eWhy);
-         if(fOK && eOK && e < R[b].close && dist > 0)
+         if(e < R[b].close && dist > 0)
            {
             double sl = e - dist, tp = e + InpTPPts * ps;
             if(RiskOK(1, e, sl, risk))
@@ -1009,8 +913,6 @@ int OnInit()
    if(InpPointSize <= 0 || InpLots <= 0 || InpMaxTrades < 1 || InpMaxPerSession < 1)
      { Print("Invalid inputs"); return INIT_PARAMETERS_INCORRECT; }
 
-   g_emaH = iMA(_Symbol, InpBiasTF, InpBiasLen, 0, MODE_EMA, PRICE_CLOSE);
-   if(InpUseBias && g_emaH == INVALID_HANDLE) Print("Warning: bias EMA not available, setups will be skipped");
    trade.SetExpertMagicNumber(InpMagic);
    trade.SetDeviationInPoints(InpDeviation);
    trade.SetTypeFillingBySymbol(_Symbol);
@@ -1034,12 +936,10 @@ void OnDeinit(const int reason)
   {
    ObjectsDeleteAll(0, PFX);
    Comment("");
-   if(g_emaH != INVALID_HANDLE) IndicatorRelease(g_emaH);
   }
 
 void OnTick()
   {
-   ManagePendingTick();
    ManageBreakeven();
    if(InpFlatAtEnd && !InTradeSess(TimeCurrent()) && HasPosition())
       CloseOurPositions("session ended");

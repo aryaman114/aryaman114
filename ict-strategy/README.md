@@ -37,10 +37,9 @@ An order block is no longer required. It is only drawn when there is an FVG but 
 | 1. Liquidity sweep | Wick above an untouched old high (swing high, Asia high or previous-day high) | Wick below an untouched old low (swing low, Asia low or previous-day low) |
 | 2. Reverse + MSS | Within 24 bars, a candle closes below the last swing low before the sweep | Within 24 bars, a candle closes above the last swing high before the sweep |
 | 3. Entry zone in the MSS move | Bearish FVG **or** breaker of **bearish** candles (after the session start) | Bullish FVG **or** breaker of **bullish** candles (after the session start) |
-| 4. Entry (limit order) | **FVG midpoint** (FVG inside the session, within 10 points of the session high). No FVG: **breaker body bottom** | **FVG midpoint** (FVG inside the session, within 10 points of the session low). No FVG: **breaker body top** |
-| 4b. Premium / discount | Entry must be **above** the 50% of the range from the sweep high to the lowest low since the sweep (premium) | Entry must be **below** the 50% of the range from the sweep low to the highest high since the sweep (discount) |
+| 4. Entry (limit order) | **FVG midpoint** (FVG inside the session). No FVG: **breaker body bottom** | **FVG midpoint** (FVG inside the session). No FVG: **breaker body top** |
 | 5. Stop loss | Sweep swing high. If that is more than 15 points away, the stop is entry + 15 | Sweep swing low. If that is more than 15 points away, the stop is entry − 15 |
-| 6. Target | Entry − 15 points. Reward : risk must be at least 1.5, so the stop can be at most 10 points | Entry + 15 points. Reward : risk must be at least 1.5, so the stop can be at most 10 points |
+| 6. Target | Entry − 15 points | Entry + 15 points |
 | 7. Breakeven | When price reaches entry − 10 points, the stop moves to the entry price | When price reaches entry + 10 points, the stop moves to the entry price |
 
 **Trade management**
@@ -49,7 +48,8 @@ An order block is no longer required. It is only drawn when there is an FVG but 
 * **1 lot / contract per trade**, one trade open at a time.
 * **Max risk 150 per trade.** On XAUUSD this is measured in points (150 points); on other symbols such as MGC it is measured in account currency ($150). A setup that breaks the limit is skipped.
 * **Breakeven:** once a trade is 10 points in profit, the stop moves to the entry price, so the trade can no longer lose (apart from spread or slippage). It moves once and is not trailed further. "Breakeven offset" can place it slightly beyond entry, e.g. 0.3 points to cover spread.
-* **Unfilled orders are cancelled** when the session ends, after 24 bars, or if price reaches the target before the entry fills (**cancel at target**). The chart label then says *cancelled (target hit first)*. A setup is also skipped if price already reached the target between the sweep and the MSS, because the move is already over.
+* **No filters:** every valid setup inside the Asia and New York sessions is taken. There is no bias, displacement, reward : risk, premium / discount or cancel-at-target rule; only the session times and the order limits above decide.
+* **Unfilled orders are cancelled** when the session ends or after 24 bars.
 
 **Example (from the sell diagram):** the FVG runs from 2651.00 to 2653.50, inside the session and 9 points below the session high. The entry is a sell limit at its midpoint, 2652.25. The breaker (two bearish candles at the swing low, 2649.00–2651.00) is the confluence. The sweep high is 2662.50, which is 10.25 points away, so the stop goes at 2662.50. The target is 2652.25 − 15 = 2637.25. When price reaches 2642.25 (+10 points), the stop moves from 2662.50 to 2652.25. If the sweep high had been at 2670, which is 17.75 points away, the stop would be capped at 2652.25 + 15 = 2667.25.
 
@@ -81,7 +81,7 @@ An order block is no longer required. It is only drawn when there is an FVG but 
 Notes:
 * Times are New York time. NinjaTrader's own time zone (Tools → Options → General) is converted to New York automatically.
 * **Max risk** is in account currency by default: MGC 15 points × $10 × 1 contract = $150. On GC (full-size, $100 a point) a 15-point stop is $1,500, so every setup would be skipped: raise **Max risk** or use MGC.
-* Same rules, filters and panels as the TradingView version. The info panel is top right, the results panel bottom right, and the skipped-setups panel (Asia / New York / Outside columns) bottom left.
+* Same rules and panels as the TradingView version. The info panel is top right, the results panel bottom right, and the skipped-setups panel (Asia / New York / Outside columns) bottom left.
 * Stop and target are attached to each entry. The breakeven move changes the stop to the entry price; if price is already back through the entry, the trade is closed at market.
 
 ## Install on TradingView
@@ -96,7 +96,7 @@ TradingView only sees the high and low of each candle, so it moves the stop to b
   * **FVG:** every bullish (green, "Bull FVG") and bearish (orange, "Bear FVG") gap in the session. The box ends when the gap is filled or the session ends.
   * **Breaker:** the breaker of every MSS inside the session (teal "Bull breaker", red "Bear breaker"). The box ends when price closes through it or the session ends.
   * Nothing is drawn outside the session. Settings: *Draw every FVG found in the session*, *Draw every breaker block found in the session* (MT5: `InpDrawSessFvg`, `InpDrawSessBrk`).
-  * For the entry, an FVG must also sit near the session high (sells) or low (buys). The order block of an order (when there is no breaker) is drawn while the order waits.
+  * The order block of an order (when there is no breaker) is drawn while the order waits.
 * **Session boxes:** each Asia (purple) and New York (blue) session is drawn as a box from its first to its last candle, spanning the session's high and low.
 * **BSL / SSL lines:**
   * Only untouched liquidity is shown. Each level is a **solid** line from the candle that made it, extending to the right edge of the chart. BSL lines (old highs) are red; SSL lines (old lows) are green.
@@ -121,43 +121,25 @@ The script runs on any symbol. **Point size → Auto** picks what "1 point" mean
 
 So 15-point TP/SL means 15 pips on forex and 15.00 of price elsewhere. Choose **Custom** to set your own. The info panel shows the point size in use. Risk in **Auto** mode is measured in points on XAU symbols and in account currency on everything else, so on large contracts (e.g. ES at $50 a point) a 150 limit will skip most trades: raise **Max risk per trade** or switch it to **Points**. Margin checks are turned off in the strategy settings, so 1 lot / contract is always taken in the backtest whatever the starting capital.
 
-## Filters and results panel (TradingView)
-The basic rules gave a negative backtest, so the TradingView version has filters you can switch on and off (**Filters** group in the settings). All filters are also in NinjaTrader. MT5 has bias, displacement, min reward : risk, premium / discount and cancel at target (`InpUseBias`, `InpUseDisp`, `InpMinRR`, `InpUsePD`, `InpCancelAtTgt`); skip capped stops is TradingView / NinjaTrader only.
+## Panels (TradingView and NinjaTrader)
+There are no filters: the strategy takes every valid setup inside the sessions.
 
-| Filter | Default | What it does |
-|---|---|---|
-| Higher-timeframe bias | **On** (1-hour, EMA 50) | Buys only when the last closed 1-hour candle is above the EMA, sells only when it is below. |
-| Displacement on the MSS candle | **On** (body ≥ 1.0 × ATR 14 in New York, 0.7 × ATR in Asia) | The candle that breaks structure must be a strong candle, not a slow drift. Asia has its own, lower setting because Asia candles are smaller. Also in MT5 (`InpAsiaDispMult`) and NinjaTrader. |
-| Min reward : risk | **On (1.5)** | Skips setups whose stop is wider than 10 points (with a 15-point target). A stop capped at 15 points is 1 : 1, so those setups are skipped too. |
-| Premium / discount entry | **On** | Sells only from the upper half (premium) of the sweep-to-MSS range, buys only from the lower half (discount). Better prices and tighter stops. |
-| Cancel at target | **On** | Cancels the unfilled entry when price touches the target first, and skips the setup if the target was already reached after the MSS. |
-| Skip capped stops | Off | Skips the setup instead of capping the stop at 15 points when the sweep swing is further away. |
+**Skipped-setups panel** (bottom left) shows why a setup was not taken, in separate **Asia** and **New York** columns (the **Outside** column counts sweeps and MSS outside both sessions, which can't trade). It also shows orders placed and orders filled: an order that is placed but not filled was cancelled at the session end or after 24 bars.
 
-**Skipped-setups panel** (bottom left) counts how many setups each rule rejected, in separate **Asia** and **New York** columns (the **Outside** column counts sweeps and MSS outside both sessions, which can't trade). A setup can fail several rules, so the numbers can add up to more than the setups found. It also shows orders placed and orders filled: an order that is placed but not filled was cancelled at the session end, after 24 bars, or because price reached the target first. If one number is large, that rule is costing the most trades:
-
-| Panel row | Setting to loosen if this number is large |
+| Panel row | Meaning |
 |---|---|
-| Outside column (sweeps / MSS) | Session times (*Asia session*, *New York session*) |
-| No session FVG and no breaker | *FVG max distance from session high / low* → 15 |
-| Against HTF bias | Bias timeframe or EMA length, or the bias filter off |
-| MSS candle too small | *MSS candle body at least ATR ×* (Asia or New York column → that session's setting): lower it by 0.1–0.2, or displacement off |
-| Entry not in premium / discount | *Premium / discount entry* → off |
-| Stop wider than 15 pts | Only counts with *Skip capped stops* on |
-| Reward : risk below 1.5 | *Min reward : risk* → 1.2 or 0 (off) |
-| Target already reached after MSS | *Cancel at target* → off (not recommended) |
-| Price past entry / risk | *Max risk* |
-| Trade limit or open trade | *Max trades per day*, *Max orders per session*, or *Session limit counts every order placed* → off |
-| Cancelled: target hit first | Not a rejected setup: orders that were placed but cancelled because price reached the target before the fill |
+| Liquidity sweeps / MSS confirmed | Setups found |
+| No session FVG and no breaker | MSS without an FVG or breaker after the session start |
+| Price already past entry / risk | Price was already beyond the entry when the MSS closed, or the risk was above the max |
+| Trade limit or open trade | Max 2 trades per day, 1 order per session, or a trade already open |
+| Orders placed / filled | Orders sent and orders that became trades |
 
-Change one setting at a time and keep it only if the **Per week** net points in the results panel don't get worse. In MT5, the reason for every skipped setup is printed in the Experts tab.
-
-**Results panel** (bottom right) shows trades, win %, net points and average points per trade, split into: all trades, Asia, New York, buys, sells, breaker entries and FVG entries. It also counts exits by TP, SL and BE, and shows the average trades and points per week. The info panel (top right) shows **Trades this week**; the MT5 panel shows the same count. Use it to find which part of the strategy loses, and switch that part off.
+**Results panel** (bottom right) shows trades, win %, net points and average points per trade, split into: all trades, Asia, New York, buys, sells, breaker entries and FVG entries. It also counts exits by TP, SL and BE, and shows the average trades and points per week. The info panel (top right) shows **Trades this week**; the MT5 panel shows the same count. Use it to find which part of the strategy loses.
 
 **How to test:**
 1. Add realistic costs in the strategy settings (**Properties → Slippage / Commission**). On XAUUSD, 30–50 ticks of slippage (0.30–0.50) is realistic.
-2. Note the results with all filters off (the original rules).
-3. Switch on one filter at a time and keep it only if it improves the result.
-4. Check the final settings on a different date range than the one you tuned on.
+2. Run at least 6–12 months of 5-minute data and check the results panel by session and entry type.
+3. Check any change on a different date range than the one you tuned on.
 
 ## Main inputs (both versions)
 
@@ -180,7 +162,6 @@ Change one setting at a time and keep it only if the **Per week** net points in 
 | Cancel unfilled entry after | 24 bars |
 | Min FVG size | 0.5 points |
 | FVG and breaker search | Always from candles after the session start |
-| FVG max distance from session high (sells) / low (buys) | 10 points |
 | Structure swing strength for MSS | 1 bar each side |
 | Max candles in breaker (incl. continuation candles) | 5 |
 | Draw every FVG / breaker block found in the session | On / On |
@@ -191,7 +172,6 @@ Change one setting at a time and keep it only if the **Per week** net points in 
 * **MSS (market structure shift):** a candle closes beyond the last short-term swing point (1 bar on each side) that formed before the sweep.
 * **FVG (fair value gap):** a 3-candle gap inside the MSS move, at least 0.5 points wide, whose midpoint hasn't been traded through yet. If there is more than one, the most recent is used.
   * All 3 candles must be **inside the session** (after the Asia / New York session start).
-  * It must be **near the session extreme**: for a sell, the FVG top is within 10 points of the session high; for a buy, the FVG bottom is within 10 points of the session low.
 * **Order block:** for a sell, the last up-close candle before the drop from the sweep high. For a buy, the last down-close candle before the rally from the sweep low.
 * **Breaker block:** for a sell, the **bearish** (down-close) candle at the swing low that the MSS broke. For a buy, the **bullish** (up-close) candle at the swing high that the MSS broke. It is picked only from candles after the session start:
   * If the broken swing formed inside the session, the breaker is the first breaker-colour candle at or before the swing (up to 5 candles back, never before the session's first candle).

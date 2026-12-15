@@ -20,9 +20,8 @@
 //  1 contract, max 2 trades per day, max 1 order per session, max risk 150 (currency).
 //  Trades only in the Asia (20:00-24:00) and New York (07:00-11:00) sessions,
 //  New York time. The trading day starts at 18:00 New York (CME gold day roll).
-//  FILTERS: 1-hour EMA 50 bias, MSS displacement, min reward:risk 1.5, premium /
-//           discount entry, cancel if price reaches the target first (all on);
-//           skip capped stops (off).
+//  NO FILTERS: every valid setup inside the Asia / New York sessions is taken
+//  (only the daily / per-session order limits apply).
 //  Panels: info (top right), results (bottom right), skipped setups per session
 //  (bottom left).
 //
@@ -65,8 +64,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ------------------------------------------------------------ state
         private TimeZoneInfo nyTz;
-        private EMA biasEma;
-        private ATR atr;
         private SimpleFont smallFont;
         private SimpleFont panelFont;
 
@@ -154,14 +151,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private readonly int[] cSweep  = new int[3];
         private readonly int[] cMss    = new int[3];
         private readonly int[] rjPat   = new int[3];
-        private readonly int[] rjBias  = new int[3];
-        private readonly int[] rjDisp  = new int[3];
-        private readonly int[] rjStop  = new int[3];
         private readonly int[] rjOther = new int[3];
-        private readonly int[] rjPD    = new int[3];   // entry not in premium / discount
-        private readonly int[] rjRR    = new int[3];   // reward : risk below the minimum
-        private readonly int[] rjTgt   = new int[3];   // target already reached after the MSS
-        private readonly int[] cCxTgt  = new int[3];   // orders cancelled: target hit before the fill
         private string cancelWhy = "";
         private readonly int[] rjLim   = new int[3];
         private readonly int[] cTaken  = new int[3];
@@ -219,23 +209,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MsLen      = 1;
                 MssWindow  = 24;
                 MinFvgPts  = 0.5;
-                FvgNearPts = 10;
                 ObDepth    = 10;
                 BrkDepth   = 5;
                 BrkRun     = 5;
                 ExpiryBars = 24;
 
                 // filters
-                UseBias     = true;
-                BiasMinutes = 60;
-                BiasLen     = 50;
-                UseDisp     = true;
-                DispMult    = 1.0;
-                AsiaDispMult = 0.7;
-                MinRR       = 1.5;
-                UsePD       = true;
-                CancelAtTgt = true;
-                SkipCapped  = false;
 
                 // visuals
                 ShowSessBox = true;
@@ -247,15 +226,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowLevels  = true;
                 ShowPanels  = true;
             }
-            else if (State == State.Configure)
-            {
-                AddDataSeries(BarsPeriodType.Minute, BiasMinutes);          // bias timeframe
-            }
             else if (State == State.DataLoaded)
             {
                 nyTz      = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
-                biasEma   = EMA(BarsArray[1], BiasLen);
-                atr       = ATR(14);
                 smallFont = new SimpleFont("Arial", 10);
                 panelFont = new SimpleFont("Consolas", 11);
             }
@@ -336,9 +309,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             return true;
         }
 
-        // Most recent unfilled FVG in the last d bars that is near refPx
-        // (session high for bearish FVGs, session low for bullish FVGs; maxDist <= 0 = no limit).
-        private bool FindFvg(bool bull, int d, double minSize, double refPx, double maxDist,
+        // Most recent unfilled FVG in the last d bars (MSS leg).
+        private bool FindFvg(bool bull, int d, double minSize,
             out double top, out double bot, out int kOut)
         {
             top = double.NaN; bot = double.NaN; kOut = -1;
@@ -354,8 +326,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     double mid       = (t + b) / 2;
                     bool   untouched = bull ? (double.IsNaN(runLo) || runLo > mid) : (double.IsNaN(runHi) || runHi < mid);
-                    bool   nearOK    = maxDist <= 0 || double.IsNaN(refPx) || (bull ? b - refPx <= maxDist : refPx - t <= maxDist);
-                    if (untouched && nearOK)
+                    if (untouched)
                     {
                         top = t; bot = b; kOut = k;
                         return true;
@@ -579,16 +550,14 @@ namespace NinjaTrader.NinjaScript.Strategies
             // ---- cancel the waiting entry
             if (pending)
             {
-                bool ranAway = CancelAtTgt && (pendDir == 1 ? High[0] >= pendTP : Low[0] <= pendTP);   // target reached before the fill
                 bool expired = CurrentBar - pendBar >= ExpiryBars;
-                bool kill    = expired || !tradeWin || tradesToday >= MaxTrades || ranAway;
+                bool kill    = expired || !tradeWin || tradesToday >= MaxTrades;
                 if (kill)
                 {
                     if (entryOrder != null) CancelOrder(entryOrder);
                     pending   = false;
                     cancelNow = true;
-                    cancelWhy = ranAway ? "target hit first" : !tradeWin ? "session end" : expired ? "expired" : "trade limit";
-                    Inc(cCxTgt, pendSess, ranAway);
+                    cancelWhy = !tradeWin ? "session end" : expired ? "expired" : "trade limit";
                 }
             }
 
@@ -678,14 +647,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             bool bearMSS = bearArmed && CurrentBar > bearExtBar && Close[0] < bearMss;
             bool bullMSS = bullArmed && CurrentBar > bullExtBar && Close[0] > bullMss;
 
-            // ---- filters
-            bool   biasReady = CurrentBars[1] > BiasLen;
-            double htfC      = biasReady ? Closes[1][0] : double.NaN;   // last closed bias-timeframe candle
-            double htfE      = biasReady ? biasEma[0]   : double.NaN;
-            bool   biasUp    = !UseBias || (biasReady && htfC > htfE);
-            bool   biasDn    = !UseBias || (biasReady && htfC < htfE);
-            bool   dispOK    = !UseDisp || Math.Abs(Close[0] - Open[0]) >= (curSess == 1 ? AsiaDispMult : DispMult) * atr[0];
-
             // ---- setup evaluation
             bool   setupOK = false;
             int    setupDir = 0;
@@ -712,7 +673,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 int d  = CurrentBar - bearExtBar;
                 int fd = Math.Min(d, sOff);                               // all 3 FVG candles after the session start
                 double fTop, fBot; int fK;
-                bool fvgOK = FindFvg(false, fd, minFvg, sessHi, FvgNearPts * ps, out fTop, out fBot, out fK);
+                bool fvgOK = FindFvg(false, fd, minFvg, out fTop, out fBot, out fK);
                 int  obOff = LastCandle(d, ObDepth, true);                // last up-close candle before the drop
                 double brkTop, brkBot; int brkOld;
                 int  brkOff = PickBreaker(CurrentBar - bearMssBar, d, sOffB, BrkDepth, false, BrkRun, out brkTop, out brkBot, out brkOld);
@@ -727,23 +688,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                     double raw   = bearExt + SlBufPts * ps - e;
                     double dist  = Math.Min(raw, MaxSlPts * ps);
                     risk         = RiskInPoints ? dist / ps : dist * Instrument.MasterInstrument.PointValue * Contracts;
-                    bool capOK   = !SkipCapped || raw <= MaxSlPts * ps;
-                    bool rrOK    = MinRR <= 0 || (dist > 0 && TpPts * ps / dist >= MinRR);
-                    double legX  = LegExtreme(-1, d);                          // lowest low since the sweep
-                    bool pdOK    = !UsePD || e >= (bearExt + legX) / 2;          // sell from premium
-                    bool tgtOK   = !CancelAtTgt || legX > e - TpPts * ps;       // target not reached yet
                     bool priceOK = e > Close[0] && dist > 0 && risk <= MaxRisk + 1e-9;
-                    if (tradeWin)
-                    {
-                        Inc(rjBias, curSess, !biasDn);
-                        Inc(rjDisp, curSess, !dispOK);
-                        Inc(rjPD, curSess, !pdOK);
-                        Inc(rjStop, curSess, !capOK);
-                        Inc(rjRR, curSess, !rrOK);
-                        Inc(rjTgt, curSess, !tgtOK);
-                        Inc(rjOther, curSess, !priceOK);
-                    }
-                    if (priceOK && rrOK && pdOK && tgtOK && biasDn && dispOK && capOK)
+                    Inc(rjOther, curSess, tradeWin && !priceOK);
+                    if (priceOK)
                     {
                         setupOK  = true;
                         setupDir = -1;
@@ -766,7 +713,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 int d  = CurrentBar - bullExtBar;
                 int fd = Math.Min(d, sOff);                               // all 3 FVG candles after the session start
                 double fTop, fBot; int fK;
-                bool fvgOK = FindFvg(true, fd, minFvg, sessLo, FvgNearPts * ps, out fTop, out fBot, out fK);
+                bool fvgOK = FindFvg(true, fd, minFvg, out fTop, out fBot, out fK);
                 int  obOff = LastCandle(d, ObDepth, false);               // last down-close candle before the rally
                 double brkTop, brkBot; int brkOld;
                 int  brkOff = PickBreaker(CurrentBar - bullMssBar, d, sOffB, BrkDepth, true, BrkRun, out brkTop, out brkBot, out brkOld);
@@ -781,23 +728,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                     double raw   = e - (bullExt - SlBufPts * ps);
                     double dist  = Math.Min(raw, MaxSlPts * ps);
                     risk         = RiskInPoints ? dist / ps : dist * Instrument.MasterInstrument.PointValue * Contracts;
-                    bool capOK   = !SkipCapped || raw <= MaxSlPts * ps;
-                    bool rrOK    = MinRR <= 0 || (dist > 0 && TpPts * ps / dist >= MinRR);
-                    double legX  = LegExtreme(1, d);                          // highest high since the sweep
-                    bool pdOK    = !UsePD || e <= (bullExt + legX) / 2;          // buy from discount
-                    bool tgtOK   = !CancelAtTgt || legX < e + TpPts * ps;       // target not reached yet
                     bool priceOK = e < Close[0] && dist > 0 && risk <= MaxRisk + 1e-9;
-                    if (tradeWin)
-                    {
-                        Inc(rjBias, curSess, !biasUp);
-                        Inc(rjDisp, curSess, !dispOK);
-                        Inc(rjPD, curSess, !pdOK);
-                        Inc(rjStop, curSess, !capOK);
-                        Inc(rjRR, curSess, !rrOK);
-                        Inc(rjTgt, curSess, !tgtOK);
-                        Inc(rjOther, curSess, !priceOK);
-                    }
-                    if (priceOK && rrOK && pdOK && tgtOK && biasUp && dispOK && capOK)
+                    Inc(rjOther, curSess, tradeWin && !priceOK);
+                    if (priceOK)
                     {
                         setupOK  = true;
                         setupDir = 1;
@@ -1052,28 +985,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             AddSkip(sb, "Liquidity sweeps", cSweep, true);
             AddSkip(sb, "MSS confirmed", cMss, true);
             AddSkip(sb, "No session FVG and no breaker", rjPat, false);
-            AddSkip(sb, "Against HTF bias", rjBias, false);
-            AddSkip(sb, "MSS candle too small", rjDisp, false);
-            AddSkip(sb, "Entry not in premium / discount", rjPD, false);
-            AddSkip(sb, "Stop wider than " + MaxSlPts + " pts", rjStop, false);
-            AddSkip(sb, "Reward : risk below " + MinRR, rjRR, false);
-            AddSkip(sb, "Target already reached after MSS", rjTgt, false);
-            AddSkip(sb, "Price past entry / risk", rjOther, false);
+            AddSkip(sb, "Price already past entry / risk", rjOther, false);
             AddSkip(sb, "Trade limit or open trade", rjLim, false);
             AddSkip(sb, "Orders placed", cTaken, false);
             AddSkip(sb, "Orders filled", cFilled, false);
-            AddSkip(sb, "Cancelled: target hit first", cCxTgt, false);
             sb.Append("One setup can fail several rules. Placed but not filled = cancelled.");
             Draw.TextFixed(this, "pSkip", sb.ToString(), TextPosition.BottomLeft, Brushes.White, panelFont, Brushes.Gray, Brushes.Black, 70);
-        }
-
-        // Lowest low (dir = -1) / highest high (dir = 1) from this bar back to the sweep bar (d bars ago)
-        private double LegExtreme(int dir, int d)
-        {
-            double x = dir == -1 ? Low[0] : High[0];
-            for (int i = 1; i <= d && i <= CurrentBar; i++)
-                x = dir == -1 ? Math.Min(x, Low[i]) : Math.Max(x, High[i]);
-            return x;
         }
 
         private static void AddSkip(StringBuilder sb, string txt, int[] a, bool showOut)
@@ -1211,11 +1128,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         public double MinFvgPts { get; set; }
 
         [NinjaScriptProperty]
-        [Range(0, double.MaxValue)]
-        [Display(Name = "FVG max distance from session high / low (points, 0 = off)", Order = 8, GroupName = "3. Setup detection")]
-        public double FvgNearPts { get; set; }
-
-        [NinjaScriptProperty]
         [Range(1, int.MaxValue)]
         [Display(Name = "Order block search depth (bars)", Order = 9, GroupName = "3. Setup detection")]
         public int ObDepth { get; set; }
@@ -1234,51 +1146,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(1, int.MaxValue)]
         [Display(Name = "Cancel unfilled entry after (bars)", Order = 13, GroupName = "3. Setup detection")]
         public int ExpiryBars { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "Higher-timeframe bias (buy above / sell below the EMA)", Order = 1, GroupName = "4. Filters")]
-        public bool UseBias { get; set; }
-
-        [NinjaScriptProperty]
-        [Range(1, int.MaxValue)]
-        [Display(Name = "Bias timeframe (minutes)", Order = 2, GroupName = "4. Filters")]
-        public int BiasMinutes { get; set; }
-
-        [NinjaScriptProperty]
-        [Range(1, int.MaxValue)]
-        [Display(Name = "Bias EMA length", Order = 3, GroupName = "4. Filters")]
-        public int BiasLen { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "Require displacement on the MSS candle", Order = 4, GroupName = "4. Filters")]
-        public bool UseDisp { get; set; }
-
-        [NinjaScriptProperty]
-        [Range(0, double.MaxValue)]
-        [Display(Name = "MSS candle body at least ATR(14) x (New York)", Order = 5, GroupName = "4. Filters")]
-        public double DispMult { get; set; }
-
-        [NinjaScriptProperty]
-        [Range(0, double.MaxValue)]
-        [Display(Name = "MSS candle body at least ATR(14) x (Asia)", Order = 6, GroupName = "4. Filters")]
-        public double AsiaDispMult { get; set; }
-
-        [NinjaScriptProperty]
-        [Range(0, double.MaxValue)]
-        [Display(Name = "Min reward : risk (0 = off)", Order = 7, GroupName = "4. Filters")]
-        public double MinRR { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "Skip setup when the swing is beyond the max stop", Order = 8, GroupName = "4. Filters")]
-        public bool SkipCapped { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "Premium / discount entry (sell above, buy below the 50% of the sweep-to-MSS range)", Order = 9, GroupName = "4. Filters")]
-        public bool UsePD { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "Cancel the entry if price reaches the target first", Order = 10, GroupName = "4. Filters")]
-        public bool CancelAtTgt { get; set; }
 
         [Display(Name = "Session boxes", Order = 1, GroupName = "5. Visuals")]
         public bool ShowSessBox { get; set; }
