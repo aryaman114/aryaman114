@@ -13,7 +13,8 @@
 //|  STOP : sweep swing low/high, max 15 points. TARGET: 15 points.  |
 //|  1 lot, max 2 trades/day (1 order per session), max risk 150,    |
 //|  Asia 20:00-24:00 + New York 07:00-11:00 (New York time) only.   |
-//|  FILTERS: 1H EMA 50 bias + MSS body >= 1.0 x ATR(14) (both on).  |
+//|  FILTERS: 1H EMA 50 bias, MSS body >= 1.0 x ATR(14), min RR 1.5, |
+//|  premium/discount entry, cancel if the target is hit before fill.|
 //+------------------------------------------------------------------+
 #property copyright   "aryaman114"
 #property version     "1.00"
@@ -79,6 +80,9 @@ input int    InpBiasLen        = 50;    // Bias EMA length
 input bool   InpUseDisp        = true;  // Require displacement on the MSS candle
 input double InpDispMult       = 1.0;   // MSS candle body at least ATR(14) x (New York)
 input double InpAsiaDispMult   = 0.7;   // MSS candle body at least ATR(14) x (Asia)
+input double InpMinRR          = 1.5;   // Min reward : risk (0 = off; 1.5 = stop max 10 pts with a 15-pt target)
+input bool   InpUsePD          = true;  // Premium / discount: sell above, buy below the 50% of the sweep-to-MSS range
+input bool   InpCancelAtTgt    = true;  // Cancel the entry if price reaches the target first
 
 input group "Visuals"
 input bool   InpDraw           = true;  // Draw sweeps, MSS, FVG, OB/breaker, levels
@@ -233,6 +237,29 @@ bool DispOK(const int i, const double mult)
   }
 
 // Filters for a setup (dir 1 = buy, -1 = sell); why = reason when it fails
+// Lowest low (dir = -1) / highest high (dir = 1) from bar b back to the sweep bar (d bars ago)
+double LegExtreme(const int dir, const int b, const int d)
+  {
+   double x = (dir == -1) ? R[b].low : R[b].high;
+   for(int i = 1; i <= d && b + i < g_rates; i++)
+      x = (dir == -1) ? MathMin(x, R[b + i].low) : MathMax(x, R[b + i].high);
+   return x;
+  }
+
+// Min reward : risk, premium / discount entry, and "target already reached after the MSS"
+bool EntryRulesOK(const int dir, const double e, const double dist, const double ext, const double legX, string &why)
+  {
+   double tpd = InpTPPts * InpPointSize;
+   if(InpMinRR > 0 && (dist <= 0 || tpd / dist < InpMinRR))
+     { why = "reward : risk " + DoubleToString(dist > 0 ? tpd / dist : 0, 2) + " below " + DoubleToString(InpMinRR, 2); return false; }
+   double eq = (ext + legX) / 2.0;                         // 50% of the sweep-to-MSS range
+   if(InpUsePD && (dir == -1 ? e < eq : e > eq))
+     { why = (dir == -1) ? "entry not in premium" : "entry not in discount"; return false; }
+   if(InpCancelAtTgt && (dir == -1 ? legX <= e - tpd : legX >= e + tpd))
+     { why = "price already reached the target after the MSS"; return false; }
+   return true;
+  }
+
 bool FiltersOK(const int dir, const int b, string &why)
   {
    if(InpUseBias && BiasDir(R[b].time) != dir) { why = "against the " + EnumToString(InpBiasTF) + " bias"; return false; }
@@ -613,7 +640,7 @@ void ManagePendingBar()
 // Cancel the unfilled order if price reaches the target first (checked every tick)
 void ManagePendingTick()
   {
-   if(g_pendTicket == 0) return;
+   if(g_pendTicket == 0 || !InpCancelAtTgt) return;
    if(!OrderSelect(g_pendTicket)) { g_pendTicket = 0; g_pendDir = 0; return; }
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
    bool ranAway = (g_pendDir == 1) ? (bid >= g_pendTP) : (bid <= g_pendTP);
@@ -878,7 +905,10 @@ void ProcessBar(const bool live)
          string fWhy = "";
          bool   fOK  = FiltersOK(-1, b, fWhy);
          if(!fOK && live) Print("Sell setup skipped: ", fWhy);
-         if(fOK && e > R[b].close && dist > 0)
+         string eWhy = "";
+         bool   eOK  = EntryRulesOK(-1, e, dist, g_bearExt, LegExtreme(-1, b, d), eWhy);
+         if(fOK && !eOK && live) Print("Sell setup skipped: ", eWhy);
+         if(fOK && eOK && e > R[b].close && dist > 0)
            {
             double sl = e + dist, tp = e - InpTPPts * ps;
             if(RiskOK(-1, e, sl, risk))
@@ -926,7 +956,10 @@ void ProcessBar(const bool live)
          string fWhy = "";
          bool   fOK  = FiltersOK(1, b, fWhy);
          if(!fOK && live) Print("Buy setup skipped: ", fWhy);
-         if(fOK && e < R[b].close && dist > 0)
+         string eWhy = "";
+         bool   eOK  = EntryRulesOK(1, e, dist, g_bullExt, LegExtreme(1, b, d), eWhy);
+         if(fOK && !eOK && live) Print("Buy setup skipped: ", eWhy);
+         if(fOK && eOK && e < R[b].close && dist > 0)
            {
             double sl = e - dist, tp = e + InpTPPts * ps;
             if(RiskOK(1, e, sl, risk))

@@ -20,7 +20,9 @@
 //  1 contract, max 2 trades per day, max 1 order per session, max risk 150 (currency).
 //  Trades only in the Asia (20:00-24:00) and New York (07:00-11:00) sessions,
 //  New York time. The trading day starts at 18:00 New York (CME gold day roll).
-//  FILTERS: 1-hour EMA 50 bias + MSS displacement (on), min RR / skip capped stops (off).
+//  FILTERS: 1-hour EMA 50 bias, MSS displacement, min reward:risk 1.5, premium /
+//           discount entry, cancel if price reaches the target first (all on);
+//           skip capped stops (off).
 //  Panels: info (top right), results (bottom right), skipped setups per session
 //  (bottom left).
 //
@@ -156,6 +158,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         private readonly int[] rjDisp  = new int[3];
         private readonly int[] rjStop  = new int[3];
         private readonly int[] rjOther = new int[3];
+        private readonly int[] rjPD    = new int[3];   // entry not in premium / discount
+        private readonly int[] rjRR    = new int[3];   // reward : risk below the minimum
+        private readonly int[] rjTgt   = new int[3];   // target already reached after the MSS
+        private readonly int[] cCxTgt  = new int[3];   // orders cancelled: target hit before the fill
+        private string cancelWhy = "";
         private readonly int[] rjLim   = new int[3];
         private readonly int[] cTaken  = new int[3];
         private readonly int[] cFilled = new int[3];
@@ -225,7 +232,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 UseDisp     = true;
                 DispMult    = 1.0;
                 AsiaDispMult = 0.7;
-                MinRR       = 0;
+                MinRR       = 1.5;
+                UsePD       = true;
+                CancelAtTgt = true;
                 SkipCapped  = false;
 
                 // visuals
@@ -570,13 +579,16 @@ namespace NinjaTrader.NinjaScript.Strategies
             // ---- cancel the waiting entry
             if (pending)
             {
-                bool ranAway = pendDir == 1 ? High[0] >= pendTP : Low[0] <= pendTP;
-                bool kill    = CurrentBar - pendBar >= ExpiryBars || !tradeWin || tradesToday >= MaxTrades || ranAway;
+                bool ranAway = CancelAtTgt && (pendDir == 1 ? High[0] >= pendTP : Low[0] <= pendTP);   // target reached before the fill
+                bool expired = CurrentBar - pendBar >= ExpiryBars;
+                bool kill    = expired || !tradeWin || tradesToday >= MaxTrades || ranAway;
                 if (kill)
                 {
                     if (entryOrder != null) CancelOrder(entryOrder);
                     pending   = false;
                     cancelNow = true;
+                    cancelWhy = ranAway ? "target hit first" : !tradeWin ? "session end" : expired ? "expired" : "trade limit";
+                    Inc(cCxTgt, pendSess, ranAway);
                 }
             }
 
@@ -717,15 +729,21 @@ namespace NinjaTrader.NinjaScript.Strategies
                     risk         = RiskInPoints ? dist / ps : dist * Instrument.MasterInstrument.PointValue * Contracts;
                     bool capOK   = !SkipCapped || raw <= MaxSlPts * ps;
                     bool rrOK    = MinRR <= 0 || (dist > 0 && TpPts * ps / dist >= MinRR);
-                    bool priceOK = e > Close[0] && dist > 0 && risk <= MaxRisk + 1e-9 && rrOK;
+                    double legX  = LegExtreme(-1, d);                          // lowest low since the sweep
+                    bool pdOK    = !UsePD || e >= (bearExt + legX) / 2;          // sell from premium
+                    bool tgtOK   = !CancelAtTgt || legX > e - TpPts * ps;       // target not reached yet
+                    bool priceOK = e > Close[0] && dist > 0 && risk <= MaxRisk + 1e-9;
                     if (tradeWin)
                     {
                         Inc(rjBias, curSess, !biasDn);
                         Inc(rjDisp, curSess, !dispOK);
+                        Inc(rjPD, curSess, !pdOK);
                         Inc(rjStop, curSess, !capOK);
+                        Inc(rjRR, curSess, !rrOK);
+                        Inc(rjTgt, curSess, !tgtOK);
                         Inc(rjOther, curSess, !priceOK);
                     }
-                    if (priceOK && biasDn && dispOK && capOK)
+                    if (priceOK && rrOK && pdOK && tgtOK && biasDn && dispOK && capOK)
                     {
                         setupOK  = true;
                         setupDir = -1;
@@ -765,15 +783,21 @@ namespace NinjaTrader.NinjaScript.Strategies
                     risk         = RiskInPoints ? dist / ps : dist * Instrument.MasterInstrument.PointValue * Contracts;
                     bool capOK   = !SkipCapped || raw <= MaxSlPts * ps;
                     bool rrOK    = MinRR <= 0 || (dist > 0 && TpPts * ps / dist >= MinRR);
-                    bool priceOK = e < Close[0] && dist > 0 && risk <= MaxRisk + 1e-9 && rrOK;
+                    double legX  = LegExtreme(1, d);                          // highest high since the sweep
+                    bool pdOK    = !UsePD || e <= (bullExt + legX) / 2;          // buy from discount
+                    bool tgtOK   = !CancelAtTgt || legX < e + TpPts * ps;       // target not reached yet
+                    bool priceOK = e < Close[0] && dist > 0 && risk <= MaxRisk + 1e-9;
                     if (tradeWin)
                     {
                         Inc(rjBias, curSess, !biasUp);
                         Inc(rjDisp, curSess, !dispOK);
+                        Inc(rjPD, curSess, !pdOK);
                         Inc(rjStop, curSess, !capOK);
+                        Inc(rjRR, curSess, !rrOK);
+                        Inc(rjTgt, curSess, !tgtOK);
                         Inc(rjOther, curSess, !priceOK);
                     }
-                    if (priceOK && biasUp && dispOK && capOK)
+                    if (priceOK && rrOK && pdOK && tgtOK && biasUp && dispOK && capOK)
                     {
                         setupOK  = true;
                         setupDir = 1;
@@ -935,7 +959,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             // entry / SL / TP with prices
             if (tLive && !tFilled && cancelNow)
-                FinishTrade((tDir == 1 ? "BUY LIMIT " : "SELL LIMIT ") + Px(tEntry) + "  cancelled", Brushes.Gray);
+                FinishTrade((tDir == 1 ? "BUY LIMIT " : "SELL LIMIT ") + Px(tEntry) + "  cancelled (" + cancelWhy + ")", Brushes.Gray);
             if (tLive && !tFilled && fillNow)
             {
                 tFilled = true;
@@ -1030,13 +1054,26 @@ namespace NinjaTrader.NinjaScript.Strategies
             AddSkip(sb, "No session FVG and no breaker", rjPat, false);
             AddSkip(sb, "Against HTF bias", rjBias, false);
             AddSkip(sb, "MSS candle too small", rjDisp, false);
+            AddSkip(sb, "Entry not in premium / discount", rjPD, false);
             AddSkip(sb, "Stop wider than " + MaxSlPts + " pts", rjStop, false);
-            AddSkip(sb, "Price past entry / risk / RR", rjOther, false);
+            AddSkip(sb, "Reward : risk below " + MinRR, rjRR, false);
+            AddSkip(sb, "Target already reached after MSS", rjTgt, false);
+            AddSkip(sb, "Price past entry / risk", rjOther, false);
             AddSkip(sb, "Trade limit or open trade", rjLim, false);
             AddSkip(sb, "Orders placed", cTaken, false);
             AddSkip(sb, "Orders filled", cFilled, false);
+            AddSkip(sb, "Cancelled: target hit first", cCxTgt, false);
             sb.Append("One setup can fail several rules. Placed but not filled = cancelled.");
             Draw.TextFixed(this, "pSkip", sb.ToString(), TextPosition.BottomLeft, Brushes.White, panelFont, Brushes.Gray, Brushes.Black, 70);
+        }
+
+        // Lowest low (dir = -1) / highest high (dir = 1) from this bar back to the sweep bar (d bars ago)
+        private double LegExtreme(int dir, int d)
+        {
+            double x = dir == -1 ? Low[0] : High[0];
+            for (int i = 1; i <= d && i <= CurrentBar; i++)
+                x = dir == -1 ? Math.Min(x, Low[i]) : Math.Max(x, High[i]);
+            return x;
         }
 
         private static void AddSkip(StringBuilder sb, string txt, int[] a, bool showOut)
@@ -1234,6 +1271,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Skip setup when the swing is beyond the max stop", Order = 8, GroupName = "4. Filters")]
         public bool SkipCapped { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Premium / discount entry (sell above, buy below the 50% of the sweep-to-MSS range)", Order = 9, GroupName = "4. Filters")]
+        public bool UsePD { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Cancel the entry if price reaches the target first", Order = 10, GroupName = "4. Filters")]
+        public bool CancelAtTgt { get; set; }
 
         [Display(Name = "Session boxes", Order = 1, GroupName = "5. Visuals")]
         public bool ShowSessBox { get; set; }

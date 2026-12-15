@@ -38,8 +38,9 @@ An order block is no longer required. It is only drawn when there is an FVG but 
 | 2. Reverse + MSS | Within 24 bars, a candle closes below the last swing low before the sweep | Within 24 bars, a candle closes above the last swing high before the sweep |
 | 3. Entry zone in the MSS move | Bearish FVG **or** breaker of **bearish** candles (after the session start) | Bullish FVG **or** breaker of **bullish** candles (after the session start) |
 | 4. Entry (limit order) | **FVG midpoint** (FVG inside the session, within 10 points of the session high). No FVG: **breaker body bottom** | **FVG midpoint** (FVG inside the session, within 10 points of the session low). No FVG: **breaker body top** |
+| 4b. Premium / discount | Entry must be **above** the 50% of the range from the sweep high to the lowest low since the sweep (premium) | Entry must be **below** the 50% of the range from the sweep low to the highest high since the sweep (discount) |
 | 5. Stop loss | Sweep swing high. If that is more than 15 points away, the stop is entry + 15 | Sweep swing low. If that is more than 15 points away, the stop is entry − 15 |
-| 6. Target | Entry − 15 points | Entry + 15 points |
+| 6. Target | Entry − 15 points. Reward : risk must be at least 1.5, so the stop can be at most 10 points | Entry + 15 points. Reward : risk must be at least 1.5, so the stop can be at most 10 points |
 | 7. Breakeven | When price reaches entry − 10 points, the stop moves to the entry price | When price reaches entry + 10 points, the stop moves to the entry price |
 
 **Trade management**
@@ -48,7 +49,7 @@ An order block is no longer required. It is only drawn when there is an FVG but 
 * **1 lot / contract per trade**, one trade open at a time.
 * **Max risk 150 per trade.** On XAUUSD this is measured in points (150 points); on other symbols such as MGC it is measured in account currency ($150). A setup that breaks the limit is skipped.
 * **Breakeven:** once a trade is 10 points in profit, the stop moves to the entry price, so the trade can no longer lose (apart from spread or slippage). It moves once and is not trailed further. "Breakeven offset" can place it slightly beyond entry, e.g. 0.3 points to cover spread.
-* **Unfilled orders are cancelled** when the session ends, after 24 bars, or if price reaches the target before the entry fills.
+* **Unfilled orders are cancelled** when the session ends, after 24 bars, or if price reaches the target before the entry fills (**cancel at target**). The chart label then says *cancelled (target hit first)*. A setup is also skipped if price already reached the target between the sweep and the MSS, because the move is already over.
 
 **Example (from the sell diagram):** the FVG runs from 2651.00 to 2653.50, inside the session and 9 points below the session high. The entry is a sell limit at its midpoint, 2652.25. The breaker (two bearish candles at the swing low, 2649.00–2651.00) is the confluence. The sweep high is 2662.50, which is 10.25 points away, so the stop goes at 2662.50. The target is 2652.25 − 15 = 2637.25. When price reaches 2642.25 (+10 points), the stop moves from 2662.50 to 2652.25. If the sweep high had been at 2670, which is 17.75 points away, the stop would be capped at 2652.25 + 15 = 2667.25.
 
@@ -121,13 +122,15 @@ The script runs on any symbol. **Point size → Auto** picks what "1 point" mean
 So 15-point TP/SL means 15 pips on forex and 15.00 of price elsewhere. Choose **Custom** to set your own. The info panel shows the point size in use. Risk in **Auto** mode is measured in points on XAU symbols and in account currency on everything else, so on large contracts (e.g. ES at $50 a point) a 150 limit will skip most trades: raise **Max risk per trade** or switch it to **Points**. Margin checks are turned off in the strategy settings, so 1 lot / contract is always taken in the backtest whatever the starting capital.
 
 ## Filters and results panel (TradingView)
-The basic rules gave a negative backtest, so the TradingView version has filters you can switch on and off (**Filters** group in the settings). Bias and displacement are also in the MT5 version (**Filters** group, `InpUseBias`, `InpUseDisp`); min reward : risk and skip capped stops are TradingView only.
+The basic rules gave a negative backtest, so the TradingView version has filters you can switch on and off (**Filters** group in the settings). All filters are also in NinjaTrader. MT5 has bias, displacement, min reward : risk, premium / discount and cancel at target (`InpUseBias`, `InpUseDisp`, `InpMinRR`, `InpUsePD`, `InpCancelAtTgt`); skip capped stops is TradingView / NinjaTrader only.
 
 | Filter | Default | What it does |
 |---|---|---|
 | Higher-timeframe bias | **On** (1-hour, EMA 50) | Buys only when the last closed 1-hour candle is above the EMA, sells only when it is below. |
 | Displacement on the MSS candle | **On** (body ≥ 1.0 × ATR 14 in New York, 0.7 × ATR in Asia) | The candle that breaks structure must be a strong candle, not a slow drift. Asia has its own, lower setting because Asia candles are smaller. Also in MT5 (`InpAsiaDispMult`) and NinjaTrader. |
-| Min reward : risk | Off (0) | e.g. 1.5 skips setups whose stop is wider than 10 points (with a 15-point target). |
+| Min reward : risk | **On (1.5)** | Skips setups whose stop is wider than 10 points (with a 15-point target). A stop capped at 15 points is 1 : 1, so those setups are skipped too. |
+| Premium / discount entry | **On** | Sells only from the upper half (premium) of the sweep-to-MSS range, buys only from the lower half (discount). Better prices and tighter stops. |
+| Cancel at target | **On** | Cancels the unfilled entry when price touches the target first, and skips the setup if the target was already reached after the MSS. |
 | Skip capped stops | Off | Skips the setup instead of capping the stop at 15 points when the sweep swing is further away. |
 
 **Skipped-setups panel** (bottom left) counts how many setups each rule rejected, in separate **Asia** and **New York** columns (the **Outside** column counts sweeps and MSS outside both sessions, which can't trade). A setup can fail several rules, so the numbers can add up to more than the setups found. It also shows orders placed and orders filled: an order that is placed but not filled was cancelled at the session end, after 24 bars, or because price reached the target first. If one number is large, that rule is costing the most trades:
@@ -138,9 +141,13 @@ The basic rules gave a negative backtest, so the TradingView version has filters
 | No session FVG and no breaker | *FVG max distance from session high / low* → 15 |
 | Against HTF bias | Bias timeframe or EMA length, or the bias filter off |
 | MSS candle too small | *MSS candle body at least ATR ×* (Asia or New York column → that session's setting): lower it by 0.1–0.2, or displacement off |
+| Entry not in premium / discount | *Premium / discount entry* → off |
 | Stop wider than 15 pts | Only counts with *Skip capped stops* on |
-| Price past entry / risk / RR | *Max risk*, *Min reward : risk* |
+| Reward : risk below 1.5 | *Min reward : risk* → 1.2 or 0 (off) |
+| Target already reached after MSS | *Cancel at target* → off (not recommended) |
+| Price past entry / risk | *Max risk* |
 | Trade limit or open trade | *Max trades per day*, *Max orders per session*, or *Session limit counts every order placed* → off |
+| Cancelled: target hit first | Not a rejected setup: orders that were placed but cancelled because price reached the target before the fill |
 
 Change one setting at a time and keep it only if the **Per week** net points in the results panel don't get worse. In MT5, the reason for every skipped setup is printed in the Experts tab.
 
