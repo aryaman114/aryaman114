@@ -67,9 +67,13 @@ grpD = "Setup detection"
 liqLen     = input.int(5, "Liquidity swing strength (bars each side)", minval = 1, group = grpD)
 liqAge     = input.int(288, "Liquidity lookback (bars)", minval = 10, group = grpD, tooltip = "288 bars = 24 h on 5m.")
 useHTFLiq  = input.bool(true, "Also use Asia high/low and previous-day high/low as liquidity", group = grpD)
-msLen      = input.int(2, "Structure swing strength for MSS", minval = 1, group = grpD)
+msLen      = input.int(1, "Structure swing strength for MSS", minval = 1, group = grpD)
 mssWindow  = input.int(24, "Max bars from sweep to MSS", minval = 2, group = grpD)
 minFvgPts  = input.float(0.5, "Min FVG size (points)", minval = 0, group = grpD)
+fvgInSess  = input.bool(true, "FVG only from candles inside the session", group = grpD,
+     tooltip = "All 3 candles of the FVG must be after the Asia / New York session start.")
+fvgNearPts = input.float(10, "FVG max distance from session high (sells) / low (buys), points (0 = off)", minval = 0, group = grpD,
+     tooltip = "Sells: the FVG top must be within this distance of the session high. Buys: the FVG bottom must be within this distance of the session low.")
 obDepth    = input.int(10, "Order block search depth (bars)", minval = 1, group = grpD)
 brkDepth   = input.int(5, "Breaker search depth (bars)", minval = 1, group = grpD)
 brkRun     = input.int(5, "Max candles in breaker (incl. continuation candles)", minval = 1, group = grpD,
@@ -118,9 +122,10 @@ float  pointSize = ptMode == "Custom" ? ptCustom : isGold ? 1.0 : syminfo.type =
 usePointsRisk = riskMode == "Points" or (riskMode == "Auto" and str.contains(str.upper(syminfo.ticker), "XAU"))
 minFvg   = minFvgPts * pointSize
 
-// Most recent unfilled FVG inside the last `d` bars (MSS leg).
+// Most recent unfilled FVG inside the last `d` bars (MSS leg) that is near `ref`
+// (session high for bearish FVGs, session low for bullish FVGs; maxDist <= 0 = no limit).
 // Returns [top, bottom, offset of the 3rd candle] or [na, na, -1].
-f_fvg(bool bull, int d, float minSize) =>
+f_fvg(bool bull, int d, float minSize, float ref, float maxDist) =>
     float top   = na
     float bot   = na
     int   kOut  = -1
@@ -139,7 +144,8 @@ f_fvg(bool bull, int d, float minSize) =>
             if not na(t) and t - b >= minSize
                 float mid = (t + b) / 2
                 bool untouched = bull ? (na(runLo) or runLo > mid) : (na(runHi) or runHi < mid)
-                if untouched
+                bool nearOK    = maxDist <= 0 or na(ref) or (bull ? b - ref <= maxDist : ref - t <= maxDist)
+                if untouched and nearOK
                     top  := t
                     bot  := b
                     kOut := k
@@ -267,9 +273,16 @@ var int   nyTrades    = 0
 int curSess = useAsia and inAsia ? 1 : useNY and inNY ? 2 : 0
 
 // First candle of the current session (breakers are picked only from here on)
-var int sessStartBar = na
+var int   sessStartBar = na
+var float sessHi = na            // running high / low of the current session
+var float sessLo = na
 if curSess != 0 and curSess != curSess[1]
     sessStartBar := bar_index
+    sessHi       := high
+    sessLo       := low
+else if curSess != 0
+    sessHi := math.max(sessHi, high)
+    sessLo := math.min(sessLo, low)
 int sOff = curSess != 0 and not na(sessStartBar) ? bar_index - sessStartBar : -1
 
 if newDay
@@ -487,8 +500,11 @@ int bearD    = bearArmed ? bar_index - bearExtBar : 0
 int bullD    = bullArmed ? bar_index - bullExtBar : 0
 int bearMOff = bearArmed ? bar_index - bearMssBar : -1
 int bullMOff = bullArmed ? bar_index - bullMssBar : -1
-[bfTop, bfBot, bfK] = f_fvg(false, bearD, minFvg)
-[ufTop, ufBot, ufK] = f_fvg(true, bullD, minFvg)
+// FVGs: only candles inside the session, near the session high (sells) / low (buys)
+int bearFD = fvgInSess ? math.min(bearD, sOff) : bearD
+int bullFD = fvgInSess ? math.min(bullD, sOff) : bullD
+[bfTop, bfBot, bfK] = f_fvg(false, bearFD, minFvg, sessHi, fvgNearPts * pointSize)
+[ufTop, ufBot, ufK] = f_fvg(true, bullFD, minFvg, sessLo, fvgNearPts * pointSize)
 int bObOff  = f_lastCandle(bearD, obDepth, true)          // bear OB: last up-close candle before the drop
 int uObOff  = f_lastCandle(bullD, obDepth, false)         // bull OB: last down-close candle before the rally
 int bearXOff = bearArmed ? bar_index - bearExtBar : -1

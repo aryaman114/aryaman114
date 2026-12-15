@@ -60,9 +60,11 @@ input ENUM_TIMEFRAMES InpTF    = PERIOD_M5; // Setup timeframe
 input int    InpLiqLen         = 5;     // Liquidity swing strength (bars each side)
 input int    InpLiqAge         = 288;   // Liquidity lookback (bars)
 input bool   InpUseHTFLiq      = true;  // Also use Asia H/L and previous-day H/L as liquidity
-input int    InpMsLen          = 2;     // Structure swing strength for MSS
+input int    InpMsLen          = 1;     // Structure swing strength for MSS
 input int    InpMssWindow      = 24;    // Max bars from sweep to MSS
 input double InpMinFvgPts      = 0.5;   // Min FVG size (points)
+input bool   InpFvgInSession   = true;  // FVG only from candles inside the session
+input double InpFvgNearPts     = 10;    // FVG max distance from session high (sells) / low (buys), points (0 = off)
 input int    InpObDepth        = 10;    // Order block search depth (bars)
 input int    InpBrkDepth       = 5;     // Breaker search depth (bars)
 input int    InpBrkRun         = 5;     // Max candles in breaker (incl. continuation candles)
@@ -104,6 +106,7 @@ ulong     g_pendTicket = 0;
 int       g_pendDir    = 0;
 datetime  g_pendBarT   = 0;
 datetime  g_sessStartT  = 0;     // first candle of the current session
+double    g_sessHi = 0, g_sessLo = 0;   // running high / low of the current session
 double    g_pendEntry  = 0, g_pendSL = 0, g_pendTP = 0;
 
 //==================================================================== helpers
@@ -206,7 +209,10 @@ bool IsPivotLow(const int p, const int len)
   }
 
 // Most recent untouched FVG within the last d bars (MSS leg). k = offset of 3rd candle.
-bool FindFVG(const bool bull, const int d, const double minSize, double &top, double &bot, int &kOut)
+// Most recent unfilled FVG in the last d bars that is near ref (session high for bearish,
+// session low for bullish FVGs; maxDist <= 0 = no limit)
+bool FindFVG(const bool bull, const int d, const double minSize, const double ref, const double maxDist,
+             double &top, double &bot, int &kOut)
   {
    top = 0; bot = 0; kOut = -1;
    if(d < 2) return false;
@@ -223,7 +229,8 @@ bool FindFVG(const bool bull, const int d, const double minSize, double &top, do
         {
          double mid = (t + b) / 2.0;
          bool untouched = bull ? (runLo > mid) : (runHi < mid);
-         if(untouched) { top = t; bot = b; kOut = k; return true; }
+         bool nearOK    = maxDist <= 0 || (bull ? b - ref <= maxDist : ref - t <= maxDist);
+         if(untouched && nearOK) { top = t; bot = b; kOut = k; return true; }
         }
       runHi = MathMax(runHi, R[i].high);
       runLo = MathMin(runLo, R[i].low);
@@ -289,6 +296,14 @@ int PickBreaker(const int mOff, const int xOff, const int sOff, const bool up, d
       i = g_b + j; top = MathMax(top, MathMax(R[i].open, R[i].close)); bot = MathMin(bot, MathMin(R[i].open, R[i].close)); newest = j;
      }
    return newest;
+  }
+
+// FVG search depth: the MSS leg, cut at the session start when InpFvgInSession is on
+int FvgDepth(const int d)
+  {
+   if(!InpFvgInSession) return d;
+   if(g_sessStartT <= 0 || SessionOf(R[g_b].time) == 0) return -1;
+   return MathMin(d, Off(g_sessStartT));
   }
 
 // Offset of the first candle of the current session (breaker search limit)
@@ -621,7 +636,8 @@ void ProcessBar(const bool live)
 
    //--- session start (breakers are picked only from candles after it)
    int cs = SessionOf(bt), csPrev = (b + 1 < g_rates) ? SessionOf(R[b + 1].time) : 0;
-   if(cs != 0 && cs != csPrev) g_sessStartT = bt;
+   if(cs != 0 && cs != csPrev) { g_sessStartT = bt; g_sessHi = R[b].high; g_sessLo = R[b].low; }
+   else if(cs != 0)            { g_sessHi = MathMax(g_sessHi, R[b].high); g_sessLo = MathMin(g_sessLo, R[b].low); }
 
    //--- liquidity pools: swing points
    int p = b + InpLiqLen;
@@ -694,7 +710,7 @@ void ProcessBar(const bool live)
       g_bearArmed = false;
       int d = Off(g_bearExtT);
       double fTop = 0, fBot = 0; int fK = -1;
-      bool fvgOK  = FindFVG(false, d, minFvg, fTop, fBot, fK);
+      bool fvgOK  = FindFVG(false, FvgDepth(d), minFvg, g_sessHi, InpFvgNearPts * ps, fTop, fBot, fK);   // in session, near the session high
       int  obOff  = LastCandle(d, InpObDepth, true);                     // last up-close candle before the drop
       bool brkOK  = false; double brkTop = 0, brkBot = 0; int brkOld = -1;
       int  brkOff = PickBreaker(Off(g_bearMssT), d, SessOff(), false, brkTop, brkBot, brkOld);   // SELL: bearish candles after the session start
@@ -735,7 +751,7 @@ void ProcessBar(const bool live)
       g_bullArmed = false;
       int d = Off(g_bullExtT);
       double fTop = 0, fBot = 0; int fK = -1;
-      bool fvgOK  = FindFVG(true, d, minFvg, fTop, fBot, fK);
+      bool fvgOK  = FindFVG(true, FvgDepth(d), minFvg, g_sessLo, InpFvgNearPts * ps, fTop, fBot, fK);    // in session, near the session low
       int  obOff  = LastCandle(d, InpObDepth, false);                    // last down-close candle before the rally
       bool brkOK  = false; double brkTop = 0, brkBot = 0; int brkOld = -1;
       int  brkOff = PickBreaker(Off(g_bullMssT), d, SessOff(), true, brkTop, brkBot, brkOld);    // BUY: bullish candles after the session start

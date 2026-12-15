@@ -73,7 +73,7 @@ If there's no breaker, the entry is the **FVG midpoint**: (candle 1 edge + candl
 TradingView only sees the high and low of each candle, so it moves the stop to breakeven from the bar after the one that reached +10 points. If one candle reaches +10 and then hits the original stop, the backtest counts it as a loss. The MT5 EA moves the stop on the tick, so it doesn't have this limitation.
 
 ## Chart drawings (TradingView)
-* **Breaker / FVG / OB boxes:** breaker blocks are picked only from candles after the Asia / New York session start (setting: *Breaker only from candles after the session start*). The boxes run only while the entry order is waiting and stop when it fills, is cancelled or the session ends, so nothing is drawn outside the session.
+* **Breaker / FVG / OB boxes:** FVGs and breaker blocks are picked only from candles after the Asia / New York session start, and FVGs must sit near the session high (sells) or low (buys) (setting: *Breaker only from candles after the session start*). The boxes run only while the entry order is waiting and stop when it fills, is cancelled or the session ends, so nothing is drawn outside the session.
 * **Session boxes:** each Asia (purple) and New York (blue) session is drawn as a box from its first to its last candle, spanning the session's high and low.
 * **BSL / SSL lines:**
   * Only untouched liquidity is shown. Each level is a **solid** line from the candle that made it, extending to the right edge of the chart. BSL lines (old highs) are red; SSL lines (old lows) are green.
@@ -135,14 +135,19 @@ The basic rules gave a negative backtest, so the TradingView version has filters
 | Max bars from sweep to MSS | 24 |
 | Cancel unfilled entry after | 24 bars |
 | Min FVG size | 0.5 points |
+| FVG only from candles inside the session | On |
+| FVG max distance from session high (sells) / low (buys) | 10 points |
+| Structure swing strength for MSS | 1 bar each side |
 | Max candles in breaker (incl. continuation candles) | 5 |
 | Breaker only from candles after the session start | On |
 | Point size (TradingView) | Auto (gold 1.00, forex 1 pip) |
 
 ## Definitions used
 * **Liquidity:** untouched swing highs/lows (5 bars on each side), plus the Asia range high/low and the previous day's high/low. Levels older than 288 bars (24 hours) are dropped.
-* **MSS (market structure shift):** a candle closes beyond the last short-term swing point (2 bars on each side) that formed before the sweep.
+* **MSS (market structure shift):** a candle closes beyond the last short-term swing point (1 bar on each side) that formed before the sweep.
 * **FVG (fair value gap):** a 3-candle gap inside the MSS move, at least 0.5 points wide, whose midpoint hasn't been traded through yet. If there is more than one, the most recent is used.
+  * All 3 candles must be **inside the session** (after the Asia / New York session start).
+  * It must be **near the session extreme**: for a sell, the FVG top is within 10 points of the session high; for a buy, the FVG bottom is within 10 points of the session low.
 * **Order block:** for a sell, the last up-close candle before the drop from the sweep high. For a buy, the last down-close candle before the rally from the sweep low.
 * **Breaker block:** for a sell, the **bearish** (down-close) candle at the swing low that the MSS broke. For a buy, the **bullish** (up-close) candle at the swing high that the MSS broke. It is picked only from candles after the session start:
   * If the broken swing formed inside the session, the breaker is the first breaker-colour candle at or before the swing (up to 5 candles back, never before the session's first candle).
