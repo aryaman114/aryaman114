@@ -515,6 +515,20 @@ if not na(spl)
     lastSL    := spl
     lastSLBar := bar_index - msLen
 
+// Skipped-setups counters (one setup can fail several rules)
+var int cSweep = 0       // sweeps that started a setup
+var int cMss   = 0       // MSS confirmed
+var int rjWin  = 0       // MSS outside the trading window / skipped day
+var int rjPat  = 0       // no FVG near the session high / low, or no OB / breaker
+var int rjBias = 0
+var int rjDisp = 0
+var int rjStop = 0       // stop wider than the max (A+: skipped)
+var int rjZone = 0
+var int rjRoom = 0
+var int rjOther = 0      // price already past the entry, risk or min RR
+var int rjLim  = 0       // valid setup, but a trade limit / open trade blocked it
+var int cTaken = 0
+
 // ───────────────────────── Sweep → MSS state machines ──────────────────────
 // SELL side: buy-side liquidity swept, waiting for a close below the last swing low
 var bool  bearArmed = false
@@ -576,19 +590,6 @@ bool bearMSS = bearArmed and bar_index > bearExtBar and close < bearMss
 bool bullMSS = bullArmed and bar_index > bullExtBar and close > bullMss
 
 // ─────────────────────────── Setup evaluation ──────────────────────────────
-// Skipped-setups counters (one setup can fail several rules)
-var int cSweep = 0       // sweeps that started a setup
-var int cMss   = 0       // MSS confirmed
-var int rjWin  = 0       // MSS outside the trading window / skipped day
-var int rjPat  = 0       // no FVG near the session high / low, or no OB / breaker
-var int rjBias = 0
-var int rjDisp = 0
-var int rjStop = 0       // stop wider than the max (A+: skipped)
-var int rjZone = 0
-var int rjRoom = 0
-var int rjOther = 0      // price already past the entry, risk or min RR
-var int rjLim  = 0       // valid setup, but a trade limit / open trade blocked it
-var int cTaken = 0
 bool  setupOK  = false
 int   setupDir = 0
 float sEntry = na
@@ -1016,26 +1017,26 @@ if showStats and barstate.islast
     table.cell(stats, 4, 9, "pts / week", text_color = color.white, text_size = size.small)
 
 // Skipped-setups panel: how many setups each rule rejected
-var table skip = table.new(position.bottom_left, 2, 13, bgcolor = color.new(color.black, 20), border_width = 1)
+var table skipTbl = table.new(position.bottom_left, 2, 13, bgcolor = color.new(color.black, 20), border_width = 1)
 f_skipRow(table t, int r, string txt, int n, color c) =>
     table.cell(t, 0, r, txt, text_color = color.white, text_size = size.small, text_halign = text.align_left)
     table.cell(t, 1, r, str.tostring(n), text_color = c, text_size = size.small)
     n
 if showSkip and barstate.islast
-    table.cell(skip, 0, 0, "Skipped setups (one can fail several rules)", text_color = color.yellow, text_size = size.small)
-    table.cell(skip, 1, 0, "", text_size = size.small)
-    f_skipRow(skip, 1, apMode and apMajor ? "Major-liquidity sweeps" : "Liquidity sweeps", cSweep, color.white)
-    f_skipRow(skip, 2, "MSS confirmed", cMss, color.white)
-    f_skipRow(skip, 3, "Outside window / skipped day", rjWin, color.orange)
-    f_skipRow(skip, 4, "No session FVG or no OB / breaker", rjPat, color.orange)
-    f_skipRow(skip, 5, "Against HTF bias", rjBias, color.orange)
-    f_skipRow(skip, 6, "MSS candle too small", rjDisp, color.orange)
-    f_skipRow(skip, 7, "Stop wider than " + str.tostring(maxSl) + " pts", rjStop, color.orange)
-    f_skipRow(skip, 8, "Entry outside " + str.tostring(apZoneLo) + "-" + str.tostring(apZoneHi) + "% zone" + (apMode and apZone ? "" : " (off)"), rjZone, color.orange)
-    f_skipRow(skip, 9, "Old high / low within " + str.tostring(apRoomPts) + " pts" + (apMode and apRoom ? "" : " (off)"), rjRoom, color.orange)
-    f_skipRow(skip, 10, "Price past entry / risk / RR", rjOther, color.orange)
-    f_skipRow(skip, 11, "Trade limit or open trade", rjLim, color.orange)
-    f_skipRow(skip, 12, "Orders placed", cTaken, color.lime)
+    table.cell(skipTbl, 0, 0, "Skipped setups (one can fail several rules)", text_color = color.yellow, text_size = size.small)
+    table.cell(skipTbl, 1, 0, "", text_size = size.small)
+    f_skipRow(skipTbl, 1, apMode and apMajor ? "Major-liquidity sweeps" : "Liquidity sweeps", cSweep, color.white)
+    f_skipRow(skipTbl, 2, "MSS confirmed", cMss, color.white)
+    f_skipRow(skipTbl, 3, "Outside window / skipped day", rjWin, color.orange)
+    f_skipRow(skipTbl, 4, "No session FVG or no OB / breaker", rjPat, color.orange)
+    f_skipRow(skipTbl, 5, "Against HTF bias", rjBias, color.orange)
+    f_skipRow(skipTbl, 6, "MSS candle too small", rjDisp, color.orange)
+    f_skipRow(skipTbl, 7, "Stop wider than " + str.tostring(maxSl) + " pts", rjStop, color.orange)
+    f_skipRow(skipTbl, 8, "Entry outside " + str.tostring(apZoneLo) + "-" + str.tostring(apZoneHi) + "% zone" + (apMode and apZone ? "" : " (off)"), rjZone, color.orange)
+    f_skipRow(skipTbl, 9, "Old high / low within " + str.tostring(apRoomPts) + " pts" + (apMode and apRoom ? "" : " (off)"), rjRoom, color.orange)
+    f_skipRow(skipTbl, 10, "Price past entry / risk / RR", rjOther, color.orange)
+    f_skipRow(skipTbl, 11, "Trade limit or open trade", rjLim, color.orange)
+    f_skipRow(skipTbl, 12, "Orders placed", cTaken, color.lime)
 
 var table info = table.new(position.top_right, 2, 9, bgcolor = color.new(color.black, 20), border_width = 1)
 if showTable and barstate.islast
