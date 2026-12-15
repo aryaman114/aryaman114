@@ -14,7 +14,7 @@
 //         session high / low). Option: breaker body instead.
 //  STOP : the swing extreme of the sweep, max 15 points. TARGET: 15 points.
 //  BREAKEVEN: once price moves 10 points in profit, the stop moves to entry.
-//  1 contract, max 2 trades per day, max 1 per session, max risk 150 (currency).
+//  1 contract, max 2 trades per day, max 1 order per session, max risk 150 (currency).
 //  Trades only in the Asia (20:00-03:00) and New York (07:00-11:00) sessions,
 //  New York time. The trading day starts at 18:00 New York (CME gold day roll).
 //  FILTERS: 1-hour EMA 50 bias + MSS displacement (on), min RR / skip capped stops (off).
@@ -77,6 +77,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private DateTime prevDayKey = DateTime.MinValue;
         private DayOfWeek prevDow;
         private int      tradesToday, asiaTrades, nyTrades, tradesWeek, weeksSeen = 1;
+        private int      asiaOrders, nyOrders;                  // orders placed per session (filled or not)
         private string   sessBoxTag = "";
         private int      sessBoxStart = -1;
 
@@ -185,6 +186,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MaxRisk      = 150;
                 MaxTrades    = 2;
                 MaxPerSess   = 1;
+                SessCountOrders = true;
                 UseBE        = true;
                 BeTrigPts    = 10;
                 BeOffPts     = 0;
@@ -498,6 +500,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 tradesToday = 0;
                 asiaTrades  = 0;
                 nyTrades    = 0;
+                asiaOrders  = 0;
+                nyOrders    = 0;
             }
             if (newWeek)
             {
@@ -665,7 +669,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             int    dFvgLeft = 0, dZoneLeft = 0, dMssLeft = 0;
             string dZoneTxt = "";
 
-            int  sessTrades = curSess == 1 ? asiaTrades : curSess == 2 ? nyTrades : 0;
+            int  asiaUsed   = SessCountOrders ? asiaOrders : asiaTrades;
+            int  nyUsed     = SessCountOrders ? nyOrders : nyTrades;
+            int  sessTrades = curSess == 1 ? asiaUsed : curSess == 2 ? nyUsed : 0;
             bool canTrade   = tradeWin && Position.MarketPosition == MarketPosition.Flat && tradesToday < MaxTrades && sessTrades < MaxPerSess;
             double minFvg   = MinFvgPts * ps;
             int    sOffB    = BrkInSess ? sOff : Math.Min(480, CurrentBar);
@@ -786,6 +792,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 pendTP    = sTP;
                 pendWhy   = sWhy;
                 placed    = true;
+                if (curSess == 1) asiaOrders++;
+                else if (curSess == 2) nyOrders++;
                 Inc(cTaken, curSess, true);
                 if (State == State.Realtime)
                     Alert("ictSetup" + setupId, Priority.High,
@@ -923,7 +931,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             var sb = new StringBuilder();
             sb.AppendLine("Session          " + (curSess == 1 ? "Asia" : curSess == 2 ? "New York" : "Closed"));
             sb.AppendLine("Trades today     " + tradesToday + " / " + MaxTrades);
-            sb.AppendLine("Asia | NY        " + asiaTrades + " / " + MaxPerSess + "  |  " + nyTrades + " / " + MaxPerSess);
+            sb.AppendLine((SessCountOrders ? "Asia | NY orders " : "Asia | NY trades ") +
+                (SessCountOrders ? asiaOrders : asiaTrades) + " / " + MaxPerSess + "  |  " + (SessCountOrders ? nyOrders : nyTrades) + " / " + MaxPerSess);
             sb.AppendLine("Pending          " + (pending ? (pendDir == 1 ? "BUY " : "SELL ") + Px(pendEntry) : "-"));
             sb.AppendLine("SL / TP          " + (pending ? Px(pendSL) + " / " + Px(pendTP) : "-"));
             sb.AppendLine("1 point =        " + PointSize + " price");
@@ -1050,21 +1059,25 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(1, int.MaxValue)]
-        [Display(Name = "Max trades per session (Asia / New York)", Order = 10, GroupName = "2. Risk & trade management")]
+        [Display(Name = "Max orders per session (Asia / New York)", Order = 10, GroupName = "2. Risk & trade management")]
         public int MaxPerSess { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Move stop to breakeven", Order = 11, GroupName = "2. Risk & trade management")]
+        [Display(Name = "Session limit counts every order placed (also cancelled ones)", Order = 11, GroupName = "2. Risk & trade management")]
+        public bool SessCountOrders { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Move stop to breakeven", Order = 12, GroupName = "2. Risk & trade management")]
         public bool UseBE { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.1, double.MaxValue)]
-        [Display(Name = "Breakeven after price moves (points)", Order = 12, GroupName = "2. Risk & trade management")]
+        [Display(Name = "Breakeven after price moves (points)", Order = 13, GroupName = "2. Risk & trade management")]
         public double BeTrigPts { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, double.MaxValue)]
-        [Display(Name = "Breakeven offset beyond entry (points)", Order = 13, GroupName = "2. Risk & trade management")]
+        [Display(Name = "Breakeven offset beyond entry (points)", Order = 14, GroupName = "2. Risk & trade management")]
         public double BeOffPts { get; set; }
 
         [NinjaScriptProperty]

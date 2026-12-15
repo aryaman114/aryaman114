@@ -11,7 +11,7 @@
 //|  ENTRY: limit at the FVG midpoint (session FVG near the session  |
 //|         high/low). InpBreakerEntry = true: breaker body instead. |
 //|  STOP : sweep swing low/high, max 15 points. TARGET: 15 points.  |
-//|  1 lot, max 2 trades/day (1 per session), max risk 150,          |
+//|  1 lot, max 2 trades/day (1 order per session), max risk 150,    |
 //|  Asia 20:00-03:00 + New York 07:00-11:00 (New York time) only.   |
 //|  FILTERS: 1H EMA 50 bias + MSS body >= 1.0 x ATR(14) (both on).  |
 //+------------------------------------------------------------------+
@@ -49,7 +49,8 @@ input double InpLots           = 1.0;   // Lots / contracts per trade
 input ENUM_RISK_MODE InpRiskMode = RISK_AUTO; // Max risk measured in
 input double InpMaxRisk        = 150;   // Max risk per trade
 input int    InpMaxTrades      = 2;     // Max trades per day
-input int    InpMaxPerSession  = 1;     // Max trades per session (Asia / New York)
+input int    InpMaxPerSession  = 1;     // Max orders per session (Asia / New York)
+input bool   InpSessCountOrders = true; // Session limit counts every order placed (also cancelled ones)
 input bool   InpUseBE          = true;  // Move stop to breakeven
 input double InpBETriggerPts   = 10;    // Breakeven after price moves (points)
 input double InpBEOffsetPts    = 0;     // Breakeven offset beyond entry (points, 0 = at entry)
@@ -422,6 +423,41 @@ int TradesSince(const datetime from, const int sess)
    return n;
   }
 
+// Entry orders placed by this EA since `from`, filled or not (sess: 0 = all, 1 = Asia, 2 = New York)
+int OrdersSince(const datetime from, const int sess)
+  {
+   int n = 0;
+   if(HistorySelect(from, TimeCurrent() + 3600))
+      for(int i = HistoryOrdersTotal() - 1; i >= 0; i--)
+        {
+         ulong tk = HistoryOrderGetTicket(i);
+         if(tk == 0) continue;
+         if(HistoryOrderGetString(tk, ORDER_SYMBOL) != _Symbol) continue;
+         if((ulong)HistoryOrderGetInteger(tk, ORDER_MAGIC) != InpMagic) continue;
+         ulong pos = (ulong)HistoryOrderGetInteger(tk, ORDER_POSITION_ID);
+         if(pos != 0 && pos != tk) continue;                 // closing order (SL / TP / close), not an entry
+         datetime t = (datetime)HistoryOrderGetInteger(tk, ORDER_TIME_SETUP);
+         if(t < from) continue;
+         if(sess != 0 && SessionOf(t) != sess) continue;
+         n++;
+        }
+   for(int i = OrdersTotal() - 1; i >= 0; i--)              // entry orders still waiting
+     {
+      ulong tk = OrderGetTicket(i);
+      if(tk == 0) continue;
+      if(OrderGetString(ORDER_SYMBOL) != _Symbol || (ulong)OrderGetInteger(ORDER_MAGIC) != InpMagic) continue;
+      if(sess != 0 && SessionOf((datetime)OrderGetInteger(ORDER_TIME_SETUP)) != sess) continue;
+      n++;
+     }
+   return n;
+  }
+
+// Orders (or trades) used in a session today, for the per-session limit
+int SessUsed(const int sess)
+  {
+   return InpSessCountOrders ? OrdersSince(DayStartServer(TimeCurrent()), sess) : TradesSince(DayStartServer(TimeCurrent()), sess);
+  }
+
 // Trades opened today (sess as above) and this trading week
 int TradesToday(const int sess = 0) { return TradesSince(DayStartServer(TimeCurrent()), sess); }
 int TradesWeek()                    { return TradesSince(WeekStartServer(TimeCurrent()), 0); }
@@ -496,7 +532,7 @@ bool PlaceEntry(const int dir, double entry, double sl, double tp, const string 
    if(HasPosition())                         { Print("Setup skipped: a trade is already open"); return false; }
    if(TradesToday() >= InpMaxTrades)          { Print("Setup skipped: max trades for today reached"); return false; }
    int sess = SessionOf(TimeCurrent());
-   if(TradesToday(sess) >= InpMaxPerSession) { Print("Setup skipped: ", SessName(sess), " session already has its trade"); return false; }
+   if(SessUsed(sess) >= InpMaxPerSession)    { Print("Setup skipped: ", SessName(sess), InpSessCountOrders ? " session already had its order" : " session already has its trade"); return false; }
 
    DeleteOurPendings();                       // a fresh setup replaces an older unfilled one
 
@@ -865,7 +901,7 @@ void UpdatePanel()
            "New York time: ", TimeToString(ToNY(now), TIME_DATE | TIME_MINUTES), "\n",
            "Session: ", sess, "\n",
            "Trades today: ", TradesToday(), " / ", InpMaxTrades,
-           "   (Asia ", TradesToday(1), " / ", InpMaxPerSession, ", New York ", TradesToday(2), " / ", InpMaxPerSession, ")\n",
+           "   (", InpSessCountOrders ? "orders: " : "", "Asia ", SessUsed(1), " / ", InpMaxPerSession, ", New York ", SessUsed(2), " / ", InpMaxPerSession, ")\n",
            "Trades this week: ", TradesWeek(), "\n",
            "Pending: ", pend, "\n",
            "Liquidity levels: ", ArraySize(g_bsl), " highs, ", ArraySize(g_ssl), " lows");
