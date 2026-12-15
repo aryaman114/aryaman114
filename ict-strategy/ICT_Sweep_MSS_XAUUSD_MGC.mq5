@@ -13,10 +13,7 @@
 //|  STOP : sweep swing low/high, max 15 points. TARGET: 15 points.  |
 //|  1 lot, max 2 trades/day (1 per session), max risk 150,          |
 //|  Asia + New York only.                                           |
-//|  A+ MODEL (on by default): NY 07:00-10:00 + Asia 20:00-24:00,    |
-//|  only Asia / London / NY / previous-day high-low sweeps, 1H bias,|
-//|  MSS body >= 1.0 x ATR, entry 40-79% into the sweep -> MSS move, |
-//|  10 pts room, max 10-pt stop, 1 per session, 2 a day, 8 a week.  |
+//|  FILTERS: 1H EMA 50 bias + MSS body >= 1.0 x ATR(14) (both on).  |
 //+------------------------------------------------------------------+
 #property copyright   "aryaman114"
 #property version     "1.00"
@@ -77,30 +74,12 @@ input bool   InpBrkInSession   = true;  // Breaker only from candles after the s
 input int    InpExpiryBars     = 24;    // Cancel unfilled entry after (bars)
 input int    InpWarmupBars     = 1000;  // History bars replayed at start (builds liquidity map)
 
-input group "A+ model (New York + Asia windows)"
-input bool   InpAPlus          = true;  // A+ model: use the rules below
-input int    InpAPStart        = 700;   // Trading window start (HHMM, New York)
-input int    InpAPEnd          = 1000;  // Trading window end (HHMM, New York)
-input bool   InpAPAsia         = true;  // Also trade the Asia window
-input int    InpAPAsiaStart    = 2000;  // Asia window start (HHMM, New York)
-input int    InpAPAsiaEnd      = 2400;  // Asia window end (HHMM, New York)
-input bool   InpAPMajorLiq     = true;  // Only sweeps of Asia / London / New York / previous-day high or low
-input int    InpLondonStart    = 200;   // London session start (HHMM, New York) for its high / low
-input int    InpLondonEnd      = 500;   // London session end (HHMM, New York)
-input ENUM_TIMEFRAMES InpBiasTF = PERIOD_H1; // Bias timeframe (buy above / sell below the EMA)
+input group "Filters"
+input bool   InpUseBias        = true;  // Higher-timeframe bias: buy only above, sell only below the EMA
+input ENUM_TIMEFRAMES InpBiasTF = PERIOD_H1; // Bias timeframe
 input int    InpBiasLen        = 50;    // Bias EMA length
-input double InpAPDispMult     = 1.0;   // MSS candle body at least ATR(14) x
-input int    InpAPMssBars      = 24;    // Max bars from sweep to MSS
-input bool   InpAPZone         = true;  // Entry in premium (sells) / discount (buys) of the sweep -> MSS move
-input double InpAPZoneLo       = 40;    // Zone from (% retracement)
-input double InpAPZoneHi       = 79;    // Zone to (% retracement)
-input bool   InpAPRoom         = true;  // Room to target: no old high / low in the way
-input double InpAPRoomPts      = 10;    // Room needed (points)
-input double InpAPMaxSL        = 10;    // Max stop (points): wider setups are skipped
-input int    InpAPPerDay       = 2;     // Max trades per day (still max 1 per session)
-input int    InpAPPerWeek      = 8;     // Max trades per week
-input bool   InpAPSkipMon      = false; // Skip Monday
-input bool   InpAPSkipFri      = false; // Skip Friday
+input bool   InpUseDisp        = true;  // Require displacement on the MSS candle
+input double InpDispMult       = 1.0;   // MSS candle body at least ATR(14) x
 
 input group "Visuals"
 input bool   InpDraw           = true;  // Draw sweeps, MSS, FVG, OB/breaker, levels
@@ -111,7 +90,6 @@ struct LiqLevel
   {
    double   price;
    datetime t;
-   bool     major;    // Asia / London / New York / previous-day level
   };
 
 CTrade    trade;
@@ -131,10 +109,6 @@ bool      g_bearArmed = false; double g_bearExt = 0; datetime g_bearExtT = 0; do
 bool      g_bullArmed = false; double g_bullExt = 0; datetime g_bullExtT = 0; double g_bullMss = 0; datetime g_bullMssT = 0;
 
 bool      g_asiaHas = false; double g_asiaHi = 0, g_asiaLo = 0;
-bool      g_lonHas  = false; double g_lonHi  = 0, g_lonLo  = 0;
-bool      g_nyHas   = false; double g_nyHi   = 0, g_nyLo   = 0;
-double    g_bearLow  = 0;    // lowest low since the sweep (premium / discount)
-double    g_bullHigh = 0;    // highest high since the sweep
 int       g_emaH     = INVALID_HANDLE;
 bool      g_dayHas  = false; double g_dayHi  = 0, g_dayLo  = 0;
 
@@ -170,27 +144,6 @@ bool InTradeSess(const datetime t) { return (InpUseAsia && InAsia(t)) || (InpUse
 // 1 = Asia, 2 = New York, 0 = outside the trading sessions
 int  SessionOf(const datetime t)   { if(InpUseAsia && InAsia(t)) return 1; if(InpUseNY && InNY(t)) return 2; return 0; }
 string SessName(const int s)       { return s == 1 ? "Asia" : s == 2 ? "New York" : "Closed"; }
-bool InLondon(const datetime t)    { return InWindow(NYMinutes(t), InpLondonStart, InpLondonEnd); }
-// Trading-day weekday (day starts at InpDayResetHour NY, so Sunday-evening Asia = Monday), 0 = Monday ... 6 = Sunday
-int  NYDow(const datetime t)       { long d = ((long)ToNY(t) + (long)(24 - InpDayResetHour) * 3600) / 86400; return (int)((d + 3) % 7); }
-bool DayOK(const datetime t)
-  {
-   int d = NYDow(t);
-   return !(InpAPSkipMon && d == 0) && !(InpAPSkipFri && d == 4);
-  }
-// Where new orders may be placed / stay open: the session, and in the A+ model only its window
-bool TradeWindow(const datetime t)
-  {
-   if(!InTradeSess(t)) return false;
-   if(!InpAPlus) return true;
-   int  m      = NYMinutes(t);
-   bool nyWin  = InpUseNY && InNY(t) && InWindow(m, InpAPStart, InpAPEnd);
-   bool asWin  = InpUseAsia && InpAPAsia && InAsia(t) && InWindow(m, InpAPAsiaStart, InpAPAsiaEnd);
-   return (nyWin || asWin) && DayOK(t);
-  }
-int    MaxPerDay()  { return InpAPlus ? InpAPPerDay : InpMaxTrades; }
-int    MssWin()     { return InpAPlus ? InpAPMssBars : InpMssWindow; }
-double MaxSLPts()   { return InpAPlus ? InpAPMaxSL : InpMaxSLPts; }
 
 long DayKey(const datetime srv)
   {
@@ -236,24 +189,12 @@ double NormVol(const double v)
    return NormalizeDouble(x, 8);
   }
 
-void AddLevel(LiqLevel &a[], const double p, const datetime t, const bool major = false)
+void AddLevel(LiqLevel &a[], const double p, const datetime t)
   {
    int n = ArraySize(a);
    ArrayResize(a, n + 1);
    a[n].price = p;
    a[n].t     = t;
-   a[n].major = major;
-  }
-
-// Room to target: false if an untouched level sits between the entry and `room` beyond it
-bool RoomOK(const LiqLevel &a[], const double e, const bool up, const double room)
-  {
-   for(int i = 0; i < ArraySize(a); i++)
-     {
-      double p = a[i].price;
-      if(up ? (p > e && p - e < room) : (p < e && e - p < room)) return false;
-     }
-   return true;
   }
 
 // Higher-timeframe bias from the last closed bias-timeframe candle: 1 = up, -1 = down, 0 = unknown
@@ -278,23 +219,11 @@ bool DispOK(const int i, const double mult)
    return MathAbs(R[i].close - R[i].open) >= mult * sum / 14.0;
   }
 
-// A+ model filters for a setup (dir 1 = buy, -1 = sell); why = reason when it fails
-bool APlusOK(const int dir, const int b, const double e, const double rawDist, string &why)
+// Filters for a setup (dir 1 = buy, -1 = sell); why = reason when it fails
+bool FiltersOK(const int dir, const int b, string &why)
   {
-   if(!InpAPlus) return true;
-   const double ps = InpPointSize;
-   if(BiasDir(R[b].time) != dir)            { why = "against the " + EnumToString(InpBiasTF) + " bias"; return false; }
-   if(!DispOK(b, InpAPDispMult))            { why = "MSS candle without displacement"; return false; }
-   if(rawDist > InpAPMaxSL * ps)            { why = "stop wider than " + DoubleToString(InpAPMaxSL, 1) + " points"; return false; }
-   if(InpAPZone)
-     {
-      double hi = dir == -1 ? g_bearExt : g_bullHigh, lo = dir == -1 ? g_bearLow : g_bullExt;
-      double rng = hi - lo;
-      double retr = rng > 0 ? (dir == -1 ? (e - lo) : (hi - e)) / rng * 100.0 : -1;
-      if(retr < InpAPZoneLo || retr > InpAPZoneHi) { why = "entry outside the premium / discount zone"; return false; }
-     }
-   if(InpAPRoom && !(dir == -1 ? RoomOK(g_ssl, e, false, InpAPRoomPts * ps) : RoomOK(g_bsl, e, true, InpAPRoomPts * ps)))
-     { why = "old high / low in the way of the target"; return false; }
+   if(InpUseBias && BiasDir(R[b].time) != dir) { why = "against the " + EnumToString(InpBiasTF) + " bias"; return false; }
+   if(InpUseDisp && !DispOK(b, InpDispMult))   { why = "MSS candle without displacement"; return false; }
    return true;
   }
 
@@ -560,10 +489,9 @@ bool RiskOK(const int dir, const double entry, const double sl, double &risk)
 // Place the entry. Returns true if an order (limit or market) was sent.
 bool PlaceEntry(const int dir, double entry, double sl, double tp, const string why)
   {
-   if(!TradeWindow(TimeCurrent()))           { Print("Setup skipped: outside the trading window"); return false; }
+   if(!InTradeSess(TimeCurrent()))           { Print("Setup skipped: outside the sessions"); return false; }
    if(HasPosition())                         { Print("Setup skipped: a trade is already open"); return false; }
-   if(TradesToday() >= MaxPerDay())          { Print("Setup skipped: max trades for today reached"); return false; }
-   if(InpAPlus && TradesWeek() >= InpAPPerWeek) { Print("Setup skipped: max trades for this week reached"); return false; }
+   if(TradesToday() >= InpMaxTrades)          { Print("Setup skipped: max trades for today reached"); return false; }
    int sess = SessionOf(TimeCurrent());
    if(TradesToday(sess) >= InpMaxPerSession) { Print("Setup skipped: ", SessName(sess), " session already has its trade"); return false; }
 
@@ -626,11 +554,11 @@ void ManagePendingBar()
    if(g_pendTicket == 0) return;
    if(!OrderSelect(g_pendTicket)) { g_pendTicket = 0; g_pendDir = 0; return; }   // filled or removed
    bool expired = Off(g_pendBarT) >= InpExpiryBars;
-   bool offSess = !TradeWindow(TimeCurrent());
-   bool maxed   = TradesToday() >= MaxPerDay() || (InpAPlus && TradesWeek() >= InpAPPerWeek);
+   bool offSess = !InTradeSess(TimeCurrent());
+   bool maxed   = TradesToday() >= InpMaxTrades;
    if(expired || offSess || maxed)
      {
-      Print("Pending entry cancelled: ", expired ? "expired" : offSess ? "trading window ended" : "trade limit");
+      Print("Pending entry cancelled: ", expired ? "expired" : offSess ? "session ended" : "trade limit");
       DeleteOurPendings();
      }
   }
@@ -765,7 +693,7 @@ void ProcessBar(const bool live)
 
    //--- liquidity pools: swing points
    int p = b + InpLiqLen;
-   if(IsPivotHigh(p, InpLiqLen)) AddLevel(g_bsl, R[p].high, bt, false);
+   if(IsPivotHigh(p, InpLiqLen)) AddLevel(g_bsl, R[p].high, bt);
    if(IsPivotLow(p, InpLiqLen))  AddLevel(g_ssl, R[p].low,  bt, false);
 
    //--- Asia range high / low (added when Asia ends)
@@ -773,32 +701,10 @@ void ProcessBar(const bool live)
    bool inAprev = (b + 1 < g_rates) && InAsia(R[b + 1].time);
    if(inA && !inAprev)      { g_asiaHi = R[b].high; g_asiaLo = R[b].low; g_asiaHas = true; }
    else if(inA && g_asiaHas){ g_asiaHi = MathMax(g_asiaHi, R[b].high); g_asiaLo = MathMin(g_asiaLo, R[b].low); }
-   if((InpUseHTFLiq || InpAPlus) && !inA && inAprev && g_asiaHas)
+   if(InpUseHTFLiq && !inA && inAprev && g_asiaHas)
      {
-      AddLevel(g_bsl, g_asiaHi, bt, true);
-      AddLevel(g_ssl, g_asiaLo, bt, true);
-     }
-
-   //--- London range high / low (added when London ends)
-   bool inL     = InLondon(bt);
-   bool inLprev = (b + 1 < g_rates) && InLondon(R[b + 1].time);
-   if(inL && !inLprev)      { g_lonHi = R[b].high; g_lonLo = R[b].low; g_lonHas = true; }
-   else if(inL && g_lonHas) { g_lonHi = MathMax(g_lonHi, R[b].high); g_lonLo = MathMin(g_lonLo, R[b].low); }
-   if((InpUseHTFLiq || InpAPlus) && !inL && inLprev && g_lonHas)
-     {
-      AddLevel(g_bsl, g_lonHi, bt, true);
-      AddLevel(g_ssl, g_lonLo, bt, true);
-     }
-
-   //--- New York range high / low (added when New York ends: liquidity for Asia)
-   bool inN     = InNY(bt);
-   bool inNprev = (b + 1 < g_rates) && InNY(R[b + 1].time);
-   if(inN && !inNprev)      { g_nyHi = R[b].high; g_nyLo = R[b].low; g_nyHas = true; }
-   else if(inN && g_nyHas)  { g_nyHi = MathMax(g_nyHi, R[b].high); g_nyLo = MathMin(g_nyLo, R[b].low); }
-   if((InpUseHTFLiq || InpAPlus) && !inN && inNprev && g_nyHas)
-     {
-      AddLevel(g_bsl, g_nyHi, bt, true);
-      AddLevel(g_ssl, g_nyLo, bt, true);
+      AddLevel(g_bsl, g_asiaHi, bt);
+      AddLevel(g_ssl, g_asiaLo, bt);
      }
 
    //--- previous trading-day high / low (added at the day roll)
@@ -806,7 +712,7 @@ void ProcessBar(const bool live)
    long dkp = (b + 1 < g_rates) ? DayKey(R[b + 1].time) : dk;
    if(dk != dkp)
      {
-      if((InpUseHTFLiq || InpAPlus) && g_dayHas) { AddLevel(g_bsl, g_dayHi, bt, true); AddLevel(g_ssl, g_dayLo, bt, true); }
+      if(InpUseHTFLiq && g_dayHas) { AddLevel(g_bsl, g_dayHi, bt); AddLevel(g_ssl, g_dayLo, bt); }
       g_dayHi = R[b].high; g_dayLo = R[b].low; g_dayHas = true;
      }
    else if(!g_dayHas) { g_dayHi = R[b].high; g_dayLo = R[b].low; g_dayHas = true; }
@@ -817,13 +723,13 @@ void ProcessBar(const bool live)
    while(ArraySize(g_ssl) > 0 && Off(g_ssl[0].t) > InpLiqAge) RemoveAt(g_ssl, 0);
 
    //--- sweeps
-   bool bslSwept = false, sslSwept = false, bslMaj = false, sslMaj = false;
+   bool bslSwept = false, sslSwept = false;
    for(int i = ArraySize(g_bsl) - 1; i >= 0; i--)
-      if(R[b].high > g_bsl[i].price) { bslSwept = true; if(g_bsl[i].major) bslMaj = true; RemoveAt(g_bsl, i); }
+      if(R[b].high > g_bsl[i].price) { bslSwept = true; RemoveAt(g_bsl, i); }
    for(int j = ArraySize(g_ssl) - 1; j >= 0; j--)
-      if(R[b].low < g_ssl[j].price)  { sslSwept = true; if(g_ssl[j].major) sslMaj = true; RemoveAt(g_ssl, j); }
-   bool bearTrig = (InpAPlus && InpAPMajorLiq) ? bslMaj : bslSwept;
-   bool bullTrig = (InpAPlus && InpAPMajorLiq) ? sslMaj : sslSwept;
+      if(R[b].low < g_ssl[j].price)  { sslSwept = true; RemoveAt(g_ssl, j); }
+   bool bearTrig = bslSwept;
+   bool bullTrig = sslSwept;
    if(live && bslSwept) DrawSweep(true,  bt, R[b].high);
    if(live && sslSwept) DrawSweep(false, bt, R[b].low);
 
@@ -834,21 +740,17 @@ void ProcessBar(const bool live)
 
    //--- sweep -> MSS state machines
    if(bearTrig && !g_bearArmed && g_lastSLT != 0)
-     { g_bearArmed = true; g_bearExt = R[b].high; g_bearExtT = bt; g_bearMss = g_lastSL; g_bearMssT = g_lastSLT; g_bearLow = R[b].low; }
+     { g_bearArmed = true; g_bearExt = R[b].high; g_bearExtT = bt; g_bearMss = g_lastSL; g_bearMssT = g_lastSLT; }
    else if(g_bearArmed && R[b].high > g_bearExt)
-     { g_bearExt = R[b].high; g_bearExtT = bt; g_bearMss = g_lastSL; g_bearMssT = g_lastSLT; g_bearLow = R[b].low; }
-   else if(g_bearArmed)
-      g_bearLow = MathMin(g_bearLow, R[b].low);
+     { g_bearExt = R[b].high; g_bearExtT = bt; g_bearMss = g_lastSL; g_bearMssT = g_lastSLT; }
 
    if(bullTrig && !g_bullArmed && g_lastSHT != 0)
-     { g_bullArmed = true; g_bullExt = R[b].low; g_bullExtT = bt; g_bullMss = g_lastSH; g_bullMssT = g_lastSHT; g_bullHigh = R[b].high; }
+     { g_bullArmed = true; g_bullExt = R[b].low; g_bullExtT = bt; g_bullMss = g_lastSH; g_bullMssT = g_lastSHT; }
    else if(g_bullArmed && R[b].low < g_bullExt)
-     { g_bullExt = R[b].low; g_bullExtT = bt; g_bullMss = g_lastSH; g_bullMssT = g_lastSHT; g_bullHigh = R[b].high; }
-   else if(g_bullArmed)
-      g_bullHigh = MathMax(g_bullHigh, R[b].high);
+     { g_bullExt = R[b].low; g_bullExtT = bt; g_bullMss = g_lastSH; g_bullMssT = g_lastSHT; }
 
-   if(g_bearArmed && Off(g_bearExtT) > MssWin()) g_bearArmed = false;
-   if(g_bullArmed && Off(g_bullExtT) > MssWin()) g_bullArmed = false;
+   if(g_bearArmed && Off(g_bearExtT) > InpMssWindow) g_bearArmed = false;
+   if(g_bullArmed && Off(g_bullExtT) > InpMssWindow) g_bullArmed = false;
 
    bool bearMSS = g_bearArmed && Off(g_bearExtT) > 0 && R[b].close < g_bearMss;
    bool bullMSS = g_bullArmed && Off(g_bullExtT) > 0 && R[b].close > g_bullMss;
@@ -873,12 +775,12 @@ void ProcessBar(const bool live)
         {
          double e    = (brkOK && InpBreakerEntry) ? brkBot : (fTop + fBot) / 2.0;   // entry: FVG midpoint
          double raw  = g_bearExt + InpSLBufPts * ps - e;
-         double dist = MathMin(raw, MaxSLPts() * ps);
+         double dist = MathMin(raw, InpMaxSLPts * ps);
          double risk = 0;
-         string apWhy = "";
-         bool   apOK  = APlusOK(-1, b, e, raw, apWhy);
-         if(!apOK && live) Print("Sell setup skipped (A+): ", apWhy);
-         if(apOK && e > R[b].close && dist > 0)
+         string fWhy = "";
+         bool   fOK  = FiltersOK(-1, b, fWhy);
+         if(!fOK && live) Print("Sell setup skipped: ", fWhy);
+         if(fOK && e > R[b].close && dist > 0)
            {
             double sl = e + dist, tp = e - InpTPPts * ps;
             if(RiskOK(-1, e, sl, risk))
@@ -918,12 +820,12 @@ void ProcessBar(const bool live)
         {
          double e    = (brkOK && InpBreakerEntry) ? brkTop : (fTop + fBot) / 2.0;   // entry: FVG midpoint
          double raw  = e - (g_bullExt - InpSLBufPts * ps);
-         double dist = MathMin(raw, MaxSLPts() * ps);
+         double dist = MathMin(raw, InpMaxSLPts * ps);
          double risk = 0;
-         string apWhy = "";
-         bool   apOK  = APlusOK(1, b, e, raw, apWhy);
-         if(!apOK && live) Print("Buy setup skipped (A+): ", apWhy);
-         if(apOK && e < R[b].close && dist > 0)
+         string fWhy = "";
+         bool   fOK  = FiltersOK(1, b, fWhy);
+         if(!fOK && live) Print("Buy setup skipped: ", fWhy);
+         if(fOK && e < R[b].close && dist > 0)
            {
             double sl = e - dist, tp = e + InpTPPts * ps;
             if(RiskOK(1, e, sl, risk))
@@ -952,7 +854,6 @@ void UpdatePanel()
    if(!InpShowPanel) return;
    datetime now = TimeCurrent();
    string sess = (InpUseAsia && InAsia(now)) ? "Asia" : (InpUseNY && InNY(now)) ? "New York" : "Closed";
-   if(InpAPlus) sess += TradeWindow(now) ? "  (A+ window open)" : "  (A+ window closed)";
    string pend = "-";
    if(g_pendTicket != 0)
       pend = (g_pendDir == 1 ? "BUY " : "SELL ") + DoubleToString(g_pendEntry, _Digits) +
@@ -960,9 +861,9 @@ void UpdatePanel()
    Comment("ICT Sweep/MSS EA  (", EnumToString(InpTF), ")\n",
            "New York time: ", TimeToString(ToNY(now), TIME_DATE | TIME_MINUTES), "\n",
            "Session: ", sess, "\n",
-           "Trades today: ", TradesToday(), " / ", MaxPerDay(),
+           "Trades today: ", TradesToday(), " / ", InpMaxTrades,
            "   (Asia ", TradesToday(1), " / ", InpMaxPerSession, ", New York ", TradesToday(2), " / ", InpMaxPerSession, ")\n",
-           "Trades this week: ", TradesWeek(), InpAPlus ? " / " + IntegerToString(InpAPPerWeek) : "", "\n",
+           "Trades this week: ", TradesWeek(), "\n",
            "Pending: ", pend, "\n",
            "Liquidity levels: ", ArraySize(g_bsl), " highs, ", ArraySize(g_ssl), " lows");
   }
@@ -974,7 +875,7 @@ int OnInit()
      { Print("Invalid inputs"); return INIT_PARAMETERS_INCORRECT; }
 
    g_emaH = iMA(_Symbol, InpBiasTF, InpBiasLen, 0, MODE_EMA, PRICE_CLOSE);
-   if(InpAPlus && g_emaH == INVALID_HANDLE) Print("Warning: bias EMA not available, A+ setups will be skipped");
+   if(InpUseBias && g_emaH == INVALID_HANDLE) Print("Warning: bias EMA not available, setups will be skipped");
    trade.SetExpertMagicNumber(InpMagic);
    trade.SetDeviationInPoints(InpDeviation);
    trade.SetTypeFillingBySymbol(_Symbol);
@@ -984,9 +885,9 @@ int OnInit()
 
    // Warn if a full-size stop would exceed the risk limit
    double px = SymbolInfoDouble(_Symbol, SYMBOL_BID), risk = 0;
-   if(px > 0 && !RiskOK(-1, px, px + MaxSLPts() * InpPointSize, risk))
+   if(px > 0 && !RiskOK(-1, px, px + InpMaxSLPts * InpPointSize, risk))
       PrintFormat("Warning: a %.1f-point stop with %.2f lots risks %.2f, above the max %.2f. Setups with wider stops will be skipped.",
-                  MaxSLPts(), NormVol(InpLots), risk, InpMaxRisk);
+                  InpMaxSLPts, NormVol(InpLots), risk, InpMaxRisk);
 
    Print("Max risk check: ", DoubleToString(InpMaxRisk, 2), UsePointsRisk() ? " points" : " account currency", " on ", _Symbol);
    RecoverPending();
