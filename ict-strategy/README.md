@@ -24,7 +24,7 @@ The entry is always the **FVG midpoint**: (candle 1 edge + candle 3 edge) / 2. T
 
 ![Buy setup, FVG entry](images/fvg_buy_setup.png)
 
-## A+ model: about 3 trades a week (on by default)
+## A+ model: about 3–5 trades a week (on by default)
 The A+ model takes fewer, stronger trades. It is on by default in both versions (**A+ model** group in the settings, `InpAPlus` in MT5). Turn it off to go back to the rules in the next section. Each A+ rule can also be switched off on its own, so you can test which ones help.
 
 | # | A+ rule | Default |
@@ -32,24 +32,39 @@ The A+ model takes fewer, stronger trades. It is on by default in both versions 
 | 1 | **Trading window:** new orders only inside the New York AM window. An unfilled order is cancelled when the window ends. | 07:00–10:00 New York time |
 | 2 | **Major liquidity only:** the sweep must take an Asia, London or previous-day high/low. Sweeps of small swing points don't count. | London = 02:00–05:00 New York time |
 | 3 | **Bias:** buys only above, sells only below the 1-hour EMA 50 (last closed 1-hour candle). | On |
-| 4 | **Displacement:** the MSS candle body is at least 1.5 × ATR(14). The MSS must come within 10 bars of the sweep. | 1.5 × ATR, 10 bars |
-| 5 | **Premium / discount:** the FVG midpoint entry must be 50–79% back into the move from the sweep extreme to the lowest low (sells) or highest high (buys) after it. | 50–79% |
-| 6 | **Room to target:** no untouched old low (sells) or old high (buys) within 15 points of the entry in the trade direction. | 15 points |
+| 4 | **Displacement:** the MSS candle body is at least 1.0 × ATR(14). The MSS must come within 24 bars of the sweep. | 1.0 × ATR, 24 bars |
+| 5 | **Premium / discount:** the FVG midpoint entry must be 40–79% back into the move from the sweep extreme to the lowest low (sells) or highest high (buys) after it. | 40–79% |
+| 6 | **Room to target:** no untouched old low (sells) or old high (buys) within 10 points of the entry in the trade direction. | 10 points |
 | 7 | **Tighter stop:** if the sweep swing is more than 10 points from the entry, the setup is skipped (not capped). | 10 points |
-| 8 | **Trade limits:** max 1 trade a day and 3 a week. The week starts Sunday 18:00 New York time. | 1 / day, 3 / week |
+| 8 | **Trade limits:** max 1 trade a day and 5 a week. The week starts Sunday 18:00 New York time. | 1 / day, 5 / week |
 | 9 | **Days:** optionally skip Monday and/or Friday. | Off |
 
 Entry (FVG midpoint), target (15 points) and breakeven (+10 points) are the same as in the base rules.
 
-**Example:** the sell diagram above would be **skipped** by the A+ model. Its stop is 10.25 points (more than 10), and its entry of 2652.25 is only 46% back into the move from 2662.50 down to 2643.50 (less than 50%). An A+ version of it would need the sweep high at 2662.00 or lower and the FVG midpoint at about 2653 or higher.
+**Example:** the sell diagram above would be **skipped** by the A+ model, because its stop is 10.25 points (more than 10). Its entry of 2652.25 is 46% back into the move from 2662.50 down to 2643.50, which is inside the 40–79% zone. With the sweep high at 2662.00 or lower it would be taken.
 
-**Why these numbers:** with a 10-point stop and a 15-point target, the model breaks even at a 40% win rate. With a 15-point stop it needs 50%. At 3 trades a week and a 50% win rate that is 22.5 − 15 = **+7.5 points a week** before costs. Treat this as a target to test, not a result.
+**Why these numbers:** with a 10-point stop and a 15-point target, the model breaks even at a 40% win rate. With a 15-point stop it needs 50%. At 3 trades a week and a 50% win rate that is 22.5 − 15 = **+7.5 points a week** before costs (+12.5 at 5 trades). Treat this as a target to test, not a result.
 
 **News:** the scripts don't know the news calendar. CPI and NFP come out at 08:30 New York time, inside the A+ window: skip setups from 08:30 to 08:45 on those days, and pause the EA around FOMC.
 
 **Session start:** the New York session and the A+ window both start at 07:00, so the FVG and breaker must form from 07:00 on. A sweep just before 07:00 can still start a setup.
 
-**If it finds too few trades:** first lower the premium / discount zone to 40–79%. This is the strictest rule, because the FVG midpoint often sits near the 50% level of the move. Then try *Room needed* 10 points.
+**Why entries drop, and the skipped-setups panel:** every A+ rule removes some setups, and a setup must pass all of them. The first version (50–79% zone, 15 points of room, 1.5 × ATR, MSS within 10 bars, 3 a week) took too few trades, so the defaults above are looser. The **Skipped setups** panel (bottom left, TradingView) counts, for each rule, how many setups it rejected. A setup can fail several rules, so the numbers can add up to more than the setups found.
+
+| Panel row | Setting to loosen if this number is large |
+|---|---|
+| Major-liquidity sweeps / MSS confirmed | *Only sweeps of Asia / London / previous-day high or low* → off |
+| Outside window / skipped day | *Trading window* (e.g. 07:00–11:00), skip days off |
+| No session FVG or no OB / breaker | *FVG max distance from session high / low* → 15, or *FVG only inside the session* → off |
+| Against HTF bias | Bias timeframe or EMA length |
+| MSS candle too small | *MSS candle body at least ATR ×* → 0.8 |
+| Stop wider than 10 pts | *Max stop* → 12–15 |
+| Entry outside the zone | *Zone from* → 30, or the zone rule off |
+| Old high / low within 10 pts | *Room needed* → 5, or the room rule off |
+| Price past entry / risk / RR | *Max risk*, *Min reward : risk* |
+| Trade limit or open trade | *Max trades per day / week* |
+
+Change one setting at a time and keep it only if the **Per week** net points in the results panel don't get worse. In MT5, the same reasons are printed in the Experts tab for every skipped setup.
 
 The TradingView results panel has a **Per week** row with average trades and net points per week. The info panel shows **Trades this week**, and the MT5 panel shows the same count.
 
@@ -67,7 +82,7 @@ The TradingView results panel has a **Per week** row with average trades and net
 
 **Trade management**
 * **Sessions:** trades are only placed and filled during Asia (20:00–24:00 New York time) or New York (07:00–11:00 New York time). Both windows can be changed in the inputs.
-* **Max 2 trades per day, 1 per session** (A+ model: 1 a day, 3 a week, NY window only): one trade in the Asia session and one in the New York session. A trade counts for the session its order was placed in. The trading day starts at 18:00 New York time, so each day's Asia session (20:00–24:00) and the following New York session (07:00–11:00) make up one day.
+* **Max 2 trades per day, 1 per session** (A+ model: 1 a day, 5 a week, NY window only): one trade in the Asia session and one in the New York session. A trade counts for the session its order was placed in. The trading day starts at 18:00 New York time, so each day's Asia session (20:00–24:00) and the following New York session (07:00–11:00) make up one day.
 * **1 lot / contract per trade**, one trade open at a time.
 * **Max risk 150 per trade.** On XAUUSD this is measured in points (150 points); on other symbols such as MGC it is measured in account currency ($150). A setup that breaks the limit is skipped.
 * **Breakeven:** once a trade is 10 points in profit, the stop moves to the entry price, so the trade can no longer lose (apart from spread or slippage). It moves once and is not trailed further. "Breakeven offset" can place it slightly beyond entry, e.g. 0.3 points to cover spread.
@@ -136,6 +151,8 @@ The basic rules gave a negative backtest, so the TradingView version has filters
 | Displacement on the MSS candle | **On** (body ≥ 1.0 × ATR 14) | The candle that breaks structure must be a strong candle, not a slow drift. |
 | Min reward : risk | Off (0) | e.g. 1.5 skips setups whose stop is wider than 10 points (with a 15-point target). |
 | Skip capped stops | Off | Skips the setup instead of capping the stop at 15 points when the sweep swing is further away. |
+
+**Skipped-setups panel** (bottom left) shows how many setups each rule rejected; see the A+ section.
 
 **Results panel** (bottom right) shows trades, win %, net points and average points per trade, split into: all trades, Asia, New York, buys, sells, breaker entries and FVG entries. It also counts exits by TP, SL and BE, and shows the average trades and points per week. Use it to find which part of the strategy loses, and switch that part off.
 

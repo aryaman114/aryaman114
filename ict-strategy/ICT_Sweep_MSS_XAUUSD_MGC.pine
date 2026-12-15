@@ -23,10 +23,11 @@
 //  Entry, SL and TP are drawn with their prices; SL modifications (breakeven) are shown.
 //  FILTERS: higher-timeframe bias + MSS displacement (on), min RR / skip capped stops (off).
 //  A results panel shows which part of the strategy makes or loses points.
-//  A+ MODEL (on by default): about 3 trades a week. New York AM window (07:00-10:00) only,
-//  only sweeps of Asia / London / previous-day highs and lows, MSS candle body >= 1.5 x ATR,
-//  FVG entry in premium / discount of the sweep -> MSS move, room to the 15-point target,
-//  max 10-point stop, max 1 trade a day and 3 a week.
+//  A+ MODEL (on by default): about 3-5 trades a week. New York AM window (07:00-10:00) only,
+//  only sweeps of Asia / London / previous-day highs and lows, MSS candle body >= 1.0 x ATR,
+//  FVG entry 40-79% into the sweep -> MSS move, 10 points of room to the target,
+//  max 10-point stop, max 1 trade a day and 5 a week.
+//  A "Skipped setups" panel shows which rule rejected each setup.
 // ============================================================================
 strategy("ICT Sweep MSS FVG/OB/Breaker | XAUUSD & MGC (5m)", shorttitle = "ICT MSS 5m",
      overlay = true, initial_capital = 10000, currency = currency.USD,
@@ -98,25 +99,26 @@ minRR      = input.float(0, "Min reward : risk (0 = off)", minval = 0, step = 0.
      tooltip = "1.5 = skip setups whose stop is more than TP / 1.5 (10 points with a 15-point target).")
 skipCapped = input.bool(false, "Skip setup when the swing is beyond the max stop (instead of capping)", group = grpF)
 showStats  = input.bool(true, "Show results panel (where the losses come from)", group = grpF)
+showSkip   = input.bool(true, "Show skipped-setups panel (which rule rejects setups)", group = grpF)
 
-grpA = "A+ model (about 3 trades a week)"
+grpA = "A+ model (about 3-5 trades a week)"
 apMode     = input.bool(true, "A+ model: use the rules below", group = grpA,
      tooltip = "Fewer, stronger trades: trading window only, major liquidity only, strong displacement, entry in premium / discount, room to the target, tighter stop, trade limits per day and week. Also turns the higher-timeframe bias filter on.")
 apWin      = input.session("0700-1000", "Trading window (session time zone)", group = grpA)
 apMajor    = input.bool(true, "Only sweeps of Asia / London / previous-day high or low", group = grpA)
 londonSess = input.session("0200-0500", "London session (for its high / low)", group = grpA)
-apDisp     = input.float(1.5, "MSS candle body at least ATR(14) ×", minval = 0, step = 0.1, group = grpA)
-apMssBars  = input.int(10, "Max bars from sweep to MSS", minval = 2, group = grpA)
+apDisp     = input.float(1.0, "MSS candle body at least ATR(14) ×", minval = 0, step = 0.1, group = grpA)
+apMssBars  = input.int(24, "Max bars from sweep to MSS", minval = 2, group = grpA)
 apZone     = input.bool(true, "Entry in premium (sells) / discount (buys) of the sweep → MSS move", group = grpA,
-     tooltip = "Retracement of the entry price into the move from the sweep extreme to the lowest low (sells) / highest high (buys) after it. 50-79% = premium for sells, discount for buys.")
-apZoneLo   = input.float(50, "Zone from (% retracement)", minval = 0, maxval = 100, inline = "z", group = grpA)
+     tooltip = "Retracement of the entry price into the move from the sweep extreme to the lowest low (sells) / highest high (buys) after it. 50-79% = classic premium (sells) / discount (buys); 40 lets more FVG entries through.")
+apZoneLo   = input.float(40, "Zone from (% retracement)", minval = 0, maxval = 100, inline = "z", group = grpA)
 apZoneHi   = input.float(79, "to", minval = 0, maxval = 100, inline = "z", group = grpA)
 apRoom     = input.bool(true, "Room to target: no old high / low in the way", group = grpA,
      tooltip = "Skip the setup if an untouched old low (sells) / old high (buys) sits between the entry and this distance from it.")
-apRoomPts  = input.float(15, "Room needed (points)", minval = 0, group = grpA)
+apRoomPts  = input.float(10, "Room needed (points)", minval = 0, group = grpA)
 apMaxSl    = input.float(10, "Max stop (points): wider setups are skipped", minval = 0.1, group = grpA)
 apPerDay   = input.int(1, "Max trades per day", minval = 1, group = grpA)
-apPerWeek  = input.int(3, "Max trades per week", minval = 1, group = grpA)
+apPerWeek  = input.int(5, "Max trades per week", minval = 1, group = grpA)
 apSkipMon  = input.bool(false, "Skip Monday", inline = "d", group = grpA)
 apSkipFri  = input.bool(false, "Skip Friday", inline = "d", group = grpA)
 
@@ -532,6 +534,7 @@ bool bearTrig = apMode and apMajor ? bslMajSwept : bslSwept
 bool bullTrig = apMode and apMajor ? sslMajSwept : sslSwept
 
 if bearTrig and not bearArmed and not na(lastSL)
+    cSweep     += 1
     bearArmed  := true
     bearExt    := high
     bearExtBar := bar_index
@@ -548,6 +551,7 @@ else if bearArmed
     bearLow    := math.min(bearLow, low)
 
 if bullTrig and not bullArmed and not na(lastSH)
+    cSweep     += 1
     bullArmed  := true
     bullExt    := low
     bullExtBar := bar_index
@@ -572,6 +576,19 @@ bool bearMSS = bearArmed and bar_index > bearExtBar and close < bearMss
 bool bullMSS = bullArmed and bar_index > bullExtBar and close > bullMss
 
 // ─────────────────────────── Setup evaluation ──────────────────────────────
+// Skipped-setups counters (one setup can fail several rules)
+var int cSweep = 0       // sweeps that started a setup
+var int cMss   = 0       // MSS confirmed
+var int rjWin  = 0       // MSS outside the trading window / skipped day
+var int rjPat  = 0       // no FVG near the session high / low, or no OB / breaker
+var int rjBias = 0
+var int rjDisp = 0
+var int rjStop = 0       // stop wider than the max (A+: skipped)
+var int rjZone = 0
+var int rjRoom = 0
+var int rjOther = 0      // price already past the entry, risk or min RR
+var int rjLim  = 0       // valid setup, but a trade limit / open trade blocked it
+var int cTaken = 0
 bool  setupOK  = false
 int   setupDir = 0
 float sEntry = na
@@ -627,6 +644,7 @@ float uObLo = low[math.max(uObOff, 0)]
 
 if bearMSS
     bearArmed := false
+    cMss      += 1
     float fTop = bfTop
     float fBot = bfBot
     int   fK   = bfK
@@ -638,6 +656,10 @@ if bearMSS
     bool  brkOK  = brkOff >= 0 and brkBot > close and brkBot < bearExt
     bool  fvgOK  = not na(fTop)
     bool  obOK   = obOff >= 0
+    if not tradeWin
+        rjWin += 1
+    else if not (fvgOK and (obOK or brkOK))
+        rjPat += 1
     if fvgOK and (obOK or brkOK)
         float e = brkOK and brkEntry ? brkBot : (fTop + fBot) / 2      // entry: FVG midpoint
         float dist = math.min(bearExt + slBufPts * pointSize - e, maxSl * pointSize)
@@ -648,6 +670,13 @@ if bearMSS
         float retr   = legR > 0 ? (e - bearLow) / legR * 100 : na
         bool  zoneOK = not apMode or not apZone or (not na(retr) and retr >= apZoneLo and retr <= apZoneHi)
         bool  roomOK = not apMode or not apRoom or f_roomOK(sslPrice, e, false, apRoomPts * pointSize)
+        if tradeWin
+            rjBias  += biasDn ? 0 : 1
+            rjDisp  += dispOK ? 0 : 1
+            rjStop  += capOK ? 0 : 1
+            rjZone  += zoneOK ? 0 : 1
+            rjRoom  += roomOK ? 0 : 1
+            rjOther += (e > close and dist > 0 and risk <= maxRisk and rrOK) ? 0 : 1
         if e > close and dist > 0 and risk <= maxRisk and biasDn and dispOK and capOK and rrOK and zoneOK and roomOK
             setupOK  := true
             setupDir := -1
@@ -673,6 +702,7 @@ if bearMSS
 
 if bullMSS and not setupOK
     bullArmed := false
+    cMss      += 1
     float fTop = ufTop
     float fBot = ufBot
     int   fK   = ufK
@@ -684,6 +714,10 @@ if bullMSS and not setupOK
     bool  brkOK  = brkOff >= 0 and brkTop < close and brkTop > bullExt
     bool  fvgOK  = not na(fTop)
     bool  obOK   = obOff >= 0
+    if not tradeWin
+        rjWin += 1
+    else if not (fvgOK and (obOK or brkOK))
+        rjPat += 1
     if fvgOK and (obOK or brkOK)
         float e = brkOK and brkEntry ? brkTop : (fTop + fBot) / 2      // entry: FVG midpoint
         float dist = math.min(e - (bullExt - slBufPts * pointSize), maxSl * pointSize)
@@ -694,6 +728,13 @@ if bullMSS and not setupOK
         float retr   = legR > 0 ? (bullHigh - e) / legR * 100 : na
         bool  zoneOK = not apMode or not apZone or (not na(retr) and retr >= apZoneLo and retr <= apZoneHi)
         bool  roomOK = not apMode or not apRoom or f_roomOK(bslPrice, e, true, apRoomPts * pointSize)
+        if tradeWin
+            rjBias  += biasUp ? 0 : 1
+            rjDisp  += dispOK ? 0 : 1
+            rjStop  += capOK ? 0 : 1
+            rjZone  += zoneOK ? 0 : 1
+            rjRoom  += roomOK ? 0 : 1
+            rjOther += (e < close and dist > 0 and risk <= maxRisk and rrOK) ? 0 : 1
         if e < close and dist > 0 and risk <= maxRisk and biasUp and dispOK and capOK and rrOK and zoneOK and roomOK
             setupOK  := true
             setupDir := 1
@@ -719,6 +760,8 @@ if bullMSS and not setupOK
 
 // ───────────────────────────── Order placement ─────────────────────────────
 bool placed = false
+if setupOK and tradeWin and not canTrade
+    rjLim += 1
 if setupOK and canTrade
     // a fresh setup replaces any older unfilled entry
     strategy.cancel("Long")
@@ -738,6 +781,7 @@ if setupOK and canTrade
     pendTP    := sTP
     pendWhy   := sWhy
     placed    := true
+    cTaken    += 1
     alert(syminfo.ticker + (setupDir == 1 ? " BUY limit " : " SELL limit ") + str.tostring(sEntry) +
          " | SL " + str.tostring(sSL) + " | TP " + str.tostring(sTP) + " | " + sWhy, alert.freq_once_per_bar_close)
 
@@ -970,6 +1014,28 @@ if showStats and barstate.islast
     table.cell(stats, 2, 9, "", text_color = color.white, text_size = size.small)
     table.cell(stats, 3, 9, str.tostring(wkP, "#.##"), text_color = wkP > 0 ? color.lime : wkP < 0 ? color.red : color.gray, text_size = size.small)
     table.cell(stats, 4, 9, "pts / week", text_color = color.white, text_size = size.small)
+
+// Skipped-setups panel: how many setups each rule rejected
+var table skip = table.new(position.bottom_left, 2, 13, bgcolor = color.new(color.black, 20), border_width = 1)
+f_skipRow(table t, int r, string txt, int n, color c) =>
+    table.cell(t, 0, r, txt, text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(t, 1, r, str.tostring(n), text_color = c, text_size = size.small)
+    n
+if showSkip and barstate.islast
+    table.cell(skip, 0, 0, "Skipped setups (one can fail several rules)", text_color = color.yellow, text_size = size.small)
+    table.cell(skip, 1, 0, "", text_size = size.small)
+    f_skipRow(skip, 1, apMode and apMajor ? "Major-liquidity sweeps" : "Liquidity sweeps", cSweep, color.white)
+    f_skipRow(skip, 2, "MSS confirmed", cMss, color.white)
+    f_skipRow(skip, 3, "Outside window / skipped day", rjWin, color.orange)
+    f_skipRow(skip, 4, "No session FVG or no OB / breaker", rjPat, color.orange)
+    f_skipRow(skip, 5, "Against HTF bias", rjBias, color.orange)
+    f_skipRow(skip, 6, "MSS candle too small", rjDisp, color.orange)
+    f_skipRow(skip, 7, "Stop wider than " + str.tostring(maxSl) + " pts", rjStop, color.orange)
+    f_skipRow(skip, 8, "Entry outside " + str.tostring(apZoneLo) + "-" + str.tostring(apZoneHi) + "% zone" + (apMode and apZone ? "" : " (off)"), rjZone, color.orange)
+    f_skipRow(skip, 9, "Old high / low within " + str.tostring(apRoomPts) + " pts" + (apMode and apRoom ? "" : " (off)"), rjRoom, color.orange)
+    f_skipRow(skip, 10, "Price past entry / risk / RR", rjOther, color.orange)
+    f_skipRow(skip, 11, "Trade limit or open trade", rjLim, color.orange)
+    f_skipRow(skip, 12, "Orders placed", cTaken, color.lime)
 
 var table info = table.new(position.top_right, 2, 9, bgcolor = color.new(color.black, 20), border_width = 1)
 if showTable and barstate.islast

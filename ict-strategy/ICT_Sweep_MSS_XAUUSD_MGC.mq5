@@ -13,10 +13,10 @@
 //|  STOP : sweep swing low/high, max 15 points. TARGET: 15 points.  |
 //|  1 lot, max 2 trades/day (1 per session), max risk 150,          |
 //|  Asia + New York only.                                           |
-//|  A+ MODEL (on by default): about 3 trades a week. NY 07:00-10:00,|
+//|  A+ MODEL (on by default): 3-5 trades a week. NY 07:00-10:00,    |
 //|  only Asia / London / previous-day high-low sweeps, 1H EMA bias, |
-//|  MSS body >= 1.5 x ATR, entry 50-79% into the sweep -> MSS move, |
-//|  room to target, max 10-pt stop, 1 trade a day, 3 a week.        |
+//|  MSS body >= 1.0 x ATR, entry 40-79% into the sweep -> MSS move, |
+//|  10 pts room to target, max 10-pt stop, 1 trade a day, 5 a week. |
 //+------------------------------------------------------------------+
 #property copyright   "aryaman114"
 #property version     "1.00"
@@ -77,7 +77,7 @@ input bool   InpBrkInSession   = true;  // Breaker only from candles after the s
 input int    InpExpiryBars     = 24;    // Cancel unfilled entry after (bars)
 input int    InpWarmupBars     = 1000;  // History bars replayed at start (builds liquidity map)
 
-input group "A+ model (about 3 trades a week)"
+input group "A+ model (about 3-5 trades a week)"
 input bool   InpAPlus          = true;  // A+ model: use the rules below
 input int    InpAPStart        = 700;   // Trading window start (HHMM, New York)
 input int    InpAPEnd          = 1000;  // Trading window end (HHMM, New York)
@@ -86,16 +86,16 @@ input int    InpLondonStart    = 200;   // London session start (HHMM, New York)
 input int    InpLondonEnd      = 500;   // London session end (HHMM, New York)
 input ENUM_TIMEFRAMES InpBiasTF = PERIOD_H1; // Bias timeframe (buy above / sell below the EMA)
 input int    InpBiasLen        = 50;    // Bias EMA length
-input double InpAPDispMult     = 1.5;   // MSS candle body at least ATR(14) x
-input int    InpAPMssBars      = 10;    // Max bars from sweep to MSS
+input double InpAPDispMult     = 1.0;   // MSS candle body at least ATR(14) x
+input int    InpAPMssBars      = 24;    // Max bars from sweep to MSS
 input bool   InpAPZone         = true;  // Entry in premium (sells) / discount (buys) of the sweep -> MSS move
-input double InpAPZoneLo       = 50;    // Zone from (% retracement)
+input double InpAPZoneLo       = 40;    // Zone from (% retracement)
 input double InpAPZoneHi       = 79;    // Zone to (% retracement)
 input bool   InpAPRoom         = true;  // Room to target: no old high / low in the way
-input double InpAPRoomPts      = 15;    // Room needed (points)
+input double InpAPRoomPts      = 10;    // Room needed (points)
 input double InpAPMaxSL        = 10;    // Max stop (points): wider setups are skipped
 input int    InpAPPerDay       = 1;     // Max trades per day
-input int    InpAPPerWeek      = 3;     // Max trades per week
+input int    InpAPPerWeek      = 5;     // Max trades per week
 input bool   InpAPSkipMon      = false; // Skip Monday
 input bool   InpAPSkipFri      = false; // Skip Friday
 
