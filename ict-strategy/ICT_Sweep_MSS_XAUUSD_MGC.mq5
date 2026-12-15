@@ -8,8 +8,8 @@
 //|  SELL: buy-side liquidity (old high) swept -> bearish MSS (close |
 //|        below the last swing low) -> MSS leg holds a bearish FVG  |
 //|        AND a bearish order block or breaker block.               |
-//|  ENTRY: limit at the breaker body (if a breaker exists),         |
-//|         otherwise at the FVG midpoint.                           |
+//|  ENTRY: limit at the FVG midpoint (session FVG near the session  |
+//|         high/low). InpBreakerEntry = true: breaker body instead. |
 //|  STOP : sweep swing low/high, max 15 points. TARGET: 15 points.  |
 //|  1 lot, max 2 trades/day (1 per session), max risk 150,          |
 //|  Asia + New York only.                                           |
@@ -41,6 +41,7 @@ input bool   InpFlatAtEnd      = false; // Close an open trade when the session 
 
 input group "Risk & trade management"
 input double InpPointSize      = 1.0;   // 1 point = price units (gold: 1.00 = $1 move)
+input bool   InpBreakerEntry   = false; // Entry at breaker body (false = FVG midpoint, breaker = confluence)
 input double InpTPPts          = 15;    // Take profit (points)
 input double InpMaxSLPts       = 15;    // Max stop loss (points)
 input double InpSLBufPts       = 0.0;   // Stop buffer beyond the swing (points)
@@ -719,7 +720,7 @@ void ProcessBar(const bool live)
       bool obOK = obOff >= 0;
       if(fvgOK && (obOK || brkOK))
         {
-         double e    = brkOK ? brkBot : (fTop + fBot) / 2.0;
+         double e    = (brkOK && InpBreakerEntry) ? brkBot : (fTop + fBot) / 2.0;   // entry: FVG midpoint
          double dist = MathMin(g_bearExt + InpSLBufPts * ps - e, InpMaxSLPts * ps);
          double risk = 0;
          if(e > R[b].close && dist > 0)
@@ -730,7 +731,7 @@ void ProcessBar(const bool live)
                setupOK = true;
                if(live)
                  {
-                  string why = brkOK ? "Breaker body" : "FVG 50%";
+                  string why = (brkOK && InpBreakerEntry) ? "Breaker body" : "FVG 50%";
                   if(PlaceEntry(-1, e, sl, tp, why))
                     {
                      int zi = b + (brkOK ? brkOld : obOff);
@@ -760,7 +761,7 @@ void ProcessBar(const bool live)
       bool obOK = obOff >= 0;
       if(fvgOK && (obOK || brkOK))
         {
-         double e    = brkOK ? brkTop : (fTop + fBot) / 2.0;
+         double e    = (brkOK && InpBreakerEntry) ? brkTop : (fTop + fBot) / 2.0;   // entry: FVG midpoint
          double dist = MathMin(e - (g_bullExt - InpSLBufPts * ps), InpMaxSLPts * ps);
          double risk = 0;
          if(e < R[b].close && dist > 0)
@@ -771,7 +772,7 @@ void ProcessBar(const bool live)
                setupOK = true;
                if(live)
                  {
-                  string why = brkOK ? "Breaker body" : "FVG 50%";
+                  string why = (brkOK && InpBreakerEntry) ? "Breaker body" : "FVG 50%";
                   if(PlaceEntry(1, e, sl, tp, why))
                     {
                      int zi = b + (brkOK ? brkOld : obOff);

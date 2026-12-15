@@ -10,9 +10,8 @@
 //         FVG AND a bearish order block or breaker block.
 //  BREAKER: sell = bearish candle(s), buy = bullish candle(s), picked only from candles
 //           after the session start.
-//  ENTRY: limit order at the breaker-block body (if a breaker exists; same-colour
-//         continuation candles are merged into it, body to body), otherwise at
-//         the FVG midpoint.
+//  ENTRY: limit order at the FVG midpoint (FVG inside the session, near the session
+//         high / low). Option: breaker body instead (breaker = confluence by default).
 //  STOP : the swing extreme of the sweep (swing low for buys / swing high for
 //         sells). If that is more than 15 points away, the stop is 15 points.
 //  BREAKEVEN: once price moves 10 points in profit, the stop moves to entry.
@@ -45,6 +44,8 @@ grpR = "Risk & trade management"
 ptMode     = input.string("Auto", "Point size", options = ["Auto", "Custom"], group = grpR,
      tooltip = "Auto: 1 point = 1.00 of price on gold, futures, indices, crypto and stocks (XAUUSD 2650.00 → 2651.00); 1 point = 1 pip on forex (EURUSD 0.0001, USDJPY 0.01).\nCustom: use the value below.")
 ptCustom   = input.float(1.0, "Custom point size (price units)", minval = 0.0000001, group = grpR)
+entryAt    = input.string("FVG midpoint", "Entry at", options = ["FVG midpoint", "Breaker body (FVG midpoint if no breaker)"], group = grpR,
+     tooltip = "FVG midpoint: always enter at the 50% of the session FVG; the breaker / order block is confluence only.")
 tpPts      = input.float(15, "Take profit (points)", minval = 0.1, group = grpR)
 maxSlPts   = input.float(15, "Max stop loss (points)", minval = 0.1, group = grpR)
 slBufPts   = input.float(0.0, "Stop buffer beyond the swing (points)", minval = 0, group = grpR)
@@ -112,6 +113,7 @@ showTable  = input.bool(true, "Show info panel", group = grpV)
 
 // ─────────────────────────────── Helpers ───────────────────────────────────
 qtyUnits = lots * unitsPerLot
+brkEntry = entryAt != "FVG midpoint"
 
 // Point size for the current instrument
 string tkU    = str.upper(syminfo.ticker)
@@ -532,7 +534,7 @@ if bearMSS
     bool  fvgOK  = not na(fTop)
     bool  obOK   = obOff >= 0
     if fvgOK and (obOK or brkOK)
-        float e = brkOK ? brkBot : (fTop + fBot) / 2
+        float e = brkOK and brkEntry ? brkBot : (fTop + fBot) / 2      // entry: FVG midpoint
         float dist = math.min(bearExt + slBufPts * pointSize - e, maxSlPts * pointSize)
         float risk = usePointsRisk ? dist / pointSize : dist * syminfo.pointvalue * qtyUnits
         bool capOK = not skipCapped or bearExt + slBufPts * pointSize - e <= maxSlPts * pointSize
@@ -543,7 +545,7 @@ if bearMSS
             sEntry   := math.round_to_mintick(e)
             sSL      := math.round_to_mintick(e + dist)
             sTP      := math.round_to_mintick(e - tpPts * pointSize)
-            sWhy     := brkOK ? "Breaker body" : "FVG 50%"
+            sWhy     := brkOK and brkEntry ? "Breaker body" : "FVG 50%"
         dFvgTop := fTop
         dFvgBot := fBot
         dFvgLeft := bar_index - fK - 2
@@ -574,7 +576,7 @@ if bullMSS and not setupOK
     bool  fvgOK  = not na(fTop)
     bool  obOK   = obOff >= 0
     if fvgOK and (obOK or brkOK)
-        float e = brkOK ? brkTop : (fTop + fBot) / 2
+        float e = brkOK and brkEntry ? brkTop : (fTop + fBot) / 2      // entry: FVG midpoint
         float dist = math.min(e - (bullExt - slBufPts * pointSize), maxSlPts * pointSize)
         float risk = usePointsRisk ? dist / pointSize : dist * syminfo.pointvalue * qtyUnits
         bool capOK = not skipCapped or e - (bullExt - slBufPts * pointSize) <= maxSlPts * pointSize
@@ -585,7 +587,7 @@ if bullMSS and not setupOK
             sEntry   := math.round_to_mintick(e)
             sSL      := math.round_to_mintick(e - dist)
             sTP      := math.round_to_mintick(e + tpPts * pointSize)
-            sWhy     := brkOK ? "Breaker body" : "FVG 50%"
+            sWhy     := brkOK and brkEntry ? "Breaker body" : "FVG 50%"
         dFvgTop := fTop
         dFvgBot := fBot
         dFvgLeft := bar_index - fK - 2

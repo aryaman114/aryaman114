@@ -6,19 +6,19 @@ An ICT strategy that takes both buy and sell setups on gold, in two versions:
 |---|---|
 | `ICT_Sweep_MSS_XAUUSD_MGC.mq5` | MetaTrader 5 Expert Advisor |
 | `ICT_Sweep_MSS_XAUUSD_MGC.pine` | TradingView Pine Script v6 strategy |
-| `images/sell_setup.png`, `images/buy_setup.png` | Diagrams: entry at the breaker body, stop loss, breakeven, target |
-| `images/fvg_sell_setup.png`, `images/fvg_buy_setup.png` | Diagrams: entry at the FVG midpoint (no breaker), stop loss, breakeven, target |
+| `images/sell_setup.png`, `images/buy_setup.png` | Diagrams: entry at the FVG midpoint (breaker as confluence), stop loss, breakeven, target |
+| `images/fvg_sell_setup.png`, `images/fvg_buy_setup.png` | Diagrams: entry at the FVG midpoint with an order block (no breaker), stop loss, breakeven, target |
 
 ## Entry, stop loss and target
 
-### SELL setup
+### SELL setup (breaker as confluence)
 ![Sell setup](images/sell_setup.png)
 
-### BUY setup
+### BUY setup (breaker as confluence)
 ![Buy setup](images/buy_setup.png)
 
-### FVG entry (no breaker)
-If there's no breaker, the entry is the **FVG midpoint**: (candle 1 edge + candle 3 edge) / 2. An order block is still required.
+### FVG entry with an order block (no breaker)
+The entry is always the **FVG midpoint**: (candle 1 edge + candle 3 edge) / 2. The breaker or order block is confluence: one of them must be present, but it does not set the entry price.
 
 ![Sell setup, FVG entry](images/fvg_sell_setup.png)
 
@@ -31,7 +31,7 @@ If there's no breaker, the entry is the **FVG midpoint**: (candle 1 edge + candl
 | 1. Liquidity sweep | Wick above an untouched old high (swing high, Asia high or previous-day high) | Wick below an untouched old low (swing low, Asia low or previous-day low) |
 | 2. Reverse + MSS | Within 24 bars, a candle closes below the last swing low before the sweep | Within 24 bars, a candle closes above the last swing high before the sweep |
 | 3. Confluence in the MSS move | Bearish FVG **and** (bearish order block **or** breaker of **bearish** candles, after the session start) | Bullish FVG **and** (bullish order block **or** breaker of **bullish** candles, after the session start) |
-| 4. Entry (limit order) | Breaker body (lower edge) if there is a breaker, otherwise FVG midpoint | Breaker body (upper edge) if there is a breaker, otherwise FVG midpoint |
+| 4. Entry (limit order) | **FVG midpoint.** The FVG must be inside the session and within 10 points of the session high | **FVG midpoint.** The FVG must be inside the session and within 10 points of the session low |
 | 5. Stop loss | Sweep swing high. If that is more than 15 points away, the stop is entry + 15 | Sweep swing low. If that is more than 15 points away, the stop is entry − 15 |
 | 6. Target | Entry − 15 points | Entry + 15 points |
 | 7. Breakeven | When price reaches entry − 10 points, the stop moves to the entry price | When price reaches entry + 10 points, the stop moves to the entry price |
@@ -44,7 +44,7 @@ If there's no breaker, the entry is the **FVG midpoint**: (candle 1 edge + candl
 * **Breakeven:** once a trade is 10 points in profit, the stop moves to the entry price, so the trade can no longer lose (apart from spread or slippage). It moves once and is not trailed further. "Breakeven offset" can place it slightly beyond entry, e.g. 0.3 points to cover spread.
 * **Unfilled orders are cancelled** when the session ends, after 24 bars, or if price reaches the target before the entry fills.
 
-**Example (from the sell diagram):** the breaker is two bearish (down-close) candles at the swing low, marked body to body from 2649.00 to 2651.00. The entry is a sell limit at 2649.00, the bottom of that zone. The sweep high is 2662.50, which is 13.5 points away, so the stop goes at 2662.50. The target is 2649.00 − 15 = 2634.00. When price reaches 2639.00 (+10 points), the stop moves from 2662.50 to 2649.00. If the sweep high had been at 2670, which is 21 points away, the stop would be capped at 2649 + 15 = 2664.00.
+**Example (from the sell diagram):** the FVG runs from 2651.00 to 2653.50, inside the session and 9 points below the session high. The entry is a sell limit at its midpoint, 2652.25. The breaker (two bearish candles at the swing low, 2649.00–2651.00) is the confluence. The sweep high is 2662.50, which is 10.25 points away, so the stop goes at 2662.50. The target is 2652.25 − 15 = 2637.25. When price reaches 2642.25 (+10 points), the stop moves from 2662.50 to 2652.25. If the sweep high had been at 2670, which is 17.75 points away, the stop would be capped at 2652.25 + 15 = 2667.25.
 
 ## Install on MetaTrader 5
 1. In MT5, go to **File → Open Data Folder → MQL5 → Experts** and copy `ICT_Sweep_MSS_XAUUSD_MGC.mq5` there.
@@ -80,11 +80,11 @@ TradingView only sees the high and low of each candle, so it moves the stop to b
   * Labels show the type: `BSL` / `SSL` for swing points, `Asia H` / `Asia L` for the Asia range, `PDH` / `PDL` for the previous day's high/low.
   * When a level is swept, or is older than 24 hours, its line and label are removed.
 * **Entry / SL / TP with prices:** when an order is placed, three lines are drawn with price labels at their right end, and they follow the trade bar by bar:
-  * Entry (blue), e.g. `SELL LIMIT 2649.00 | Breaker body | RR 1:1.11`. It changes to `SELL 2649.00 filled` on fill, with a ▼ SELL / ▲ BUY marker.
-  * SL (red), e.g. `SL 2662.50 (-13.5 pts)`. TP (green), e.g. `TP 2634.00 (+15 pts)`.
+  * Entry (blue), e.g. `SELL LIMIT 2652.25 | FVG 50% | RR 1:1.46`. It changes to `SELL 2652.25 filled` on fill, with a ▼ SELL / ▲ BUY marker.
+  * SL (red), e.g. `SL 2662.50 (-10.25 pts)`. TP (green), e.g. `TP 2637.25 (+15 pts)`.
   * Only lines and price text are drawn, no shaded boxes.
-* **Stop modifications:** when the stop moves to breakeven, the old stop line turns dotted and ends there, a new SL line starts at the entry price, an `SL → BE 2649.00` marker is placed on that candle and the SL label changes to `(moved to BE)`.
-* **Result:** when the trade closes, the lines stop and the entry label shows the outcome, e.g. `Closed (TP) @ 2634.00 +15 pts`, `Closed (SL) ...` or `Closed (BE) ...`. An entry that never fills is marked `cancelled` (or `replaced` if a newer setup took its place).
+* **Stop modifications:** when the stop moves to breakeven, the old stop line turns dotted and ends there, a new SL line starts at the entry price, an `SL → BE 2652.25` marker is placed on that candle and the SL label changes to `(moved to BE)`.
+* **Result:** when the trade closes, the lines stop and the entry label shows the outcome, e.g. `Closed (TP) @ 2637.25 +15 pts`, `Closed (SL) ...` or `Closed (BE) ...`. An entry that never fills is marked `cancelled` (or `replaced` if a newer setup took its place).
 * Colours, and turning each drawing on or off, are under **Visuals** in the settings.
 
 ## Using it on other instruments (TradingView)
@@ -122,6 +122,7 @@ The basic rules gave a negative backtest, so the TradingView version has filters
 |---|---|
 | Asia session (New York time) | 20:00–24:00 |
 | New York session (New York time) | 07:00–11:00 |
+| Entry at | **FVG midpoint** (option: breaker body) |
 | Take profit | 15 points |
 | Max stop loss | 15 points |
 | Lots per trade | 1 |
@@ -153,7 +154,7 @@ The basic rules gave a negative backtest, so the TradingView version has filters
   * If the broken swing formed inside the session, the breaker is the first breaker-colour candle at or before the swing (up to 5 candles back, never before the session's first candle).
   * If the broken swing formed before the session started, the breaker is the first breaker-colour candle after the session start, before the sweep.
   * **Continuation candles:** same-colour candles right next to it (inside the session) are all merged into one breaker. The zone runs **body to body**, from the lowest body to the highest body of the group, ignoring wicks. Up to 5 candles are merged; you can change this with "Max candles in breaker".
-  * **Entry:** at the edge of the merged zone that price reaches first. For a sell, that's the bottom of the lowest body; for a buy, the top of the highest body.
+  * **Use:** confluence only by default (the entry is the FVG midpoint). With *Entry at = Breaker body*, the entry is at the edge of the merged zone that price reaches first: for a sell, the bottom of the lowest body; for a buy, the top of the highest body.
 
 ## Not financial advice
 This is a mechanical version of the ICT rules described above. Backtest it and run it on a demo account before risking real money.
