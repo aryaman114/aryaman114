@@ -45,7 +45,9 @@ Entry (FVG midpoint), target (15 points) and breakeven (+10 points) are the same
 
 **Why these numbers:** with a 10-point stop and a 15-point target, the model breaks even at a 40% win rate. With a 15-point stop it needs 50%. At 3 trades a week and a 50% win rate that is 22.5 − 15 = **+7.5 points a week** before costs. Treat this as a target to test, not a result.
 
-**News:** the scripts don't know the news calendar. Don't trade the first 15 minutes after CPI, NFP or FOMC, and pause the EA around them.
+**News:** the scripts don't know the news calendar. CPI and NFP come out at 08:30 New York time, inside the A+ window: skip setups from 08:30 to 08:45 on those days, and pause the EA around FOMC.
+
+**Session start:** the New York session and the A+ window both start at 07:00, so the FVG and breaker must form from 07:00 on. A sweep just before 07:00 can still start a setup.
 
 **If it finds too few trades:** first lower the premium / discount zone to 40–79%. This is the strictest rule, because the FVG midpoint often sits near the 50% level of the move. Then try *Room needed* 10 points.
 
@@ -69,7 +71,7 @@ The TradingView results panel has a **Per week** row with average trades and net
 * **1 lot / contract per trade**, one trade open at a time.
 * **Max risk 150 per trade.** On XAUUSD this is measured in points (150 points); on other symbols such as MGC it is measured in account currency ($150). A setup that breaks the limit is skipped.
 * **Breakeven:** once a trade is 10 points in profit, the stop moves to the entry price, so the trade can no longer lose (apart from spread or slippage). It moves once and is not trailed further. "Breakeven offset" can place it slightly beyond entry, e.g. 0.3 points to cover spread.
-* **Unfilled orders are cancelled** when the session ends, after 24 bars, or if price reaches the target before the entry fills.
+* **Unfilled orders are cancelled** when the session ends (A+ model: when the 07:00–10:00 window ends), after 24 bars, or if price reaches the target before the entry fills.
 
 **Example (from the sell diagram):** the FVG runs from 2651.00 to 2653.50, inside the session and 9 points below the session high. The entry is a sell limit at its midpoint, 2652.25. The breaker (two bearish candles at the swing low, 2649.00–2651.00) is the confluence. The sweep high is 2662.50, which is 10.25 points away, so the stop goes at 2662.50. The target is 2652.25 − 15 = 2637.25. When price reaches 2642.25 (+10 points), the stop moves from 2662.50 to 2652.25. If the sweep high had been at 2670, which is 17.75 points away, the stop would be capped at 2652.25 + 15 = 2667.25.
 
@@ -87,7 +89,7 @@ The TradingView results panel has a **Per week** row with average trades and net
 **How the MT5 version behaves**
 * **Points:** 1 point means a **$1.00 move in the gold price**, not MT5's internal point (0.01).
 * **Entry already passed:** if price is already at or past the entry when the setup confirms, the EA enters at market with the same stop loss and target.
-* **Restarts:** trades per day are counted from your account history. After a restart, the EA also picks up its own unfilled order again.
+* **Restarts:** trades per day and per week are counted from your account history. After a restart, the EA also picks up its own unfilled order again.
 * **Start-up:** when attached, the EA reads the last 1,000 bars to find old highs and lows before it trades.
 * **Breakeven** is checked on every tick: for a buy it uses the bid price, for a sell the ask price.
 * Every setup it places or skips is printed in the **Experts** tab, along with the reason.
