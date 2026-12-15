@@ -24,7 +24,34 @@ The entry is always the **FVG midpoint**: (candle 1 edge + candle 3 edge) / 2. T
 
 ![Buy setup, FVG entry](images/fvg_buy_setup.png)
 
-## Rules
+## A+ model: about 3 trades a week (on by default)
+The A+ model takes fewer, stronger trades. It is on by default in both versions (**A+ model** group in the settings, `InpAPlus` in MT5). Turn it off to go back to the rules in the next section. Each A+ rule can also be switched off on its own, so you can test which ones help.
+
+| # | A+ rule | Default |
+|---|---|---|
+| 1 | **Trading window:** new orders only inside the New York AM window. An unfilled order is cancelled when the window ends. | 08:30–11:00 New York time |
+| 2 | **Major liquidity only:** the sweep must take an Asia, London or previous-day high/low. Sweeps of small swing points don't count. | London = 02:00–05:00 New York time |
+| 3 | **Bias:** buys only above, sells only below the 1-hour EMA 50 (last closed 1-hour candle). | On |
+| 4 | **Displacement:** the MSS candle body is at least 1.5 × ATR(14). The MSS must come within 10 bars of the sweep. | 1.5 × ATR, 10 bars |
+| 5 | **Premium / discount:** the FVG midpoint entry must be 50–79% back into the move from the sweep extreme to the lowest low (sells) or highest high (buys) after it. | 50–79% |
+| 6 | **Room to target:** no untouched old low (sells) or old high (buys) within 15 points of the entry in the trade direction. | 15 points |
+| 7 | **Tighter stop:** if the sweep swing is more than 10 points from the entry, the setup is skipped (not capped). | 10 points |
+| 8 | **Trade limits:** max 1 trade a day and 3 a week. The week starts Sunday 18:00 New York time. | 1 / day, 3 / week |
+| 9 | **Days:** optionally skip Monday and/or Friday. | Off |
+
+Entry (FVG midpoint), target (15 points) and breakeven (+10 points) are the same as in the base rules.
+
+**Example:** the sell diagram above would be **skipped** by the A+ model. Its stop is 10.25 points (more than 10), and its entry of 2652.25 is only 46% back into the move from 2662.50 down to 2643.50 (less than 50%). An A+ version of it would need the sweep high at 2662.00 or lower and the FVG midpoint at about 2653 or higher.
+
+**Why these numbers:** with a 10-point stop and a 15-point target, the model breaks even at a 40% win rate. With a 15-point stop it needs 50%. At 3 trades a week and a 50% win rate that is 22.5 − 15 = **+7.5 points a week** before costs. Treat this as a target to test, not a result.
+
+**News:** the scripts don't know the news calendar. Don't trade the first 15 minutes after CPI, NFP or FOMC, and pause the EA around them.
+
+**If it finds too few trades:** first lower the premium / discount zone to 40–79%. This is the strictest rule, because the FVG midpoint often sits near the 50% level of the move. Then try *Room needed* 10 points.
+
+The TradingView results panel has a **Per week** row with average trades and net points per week. The info panel shows **Trades this week**, and the MT5 panel shows the same count.
+
+## Base rules (A+ model off)
 
 | Step | SELL | BUY |
 |---|---|---|
@@ -38,7 +65,7 @@ The entry is always the **FVG midpoint**: (candle 1 edge + candle 3 edge) / 2. T
 
 **Trade management**
 * **Sessions:** trades are only placed and filled during Asia (20:00–24:00 New York time) or New York (07:00–11:00 New York time). Both windows can be changed in the inputs.
-* **Max 2 trades per day, 1 per session:** one trade in the Asia session and one in the New York session. A trade counts for the session its order was placed in. The trading day starts at 18:00 New York time, so each day's Asia session (20:00–24:00) and the following New York session (07:00–11:00) make up one day.
+* **Max 2 trades per day, 1 per session** (A+ model: 1 a day, 3 a week, NY window only): one trade in the Asia session and one in the New York session. A trade counts for the session its order was placed in. The trading day starts at 18:00 New York time, so each day's Asia session (20:00–24:00) and the following New York session (07:00–11:00) make up one day.
 * **1 lot / contract per trade**, one trade open at a time.
 * **Max risk 150 per trade.** On XAUUSD this is measured in points (150 points); on other symbols such as MGC it is measured in account currency ($150). A setup that breaks the limit is skipped.
 * **Breakeven:** once a trade is 10 points in profit, the stop moves to the entry price, so the trade can no longer lose (apart from spread or slippage). It moves once and is not trailed further. "Breakeven offset" can place it slightly beyond entry, e.g. 0.3 points to cover spread.
@@ -77,7 +104,7 @@ TradingView only sees the high and low of each candle, so it moves the stop to b
 * **Session boxes:** each Asia (purple) and New York (blue) session is drawn as a box from its first to its last candle, spanning the session's high and low.
 * **BSL / SSL lines:**
   * Only untouched liquidity is shown. Each level is a **solid** line from the candle that made it, extending to the right edge of the chart. BSL lines (old highs) are red; SSL lines (old lows) are green.
-  * Labels show the type: `BSL` / `SSL` for swing points, `Asia H` / `Asia L` for the Asia range, `PDH` / `PDL` for the previous day's high/low.
+  * Labels show the type: `BSL` / `SSL` for swing points, `Asia H` / `Asia L` for the Asia range, `London H` / `London L` for the London range, `PDH` / `PDL` for the previous day's high/low.
   * When a level is swept, or is older than 24 hours, its line and label are removed.
 * **Entry / SL / TP with prices:** when an order is placed, three lines are drawn with price labels at their right end, and they follow the trade bar by bar:
   * Entry (blue), e.g. `SELL LIMIT 2652.25 | FVG 50% | RR 1:1.46`. It changes to `SELL 2652.25 filled` on fill, with a ▼ SELL / ▲ BUY marker.
@@ -99,7 +126,7 @@ The script runs on any symbol. **Point size → Auto** picks what "1 point" mean
 So 15-point TP/SL means 15 pips on forex and 15.00 of price elsewhere. Choose **Custom** to set your own. The info panel shows the point size in use. Risk in **Auto** mode is measured in points on XAU symbols and in account currency on everything else, so on large contracts (e.g. ES at $50 a point) a 150 limit will skip most trades: raise **Max risk per trade** or switch it to **Points**. Margin checks are turned off in the strategy settings, so 1 lot / contract is always taken in the backtest whatever the starting capital.
 
 ## Filters and results panel (TradingView)
-The basic rules gave a negative backtest, so the TradingView version has filters you can switch on and off (**Filters** group in the settings). They are not in the MT5 EA yet: once a combination tests well, it will be added there too.
+The basic rules gave a negative backtest, so the TradingView version has filters you can switch on and off (**Filters** group in the settings). The A+ model turns the bias filter on and uses its own, stricter displacement setting. In MT5, bias and displacement are part of the A+ model; the other filters here are TradingView only.
 
 | Filter | Default | What it does |
 |---|---|---|
@@ -108,7 +135,7 @@ The basic rules gave a negative backtest, so the TradingView version has filters
 | Min reward : risk | Off (0) | e.g. 1.5 skips setups whose stop is wider than 10 points (with a 15-point target). |
 | Skip capped stops | Off | Skips the setup instead of capping the stop at 15 points when the sweep swing is further away. |
 
-**Results panel** (bottom right) shows trades, win %, net points and average points per trade, split into: all trades, Asia, New York, buys, sells, breaker entries and FVG entries. It also counts exits by TP, SL and BE. Use it to find which part of the strategy loses, and switch that part off.
+**Results panel** (bottom right) shows trades, win %, net points and average points per trade, split into: all trades, Asia, New York, buys, sells, breaker entries and FVG entries. It also counts exits by TP, SL and BE, and shows the average trades and points per week. Use it to find which part of the strategy loses, and switch that part off.
 
 **How to test:**
 1. Add realistic costs in the strategy settings (**Properties → Slippage / Commission**). On XAUUSD, 30–50 ticks of slippage (0.30–0.50) is realistic.
@@ -142,9 +169,10 @@ The basic rules gave a negative backtest, so the TradingView version has filters
 | Max candles in breaker (incl. continuation candles) | 5 |
 | Breaker only from candles after the session start | On |
 | Point size (TradingView) | Auto (gold 1.00, forex 1 pip) |
+| **A+ model** | **On** (see the A+ section for its settings) |
 
 ## Definitions used
-* **Liquidity:** untouched swing highs/lows (5 bars on each side), plus the Asia range high/low and the previous day's high/low. Levels older than 288 bars (24 hours) are dropped.
+* **Liquidity:** untouched swing highs/lows (5 bars on each side), plus the Asia range high/low, the London range high/low and the previous day's high/low. In the A+ model, only the Asia, London and previous-day levels can start a setup. Levels older than 288 bars (24 hours) are dropped.
 * **MSS (market structure shift):** a candle closes beyond the last short-term swing point (1 bar on each side) that formed before the sweep.
 * **FVG (fair value gap):** a 3-candle gap inside the MSS move, at least 0.5 points wide, whose midpoint hasn't been traded through yet. If there is more than one, the most recent is used.
   * All 3 candles must be **inside the session** (after the Asia / New York session start).

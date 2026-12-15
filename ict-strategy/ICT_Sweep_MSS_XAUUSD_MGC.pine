@@ -23,6 +23,10 @@
 //  Entry, SL and TP are drawn with their prices; SL modifications (breakeven) are shown.
 //  FILTERS: higher-timeframe bias + MSS displacement (on), min RR / skip capped stops (off).
 //  A results panel shows which part of the strategy makes or loses points.
+//  A+ MODEL (on by default): about 3 trades a week. New York AM window (08:30-11:00) only,
+//  only sweeps of Asia / London / previous-day highs and lows, MSS candle body >= 1.5 x ATR,
+//  FVG entry in premium / discount of the sweep -> MSS move, room to the 15-point target,
+//  max 10-point stop, max 1 trade a day and 3 a week.
 // ============================================================================
 strategy("ICT Sweep MSS FVG/OB/Breaker | XAUUSD & MGC (5m)", shorttitle = "ICT MSS 5m",
      overlay = true, initial_capital = 10000, currency = currency.USD,
@@ -95,6 +99,27 @@ minRR      = input.float(0, "Min reward : risk (0 = off)", minval = 0, step = 0.
 skipCapped = input.bool(false, "Skip setup when the swing is beyond the max stop (instead of capping)", group = grpF)
 showStats  = input.bool(true, "Show results panel (where the losses come from)", group = grpF)
 
+grpA = "A+ model (about 3 trades a week)"
+apMode     = input.bool(true, "A+ model: use the rules below", group = grpA,
+     tooltip = "Fewer, stronger trades: trading window only, major liquidity only, strong displacement, entry in premium / discount, room to the target, tighter stop, trade limits per day and week. Also turns the higher-timeframe bias filter on.")
+apWin      = input.session("0830-1100", "Trading window (session time zone)", group = grpA)
+apMajor    = input.bool(true, "Only sweeps of Asia / London / previous-day high or low", group = grpA)
+londonSess = input.session("0200-0500", "London session (for its high / low)", group = grpA)
+apDisp     = input.float(1.5, "MSS candle body at least ATR(14) ×", minval = 0, step = 0.1, group = grpA)
+apMssBars  = input.int(10, "Max bars from sweep to MSS", minval = 2, group = grpA)
+apZone     = input.bool(true, "Entry in premium (sells) / discount (buys) of the sweep → MSS move", group = grpA,
+     tooltip = "Retracement of the entry price into the move from the sweep extreme to the lowest low (sells) / highest high (buys) after it. 50-79% = premium for sells, discount for buys.")
+apZoneLo   = input.float(50, "Zone from (% retracement)", minval = 0, maxval = 100, inline = "z", group = grpA)
+apZoneHi   = input.float(79, "to", minval = 0, maxval = 100, inline = "z", group = grpA)
+apRoom     = input.bool(true, "Room to target: no old high / low in the way", group = grpA,
+     tooltip = "Skip the setup if an untouched old low (sells) / old high (buys) sits between the entry and this distance from it.")
+apRoomPts  = input.float(15, "Room needed (points)", minval = 0, group = grpA)
+apMaxSl    = input.float(10, "Max stop (points): wider setups are skipped", minval = 0.1, group = grpA)
+apPerDay   = input.int(1, "Max trades per day", minval = 1, group = grpA)
+apPerWeek  = input.int(3, "Max trades per week", minval = 1, group = grpA)
+apSkipMon  = input.bool(false, "Skip Monday", inline = "d", group = grpA)
+apSkipFri  = input.bool(false, "Skip Friday", inline = "d", group = grpA)
+
 grpV = "Visuals"
 showSessBox= input.bool(true, "Session boxes (high to low of each session)", group = grpV)
 asiaCol    = input.color(color.purple, "Asia box", inline = "sc", group = grpV)
@@ -123,6 +148,26 @@ float  pipSz  = syminfo.mintick * (mtDec >= 3 and mtDec % 2 == 1 ? 10 : 1)
 float  pointSize = ptMode == "Custom" ? ptCustom : isGold ? 1.0 : syminfo.type == "forex" ? pipSz : 1.0
 usePointsRisk = riskMode == "Points" or (riskMode == "Auto" and str.contains(str.upper(syminfo.ticker), "XAU"))
 minFvg   = minFvgPts * pointSize
+
+// Effective settings (the A+ model tightens them)
+float maxSl    = apMode ? apMaxSl : maxSlPts
+bool  skipWide = skipCapped or apMode
+int   maxDay   = apMode ? apPerDay : maxTrades
+int   mssWin   = apMode ? apMssBars : mssWindow
+bool  biasOn   = useBias or apMode
+bool  dispOn   = useDisp or apMode
+float dispK    = apMode ? apDisp : dispMult
+
+// Room to target: false if an untouched level sits between the entry and `room` beyond it
+f_roomOK(array<float> prices, float e, bool up, float room) =>
+    bool ok = true
+    if prices.size() > 0
+        for i = 0 to prices.size() - 1
+            float p = prices.get(i)
+            if up ? (p > e and p - e < room) : (p < e and e - p < room)
+                ok := false
+                break
+    ok
 
 // Most recent unfilled FVG inside the last `d` bars (MSS leg) that is near `ref`
 // (session high for bearish FVGs, session low for bullish FVGs; maxDist <= 0 = no limit).
@@ -225,9 +270,10 @@ f_breaker(int mOff, int xOff, int sOff, int depth, bool up, int maxRun) =>
 
 // Adds a liquidity level and draws it: a solid line from its origin candle extending
 // to the right edge of the chart (BSL = old high above price, SSL = old low below price).
-f_addLevel(array<float> prices, array<int> bars, array<line> lines, array<label> lbls, float price, int x1, bool isB, string txt) =>
+f_addLevel(array<float> prices, array<int> bars, array<bool> majs, array<line> lines, array<label> lbls, float price, int x1, bool isB, string txt, bool major) =>
     prices.push(price)
     bars.push(bar_index)
+    majs.push(major)
     line  ln = na
     label lb = na
     if showLiq
@@ -252,9 +298,17 @@ f_delDraw(line ln, label lb) =>
 inAsia      = not na(time(timeframe.period, asiaSess, tz))
 inNY        = not na(time(timeframe.period, nySess, tz))
 inTradeSess = (useAsia and inAsia) or (useNY and inNY)
+inLondon    = not na(time(timeframe.period, londonSess, tz))
+inApWin     = not na(time(timeframe.period, apWin, tz))
+int dowNY   = dayofweek(time, tz)
+bool dayOK  = not (apSkipMon and dowNY == dayofweek.monday) and not (apSkipFri and dowNY == dayofweek.friday)
+// where new orders may be placed / stay open: the session, and in the A+ model only its window
+tradeWin    = inTradeSess and (not apMode or (inApWin and dayOK))
 
-tdKey  = dayofmonth(time + (24 - dayReset) * 3600000, tz)
-newDay = tdKey != tdKey[1]
+int tShift  = time + (24 - dayReset) * 3600000       // trading day: starts at dayReset (18:00 NY)
+tdKey   = dayofmonth(tShift, tz)
+newDay  = tdKey != tdKey[1]
+newWeek = newDay and dayofweek(tShift, tz) <= dayofweek(tShift[1], tz)
 
 // ─────────────────────── Trade counter & pending order ─────────────────────
 var int   tradesToday = 0
@@ -271,6 +325,8 @@ var bool  trBrk       = false
 var int   pendSess    = 0         // session the pending order was placed in (1 = Asia, 2 = New York)
 var int   asiaTrades  = 0
 var int   nyTrades    = 0
+var int   tradesWeek  = 0
+var int   weeksSeen   = 1
 
 int curSess = useAsia and inAsia ? 1 : useNY and inNY ? 2 : 0
 
@@ -291,6 +347,9 @@ if newDay
     tradesToday := 0
     asiaTrades  := 0
     nyTrades    := 0
+if newWeek
+    tradesWeek  := 0
+    weeksSeen   += 1
 
 totalTrades = strategy.closedtrades + strategy.opentrades
 bool fillNow   = totalTrades > prevTotal
@@ -298,6 +357,7 @@ bool cancelNow = false
 bool closeNow  = strategy.closedtrades > strategy.closedtrades[1]
 if fillNow
     tradesToday += totalTrades - prevTotal
+    tradesWeek  += totalTrades - prevTotal
     if pendSess == 1
         asiaTrades += totalTrades - prevTotal
     else if pendSess == 2
@@ -309,7 +369,7 @@ prevTotal := totalTrades
 
 if pending
     bool ranAway = pendDir == 1 ? high >= pendTP : low <= pendTP
-    bool kill    = bar_index - pendBar >= expiryBars or not inTradeSess or tradesToday >= maxTrades or ranAway
+    bool kill    = bar_index - pendBar >= expiryBars or not tradeWin or tradesToday >= maxDay or ranAway or (apMode and tradesWeek >= apPerWeek)
     if kill
         strategy.cancel(pendDir == 1 ? "Long" : "Short")
         pending   := false
@@ -324,13 +384,15 @@ var array<line>  bslLine  = array.new<line>()
 var array<line>  sslLine  = array.new<line>()
 var array<label> bslLbl   = array.new<label>()
 var array<label> sslLbl   = array.new<label>()
+var array<bool>  bslMaj   = array.new<bool>()    // true = Asia / London / previous-day level
+var array<bool>  sslMaj   = array.new<bool>()
 
 ph = ta.pivothigh(high, liqLen, liqLen)
 pl = ta.pivotlow(low, liqLen, liqLen)
 if not na(ph)
-    f_addLevel(bslPrice, bslBar, bslLine, bslLbl, ph, bar_index - liqLen, true, "BSL")
+    f_addLevel(bslPrice, bslBar, bslMaj, bslLine, bslLbl, ph, bar_index - liqLen, true, "BSL", false)
 if not na(pl)
-    f_addLevel(sslPrice, sslBar, sslLine, sslLbl, pl, bar_index - liqLen, false, "SSL")
+    f_addLevel(sslPrice, sslBar, sslMaj, sslLine, sslLbl, pl, bar_index - liqLen, false, "SSL", false)
 
 // Asia range high / low (added when the Asia session ends)
 var float asiaHi = na
@@ -349,9 +411,30 @@ else if inAsia
     if low < asiaLo
         asiaLo    := low
         asiaLoBar := bar_index
-if useHTFLiq and not inAsia and inAsia[1] and not na(asiaHi)
-    f_addLevel(bslPrice, bslBar, bslLine, bslLbl, asiaHi, asiaHiBar, true, "BSL Asia H")
-    f_addLevel(sslPrice, sslBar, sslLine, sslLbl, asiaLo, asiaLoBar, false, "SSL Asia L")
+if (useHTFLiq or apMode) and not inAsia and inAsia[1] and not na(asiaHi)
+    f_addLevel(bslPrice, bslBar, bslMaj, bslLine, bslLbl, asiaHi, asiaHiBar, true, "BSL Asia H", true)
+    f_addLevel(sslPrice, sslBar, sslMaj, sslLine, sslLbl, asiaLo, asiaLoBar, false, "SSL Asia L", true)
+
+// London range high / low (added when the London session ends)
+var float lonHi = na
+var float lonLo = na
+var int   lonHiBar = na
+var int   lonLoBar = na
+if inLondon and not inLondon[1]
+    lonHi    := high
+    lonLo    := low
+    lonHiBar := bar_index
+    lonLoBar := bar_index
+else if inLondon
+    if high > lonHi
+        lonHi    := high
+        lonHiBar := bar_index
+    if low < lonLo
+        lonLo    := low
+        lonLoBar := bar_index
+if (useHTFLiq or apMode) and not inLondon and inLondon[1] and not na(lonHi)
+    f_addLevel(bslPrice, bslBar, bslMaj, bslLine, bslLbl, lonHi, lonHiBar, true, "BSL London H", true)
+    f_addLevel(sslPrice, sslBar, sslMaj, sslLine, sslLbl, lonLo, lonLoBar, false, "SSL London L", true)
 
 // Previous trading-day high / low (added at the day roll)
 var float dayHi = na
@@ -359,9 +442,9 @@ var float dayLo = na
 var int   dayHiBar = na
 var int   dayLoBar = na
 if newDay
-    if useHTFLiq and not na(dayHi)
-        f_addLevel(bslPrice, bslBar, bslLine, bslLbl, dayHi, dayHiBar, true, "BSL PDH")
-        f_addLevel(sslPrice, sslBar, sslLine, sslLbl, dayLo, dayLoBar, false, "SSL PDL")
+    if (useHTFLiq or apMode) and not na(dayHi)
+        f_addLevel(bslPrice, bslBar, bslMaj, bslLine, bslLbl, dayHi, dayHiBar, true, "BSL PDH", true)
+        f_addLevel(sslPrice, sslBar, sslMaj, sslLine, sslLbl, dayLo, dayLoBar, false, "SSL PDL", true)
     dayHi    := high
     dayLo    := low
     dayHiBar := bar_index
@@ -380,30 +463,40 @@ while bslBar.size() > 0
         break
     bslBar.shift()
     bslPrice.shift()
+    bslMaj.shift()
     f_delDraw(bslLine.shift(), bslLbl.shift())
 while sslBar.size() > 0
     if bar_index - sslBar.first() <= liqAge
         break
     sslBar.shift()
     sslPrice.shift()
+    sslMaj.shift()
     f_delDraw(sslLine.shift(), sslLbl.shift())
 
 // Sweep detection (wick through an untouched level)
 bool bslSwept = false
 bool sslSwept = false
+bool bslMajSwept = false        // an Asia / London / previous-day level was swept
+bool sslMajSwept = false
 if bslPrice.size() > 0
     for i = bslPrice.size() - 1 to 0
         if high > bslPrice.get(i)
             bslSwept := true
+            if bslMaj.get(i)
+                bslMajSwept := true
             bslPrice.remove(i)
             bslBar.remove(i)
+            bslMaj.remove(i)
             f_delDraw(bslLine.remove(i), bslLbl.remove(i))
 if sslPrice.size() > 0
     for i = sslPrice.size() - 1 to 0
         if low < sslPrice.get(i)
             sslSwept := true
+            if sslMaj.get(i)
+                sslMajSwept := true
             sslPrice.remove(i)
             sslBar.remove(i)
+            sslMaj.remove(i)
             f_delDraw(sslLine.remove(i), sslLbl.remove(i))
 
 // ──────────────────────────── Internal structure ───────────────────────────
@@ -427,40 +520,52 @@ var float bearExt   = na     // sweep high (stop reference)
 var int   bearExtBar = na
 var float bearMss   = na     // swing low to break
 var int   bearMssBar = na
+var float bearLow   = na     // lowest low since the sweep (for premium / discount)
 // BUY side: sell-side liquidity swept, waiting for a close above the last swing high
 var bool  bullArmed = false
 var float bullExt   = na     // sweep low (stop reference)
 var int   bullExtBar = na
 var float bullMss   = na     // swing high to break
 var int   bullMssBar = na
+var float bullHigh  = na     // highest high since the sweep
+bool bearTrig = apMode and apMajor ? bslMajSwept : bslSwept
+bool bullTrig = apMode and apMajor ? sslMajSwept : sslSwept
 
-if bslSwept and not bearArmed and not na(lastSL)
+if bearTrig and not bearArmed and not na(lastSL)
     bearArmed  := true
     bearExt    := high
     bearExtBar := bar_index
     bearMss    := lastSL
     bearMssBar := lastSLBar
+    bearLow    := low
 else if bearArmed and high > bearExt
     bearExt    := high
     bearExtBar := bar_index
     bearMss    := lastSL
     bearMssBar := lastSLBar
+    bearLow    := low
+else if bearArmed
+    bearLow    := math.min(bearLow, low)
 
-if sslSwept and not bullArmed and not na(lastSH)
+if bullTrig and not bullArmed and not na(lastSH)
     bullArmed  := true
     bullExt    := low
     bullExtBar := bar_index
     bullMss    := lastSH
     bullMssBar := lastSHBar
+    bullHigh   := high
 else if bullArmed and low < bullExt
     bullExt    := low
     bullExtBar := bar_index
     bullMss    := lastSH
     bullMssBar := lastSHBar
+    bullHigh   := high
+else if bullArmed
+    bullHigh   := math.max(bullHigh, high)
 
-if bearArmed and bar_index - bearExtBar > mssWindow
+if bearArmed and bar_index - bearExtBar > mssWin
     bearArmed := false
-if bullArmed and bar_index - bullExtBar > mssWindow
+if bullArmed and bar_index - bullExtBar > mssWin
     bullArmed := false
 
 bool bearMSS = bearArmed and bar_index > bearExtBar and close < bearMss
@@ -487,15 +592,15 @@ int    dMssLeft  = na
 
 int  sessTrades = curSess == 1 ? asiaTrades : curSess == 2 ? nyTrades : 0
 bool sessOK     = sessTrades < maxPerSess          // one trade per session
-canTrade = inTradeSess and strategy.position_size == 0 and tradesToday < maxTrades and sessOK
+canTrade = tradeWin and strategy.position_size == 0 and tradesToday < maxDay and sessOK and (not apMode or tradesWeek < apPerWeek)
 
 // Filters
 float htfC   = request.security(syminfo.tickerid, biasTf, close[1], lookahead = barmerge.lookahead_on)
 float htfE   = request.security(syminfo.tickerid, biasTf, ta.ema(close, biasLen)[1], lookahead = barmerge.lookahead_on)
-bool  biasUp = not useBias or htfC > htfE
-bool  biasDn = not useBias or htfC < htfE
+bool  biasUp = not biasOn or htfC > htfE
+bool  biasDn = not biasOn or htfC < htfE
 float atr14  = ta.atr(14)
-bool  dispOK = not useDisp or math.abs(close - open) >= dispMult * atr14
+bool  dispOK = not dispOn or math.abs(close - open) >= dispK * atr14
 
 // Pattern scans run on every bar (outside the if-blocks) so TradingView evaluates them consistently
 int bearD    = bearArmed ? bar_index - bearExtBar : 0
@@ -535,11 +640,15 @@ if bearMSS
     bool  obOK   = obOff >= 0
     if fvgOK and (obOK or brkOK)
         float e = brkOK and brkEntry ? brkBot : (fTop + fBot) / 2      // entry: FVG midpoint
-        float dist = math.min(bearExt + slBufPts * pointSize - e, maxSlPts * pointSize)
+        float dist = math.min(bearExt + slBufPts * pointSize - e, maxSl * pointSize)
         float risk = usePointsRisk ? dist / pointSize : dist * syminfo.pointvalue * qtyUnits
-        bool capOK = not skipCapped or bearExt + slBufPts * pointSize - e <= maxSlPts * pointSize
+        bool capOK = not skipWide or bearExt + slBufPts * pointSize - e <= maxSl * pointSize
         bool rrOK  = minRR <= 0 or (dist > 0 and tpPts * pointSize / dist >= minRR)
-        if e > close and dist > 0 and risk <= maxRisk and biasDn and dispOK and capOK and rrOK
+        float legR   = bearExt - bearLow
+        float retr   = legR > 0 ? (e - bearLow) / legR * 100 : na
+        bool  zoneOK = not apMode or not apZone or (not na(retr) and retr >= apZoneLo and retr <= apZoneHi)
+        bool  roomOK = not apMode or not apRoom or f_roomOK(sslPrice, e, false, apRoomPts * pointSize)
+        if e > close and dist > 0 and risk <= maxRisk and biasDn and dispOK and capOK and rrOK and zoneOK and roomOK
             setupOK  := true
             setupDir := -1
             sEntry   := math.round_to_mintick(e)
@@ -577,11 +686,15 @@ if bullMSS and not setupOK
     bool  obOK   = obOff >= 0
     if fvgOK and (obOK or brkOK)
         float e = brkOK and brkEntry ? brkTop : (fTop + fBot) / 2      // entry: FVG midpoint
-        float dist = math.min(e - (bullExt - slBufPts * pointSize), maxSlPts * pointSize)
+        float dist = math.min(e - (bullExt - slBufPts * pointSize), maxSl * pointSize)
         float risk = usePointsRisk ? dist / pointSize : dist * syminfo.pointvalue * qtyUnits
-        bool capOK = not skipCapped or e - (bullExt - slBufPts * pointSize) <= maxSlPts * pointSize
+        bool capOK = not skipWide or e - (bullExt - slBufPts * pointSize) <= maxSl * pointSize
         bool rrOK  = minRR <= 0 or (dist > 0 and tpPts * pointSize / dist >= minRR)
-        if e < close and dist > 0 and risk <= maxRisk and biasUp and dispOK and capOK and rrOK
+        float legR   = bullHigh - bullExt
+        float retr   = legR > 0 ? (bullHigh - e) / legR * 100 : na
+        bool  zoneOK = not apMode or not apZone or (not na(retr) and retr >= apZoneLo and retr <= apZoneHi)
+        bool  roomOK = not apMode or not apRoom or f_roomOK(bslPrice, e, true, apRoomPts * pointSize)
+        if e < close and dist > 0 and risk <= maxRisk and biasUp and dispOK and capOK and rrOK and zoneOK and roomOK
             setupOK  := true
             setupDir := 1
             sEntry   := math.round_to_mintick(e)
@@ -828,7 +941,7 @@ if closeNow
     else
         exOther += 1
 
-var table stats = table.new(position.bottom_right, 5, 9, bgcolor = color.new(color.black, 20), border_width = 1)
+var table stats = table.new(position.bottom_right, 5, 10, bgcolor = color.new(color.black, 20), border_width = 1)
 if showStats and barstate.islast
     array<string> names = array.from("All trades", "Asia", "New York", "Buys", "Sells", "Breaker entry", "FVG entry")
     table.cell(stats, 0, 0, "Group", text_color = color.white, text_size = size.small)
@@ -850,14 +963,22 @@ if showStats and barstate.islast
     table.cell(stats, 2, 8, "SL " + str.tostring(exSL), text_color = color.red, text_size = size.small)
     table.cell(stats, 3, 8, "BE " + str.tostring(exBE), text_color = color.gray, text_size = size.small)
     table.cell(stats, 4, 8, "Other " + str.tostring(exOther), text_color = color.gray, text_size = size.small)
+    float wkN = float(stN.get(0)) / math.max(weeksSeen, 1)
+    float wkP = stP.get(0) / math.max(weeksSeen, 1)
+    table.cell(stats, 0, 9, "Per week (" + str.tostring(weeksSeen) + " wks)", text_color = color.white, text_size = size.small)
+    table.cell(stats, 1, 9, str.tostring(wkN, "#.#"), text_color = color.white, text_size = size.small)
+    table.cell(stats, 2, 9, "", text_color = color.white, text_size = size.small)
+    table.cell(stats, 3, 9, str.tostring(wkP, "#.##"), text_color = wkP > 0 ? color.lime : wkP < 0 ? color.red : color.gray, text_size = size.small)
+    table.cell(stats, 4, 9, "pts / week", text_color = color.white, text_size = size.small)
 
-var table info = table.new(position.top_right, 2, 8, bgcolor = color.new(color.black, 20), border_width = 1)
+var table info = table.new(position.top_right, 2, 9, bgcolor = color.new(color.black, 20), border_width = 1)
 if showTable and barstate.islast
     string sess = useAsia and inAsia ? "Asia" : useNY and inNY ? "New York" : "Closed"
     table.cell(info, 0, 0, "Session", text_color = color.white, text_size = size.small)
-    table.cell(info, 1, 0, sess, text_color = inTradeSess ? color.lime : color.gray, text_size = size.small)
+    table.cell(info, 1, 0, sess + (apMode ? (tradeWin ? "  (A+ window open)" : "  (A+ window closed)") : ""),
+         text_color = tradeWin ? color.lime : color.gray, text_size = size.small)
     table.cell(info, 0, 1, "Trades today", text_color = color.white, text_size = size.small)
-    table.cell(info, 1, 1, str.tostring(tradesToday) + " / " + str.tostring(maxTrades), text_color = color.white, text_size = size.small)
+    table.cell(info, 1, 1, str.tostring(tradesToday) + " / " + str.tostring(maxDay), text_color = color.white, text_size = size.small)
     table.cell(info, 0, 2, "Asia | NY trades", text_color = color.white, text_size = size.small)
     table.cell(info, 1, 2, str.tostring(asiaTrades) + " / " + str.tostring(maxPerSess) + "  |  " + str.tostring(nyTrades) + " / " + str.tostring(maxPerSess),
          text_color = color.white, text_size = size.small)
@@ -869,6 +990,8 @@ if showTable and barstate.islast
     table.cell(info, 1, 5, str.tostring(pointSize) + " price", text_color = color.white, text_size = size.small)
     table.cell(info, 0, 6, "Point value", text_color = color.white, text_size = size.small)
     table.cell(info, 1, 6, str.tostring(syminfo.pointvalue), text_color = color.white, text_size = size.small)
+    table.cell(info, 0, 7, "Trades this week", text_color = color.white, text_size = size.small)
+    table.cell(info, 1, 7, str.tostring(tradesWeek) + (apMode ? " / " + str.tostring(apPerWeek) : ""), text_color = color.white, text_size = size.small)
     if timeframe.period != "5"
-        table.cell(info, 0, 7, "WARNING", text_color = color.yellow, text_size = size.small)
-        table.cell(info, 1, 7, "Built for the 5m chart", text_color = color.yellow, text_size = size.small)
+        table.cell(info, 0, 8, "WARNING", text_color = color.yellow, text_size = size.small)
+        table.cell(info, 1, 8, "Built for the 5m chart", text_color = color.yellow, text_size = size.small)
