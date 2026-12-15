@@ -23,10 +23,10 @@
 //  Entry, SL and TP are drawn with their prices; SL modifications (breakeven) are shown.
 //  FILTERS: higher-timeframe bias + MSS displacement (on), min RR / skip capped stops (off).
 //  A results panel shows which part of the strategy makes or loses points.
-//  A+ MODEL (on by default): about 3-5 trades a week. New York AM window (07:00-10:00) only,
-//  only sweeps of Asia / London / previous-day highs and lows, MSS candle body >= 1.0 x ATR,
+//  A+ MODEL (on by default): New York AM window (07:00-10:00) + Asia window (20:00-23:59),
+//  only sweeps of Asia / London / New York / previous-day highs and lows, MSS body >= 1.0 x ATR,
 //  FVG entry 40-79% into the sweep -> MSS move, 10 points of room to the target,
-//  max 10-point stop, max 1 trade a day and 5 a week.
+//  max 10-point stop, max 1 trade per session (2 a day) and 8 a week.
 //  A "Skipped setups" panel shows which rule rejected each setup.
 // ============================================================================
 strategy("ICT Sweep MSS FVG/OB/Breaker | XAUUSD & MGC (5m)", shorttitle = "ICT MSS 5m",
@@ -101,11 +101,14 @@ skipCapped = input.bool(false, "Skip setup when the swing is beyond the max stop
 showStats  = input.bool(true, "Show results panel (where the losses come from)", group = grpF)
 showSkip   = input.bool(true, "Show skipped-setups panel (which rule rejects setups)", group = grpF)
 
-grpA = "A+ model (about 3-5 trades a week)"
+grpA = "A+ model (New York + Asia windows)"
 apMode     = input.bool(true, "A+ model: use the rules below", group = grpA,
      tooltip = "Fewer, stronger trades: trading window only, major liquidity only, strong displacement, entry in premium / discount, room to the target, tighter stop, trade limits per day and week. Also turns the higher-timeframe bias filter on.")
-apWin      = input.session("0700-1000", "Trading window (session time zone)", group = grpA)
-apMajor    = input.bool(true, "Only sweeps of Asia / London / previous-day high or low", group = grpA)
+apWin      = input.session("0700-1000", "New York trading window (session time zone)", group = grpA)
+apAsia     = input.bool(true, "Also trade the Asia window", inline = "aw", group = grpA,
+     tooltip = "Asia setups use the same A+ rules. Liquidity for Asia: previous-day, New York and London highs / lows.")
+apAsiaWin  = input.session("2000-2359", "", inline = "aw", group = grpA)
+apMajor    = input.bool(true, "Only sweeps of Asia / London / New York / previous-day high or low", group = grpA)
 londonSess = input.session("0200-0500", "London session (for its high / low)", group = grpA)
 apDisp     = input.float(1.0, "MSS candle body at least ATR(14) ×", minval = 0, step = 0.1, group = grpA)
 apMssBars  = input.int(24, "Max bars from sweep to MSS", minval = 2, group = grpA)
@@ -117,8 +120,8 @@ apRoom     = input.bool(true, "Room to target: no old high / low in the way", gr
      tooltip = "Skip the setup if an untouched old low (sells) / old high (buys) sits between the entry and this distance from it.")
 apRoomPts  = input.float(10, "Room needed (points)", minval = 0, group = grpA)
 apMaxSl    = input.float(10, "Max stop (points): wider setups are skipped", minval = 0.1, group = grpA)
-apPerDay   = input.int(1, "Max trades per day", minval = 1, group = grpA)
-apPerWeek  = input.int(5, "Max trades per week", minval = 1, group = grpA)
+apPerDay   = input.int(2, "Max trades per day (still max 1 per session)", minval = 1, group = grpA)
+apPerWeek  = input.int(8, "Max trades per week", minval = 1, group = grpA)
 apSkipMon  = input.bool(false, "Skip Monday", inline = "d", group = grpA)
 apSkipFri  = input.bool(false, "Skip Friday", inline = "d", group = grpA)
 
@@ -301,8 +304,10 @@ inAsia      = not na(time(timeframe.period, asiaSess, tz))
 inNY        = not na(time(timeframe.period, nySess, tz))
 inTradeSess = (useAsia and inAsia) or (useNY and inNY)
 inLondon    = not na(time(timeframe.period, londonSess, tz))
-inApWin     = not na(time(timeframe.period, apWin, tz))
-int dowNY   = dayofweek(time, tz)
+inApNY      = not na(time(timeframe.period, apWin, tz))
+inApAsia    = apAsia and not na(time(timeframe.period, apAsiaWin, tz))
+inApWin     = (useNY and inNY and inApNY) or (useAsia and inAsia and inApAsia)
+int dowNY   = dayofweek(time + (24 - dayReset) * 3600000, tz)   // trading day (Sunday-evening Asia = Monday)
 bool dayOK  = not (apSkipMon and dowNY == dayofweek.monday) and not (apSkipFri and dowNY == dayofweek.friday)
 // where new orders may be placed / stay open: the session, and in the A+ model only its window
 tradeWin    = inTradeSess and (not apMode or (inApWin and dayOK))
@@ -437,6 +442,27 @@ else if inLondon
 if (useHTFLiq or apMode) and not inLondon and inLondon[1] and not na(lonHi)
     f_addLevel(bslPrice, bslBar, bslMaj, bslLine, bslLbl, lonHi, lonHiBar, true, "BSL London H", true)
     f_addLevel(sslPrice, sslBar, sslMaj, sslLine, sslLbl, lonLo, lonLoBar, false, "SSL London L", true)
+
+// New York range high / low (added when the New York session ends: liquidity for Asia)
+var float nyHi = na
+var float nyLo = na
+var int   nyHiBar = na
+var int   nyLoBar = na
+if inNY and not inNY[1]
+    nyHi    := high
+    nyLo    := low
+    nyHiBar := bar_index
+    nyLoBar := bar_index
+else if inNY
+    if high > nyHi
+        nyHi    := high
+        nyHiBar := bar_index
+    if low < nyLo
+        nyLo    := low
+        nyLoBar := bar_index
+if (useHTFLiq or apMode) and not inNY and inNY[1] and not na(nyHi)
+    f_addLevel(bslPrice, bslBar, bslMaj, bslLine, bslLbl, nyHi, nyHiBar, true, "BSL NY H", true)
+    f_addLevel(sslPrice, sslBar, sslMaj, sslLine, sslLbl, nyLo, nyLoBar, false, "SSL NY L", true)
 
 // Previous trading-day high / low (added at the day roll)
 var float dayHi = na

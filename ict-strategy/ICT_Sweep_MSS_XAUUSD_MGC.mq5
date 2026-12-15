@@ -13,10 +13,10 @@
 //|  STOP : sweep swing low/high, max 15 points. TARGET: 15 points.  |
 //|  1 lot, max 2 trades/day (1 per session), max risk 150,          |
 //|  Asia + New York only.                                           |
-//|  A+ MODEL (on by default): 3-5 trades a week. NY 07:00-10:00,    |
-//|  only Asia / London / previous-day high-low sweeps, 1H EMA bias, |
+//|  A+ MODEL (on by default): NY 07:00-10:00 + Asia 20:00-24:00,    |
+//|  only Asia / London / NY / previous-day high-low sweeps, 1H bias,|
 //|  MSS body >= 1.0 x ATR, entry 40-79% into the sweep -> MSS move, |
-//|  10 pts room to target, max 10-pt stop, 1 trade a day, 5 a week. |
+//|  10 pts room, max 10-pt stop, 1 per session, 2 a day, 8 a week.  |
 //+------------------------------------------------------------------+
 #property copyright   "aryaman114"
 #property version     "1.00"
@@ -77,11 +77,14 @@ input bool   InpBrkInSession   = true;  // Breaker only from candles after the s
 input int    InpExpiryBars     = 24;    // Cancel unfilled entry after (bars)
 input int    InpWarmupBars     = 1000;  // History bars replayed at start (builds liquidity map)
 
-input group "A+ model (about 3-5 trades a week)"
+input group "A+ model (New York + Asia windows)"
 input bool   InpAPlus          = true;  // A+ model: use the rules below
 input int    InpAPStart        = 700;   // Trading window start (HHMM, New York)
 input int    InpAPEnd          = 1000;  // Trading window end (HHMM, New York)
-input bool   InpAPMajorLiq     = true;  // Only sweeps of Asia / London / previous-day high or low
+input bool   InpAPAsia         = true;  // Also trade the Asia window
+input int    InpAPAsiaStart    = 2000;  // Asia window start (HHMM, New York)
+input int    InpAPAsiaEnd      = 2400;  // Asia window end (HHMM, New York)
+input bool   InpAPMajorLiq     = true;  // Only sweeps of Asia / London / New York / previous-day high or low
 input int    InpLondonStart    = 200;   // London session start (HHMM, New York) for its high / low
 input int    InpLondonEnd      = 500;   // London session end (HHMM, New York)
 input ENUM_TIMEFRAMES InpBiasTF = PERIOD_H1; // Bias timeframe (buy above / sell below the EMA)
@@ -94,8 +97,8 @@ input double InpAPZoneHi       = 79;    // Zone to (% retracement)
 input bool   InpAPRoom         = true;  // Room to target: no old high / low in the way
 input double InpAPRoomPts      = 10;    // Room needed (points)
 input double InpAPMaxSL        = 10;    // Max stop (points): wider setups are skipped
-input int    InpAPPerDay       = 1;     // Max trades per day
-input int    InpAPPerWeek      = 5;     // Max trades per week
+input int    InpAPPerDay       = 2;     // Max trades per day (still max 1 per session)
+input int    InpAPPerWeek      = 8;     // Max trades per week
 input bool   InpAPSkipMon      = false; // Skip Monday
 input bool   InpAPSkipFri      = false; // Skip Friday
 
@@ -108,7 +111,7 @@ struct LiqLevel
   {
    double   price;
    datetime t;
-   bool     major;    // Asia / London / previous-day level
+   bool     major;    // Asia / London / New York / previous-day level
   };
 
 CTrade    trade;
@@ -129,6 +132,7 @@ bool      g_bullArmed = false; double g_bullExt = 0; datetime g_bullExtT = 0; do
 
 bool      g_asiaHas = false; double g_asiaHi = 0, g_asiaLo = 0;
 bool      g_lonHas  = false; double g_lonHi  = 0, g_lonLo  = 0;
+bool      g_nyHas   = false; double g_nyHi   = 0, g_nyLo   = 0;
 double    g_bearLow  = 0;    // lowest low since the sweep (premium / discount)
 double    g_bullHigh = 0;    // highest high since the sweep
 int       g_emaH     = INVALID_HANDLE;
@@ -167,8 +171,8 @@ bool InTradeSess(const datetime t) { return (InpUseAsia && InAsia(t)) || (InpUse
 int  SessionOf(const datetime t)   { if(InpUseAsia && InAsia(t)) return 1; if(InpUseNY && InNY(t)) return 2; return 0; }
 string SessName(const int s)       { return s == 1 ? "Asia" : s == 2 ? "New York" : "Closed"; }
 bool InLondon(const datetime t)    { return InWindow(NYMinutes(t), InpLondonStart, InpLondonEnd); }
-// New York calendar weekday, 0 = Monday ... 6 = Sunday
-int  NYDow(const datetime t)       { long d = (long)ToNY(t) / 86400; return (int)((d + 3) % 7); }
+// Trading-day weekday (day starts at InpDayResetHour NY, so Sunday-evening Asia = Monday), 0 = Monday ... 6 = Sunday
+int  NYDow(const datetime t)       { long d = ((long)ToNY(t) + (long)(24 - InpDayResetHour) * 3600) / 86400; return (int)((d + 3) % 7); }
 bool DayOK(const datetime t)
   {
    int d = NYDow(t);
@@ -179,7 +183,10 @@ bool TradeWindow(const datetime t)
   {
    if(!InTradeSess(t)) return false;
    if(!InpAPlus) return true;
-   return InWindow(NYMinutes(t), InpAPStart, InpAPEnd) && DayOK(t);
+   int  m      = NYMinutes(t);
+   bool nyWin  = InpUseNY && InNY(t) && InWindow(m, InpAPStart, InpAPEnd);
+   bool asWin  = InpUseAsia && InpAPAsia && InAsia(t) && InWindow(m, InpAPAsiaStart, InpAPAsiaEnd);
+   return (nyWin || asWin) && DayOK(t);
   }
 int    MaxPerDay()  { return InpAPlus ? InpAPPerDay : InpMaxTrades; }
 int    MssWin()     { return InpAPlus ? InpAPMssBars : InpMssWindow; }
@@ -781,6 +788,17 @@ void ProcessBar(const bool live)
      {
       AddLevel(g_bsl, g_lonHi, bt, true);
       AddLevel(g_ssl, g_lonLo, bt, true);
+     }
+
+   //--- New York range high / low (added when New York ends: liquidity for Asia)
+   bool inN     = InNY(bt);
+   bool inNprev = (b + 1 < g_rates) && InNY(R[b + 1].time);
+   if(inN && !inNprev)      { g_nyHi = R[b].high; g_nyLo = R[b].low; g_nyHas = true; }
+   else if(inN && g_nyHas)  { g_nyHi = MathMax(g_nyHi, R[b].high); g_nyLo = MathMin(g_nyLo, R[b].low); }
+   if((InpUseHTFLiq || InpAPlus) && !inN && inNprev && g_nyHas)
+     {
+      AddLevel(g_bsl, g_nyHi, bt, true);
+      AddLevel(g_ssl, g_nyLo, bt, true);
      }
 
    //--- previous trading-day high / low (added at the day roll)

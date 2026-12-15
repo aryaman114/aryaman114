@@ -24,20 +24,20 @@ The entry is always the **FVG midpoint**: (candle 1 edge + candle 3 edge) / 2. T
 
 ![Buy setup, FVG entry](images/fvg_buy_setup.png)
 
-## A+ model: about 3–5 trades a week (on by default)
+## A+ model: New York + Asia windows (on by default)
 The A+ model takes fewer, stronger trades. It is on by default in both versions (**A+ model** group in the settings, `InpAPlus` in MT5). Turn it off to go back to the rules in the next section. Each A+ rule can also be switched off on its own, so you can test which ones help.
 
 | # | A+ rule | Default |
 |---|---|---|
-| 1 | **Trading window:** new orders only inside the New York AM window. An unfilled order is cancelled when the window ends. | 07:00–10:00 New York time |
-| 2 | **Major liquidity only:** the sweep must take an Asia, London or previous-day high/low. Sweeps of small swing points don't count. | London = 02:00–05:00 New York time |
+| 1 | **Trading windows:** new orders only inside the New York AM window or the Asia window. An unfilled order is cancelled when its window ends. The Asia window can be switched off (*Also trade the Asia window*, `InpAPAsia`). | New York 07:00–10:00, Asia 20:00–24:00 (New York time) |
+| 2 | **Major liquidity only:** the sweep must take an Asia, London, New York or previous-day high/low. Sweeps of small swing points don't count. In Asia, the levels in play are the previous-day, New York and London highs/lows. | London = 02:00–05:00, New York range = 07:00–11:00 |
 | 3 | **Bias:** buys only above, sells only below the 1-hour EMA 50 (last closed 1-hour candle). | On |
 | 4 | **Displacement:** the MSS candle body is at least 1.0 × ATR(14). The MSS must come within 24 bars of the sweep. | 1.0 × ATR, 24 bars |
 | 5 | **Premium / discount:** the FVG midpoint entry must be 40–79% back into the move from the sweep extreme to the lowest low (sells) or highest high (buys) after it. | 40–79% |
 | 6 | **Room to target:** no untouched old low (sells) or old high (buys) within 10 points of the entry in the trade direction. | 10 points |
 | 7 | **Tighter stop:** if the sweep swing is more than 10 points from the entry, the setup is skipped (not capped). | 10 points |
-| 8 | **Trade limits:** max 1 trade a day and 5 a week. The week starts Sunday 18:00 New York time. | 1 / day, 5 / week |
-| 9 | **Days:** optionally skip Monday and/or Friday. | Off |
+| 8 | **Trade limits:** max 1 trade per session (1 Asia + 1 New York), 2 a day and 8 a week. The trading day starts 18:00 New York time, so an evening's Asia trade and the next morning's New York trade are the same day. The week starts Sunday 18:00. | 1 / session, 2 / day, 8 / week |
+| 9 | **Days:** optionally skip Monday and/or Friday (by trading day: Sunday-evening Asia counts as Monday). | Off |
 
 Entry (FVG midpoint), target (15 points) and breakeven (+10 points) are the same as in the base rules.
 
@@ -45,16 +45,18 @@ Entry (FVG midpoint), target (15 points) and breakeven (+10 points) are the same
 
 **Why these numbers:** with a 10-point stop and a 15-point target, the model breaks even at a 40% win rate. With a 15-point stop it needs 50%. At 3 trades a week and a 50% win rate that is 22.5 − 15 = **+7.5 points a week** before costs (+12.5 at 5 trades). Treat this as a target to test, not a result.
 
+**Asia trades:** gold moves less in Asia, so the 15-point target is reached less often there. Check the **Asia** row of the results panel: if its net points are negative after enough trades, switch the Asia window off and keep New York only.
+
 **News:** the scripts don't know the news calendar. CPI and NFP come out at 08:30 New York time, inside the A+ window: skip setups from 08:30 to 08:45 on those days, and pause the EA around FOMC.
 
-**Session start:** the New York session and the A+ window both start at 07:00, so the FVG and breaker must form from 07:00 on. A sweep just before 07:00 can still start a setup.
+**Session start:** each A+ window starts with its session (New York 07:00, Asia 20:00), so the FVG and breaker must form from the session start on. A sweep just before the start can still start a setup.
 
 **Why entries drop, and the skipped-setups panel:** every A+ rule removes some setups, and a setup must pass all of them. The first version (50–79% zone, 15 points of room, 1.5 × ATR, MSS within 10 bars, 3 a week) took too few trades, so the defaults above are looser. The **Skipped setups** panel (bottom left, TradingView) counts, for each rule, how many setups it rejected. A setup can fail several rules, so the numbers can add up to more than the setups found.
 
 | Panel row | Setting to loosen if this number is large |
 |---|---|
-| Major-liquidity sweeps / MSS confirmed | *Only sweeps of Asia / London / previous-day high or low* → off |
-| Outside window / skipped day | *Trading window* (e.g. 07:00–11:00), skip days off |
+| Major-liquidity sweeps / MSS confirmed | *Only sweeps of Asia / London / New York / previous-day high or low* → off |
+| Outside window / skipped day | *New York trading window* (e.g. 07:00–11:00), *Also trade the Asia window* on, skip days off |
 | No session FVG or no OB / breaker | *FVG max distance from session high / low* → 15, or *FVG only inside the session* → off |
 | Against HTF bias | Bias timeframe or EMA length |
 | MSS candle too small | *MSS candle body at least ATR ×* → 0.8 |
@@ -82,11 +84,11 @@ The TradingView results panel has a **Per week** row with average trades and net
 
 **Trade management**
 * **Sessions:** trades are only placed and filled during Asia (20:00–24:00 New York time) or New York (07:00–11:00 New York time). Both windows can be changed in the inputs.
-* **Max 2 trades per day, 1 per session** (A+ model: 1 a day, 5 a week, NY window only): one trade in the Asia session and one in the New York session. A trade counts for the session its order was placed in. The trading day starts at 18:00 New York time, so each day's Asia session (20:00–24:00) and the following New York session (07:00–11:00) make up one day.
+* **Max 2 trades per day, 1 per session** (A+ model: 1 per session, 2 a day, 8 a week, inside the A+ windows only): one trade in the Asia session and one in the New York session. A trade counts for the session its order was placed in. The trading day starts at 18:00 New York time, so each day's Asia session (20:00–24:00) and the following New York session (07:00–11:00) make up one day.
 * **1 lot / contract per trade**, one trade open at a time.
 * **Max risk 150 per trade.** On XAUUSD this is measured in points (150 points); on other symbols such as MGC it is measured in account currency ($150). A setup that breaks the limit is skipped.
 * **Breakeven:** once a trade is 10 points in profit, the stop moves to the entry price, so the trade can no longer lose (apart from spread or slippage). It moves once and is not trailed further. "Breakeven offset" can place it slightly beyond entry, e.g. 0.3 points to cover spread.
-* **Unfilled orders are cancelled** when the session ends (A+ model: when the 07:00–10:00 window ends), after 24 bars, or if price reaches the target before the entry fills.
+* **Unfilled orders are cancelled** when the session ends (A+ model: when its window ends, 10:00 for New York, 24:00 for Asia), after 24 bars, or if price reaches the target before the entry fills.
 
 **Example (from the sell diagram):** the FVG runs from 2651.00 to 2653.50, inside the session and 9 points below the session high. The entry is a sell limit at its midpoint, 2652.25. The breaker (two bearish candles at the swing low, 2649.00–2651.00) is the confluence. The sweep high is 2662.50, which is 10.25 points away, so the stop goes at 2662.50. The target is 2652.25 − 15 = 2637.25. When price reaches 2642.25 (+10 points), the stop moves from 2662.50 to 2652.25. If the sweep high had been at 2670, which is 17.75 points away, the stop would be capped at 2652.25 + 15 = 2667.25.
 
@@ -121,7 +123,7 @@ TradingView only sees the high and low of each candle, so it moves the stop to b
 * **Session boxes:** each Asia (purple) and New York (blue) session is drawn as a box from its first to its last candle, spanning the session's high and low.
 * **BSL / SSL lines:**
   * Only untouched liquidity is shown. Each level is a **solid** line from the candle that made it, extending to the right edge of the chart. BSL lines (old highs) are red; SSL lines (old lows) are green.
-  * Labels show the type: `BSL` / `SSL` for swing points, `Asia H` / `Asia L` for the Asia range, `London H` / `London L` for the London range, `PDH` / `PDL` for the previous day's high/low.
+  * Labels show the type: `BSL` / `SSL` for swing points, `Asia H` / `Asia L` for the Asia range, `London H` / `London L` for the London range, `NY H` / `NY L` for the New York range, `PDH` / `PDL` for the previous day's high/low.
   * When a level is swept, or is older than 24 hours, its line and label are removed.
 * **Entry / SL / TP with prices:** when an order is placed, three lines are drawn with price labels at their right end, and they follow the trade bar by bar:
   * Entry (blue), e.g. `SELL LIMIT 2652.25 | FVG 50% | RR 1:1.46`. It changes to `SELL 2652.25 filled` on fill, with a ▼ SELL / ▲ BUY marker.
@@ -191,7 +193,7 @@ The basic rules gave a negative backtest, so the TradingView version has filters
 | **A+ model** | **On** (see the A+ section for its settings) |
 
 ## Definitions used
-* **Liquidity:** untouched swing highs/lows (5 bars on each side), plus the Asia range high/low, the London range high/low and the previous day's high/low. In the A+ model, only the Asia, London and previous-day levels can start a setup. Levels older than 288 bars (24 hours) are dropped.
+* **Liquidity:** untouched swing highs/lows (5 bars on each side), plus the Asia, London and New York range highs/lows and the previous day's high/low. In the A+ model, only the Asia, London, New York and previous-day levels can start a setup. Levels older than 288 bars (24 hours) are dropped.
 * **MSS (market structure shift):** a candle closes beyond the last short-term swing point (1 bar on each side) that formed before the sweep.
 * **FVG (fair value gap):** a 3-candle gap inside the MSS move, at least 0.5 points wide, whose midpoint hasn't been traded through yet. If there is more than one, the most recent is used.
   * All 3 candles must be **inside the session** (after the Asia / New York session start).
