@@ -38,8 +38,8 @@ The entry is always the **FVG midpoint**: (candle 1 edge + candle 3 edge) / 2. T
 | 7. Breakeven | When price reaches entry − 10 points, the stop moves to the entry price | When price reaches entry + 10 points, the stop moves to the entry price |
 
 **Trade management**
-* **Sessions:** trades are only placed and filled during Asia (20:00–24:00 New York time) or New York (07:00–11:00 New York time). Both windows can be changed in the inputs.
-* **Max 2 trades per day, 1 per session**: one trade in the Asia session and one in the New York session. A trade counts for the session its order was placed in. The trading day starts at 18:00 New York time, so each day's Asia session (20:00–24:00) and the following New York session (07:00–11:00) make up one day.
+* **Sessions:** trades are only placed and filled during Asia (20:00–03:00 New York time, past midnight) or New York (07:00–11:00 New York time). Both windows can be changed in the inputs.
+* **Max 2 trades per day, 1 per session**: one trade in the Asia session and one in the New York session. A trade counts for the session its order was placed in. The trading day starts at 18:00 New York time, so each day's Asia session (20:00–03:00) and the following New York session (07:00–11:00) make up one day.
 * **1 lot / contract per trade**, one trade open at a time.
 * **Max risk 150 per trade.** On XAUUSD this is measured in points (150 points); on other symbols such as MGC it is measured in account currency ($150). A setup that breaks the limit is skipped.
 * **Breakeven:** once a trade is 10 points in profit, the stop moves to the entry price, so the trade can no longer lose (apart from spread or slippage). It moves once and is not trailed further. "Breakeven offset" can place it slightly beyond entry, e.g. 0.3 points to cover spread.
@@ -117,7 +117,7 @@ The basic rules gave a negative backtest, so the TradingView version has filters
 | Filter | Default | What it does |
 |---|---|---|
 | Higher-timeframe bias | **On** (1-hour, EMA 50) | Buys only when the last closed 1-hour candle is above the EMA, sells only when it is below. |
-| Displacement on the MSS candle | **On** (body ≥ 1.0 × ATR 14) | The candle that breaks structure must be a strong candle, not a slow drift. |
+| Displacement on the MSS candle | **On** (body ≥ 1.0 × ATR 14 in New York, 0.7 × ATR in Asia) | The candle that breaks structure must be a strong candle, not a slow drift. Asia has its own, lower setting because Asia candles are smaller. Also in MT5 (`InpAsiaDispMult`) and NinjaTrader. |
 | Min reward : risk | Off (0) | e.g. 1.5 skips setups whose stop is wider than 10 points (with a 15-point target). |
 | Skip capped stops | Off | Skips the setup instead of capping the stop at 15 points when the sweep swing is further away. |
 
@@ -128,7 +128,7 @@ The basic rules gave a negative backtest, so the TradingView version has filters
 | Outside column (sweeps / MSS) | Session times (*Asia session*, *New York session*) |
 | No session FVG or no OB / breaker | *FVG max distance from session high / low* → 15, or *FVG only from candles inside the session* → off |
 | Against HTF bias | Bias timeframe or EMA length, or the bias filter off |
-| MSS candle too small | *MSS candle body at least ATR ×* → 0.8, or displacement off |
+| MSS candle too small | *MSS candle body at least ATR ×* (Asia or New York column → that session's setting): lower it by 0.1–0.2, or displacement off |
 | Stop wider than 15 pts | Only counts with *Skip capped stops* on |
 | Price past entry / risk / RR | *Max risk*, *Min reward : risk* |
 | Trade limit or open trade | *Max trades per day / per session* |
@@ -147,7 +147,7 @@ Change one setting at a time and keep it only if the **Per week** net points in 
 
 | Input | Default |
 |---|---|
-| Asia session (New York time) | 20:00–24:00 |
+| Asia session (New York time) | 20:00–03:00 |
 | New York session (New York time) | 07:00–11:00 |
 | Entry at | **FVG midpoint** (option: breaker body) |
 | Take profit | 15 points |

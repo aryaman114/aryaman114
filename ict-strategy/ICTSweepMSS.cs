@@ -15,7 +15,7 @@
 //  STOP : the swing extreme of the sweep, max 15 points. TARGET: 15 points.
 //  BREAKEVEN: once price moves 10 points in profit, the stop moves to entry.
 //  1 contract, max 2 trades per day, max 1 per session, max risk 150 (currency).
-//  Trades only in the Asia (20:00-24:00) and New York (07:00-11:00) sessions,
+//  Trades only in the Asia (20:00-03:00) and New York (07:00-11:00) sessions,
 //  New York time. The trading day starts at 18:00 New York (CME gold day roll).
 //  FILTERS: 1-hour EMA 50 bias + MSS displacement (on), min RR / skip capped stops (off).
 //  Panels: info (top right), results (bottom right), skipped setups per session
@@ -170,7 +170,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 IsInstantiatedOnEachOptimizationIteration = true;
 
                 // sessions (HHMM, New York time)
-                UseAsia   = true;  AsiaStart = 2000; AsiaEnd = 2400;
+                UseAsia   = true;  AsiaStart = 2000; AsiaEnd = 300;
                 UseNY     = true;  NYStart   = 700;  NYEnd   = 1100;
                 FlatAtEnd = false;
 
@@ -210,6 +210,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BiasLen     = 50;
                 UseDisp     = true;
                 DispMult    = 1.0;
+                AsiaDispMult = 0.7;
                 MinRR       = 0;
                 SkipCapped  = false;
 
@@ -653,7 +654,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             double htfE      = biasReady ? biasEma[0]   : double.NaN;
             bool   biasUp    = !UseBias || (biasReady && htfC > htfE);
             bool   biasDn    = !UseBias || (biasReady && htfC < htfE);
-            bool   dispOK    = !UseDisp || Math.Abs(Close[0] - Open[0]) >= DispMult * atr[0];
+            bool   dispOK    = !UseDisp || Math.Abs(Close[0] - Open[0]) >= (curSess == 1 ? AsiaDispMult : DispMult) * atr[0];
 
             // ---- setup evaluation
             bool   setupOK = false;
@@ -1148,16 +1149,21 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(0, double.MaxValue)]
-        [Display(Name = "MSS candle body at least ATR(14) x", Order = 5, GroupName = "4. Filters")]
+        [Display(Name = "MSS candle body at least ATR(14) x (New York)", Order = 5, GroupName = "4. Filters")]
         public double DispMult { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, double.MaxValue)]
-        [Display(Name = "Min reward : risk (0 = off)", Order = 6, GroupName = "4. Filters")]
+        [Display(Name = "MSS candle body at least ATR(14) x (Asia)", Order = 6, GroupName = "4. Filters")]
+        public double AsiaDispMult { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, double.MaxValue)]
+        [Display(Name = "Min reward : risk (0 = off)", Order = 7, GroupName = "4. Filters")]
         public double MinRR { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Skip setup when the swing is beyond the max stop", Order = 7, GroupName = "4. Filters")]
+        [Display(Name = "Skip setup when the swing is beyond the max stop", Order = 8, GroupName = "4. Filters")]
         public bool SkipCapped { get; set; }
 
         [Display(Name = "Session boxes", Order = 1, GroupName = "5. Visuals")]

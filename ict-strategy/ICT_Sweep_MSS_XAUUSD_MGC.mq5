@@ -12,7 +12,7 @@
 //|         high/low). InpBreakerEntry = true: breaker body instead. |
 //|  STOP : sweep swing low/high, max 15 points. TARGET: 15 points.  |
 //|  1 lot, max 2 trades/day (1 per session), max risk 150,          |
-//|  Asia + New York only.                                           |
+//|  Asia 20:00-03:00 + New York 07:00-11:00 (New York time) only.   |
 //|  FILTERS: 1H EMA 50 bias + MSS body >= 1.0 x ATR(14) (both on).  |
 //+------------------------------------------------------------------+
 #property copyright   "aryaman114"
@@ -33,7 +33,7 @@ input group "Sessions (New York time)"
 input int    InpServerMinusNY  = 7;     // Broker server time minus New York time (hours)
 input bool   InpUseAsia        = true;  // Trade Asia session
 input int    InpAsiaStart      = 2000;  // Asia start (HHMM, New York)
-input int    InpAsiaEnd        = 2400;  // Asia end (HHMM, New York)
+input int    InpAsiaEnd        = 300;   // Asia end (HHMM, New York; past midnight is fine)
 input bool   InpUseNY          = true;  // Trade New York session
 input int    InpNYStart        = 700;   // New York start (HHMM, New York)
 input int    InpNYEnd          = 1100;  // New York end (HHMM, New York)
@@ -78,7 +78,8 @@ input bool   InpUseBias        = true;  // Higher-timeframe bias: buy only above
 input ENUM_TIMEFRAMES InpBiasTF = PERIOD_H1; // Bias timeframe
 input int    InpBiasLen        = 50;    // Bias EMA length
 input bool   InpUseDisp        = true;  // Require displacement on the MSS candle
-input double InpDispMult       = 1.0;   // MSS candle body at least ATR(14) x
+input double InpDispMult       = 1.0;   // MSS candle body at least ATR(14) x (New York)
+input double InpAsiaDispMult   = 0.7;   // MSS candle body at least ATR(14) x (Asia)
 
 input group "Visuals"
 input bool   InpDraw           = true;  // Draw sweeps, MSS, FVG, OB/breaker, levels
@@ -224,7 +225,8 @@ bool DispOK(const int i, const double mult)
 bool FiltersOK(const int dir, const int b, string &why)
   {
    if(InpUseBias && BiasDir(R[b].time) != dir) { why = "against the " + EnumToString(InpBiasTF) + " bias"; return false; }
-   if(InpUseDisp && !DispOK(b, InpDispMult))   { why = "MSS candle without displacement"; return false; }
+   double dm = SessionOf(R[b].time) == 1 ? InpAsiaDispMult : InpDispMult;   // Asia candles are smaller
+   if(InpUseDisp && !DispOK(b, dm))            { why = "MSS candle without displacement"; return false; }
    return true;
   }
 
