@@ -6,6 +6,7 @@ An ICT strategy that takes both buy and sell setups on gold, in two versions:
 |---|---|
 | `ICT_Sweep_MSS_XAUUSD_MGC.mq5` | MetaTrader 5 Expert Advisor |
 | `ICT_Sweep_MSS_XAUUSD_MGC.pine` | TradingView Pine Script v6 strategy |
+| `ICTSweepMSS.cs` | NinjaTrader 8 strategy (NinjaScript C#), for MGC / GC futures |
 | `images/sell_setup.png`, `images/buy_setup.png` | Diagrams: entry at the FVG midpoint (breaker as confluence), stop loss, breakeven, target |
 | `images/fvg_sell_setup.png`, `images/fvg_buy_setup.png` | Diagrams: entry at the FVG midpoint with an order block (no breaker), stop loss, breakeven, target |
 
@@ -64,6 +65,18 @@ The entry is always the **FVG midpoint**: (candle 1 edge + candle 3 edge) / 2. T
 * **Start-up:** when attached, the EA reads the last 1,000 bars to find old highs and lows before it trades.
 * **Breakeven** is checked on every tick: for a buy it uses the bid price, for a sell the ask price.
 * Every setup it places or skips is printed in the **Experts** tab, along with the reason.
+
+## Install on NinjaTrader 8
+1. Copy `ICTSweepMSS.cs` to `Documents\NinjaTrader 8\bin\Custom\Strategies\`.
+2. In NinjaTrader: **New → NinjaScript Editor**, then press **F5** to compile. Errors show at the bottom of the editor.
+3. Open a **5-minute MGC** chart. Set its trading hours to the **ETH (24-hour)** template (Data Series → Trading hours). With RTH only, there are no Asia bars and no Asia trades.
+4. Add the strategy: right-click the chart → **Strategies** → **ICTSweepMSS** → set **Enabled**. Test it in the **Strategy Analyzer** first.
+
+Notes:
+* Times are New York time. NinjaTrader's own time zone (Tools → Options → General) is converted to New York automatically.
+* **Max risk** is in account currency by default: MGC 15 points × $10 × 1 contract = $150. On GC (full-size, $100 a point) a 15-point stop is $1,500, so every setup would be skipped: raise **Max risk** or use MGC.
+* Same rules, filters and panels as the TradingView version. The info panel is top right, the results panel bottom right, and the skipped-setups panel (Asia / New York / Outside columns) bottom left.
+* Stop and target are attached to each entry. The breakeven move changes the stop to the entry price; if price is already back through the entry, the trade is closed at market.
 
 ## Install on TradingView
 1. Open a **5-minute** chart of `XAUUSD` (e.g. OANDA:XAUUSD) or `MGC1!` (COMEX micro gold).
