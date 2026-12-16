@@ -15,13 +15,14 @@ Two versions of the same strategy:
 ## Trade logic (buy and sell)
 | Step | Buy | Sell |
 |---|---|---|
-| 1. Liquidity | SSL (swing low / session low) is swept | BSL (swing high / session high) is swept |
+| 1. Liquidity | SSL (major swing low / session low) is swept and the sweep makes the **session bottom** | BSL (major swing high / session high) is swept and the sweep makes the **session top** |
 | 2. Reversal + MSS | Candle closes above the last swing high formed before the sweep low | Candle closes below the last swing low formed before the sweep high |
-| 3. Confirmation (5m) | Bullish FVG in the MSS leg **and** an Order Block or Breaker Block | Bearish FVG **and** OB or Breaker |
-| 4. Breaker | Last **bullish** candle before the sweep low, **inside the current session only**, body to body (a continuation candle is used when bullish candles follow each other) | Last **bearish** candle before the sweep high, same rules |
-| 5. Entry (limit) | Top of the breaker body if a breaker exists, otherwise FVG midpoint | Bottom of the breaker body, otherwise FVG midpoint |
-| 6. Stop loss | Sweep swing low, **max 15 points** | Sweep swing high, **max 15 points** |
-| 7. Target | Entry + 15 points | Entry − 15 points |
+| 3. Session FVG | **Bottom FVG** = first bullish FVG after the session low | **Top FVG** = first bearish FVG after the session high |
+| 4. Confirmation (5m) | Bottom FVG **and** an Order Block or Bull Breaker | Top FVG **and** OB or Bear Breaker |
+| 5. Breaker | Last **bullish** candle before the session low, **inside the session only**, body to body (continuation candle when bullish candles follow each other). Marked once a candle closes above its body | Last **bearish** candle before the session high, same rules, marked once a candle closes below its body |
+| 6. Entry (limit) | **Midpoint of the Bottom FVG** (option: bull breaker body first) | **Midpoint of the Top FVG** (option: bear breaker body first) |
+| 7. Stop loss | Sweep swing low, **max 15 points** | Sweep swing high, **max 15 points** |
+| 8. Target | Entry + 15 points | Entry − 15 points |
 
 * Trades are placed and filled **only in the Asia (20:00–00:00 NY) and New York (07:00–11:00 NY) sessions**; both times can be changed in the settings. An unfilled entry is cancelled on the last bar of its session.
 * **1 trade per session, max 2 trades per day** (the day resets at 18:00 NY).
@@ -31,9 +32,11 @@ Two versions of the same strategy:
 
 ## On the chart
 * Session boxes for Asia and New York.
-* BSL / SSL as **solid lines extended to the right**. A swept line stops at the sweep candle; no X marks are drawn.
-* Solid MSS line.
-* FVG / OB / BB boxes for the traded setup, drawn inside the session only.
+* BSL / SSL as **solid lines extended to the right**, only at **major swings** (default swing strength 20 bars each side, max 4 lines per side) plus each session's high / low. Internal swings are not drawn. A swept line stops at the sweep candle; no X marks are drawn.
+* **Only 2 FVGs per session**: *Bottom FVG* (from the session low) and *Top FVG* (from the session high). A new session low or high replaces the old one.
+* **Breaker blocks** (*Bull BB* / *Bear BB*), only inside the session.
+* A solid MSS line, drawn only for setups that are actually traded.
+* The order block of the traded setup, drawn inside the session only.
 * Entry, TP and SL as lines with the price written next to them (no risk/reward boxes). After the trade the entry text shows the result (TP / SL / BE).
 
 ## Point size

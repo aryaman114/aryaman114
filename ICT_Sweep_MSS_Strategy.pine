@@ -3,7 +3,8 @@
 //  ICT Liquidity Sweep → MSS → FVG / Order Block / Breaker Block  —  XAUUSD · MGC
 //  Timeframe : 5 minute
 //  Sessions  : Asia + New York only (max 1 trade per session, max 2 trades per day)
-//  Entry     : Breaker block body (if present)  •  else FVG midpoint
+//  FVGs      : only 2 per session — first FVG after the session LOW (buys) and after the session HIGH (sells)
+//  Entry     : Midpoint of that session FVG (option: breaker body first)
 //  Stop      : Swing low / high of the sweep, capped at 15 points
 //  Target    : 15 points        •  Optional breakeven after +10 points
 // ════════════════════════════════════════════════════════════════════════════════
@@ -63,19 +64,22 @@ int    resetHr  = input.int(18, "New trading day starts at (hour)", minval = 0, 
      tooltip = "Hour in the session time zone when the daily trade counter resets. 18 = futures/CFD daily open.")
 
 // Setup rules
-int    liqLen      = input.int(5, "BSL / SSL swing strength", minval = 2, maxval = 50, group = G_SET)
+int    liqLen      = input.int(20, "Major swing strength (BSL / SSL)", minval = 5, maxval = 100, group = G_SET,
+     tooltip = "Only MAJOR swings are marked as BSL / SSL: a swing high (low) needs this many lower highs (higher lows) on EACH side. 20 bars on 5m = 100 minutes each side. Internal swings are not drawn.")
 bool   useSessLiq  = input.bool(true, "Add each session's high / low as BSL / SSL", group = G_SET)
-int    maxLiq      = input.int(8, "Max active BSL / SSL lines per side", minval = 1, maxval = 50, group = G_SET)
+int    maxLiq      = input.int(4, "Max active BSL / SSL lines per side", minval = 1, maxval = 50, group = G_SET)
 bool   sweepInSess = input.bool(true, "Sweep must happen inside the session", group = G_SET)
 int    mssLen      = input.int(2, "MSS swing strength (internal structure)", minval = 1, maxval = 10, group = G_SET)
 int    mssWindow   = input.int(20, "Max bars from sweep to MSS", minval = 3, maxval = 100, group = G_SET)
 int    fvgGrace    = input.int(2, "Bars after MSS allowed to complete the FVG", minval = 0, maxval = 5, group = G_SET)
-bool   reqFVG      = input.bool(true, "Require FVG in the MSS leg", group = G_SET)
+bool   reqFVG      = input.bool(true, "Require session FVG (from session top / bottom)", group = G_SET)
 bool   reqOBBB     = input.bool(true, "Require Order Block or Breaker Block", group = G_SET)
 int    bbLook      = input.int(30, "Breaker search lookback (bars)", minval = 5, maxval = 100, group = G_SET)
 string bbMode      = input.string("Continuation candle", "Breaker when candles continue", options = ["Continuation candle", "Group body to body"], group = G_SET,
      tooltip = "Continuation candle: when several bullish (buy) / bearish (sell) candles are in a row, the last one (the continuation candle) is the breaker, marked body to body.\nGroup body to body: the whole run is one breaker, from the first body to the last body.")
-string bbEntryMd   = input.string("Body edge", "Breaker entry level", options = ["Body edge", "Body midpoint"], group = G_SET,
+string entryMode   = input.string("Session FVG 50%", "Entry", options = ["Session FVG 50%", "Breaker body, else session FVG 50%"], group = G_SET,
+     tooltip = "Session FVG 50%: buy at the midpoint of the FVG formed from the session bottom, sell at the midpoint of the FVG formed from the session top.\nBreaker body, else session FVG 50%: use the confirmed breaker body when there is one.")
+string bbEntryMd   = input.string("Body edge", "Breaker entry level (if breaker entry is used)", options = ["Body edge", "Body midpoint"], group = G_SET,
      tooltip = "Body edge: buy at the top of the bullish breaker body, sell at the bottom of the bearish breaker body.")
 float  slBuf       = input.float(0.0, "Extra SL buffer beyond swing (points)", minval = 0, group = G_SET)
 int    pendExp     = input.int(24, "Cancel unfilled entry after (bars)", minval = 1, maxval = 300, group = G_SET)
@@ -95,12 +99,16 @@ color  sslCol     = input.color(#00BCD4, "SSL", inline = "lq", group = G_VIS)
 int    liqW       = input.int(1, "Width", minval = 1, maxval = 4, inline = "lq", group = G_VIS)
 bool   showLiqTxt = input.bool(true, "BSL / SSL text", group = G_VIS)
 string sweptMode  = input.string("Stop at sweep", "Swept BSL / SSL lines", options = ["Stop at sweep", "Keep extending", "Delete"], group = G_VIS)
-bool   showMSS    = input.bool(true, "MSS line", inline = "ms", group = G_VIS)
+bool   showMSS    = input.bool(true, "MSS line (traded setups only)", inline = "ms", group = G_VIS)
 color  mssCol     = input.color(#E91E63, "", inline = "ms", group = G_VIS)
-bool   showZones  = input.bool(true, "FVG / OB / Breaker of the traded setup", group = G_VIS)
-color  fvgCol     = input.color(#9575CD, "FVG", inline = "zn", group = G_VIS)
-color  obCol      = input.color(#42A5F5, "OB",  inline = "zn", group = G_VIS)
-color  bbCol      = input.color(#FFB300, "BB",  inline = "zn", group = G_VIS)
+bool   showSFvg   = input.bool(true, "Session FVGs (top & bottom)", inline = "fv", group = G_VIS)
+color  bullFvgCol = input.color(#26A69A, "Bull", inline = "fv", group = G_VIS)
+color  bearFvgCol = input.color(#EF5350, "Bear", inline = "fv", group = G_VIS)
+bool   showSBB    = input.bool(true, "Breaker blocks (in session)", inline = "bb", group = G_VIS)
+color  bullBBCol  = input.color(#FFB300, "Bull", inline = "bb", group = G_VIS)
+color  bearBBCol  = input.color(#7C4DFF, "Bear", inline = "bb", group = G_VIS)
+bool   showZones  = input.bool(true, "Order block of the traded setup", inline = "ob", group = G_VIS)
+color  obCol      = input.color(#42A5F5, "", inline = "ob", group = G_VIS)
 bool   showLvls   = input.bool(true, "Entry / TP / SL price text", group = G_VIS)
 color  entCol     = input.color(#2962FF, "Entry", inline = "lv", group = G_VIS)
 color  tpCol      = input.color(#00C853, "TP",    inline = "lv", group = G_VIS)
@@ -129,12 +137,20 @@ type Piv
     float price
     int   bar
 
+type Zone
+    float top
+    float bot
+    int   left
+    bool  ok = false    // FVG found / breaker confirmed
+    box   bx
+
 type Side
     int   state = 0     // 0 = idle, 1 = liquidity swept (waiting MSS), 2 = MSS done (building entry)
     float ext           // sweep extreme (swing low for buys / swing high for sells)
     int   extBar
     float mss
     int   mssBar
+    int   mssPiv        // bar of the swing broken by the MSS (internal swing — not drawn)
 
 type Plan
     int    dir    = 0
@@ -153,9 +169,7 @@ type Plan
     label  tE
     label  tT
     label  tS
-    box    zF
     box    zO
-    box    zB
 
 const string L_ID  = "ICT Long"
 const string S_ID  = "ICT Short"
@@ -255,13 +269,62 @@ checkSweep(array<Liq> arr, bool isBsl) =>
                 arr.remove(i)
     hit
 
-// ───────────────────────────── SESSION BOX ─────────────────────────────
+// ───────────────────────────── SESSION BOX + SESSION FVG / BREAKER ─────────────────────────────
 var box   sBox = na
 var float sHi  = na
 var float sLo  = na
 var int   sHiB = na
 var int   sLoB = na
 var int   sT0  = na
+var int   sB0  = na
+
+// Only two FVGs per session:
+//   Bottom FVG = first bullish FVG after the session LOW  → used for BUY entries
+//   Top FVG    = first bearish FVG after the session HIGH → used for SELL entries
+// Breaker blocks (inside the session only):
+//   Bull BB = last bullish candle(s) before the session low, confirmed when a candle closes above its body
+//   Bear BB = last bearish candle(s) before the session high, confirmed when a candle closes below its body
+// A new session low (high) resets the bottom (top) FVG and breaker.
+var Zone botF = Zone.new()
+var Zone topF = Zone.new()
+var Zone botB = Zone.new()
+var Zone topB = Zone.new()
+
+resetZone(Zone z) =>
+    box.delete(z.bx)
+    z.bx   := na
+    z.top  := na
+    z.bot  := na
+    z.left := na
+    z.ok   := false
+
+drawZone(Zone z, color c, string txt) =>
+    z.bx := box.new(z.left, z.top, bar_index, z.bot, border_color = c, bgcolor = color.new(c, 82),
+         text = txt, text_color = c, text_size = size.tiny, text_halign = text.align_right, text_valign = text.align_center)
+
+// Breaker candidate before the current bar (the bar that just made the session extreme)
+setBreaker(Zone z, int dir) =>
+    int maxK  = math.min(bar_index - sB0, bbLook)
+    int first = -1
+    if maxK >= 1
+        for k = 1 to maxK
+            if dir == 1 ? close[k] > open[k] : close[k] < open[k]
+                first := k
+                break
+    if first >= 0
+        int last = first
+        if bbMode == "Group body to body"
+            while last + 1 <= maxK and (dir == 1 ? close[last + 1] > open[last + 1] : close[last + 1] < open[last + 1])
+                last += 1
+        float t = math.max(open[first], close[first])
+        float b = math.min(open[first], close[first])
+        if last > first
+            for k = first + 1 to last
+                t := math.max(t, open[k], close[k])
+                b := math.min(b, open[k], close[k])
+        z.top  := t
+        z.bot  := b
+        z.left := bar_index - last
 
 if sessEnd and useSessLiq and not na(sHi)
     addLiq(bslArr, true,  sHi, sHiB)
@@ -273,7 +336,12 @@ if sessStart
     sHiB := bar_index
     sLoB := bar_index
     sT0  := time
+    sB0  := bar_index
     sBox := na
+    botF := Zone.new()
+    topF := Zone.new()
+    botB := Zone.new()
+    topB := Zone.new()
     if showSess
         color c = sessColor(sessId)
         sBox := box.new(bar_index, high, bar_index, low, border_color = c, border_width = 1, bgcolor = color.new(c, 90),
@@ -282,13 +350,55 @@ else if sessId != 0
     if high > sHi
         sHi  := high
         sHiB := bar_index
+        resetZone(topF)
+        resetZone(topB)
+        setBreaker(topB, -1)
     if low < sLo
         sLo  := low
         sLoB := bar_index
+        resetZone(botF)
+        resetZone(botB)
+        setBreaker(botB, 1)
     if not na(sBox)
         sBox.set_right(bar_index)
         sBox.set_top(sHi)
         sBox.set_bottom(sLo)
+
+if sessId != 0
+    // Bottom FVG: first bullish gap after the session low
+    if not botF.ok and bar_index - 2 >= sLoB and low > high[2]
+        botF.top  := low
+        botF.bot  := high[2]
+        botF.left := bar_index - 2
+        botF.ok   := true
+        if showSFvg
+            drawZone(botF, bullFvgCol, "Bottom FVG")
+    // Top FVG: first bearish gap after the session high
+    if not topF.ok and bar_index - 2 >= sHiB and high < low[2]
+        topF.top  := low[2]
+        topF.bot  := high
+        topF.left := bar_index - 2
+        topF.ok   := true
+        if showSFvg
+            drawZone(topF, bearFvgCol, "Top FVG")
+    // Breakers are marked once price closes through their body
+    if not botB.ok and not na(botB.top) and close > botB.top
+        botB.ok := true
+        if showSBB
+            drawZone(botB, bullBBCol, "Bull BB")
+    if not topB.ok and not na(topB.bot) and close < topB.bot
+        topB.ok := true
+        if showSBB
+            drawZone(topB, bearBBCol, "Bear BB")
+    // Zones are extended only while the session runs
+    if not na(botF.bx)
+        botF.bx.set_right(bar_index)
+    if not na(topF.bx)
+        topF.bx.set_right(bar_index)
+    if not na(botB.bx)
+        botB.bx.set_right(bar_index)
+    if not na(topB.bx)
+        topB.bx.set_right(bar_index)
 
 // ───────────────────────────── PLAN DRAWING HELPERS ─────────────────────────────
 setPlanX(Plan p, int x) =>
@@ -301,12 +411,8 @@ setPlanX(Plan p, int x) =>
         p.tS.set_x(x)
 
 setZonesRight(Plan p, int x) =>
-    if not na(p.zF)
-        p.zF.set_right(x)
     if not na(p.zO)
         p.zO.set_right(x)
-    if not na(p.zB)
-        p.zB.set_right(x)
 
 removePlan(Plan p) =>
     line.delete(p.lE)
@@ -315,9 +421,7 @@ removePlan(Plan p) =>
     label.delete(p.tE)
     label.delete(p.tT)
     label.delete(p.tS)
-    box.delete(p.zF)
     box.delete(p.zO)
-    box.delete(p.zB)
 
 greyPlan(Plan p) =>
     color g = #787B86
@@ -492,9 +596,7 @@ if bull.state == 1 and bar_index > bull.extBar
         bull.state  := 2
         bull.mss    := lvB
         bull.mssBar := bar_index
-        if showMSS
-            line.new(pbB, lvB, bar_index, lvB, color = mssCol, style = line.style_solid, width = 1)
-            label.new(int(math.round((pbB + bar_index) / 2)), lvB, "MSS", style = label.style_label_down, color = NO_COL, textcolor = mssCol, size = size.tiny)
+        bull.mssPiv := pbB
 
 if bear.state == 1 and bar_index > bear.extBar
     [lvS, pbS] = findMss(iLo, bear.extBar, bear.ext, false)
@@ -502,9 +604,7 @@ if bear.state == 1 and bar_index > bear.extBar
         bear.state  := 2
         bear.mss    := lvS
         bear.mssBar := bar_index
-        if showMSS
-            line.new(pbS, lvS, bar_index, lvS, color = mssCol, style = line.style_solid, width = 1)
-            label.new(int(math.round((pbS + bar_index) / 2)), lvS, "MSS", style = label.style_label_up, color = NO_COL, textcolor = mssCol, size = size.tiny)
+        bear.mssPiv := pbS
 
 // MSS setups expire if the swing is broken or the FVG did not complete in time
 if bull.state == 2 and (low < bull.ext or bar_index - bull.mssBar > fvgGrace)
@@ -514,22 +614,13 @@ if bear.state == 2 and (high > bear.ext or bar_index - bear.mssBar > fvgGrace)
 
 // ───────────────────────────── SETUP BUILDER ─────────────────────────────
 // dir = 1 buy / -1 sell.  ext / extBar = sweep swing low (buy) or swing high (sell).
+// The sweep swing must be the session bottom (buy) / top (sell); the FVG and breaker
+// used are the ones formed from that session extreme.
 calcPlan(int dir, float ext, int extBar) =>
-    int extOff = bar_index - extBar
-
-    // FVG inside the displacement leg (from the sweep swing to now) — nearest one
-    bool  fOk  = false
-    float fTop = na
-    float fBot = na
-    int   fBar = na
-    if extOff >= 2
-        for k = 0 to extOff - 2
-            if dir == 1 ? low[k] > high[k + 2] : high[k] < low[k + 2]
-                fOk  := true
-                fTop := dir == 1 ? low[k] : low[k + 2]
-                fBot := dir == 1 ? high[k + 2] : high[k]
-                fBar := bar_index - k - 2
-                break
+    int  extOff    = bar_index - extBar
+    Zone f         = dir == 1 ? botF : topF
+    Zone z         = dir == 1 ? botB : topB
+    bool atExtreme = dir == 1 ? ext <= sLo : ext >= sHi
 
     // Order block: opposite candle closest to the sweep extreme (inside the session)
     bool  oOk  = false
@@ -546,46 +637,15 @@ calcPlan(int dir, float ext, int extBar) =>
             oBot := low[k]
             oBar := bar_index - k
 
-    // Breaker block: last BULLISH candle (buy) / BEARISH candle (sell) before the sweep
-    // extreme, only inside the current session, body to body, and broken by the MSS.
-    bool  bOk   = false
-    float bTop  = na
-    float bBot  = na
-    int   bFrom = na
-    int   first = -1
-    for k = extOff + 1 to extOff + bbLook
-        if time[k] < sT0
-            break
-        if dir == 1 ? close[k] > open[k] : close[k] < open[k]
-            first := k
-            break
-    if first >= 0
-        int last = first
-        if bbMode == "Group body to body"
-            while last + 1 <= extOff + bbLook and time[last + 1] >= sT0 and (dir == 1 ? close[last + 1] > open[last + 1] : close[last + 1] < open[last + 1])
-                last += 1
-        float t = math.max(open[first], close[first])
-        float b = math.min(open[first], close[first])
-        if last > first
-            for k = first + 1 to last
-                t := math.max(t, open[k], close[k])
-                b := math.min(b, open[k], close[k])
-        if dir == 1 ? close > t : close < b
-            bOk   := true
-            bTop  := t
-            bBot  := b
-            bFrom := bar_index - last
-
-    // Entry: breaker body if present, otherwise FVG midpoint
-    bool   rulesOk = (not reqFVG or fOk) and (not reqOBBB or oOk or bOk)
+    bool   rulesOk = atExtreme and (not reqFVG or f.ok) and (not reqOBBB or oOk or z.ok)
     float  entry   = na
     string src     = ""
-    if bOk
-        entry := bbEntryMd == "Body midpoint" ? (bTop + bBot) / 2 : dir == 1 ? bTop : bBot
+    if entryMode == "Breaker body, else session FVG 50%" and z.ok
+        entry := bbEntryMd == "Body midpoint" ? (z.top + z.bot) / 2 : dir == 1 ? z.top : z.bot
         src   := "Breaker"
-    else if fOk
-        entry := (fTop + fBot) / 2
-        src   := "FVG 50%"
+    else if f.ok
+        entry := (f.top + f.bot) / 2
+        src   := dir == 1 ? "Bottom FVG 50%" : "Top FVG 50%"
 
     bool  ok = false
     float sl = na
@@ -599,7 +659,7 @@ calcPlan(int dir, float ext, int extBar) =>
         float risk   = riskMd == "Points" ? dist / PT : dist * syminfo.pointvalue * QTY
         bool  sideOk = dir == 1 ? (entry < close and sl < entry) : (entry > close and sl > entry)
         ok := sideOk and risk <= maxRisk * (1 + 1e-9) + 1e-9
-    [ok, entry, sl, tp, src, fOk, fTop, fBot, fBar, oOk, oTop, oBot, oBar, bOk, bTop, bBot, bFrom]
+    [ok, entry, sl, tp, src, oOk, oTop, oBot, oBar]
 
 // ───────────────────────────── ARM A NEW TRADE ─────────────────────────────
 bool sessFree = sessId == 1 ? not asiaDone : sessId == 2 ? not nyDone : false
@@ -608,7 +668,7 @@ bool canArm   = sessId != 0 and nextSess == sessId and strategy.position_size ==
 int  cdir     = bull.state == 2 ? 1 : bear.state == 2 ? -1 : 0
 
 if canArm and cdir != 0
-    [ok, entry, sl, tp, src, fOk, fTop, fBot, fBar, oOk, oTop, oBot, oBar, bOk, bTop, bBot, bFrom] = calcPlan(cdir, cdir == 1 ? bull.ext : bear.ext, cdir == 1 ? bull.extBar : bear.extBar)
+    [ok, entry, sl, tp, src, oOk, oTop, oBot, oBar] = calcPlan(cdir, cdir == 1 ? bull.ext : bear.ext, cdir == 1 ? bull.extBar : bear.extBar)
     if ok
         pend := Plan.new(dir = cdir, entry = entry, sl = sl, tp = tp, src = src, bar = bar_index, sess = sessId)
         // alert_message / alert_profit / alert_loss are used by "Order fills only" alerts (instant on fill)
@@ -626,6 +686,13 @@ if canArm and cdir != 0
         if alPlaced
             alert(alertMsg("ORDER PLACED (" + src + ")", cdir, entry, sl, tp, entry), alert.freq_all)
 
+        // MSS line only for the setup that is traded (internal swings are never drawn)
+        if showMSS
+            Side sd = cdir == 1 ? bull : bear
+            line.new(sd.mssPiv, sd.mss, sd.mssBar, sd.mss, color = mssCol, style = line.style_solid, width = 1)
+            label.new(int(math.round((sd.mssPiv + sd.mssBar) / 2)), sd.mss, "MSS", style = cdir == 1 ? label.style_label_down : label.style_label_up,
+                 color = NO_COL, textcolor = mssCol, size = size.tiny)
+
         // Entry / TP / SL — lines + price text only (no boxes)
         if showLvls
             string side  = cdir == 1 ? "BUY" : "SELL"
@@ -638,17 +705,10 @@ if canArm and cdir != 0
             pend.tT := label.new(x2, tp, "TP " + fmt(tp) + "  (" + str.tostring(tpPts, "#.##") + " pts)", style = label.style_label_left, color = NO_COL, textcolor = tpCol, size = size.small)
             pend.tS := label.new(x2, sl, "SL " + fmt(sl) + "  (" + str.tostring(slPts, "#.##") + " pts)", style = label.style_label_left, color = NO_COL, textcolor = slCol, size = size.small)
 
-        // Zones of this setup — drawn only inside the session
-        if showZones
-            if fOk
-                pend.zF := box.new(fBar, fTop, bar_index, fBot, border_color = fvgCol, bgcolor = color.new(fvgCol, 85),
-                     text = "FVG", text_color = fvgCol, text_size = size.tiny, text_halign = text.align_right, text_valign = text.align_center)
-            if oOk
-                pend.zO := box.new(oBar, oTop, bar_index, oBot, border_color = obCol, bgcolor = color.new(obCol, 88),
-                     text = "OB", text_color = obCol, text_size = size.tiny, text_halign = text.align_right, text_valign = text.align_center)
-            if bOk
-                pend.zB := box.new(bFrom, bTop, bar_index, bBot, border_color = bbCol, bgcolor = color.new(bbCol, 80),
-                     text = "BB", text_color = bbCol, text_size = size.tiny, text_halign = text.align_right, text_valign = text.align_center)
+        // Order block of this setup — drawn only inside the session
+        if showZones and oOk
+            pend.zO := box.new(oBar, oTop, bar_index, oBot, border_color = obCol, bgcolor = color.new(obCol, 88),
+                 text = "OB", text_color = obCol, text_size = size.tiny, text_halign = text.align_right, text_valign = text.align_center)
 
 // Keep the active plan's drawings moving with price
 if pend.dir != 0
@@ -658,7 +718,7 @@ if pend.dir != 0
 
 // ───────────────────────────── DASHBOARD ─────────────────────────────
 string dashPos = dashPosIn == "Top Left" ? position.top_left : dashPosIn == "Bottom Right" ? position.bottom_right : dashPosIn == "Bottom Left" ? position.bottom_left : position.top_right
-var table dash = table.new(dashPos, 2, 13, bgcolor = color.new(#0E1117, 10), frame_color = color.new(#787B86, 50), frame_width = 1, border_color = color.new(#787B86, 80), border_width = 1)
+var table dash = table.new(dashPos, 2, 15, bgcolor = color.new(#0E1117, 10), frame_color = color.new(#787B86, 50), frame_width = 1, border_color = color.new(#787B86, 80), border_width = 1)
 
 dRow(int r, string k, string v, color vc) =>
     table.cell(dash, 0, r, k, text_color = #B2B5BE, text_size = size.small, text_halign = text.align_left)
@@ -680,4 +740,6 @@ if showDash and barstate.islast
     dRow(9,  "Session", sessName(sessId), sessId == 0 ? #787B86 : sessColor(sessId))
     dRow(10, "Trades today", str.tostring(tradesToday) + " / " + str.tostring(maxDay), tradesToday >= maxDay ? #FF5252 : W)
     dRow(11, "Asia / NY", (asiaDone ? "done" : "open") + " / " + (nyDone ? "done" : "open"), W)
-    dRow(12, "Status", status, W)
+    dRow(12, "Entry", entryMode, W)
+    dRow(13, "Session FVG", "Bottom " + (botF.ok ? "✓" : "–") + "  ·  Top " + (topF.ok ? "✓" : "–") + "   BB: Bull " + (botB.ok ? "✓" : "–") + " · Bear " + (topB.ok ? "✓" : "–"), W)
+    dRow(14, "Status", status, W)

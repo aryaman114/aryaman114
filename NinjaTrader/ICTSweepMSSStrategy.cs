@@ -4,7 +4,9 @@
 //
 //  Chart     : 5 minute
 //  Sessions  : Asia + New York only (1 trade per session, max 2 trades per day)
-//  Entry     : Limit at breaker body (if present)  •  else FVG midpoint
+//  FVGs      : only 2 per session — first FVG after the session LOW (buys) / HIGH (sells)
+//  Entry     : Limit at the midpoint of that session FVG (option: breaker body first)
+//  BSL / SSL : major swings only (internal swings are not drawn)
 //  Stop      : Sweep swing low / high, capped at 15 points
 //  Target    : 15 points  •  optional breakeven after +10 points
 //
@@ -32,6 +34,7 @@ public enum ICTProfile      { Auto, XAUUSD, MGC }
 public enum ICTRiskMode     { Points, Currency }
 public enum ICTBreakerMode  { ContinuationCandle, GroupBodyToBody }
 public enum ICTBreakerEntry { BodyEdge, BodyMidpoint }
+public enum ICTEntryMode    { SessionFVG, BreakerThenSessionFVG }
 public enum ICTSweptLines   { StopAtSweep, KeepExtending, Delete }
 
 namespace NinjaTrader.NinjaScript.Strategies
@@ -41,7 +44,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         #region Internal types
         private class Liq  { public double Price; public int StartBar; public string Tag; }
         private class Piv  { public double Price; public int Bar; }
-        private class Side { public int State; public double Ext; public int ExtBar; public double Mss; public int MssBar; }
+        private class Side { public int State; public double Ext; public int ExtBar; public double Mss; public int MssBar, MssPiv; }
+        private class Zone { public double Top = double.NaN, Bot = double.NaN; public int Left; public bool Ok; public string Tag = ""; }
 
         private class Plan
         {
@@ -50,9 +54,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             public string Src = "";
             public bool   Filled, Be, Cancelling, Done;
             public string Result = "";
-            public bool   HasF, HasO, HasB;
-            public double FTop, FBot, OTop, OBot, BTop, BBot;
-            public int    FBar, OBar, BBar;
+            public bool   HasO;
+            public double OTop, OBot;
+            public int    OBar;
         }
         #endregion
 
@@ -75,6 +79,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // session tracking
         private int      prevSess, sessStartBar = -1, sHiBar, sLoBar, curSess;
+        private Zone     botF = new Zone(), topF = new Zone(), botB = new Zone(), topB = new Zone();
         private double   sHi, sLo;
         private string   sBoxTag = "";
         private DateTime curDay = DateTime.MinValue;
@@ -93,9 +98,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         private readonly Brush bslBr   = Brushes.DarkOrange;
         private readonly Brush sslBr   = Brushes.DeepSkyBlue;
         private readonly Brush mssBr   = Brushes.DeepPink;
-        private readonly Brush fvgBr   = Brushes.MediumPurple;
-        private readonly Brush obBr    = Brushes.DodgerBlue;
-        private readonly Brush bbBr    = Brushes.Goldenrod;
+        private readonly Brush bullFvgBr = Brushes.MediumSeaGreen;
+        private readonly Brush bearFvgBr = Brushes.IndianRed;
+        private readonly Brush bullBBBr  = Brushes.Goldenrod;
+        private readonly Brush bearBBBr  = Brushes.MediumSlateBlue;
+        private readonly Brush obBr      = Brushes.DodgerBlue;
         private readonly Brush entBr   = Brushes.RoyalBlue;
         private readonly Brush tpBr    = Brushes.LimeGreen;
         private readonly Brush slBr    = Brushes.Red;
@@ -157,9 +164,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DayResetHour    = 18;
 
                 // 5) Setup
-                LiqLen               = 5;
+                LiqLen               = 20;
                 UseSessionLiquidity  = true;
-                MaxLiqLines          = 8;
+                MaxLiqLines          = 4;
                 SweepInSession       = true;
                 MssLen               = 2;
                 MssWindow            = 20;
@@ -169,6 +176,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BreakerLookback      = 30;
                 BreakerMode          = ICTBreakerMode.ContinuationCandle;
                 BreakerEntryLevel    = ICTBreakerEntry.BodyEdge;
+                EntryMode            = ICTEntryMode.SessionFVG;
                 SlBufferPts          = 0;
                 PendingExpiryBars    = 24;
                 CancelIfTPFirst      = true;
@@ -186,6 +194,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 SweptLines     = ICTSweptLines.StopAtSweep;
                 ShowMSS        = true;
                 ShowZones      = true;
+                ShowSessionFVG = true;
+                ShowBreakers   = true;
                 ShowLevels     = true;
                 KeepCancelled  = false;
                 ShowDashboard  = true;
@@ -383,55 +393,75 @@ namespace NinjaTrader.NinjaScript.Strategies
             Draw.Text(this, id + "St", false, lTxt, 0, p.Sl,    0, lB, font, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
         }
 
-        // Zones are only extended while the session of the setup is running
+        // Order block of the traded setup — only extended while its session is running
         private void DrawZones(Plan p)
         {
-            if (!ShowZones || p == null) return;
+            if (!ShowZones || p == null || !p.HasO) return;
             string id = "P" + p.Id;
-            if (p.HasF)
+            Draw.Rectangle(this, id + "O", false, CurrentBar - p.OBar, p.OTop, 0, p.OBot, obBr, obBr, 12);
+            Draw.Text(this, id + "Ot", false, "OB", CurrentBar - p.OBar, (p.OTop + p.OBot) / 2, 0, obBr, font, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
+        }
+
+        // ── Session FVGs (bottom / top) and breaker blocks ──
+        private Zone NewZone(string kind) { return new Zone { Tag = kind + (++tagSeq) }; }
+
+        private void ResetZone(Zone z)
+        {
+            if (!string.IsNullOrEmpty(z.Tag))
             {
-                Draw.Rectangle(this, id + "F", false, CurrentBar - p.FBar, p.FTop, 0, p.FBot, fvgBr, fvgBr, 15);
-                Draw.Text(this, id + "Ft", false, "FVG", CurrentBar - p.FBar, (p.FTop + p.FBot) / 2, 0, fvgBr, font, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
+                RemoveDrawObject(z.Tag);
+                RemoveDrawObject(z.Tag + "t");
             }
-            if (p.HasO)
+            z.Top = double.NaN; z.Bot = double.NaN; z.Ok = false;
+        }
+
+        private void DrawSessZone(Zone z, Brush b, string txt, bool show)
+        {
+            if (!show || !z.Ok || string.IsNullOrEmpty(z.Tag)) return;
+            Draw.Rectangle(this, z.Tag, false, CurrentBar - z.Left, z.Top, 0, z.Bot, b, b, 18);
+            Draw.Text(this, z.Tag + "t", false, txt, CurrentBar - z.Left, (z.Top + z.Bot) / 2, 0, b, font, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
+        }
+
+        // Breaker candidate before the current bar (the bar that just made the session extreme):
+        // last bullish (dir 1) / bearish (dir -1) candle, inside the session, body to body.
+        private void SetBreaker(Zone z, int dir)
+        {
+            int maxK  = Math.Min(CurrentBar - sessStartBar, BreakerLookback);
+            int first = -1;
+            for (int k = 1; k <= maxK; k++)
+                if (dir == 1 ? Close[k] > Open[k] : Close[k] < Open[k]) { first = k; break; }
+            if (first < 0) return;
+            int last = first;
+            if (BreakerMode == ICTBreakerMode.GroupBodyToBody)
+                while (last + 1 <= maxK && (dir == 1 ? Close[last + 1] > Open[last + 1] : Close[last + 1] < Open[last + 1]))
+                    last++;
+            double t = double.MinValue, b = double.MaxValue;
+            for (int k = first; k <= last; k++)
             {
-                Draw.Rectangle(this, id + "O", false, CurrentBar - p.OBar, p.OTop, 0, p.OBot, obBr, obBr, 12);
-                Draw.Text(this, id + "Ot", false, "OB", CurrentBar - p.OBar, (p.OTop + p.OBot) / 2, 0, obBr, font, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
+                t = Math.Max(t, Math.Max(Open[k], Close[k]));
+                b = Math.Min(b, Math.Min(Open[k], Close[k]));
             }
-            if (p.HasB)
-            {
-                Draw.Rectangle(this, id + "B", false, CurrentBar - p.BBar, p.BTop, 0, p.BBot, bbBr, bbBr, 20);
-                Draw.Text(this, id + "Bt", false, "BB", CurrentBar - p.BBar, (p.BTop + p.BBot) / 2, 0, bbBr, font, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
-            }
+            z.Top = t; z.Bot = b; z.Left = CurrentBar - last;
         }
 
         private void RemovePlan(Plan p)
         {
             string id = "P" + p.Id;
-            foreach (string s in new[] { "E", "T", "S", "Et", "Tt", "St", "F", "O", "B", "Ft", "Ot", "Bt" })
+            foreach (string s in new[] { "E", "T", "S", "Et", "Tt", "St", "O", "Ot" })
                 RemoveDrawObject(id + s);
         }
         #endregion
 
         #region Setup builder
+        // The sweep swing must be the session bottom (buy) / top (sell); the FVG and breaker
+        // used are the ones formed from that session extreme.
         private Plan CalcPlan(int dir, Side s)
         {
-            int  extOff = CurrentBar - s.ExtBar;
-            Plan p      = new Plan { Dir = dir };
-
-            // FVG inside the MSS leg (sweep swing → now) — nearest one
-            for (int k = 0; k <= extOff - 2; k++)
-            {
-                bool gap = dir == 1 ? Low[k] > High[k + 2] : High[k] < Low[k + 2];
-                if (gap)
-                {
-                    p.HasF = true;
-                    p.FTop = dir == 1 ? Low[k] : Low[k + 2];
-                    p.FBot = dir == 1 ? High[k + 2] : High[k];
-                    p.FBar = CurrentBar - k - 2;
-                    break;
-                }
-            }
+            int  extOff    = CurrentBar - s.ExtBar;
+            Zone f         = dir == 1 ? botF : topF;
+            Zone z         = dir == 1 ? botB : topB;
+            bool atExtreme = dir == 1 ? s.Ext <= sLo : s.Ext >= sHi;
+            Plan p         = new Plan { Dir = dir };
 
             // Order block: opposite candle closest to the sweep extreme, inside the session
             for (int k = 0; k <= extOff + 3 && k <= CurrentBar; k++)
@@ -447,50 +477,19 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
             }
 
-            // Breaker: last BULLISH candle (buy) / BEARISH candle (sell) before the sweep extreme,
-            // only after the session start, body to body, and broken by the MSS close.
-            int first = -1;
-            int maxK  = Math.Min(extOff + BreakerLookback, CurrentBar);
-            for (int k = extOff + 1; k <= maxK; k++)
-            {
-                if (CurrentBar - k < sessStartBar) break;
-                if (dir == 1 ? Close[k] > Open[k] : Close[k] < Open[k]) { first = k; break; }
-            }
-            if (first >= 0)
-            {
-                int last = first;   // "first" = the most recent candle of the run = continuation candle
-                if (BreakerMode == ICTBreakerMode.GroupBodyToBody)
-                    while (last + 1 <= maxK && CurrentBar - (last + 1) >= sessStartBar
-                           && (dir == 1 ? Close[last + 1] > Open[last + 1] : Close[last + 1] < Open[last + 1]))
-                        last++;
-                double t = double.MinValue, b = double.MaxValue;
-                for (int k = first; k <= last; k++)
-                {
-                    t = Math.Max(t, Math.Max(Open[k], Close[k]));
-                    b = Math.Min(b, Math.Min(Open[k], Close[k]));
-                }
-                if (dir == 1 ? Close[0] > t : Close[0] < b)
-                {
-                    p.HasB = true;
-                    p.BTop = t;
-                    p.BBot = b;
-                    p.BBar = CurrentBar - last;
-                }
-            }
-
-            if ((RequireFVG && !p.HasF) || (RequireOBorBB && !p.HasO && !p.HasB))
+            if (!atExtreme || (RequireFVG && !f.Ok) || (RequireOBorBB && !p.HasO && !z.Ok))
                 return null;
 
             double entry;
-            if (p.HasB)
+            if (EntryMode == ICTEntryMode.BreakerThenSessionFVG && z.Ok)
             {
-                entry = BreakerEntryLevel == ICTBreakerEntry.BodyMidpoint ? (p.BTop + p.BBot) / 2 : dir == 1 ? p.BTop : p.BBot;
+                entry = BreakerEntryLevel == ICTBreakerEntry.BodyMidpoint ? (z.Top + z.Bot) / 2 : dir == 1 ? z.Top : z.Bot;
                 p.Src = "Breaker";
             }
-            else if (p.HasF)
+            else if (f.Ok)
             {
-                entry = (p.FTop + p.FBot) / 2;
-                p.Src = "FVG 50%";
+                entry = (f.Top + f.Bot) / 2;
+                p.Src = dir == 1 ? "Bottom FVG 50%" : "Top FVG 50%";
             }
             else
                 return null;
@@ -549,11 +548,33 @@ namespace NinjaTrader.NinjaScript.Strategies
                 sHi = High[0]; sLo = Low[0];
                 sHiBar = sLoBar = sessStartBar = CurrentBar;
                 sBoxTag = "Sess" + (++tagSeq);
+                botF = NewZone("BotFVG"); topF = NewZone("TopFVG");
+                botB = NewZone("BullBB"); topB = NewZone("BearBB");
             }
             else if (sessId != 0)
             {
-                if (High[0] > sHi) { sHi = High[0]; sHiBar = CurrentBar; }
-                if (Low[0]  < sLo) { sLo = Low[0];  sLoBar = CurrentBar; }
+                // a new session high / low resets the top / bottom FVG and breaker
+                if (High[0] > sHi) { sHi = High[0]; sHiBar = CurrentBar; ResetZone(topF); ResetZone(topB); SetBreaker(topB, -1); }
+                if (Low[0]  < sLo) { sLo = Low[0];  sLoBar = CurrentBar; ResetZone(botF); ResetZone(botB); SetBreaker(botB, 1); }
+            }
+
+            // ── only 2 FVGs per session + breaker blocks (inside the session only)
+            if (sessId != 0)
+            {
+                // Bottom FVG: first bullish gap after the session low
+                if (!botF.Ok && CurrentBar - 2 >= sLoBar && Low[0] > High[2])
+                { botF.Top = Low[0]; botF.Bot = High[2]; botF.Left = CurrentBar - 2; botF.Ok = true; }
+                // Top FVG: first bearish gap after the session high
+                if (!topF.Ok && CurrentBar - 2 >= sHiBar && High[0] < Low[2])
+                { topF.Top = Low[2]; topF.Bot = High[0]; topF.Left = CurrentBar - 2; topF.Ok = true; }
+                // Breakers are marked once a candle closes through their body
+                if (!botB.Ok && !double.IsNaN(botB.Top) && Close[0] > botB.Top) botB.Ok = true;
+                if (!topB.Ok && !double.IsNaN(topB.Bot) && Close[0] < topB.Bot) topB.Ok = true;
+
+                DrawSessZone(botF, bullFvgBr, "Bottom FVG", ShowSessionFVG);
+                DrawSessZone(topF, bearFvgBr, "Top FVG",    ShowSessionFVG);
+                DrawSessZone(botB, bullBBBr,  "Bull BB",    ShowBreakers);
+                DrawSessZone(topB, bearBBBr,  "Bear BB",    ShowBreakers);
             }
             if (ShowSessions && sessId != 0)
             {
@@ -647,13 +668,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Piv pv = FindMss(iHi, bull.ExtBar, bull.Ext, true);
                 if (pv != null && Close[0] > pv.Price)
                 {
-                    bull.State = 2; bull.Mss = pv.Price; bull.MssBar = CurrentBar;
-                    if (ShowMSS)
-                    {
-                        string tg = "MSS" + (++tagSeq);
-                        Draw.Line(this, tg, false, CurrentBar - pv.Bar, pv.Price, 0, pv.Price, mssBr, DashStyleHelper.Solid, 1);
-                        Draw.Text(this, tg + "t", false, "MSS", (CurrentBar - pv.Bar) / 2, pv.Price, 8, mssBr, font, TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
-                    }
+                    bull.State = 2; bull.Mss = pv.Price; bull.MssBar = CurrentBar; bull.MssPiv = pv.Bar;
                 }
             }
             if (bear.State == 1 && CurrentBar > bear.ExtBar)
@@ -661,13 +676,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Piv pv = FindMss(iLo, bear.ExtBar, bear.Ext, false);
                 if (pv != null && Close[0] < pv.Price)
                 {
-                    bear.State = 2; bear.Mss = pv.Price; bear.MssBar = CurrentBar;
-                    if (ShowMSS)
-                    {
-                        string tg = "MSS" + (++tagSeq);
-                        Draw.Line(this, tg, false, CurrentBar - pv.Bar, pv.Price, 0, pv.Price, mssBr, DashStyleHelper.Solid, 1);
-                        Draw.Text(this, tg + "t", false, "MSS", (CurrentBar - pv.Bar) / 2, pv.Price, -8, mssBr, font, TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
-                    }
+                    bear.State = 2; bear.Mss = pv.Price; bear.MssBar = CurrentBar; bear.MssPiv = pv.Bar;
                 }
             }
 
@@ -698,6 +707,16 @@ namespace NinjaTrader.NinjaScript.Strategies
                     else           { entryOrder = EnterShortLimit(0, true, qty, p.Entry, S_ID); bear.State = 0; }
 
                     Notify(AlertPlaced, "ORDER PLACED (" + p.Src + ")", p, p.Entry);
+
+                    // MSS line only for the traded setup (internal swings are never drawn)
+                    if (ShowMSS)
+                    {
+                        Side sd = cdir == 1 ? bull : bear;
+                        string tg = "MSS" + (++tagSeq);
+                        int a = CurrentBar - sd.MssPiv, b = CurrentBar - sd.MssBar;
+                        Draw.Line(this, tg, false, a, sd.Mss, b, sd.Mss, mssBr, DashStyleHelper.Solid, 1);
+                        Draw.Text(this, tg + "t", false, "MSS", (a + b) / 2, sd.Mss, cdir == 1 ? 8 : -8, mssBr, font, TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
+                    }
                 }
             }
 
@@ -803,6 +822,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 + "Size       : " + N(lots) + (useM ? " contract" : " lot") + "  (qty " + qty + ")\n"
                 + "Session    : " + SessName(curSess) + "\n"
                 + "Trades     : " + tradesToday + " / " + MaxTradesPerDay + "   Asia " + (asiaDone ? "done" : "open") + " · NY " + (nyDone ? "done" : "open") + "\n"
+                + "Entry      : " + (EntryMode == ICTEntryMode.SessionFVG ? "Session FVG 50%" : "Breaker, else session FVG 50%") + "\n"
+                + "Session FVG: Bottom " + (botF.Ok ? "✓" : "–") + " · Top " + (topF.Ok ? "✓" : "–")
+                + "   BB: Bull " + (botB.Ok ? "✓" : "–") + " · Bear " + (topB.Ok ? "✓" : "–") + "\n"
                 + "Status     : " + status;
 
             Draw.TextFixed(this, "ictDash", txt, TextPosition.TopRight, Brushes.White, new SimpleFont("Consolas", 11),
@@ -911,8 +933,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int DayResetHour { get; set; }
 
         // 5) Setup
-        [NinjaScriptProperty, Range(2, 50)]
-        [Display(Name = "BSL / SSL swing strength", GroupName = "5) Setup rules", Order = 1)]
+        [NinjaScriptProperty, Range(5, 100)]
+        [Display(Name = "Major swing strength (BSL / SSL)", Description = "Only major swings are drawn: bars needed on each side. 20 on 5 min = 100 minutes.", GroupName = "5) Setup rules", Order = 1)]
         public int LiqLen { get; set; }
 
         [NinjaScriptProperty]
@@ -940,7 +962,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int FvgGrace { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Require FVG", GroupName = "5) Setup rules", Order = 8)]
+        [Display(Name = "Require session FVG (from session top / bottom)", GroupName = "5) Setup rules", Order = 8)]
         public bool RequireFVG { get; set; }
 
         [NinjaScriptProperty]
@@ -956,8 +978,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         public ICTBreakerMode BreakerMode { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Breaker entry level", GroupName = "5) Setup rules", Order = 12)]
+        [Display(Name = "Breaker entry level (if breaker entry is used)", GroupName = "5) Setup rules", Order = 12)]
         public ICTBreakerEntry BreakerEntryLevel { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Entry", Description = "SessionFVG: midpoint of the FVG from the session bottom (buy) / top (sell). BreakerThenSessionFVG: confirmed breaker body first.", GroupName = "5) Setup rules", Order = 16)]
+        public ICTEntryMode EntryMode { get; set; }
 
         [NinjaScriptProperty, Range(0, double.MaxValue)]
         [Display(Name = "Extra SL buffer (points)", GroupName = "5) Setup rules", Order = 13)]
@@ -1001,11 +1027,17 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Swept BSL / SSL lines", GroupName = "7) Visuals", Order = 4)]
         public ICTSweptLines SweptLines { get; set; }
 
-        [Display(Name = "MSS line", GroupName = "7) Visuals", Order = 5)]
+        [Display(Name = "MSS line (traded setups only)", GroupName = "7) Visuals", Order = 5)]
         public bool ShowMSS { get; set; }
 
-        [Display(Name = "FVG / OB / Breaker of traded setup", GroupName = "7) Visuals", Order = 6)]
+        [Display(Name = "Order block of traded setup", GroupName = "7) Visuals", Order = 6)]
         public bool ShowZones { get; set; }
+
+        [Display(Name = "Session FVGs (top & bottom)", GroupName = "7) Visuals", Order = 10)]
+        public bool ShowSessionFVG { get; set; }
+
+        [Display(Name = "Breaker blocks (in session)", GroupName = "7) Visuals", Order = 11)]
+        public bool ShowBreakers { get; set; }
 
         [Display(Name = "Entry / TP / SL price text", GroupName = "7) Visuals", Order = 7)]
         public bool ShowLevels { get; set; }
