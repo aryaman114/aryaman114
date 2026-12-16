@@ -33,3 +33,26 @@ TradingView **Pine Script v6** strategy: [`ICT_Sweep_MSS_Strategy.pine`](ICT_Swe
 
 ## Point size
 By default **1 point = 1.00 price** for both instruments (2650.00 → 2651.00 = 1 point). If you count gold in pips (0.10) or MT5 points (0.01), change *Point size* in the XAUUSD / MGC settings groups.
+
+## Alerts (entry, TP, SL)
+Settings group **8) Alerts** turns each alert on or off:
+
+| Alert | When it fires |
+|---|---|
+| Entry order placed | MSS confirmed and the limit order is set (shows entry / SL / TP) |
+| Entry filled | The limit order is filled |
+| TP hit | Trade closed at target |
+| SL hit | Trade closed at stop (also breakeven stop and session-end close) |
+| SL moved to breakeven | Price reached +10 points and the stop moved to entry |
+| Unfilled entry cancelled | Off by default |
+
+**Message format:** *Text* (for phone and e-mail) or *JSON* (for webhooks and trade bots):
+`{"symbol":"XAUUSD","event":"TP HIT","side":"BUY","entry":2650.25,"sl":2635.25,"tp":2665.25,"price":2665.25,"qty":100}`
+
+**How to create the alert in TradingView**
+1. With the strategy on the 5-minute chart, open **Alerts → Create alert** (Alt + A).
+2. Condition: **ICT Sweep-MSS** → choose **alert() function calls only**.
+3. Set the expiry and notifications (app, e-mail, webhook URL), then click **Create**.
+
+These alerts fire when the 5-minute candle closes.
+*Optional, for instant fill alerts:* create a **second** alert with **Order fills only** and put `{{strategy.order.alert_message}}` in the message box. It fires the moment an entry, TP, SL or breakeven stop fills. Don't choose "Order fills and alert() function calls" in a single alert, because every fill would then be reported twice.

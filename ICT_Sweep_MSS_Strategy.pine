@@ -21,6 +21,7 @@ const string G_SES  = "4) Sessions"
 const string G_SET  = "5) Setup rules"
 const string G_TM   = "6) Trade management"
 const string G_VIS  = "7) Visuals"
+const string G_AL   = "8) Alerts"
 
 string profileIn = input.string("Auto", "Instrument profile", options = ["Auto", "XAUUSD", "MGC"], group = G_PROF,
      tooltip = "Auto: symbols containing MGC use the MGC settings. Everything else (XAUUSD, GOLD, GC…) uses the XAUUSD settings.")
@@ -107,6 +108,16 @@ color  slCol      = input.color(#FF1744, "SL",    inline = "lv", group = G_VIS)
 bool   keepCancel = input.bool(false, "Keep drawings of cancelled (unfilled) setups", group = G_VIS)
 bool   showDash   = input.bool(true, "Settings dashboard", group = G_VIS)
 string dashPosIn  = input.string("Top Right", "Dashboard position", options = ["Top Right", "Top Left", "Bottom Right", "Bottom Left"], group = G_VIS)
+
+// Alerts
+string alFormat = input.string("Text", "Alert message format", options = ["Text", "JSON"], group = G_AL,
+     tooltip = "Text: readable message for phone / e-mail.  JSON: {symbol, event, side, entry, sl, tp, price, qty} for webhooks / trade bots.")
+bool   alPlaced = input.bool(true,  "Entry order placed (limit set)", group = G_AL)
+bool   alEntry  = input.bool(true,  "Entry filled", group = G_AL)
+bool   alTP     = input.bool(true,  "TP hit", group = G_AL)
+bool   alSL     = input.bool(true,  "SL hit (also breakeven stop / session-end close)", group = G_AL)
+bool   alBE     = input.bool(true,  "SL moved to breakeven", group = G_AL)
+bool   alCancel = input.bool(false, "Unfilled entry cancelled", group = G_AL)
 
 // ───────────────────────────────── TYPES ─────────────────────────────────
 type Liq
@@ -319,6 +330,17 @@ greyPlan(Plan p) =>
         p.tS.set_textcolor(g)
         p.tE.set_text(p.tE.get_text() + "  · cancelled")
 
+// ───────────────────────────── ALERT MESSAGES ─────────────────────────────
+alertMsg(string evt, int dir, float entry, float sl, float tp, float price) =>
+    string side = dir == 1 ? "BUY" : "SELL"
+    string msg  = ""
+    if alFormat == "JSON"
+        msg := '{"symbol":"' + syminfo.ticker + '","event":"' + evt + '","side":"' + side + '","entry":' + fmt(entry) +
+             ',"sl":' + fmt(sl) + ',"tp":' + fmt(tp) + ',"price":' + fmt(price) + ',"qty":' + str.tostring(QTY) + '}'
+    else
+        msg := syminfo.ticker + " " + side + " — " + evt + " @ " + fmt(price) + "  |  Entry " + fmt(entry) + "  SL " + fmt(sl) + "  TP " + fmt(tp)
+    msg
+
 // ───────────────────────────── TRADE BOOKKEEPING ─────────────────────────────
 var Plan pend = Plan.new()
 
@@ -334,14 +356,26 @@ if gotFill and pend.dir != 0 and not pend.filled
         asiaDone := true
     else if pend.sess == 2
         nyDone := true
+    if alEntry
+        float fp = strategy.opentrades > 0 ? strategy.opentrades.entry_price(strategy.opentrades - 1) : strategy.closedtrades.entry_price(strategy.closedtrades - 1)
+        alert(alertMsg("ENTRY FILLED", pend.dir, pend.entry, pend.sl, pend.tp, fp), alert.freq_all)
 
 // 2) Trade finished → freeze its drawings and write the result
 if pend.dir != 0 and pend.filled and strategy.position_size == 0
     setPlanX(pend, bar_index)
     if sessId == pend.sess
         setZonesRight(pend, bar_index)
+    int    ci = strategy.closedtrades - 1
+    string ec = strategy.closedtrades.exit_comment(ci)
+    float  xp = strategy.closedtrades.exit_price(ci)
     if not na(pend.tE)
-        pend.tE.set_text(pend.tE.get_text() + "  →  " + strategy.closedtrades.exit_comment(strategy.closedtrades - 1))
+        pend.tE.set_text(pend.tE.get_text() + "  →  " + ec)
+    if ec == "TP"
+        if alTP
+            alert(alertMsg("TP HIT", pend.dir, pend.entry, pend.sl, pend.tp, xp), alert.freq_all)
+    else if alSL
+        string evt = ec == "SL" ? "SL HIT" : ec == "BE" ? "BREAKEVEN STOP HIT" : "CLOSED (" + ec + ")"
+        alert(alertMsg(evt, pend.dir, pend.entry, pend.sl, pend.tp, xp), alert.freq_all)
     pend := Plan.new()
 
 // 3) Breakeven: once price moves BE points in favour, stop goes to entry
@@ -349,18 +383,22 @@ if useBE and pend.dir != 0 and pend.filled and not pend.be and strategy.position
     float ep   = strategy.opentrades.entry_price(0)
     bool  trig = pend.dir == 1 ? high >= ep + BED : low <= ep - BED
     if trig
+        string aTP = alertMsg("TP HIT", pend.dir, pend.entry, ep, pend.tp, pend.tp)
+        string aBE = alertMsg("BREAKEVEN STOP HIT", pend.dir, pend.entry, ep, pend.tp, ep)
         if pend.dir == 1
-            strategy.exit(LX_ID, L_ID, stop = ep, limit = pend.tp, comment_loss = "BE", comment_profit = "TP")
+            strategy.exit(LX_ID, L_ID, stop = ep, limit = pend.tp, comment_loss = "BE", comment_profit = "TP", alert_loss = aBE, alert_profit = aTP)
         else
-            strategy.exit(SX_ID, S_ID, stop = ep, limit = pend.tp, comment_loss = "BE", comment_profit = "TP")
+            strategy.exit(SX_ID, S_ID, stop = ep, limit = pend.tp, comment_loss = "BE", comment_profit = "TP", alert_loss = aBE, alert_profit = aTP)
         pend.be := true
         pend.sl := ep
+        if alBE
+            alert(alertMsg("SL MOVED TO BREAKEVEN", pend.dir, pend.entry, ep, pend.tp, close), alert.freq_all)
         if not na(pend.tS)
             pend.tS.set_text(pend.tS.get_text() + "  → moved to BE " + fmt(ep))
 
 // 4) Optional close at session end
 if closeEnd and pend.dir != 0 and pend.filled and strategy.position_size != 0 and (sessId != pend.sess or nextSess != pend.sess)
-    strategy.close_all(comment = "Session end")
+    strategy.close_all(comment = "Session end", alert_message = alertMsg("CLOSED (Session end)", pend.dir, pend.entry, pend.sl, pend.tp, close))
 
 // 5) Unfilled entry: cancel on session end / expiry / TP reached first
 if pend.dir != 0 and not pend.filled
@@ -370,6 +408,9 @@ if pend.dir != 0 and not pend.filled
     if tpFirst or expired or outSess
         strategy.cancel(pend.dir == 1 ? L_ID : S_ID)
         strategy.cancel(pend.dir == 1 ? LX_ID : SX_ID)
+        if alCancel
+            string why = outSess ? "session end" : tpFirst ? "TP reached first" : "expired"
+            alert(alertMsg("ORDER CANCELLED (" + why + ")", pend.dir, pend.entry, pend.sl, pend.tp, close), alert.freq_all)
         if keepCancel
             greyPlan(pend)
             setPlanX(pend, bar_index)
@@ -570,14 +611,20 @@ if canArm and cdir != 0
     [ok, entry, sl, tp, src, fOk, fTop, fBot, fBar, oOk, oTop, oBot, oBar, bOk, bTop, bBot, bFrom] = calcPlan(cdir, cdir == 1 ? bull.ext : bear.ext, cdir == 1 ? bull.extBar : bear.extBar)
     if ok
         pend := Plan.new(dir = cdir, entry = entry, sl = sl, tp = tp, src = src, bar = bar_index, sess = sessId)
+        // alert_message / alert_profit / alert_loss are used by "Order fills only" alerts (instant on fill)
+        string aEn = alertMsg("ENTRY FILLED", cdir, entry, sl, tp, entry)
+        string aTP = alertMsg("TP HIT", cdir, entry, sl, tp, tp)
+        string aSL = alertMsg("SL HIT", cdir, entry, sl, tp, sl)
         if cdir == 1
-            strategy.entry(L_ID, strategy.long, qty = QTY, limit = entry, comment = "BUY")
-            strategy.exit(LX_ID, L_ID, stop = sl, limit = tp, comment_loss = "SL", comment_profit = "TP")
+            strategy.entry(L_ID, strategy.long, qty = QTY, limit = entry, comment = "BUY", alert_message = aEn)
+            strategy.exit(LX_ID, L_ID, stop = sl, limit = tp, comment_loss = "SL", comment_profit = "TP", alert_loss = aSL, alert_profit = aTP)
             bull.state := 0
         else
-            strategy.entry(S_ID, strategy.short, qty = QTY, limit = entry, comment = "SELL")
-            strategy.exit(SX_ID, S_ID, stop = sl, limit = tp, comment_loss = "SL", comment_profit = "TP")
+            strategy.entry(S_ID, strategy.short, qty = QTY, limit = entry, comment = "SELL", alert_message = aEn)
+            strategy.exit(SX_ID, S_ID, stop = sl, limit = tp, comment_loss = "SL", comment_profit = "TP", alert_loss = aSL, alert_profit = aTP)
             bear.state := 0
+        if alPlaced
+            alert(alertMsg("ORDER PLACED (" + src + ")", cdir, entry, sl, tp, entry), alert.freq_all)
 
         // Entry / TP / SL — lines + price text only (no boxes)
         if showLvls
