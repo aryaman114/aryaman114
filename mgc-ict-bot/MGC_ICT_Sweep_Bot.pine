@@ -12,7 +12,7 @@
 //         • Breaker Block   → consecutive same-colour candles (inside candles
 //                             skipped), zone marked body-to-body, limit order at the
 //                             edge so it fills when price touches the breaker
-//    3. Stop beyond the sweep extreme (or beyond the setup zone), target = R multiple
+//    3. Stop 15 points, target 15 points (1:1) — other stop/target modes in the inputs
 //    4. One order per session. Unfilled order is cancelled at session end.
 //
 //  Automation: create ONE alert on this strategy with condition
@@ -62,10 +62,13 @@ cancelIfTP  = input.bool(true, "Cancel pending order if price reaches TP before 
 reArm       = input.bool(false, "After that cancel, look for the next setup in the same session", group = grpE)
 
 grpR = "Risk & targets"
-slMode     = input.string("Session high/low", "Stop loss placement", options = ["Session high/low", "Sweep extreme", "Setup zone"], group = grpR,
+slMode     = input.string("Fixed points", "Stop loss placement", options = ["Fixed points", "Session high/low", "Sweep extreme", "Setup zone"], group = grpR,
      tooltip = "Session high/low: LONG stop below the low of the current session, SHORT stop above its high (high/low from the session open up to the entry candle).")
 slBufTicks = input.int(2, "Stop buffer (ticks)", minval = 0, group = grpR)
-rr         = input.float(2.0, "Take profit (R multiple)", minval = 0.5, step = 0.25, group = grpR)
+slPts      = input.float(15.0, "Fixed stop (points)  [15 pts = $150 per MGC]", minval = 0.1, step = 0.5, group = grpR)
+tpMode     = input.string("Fixed points", "Take profit", options = ["Fixed points", "R multiple"], group = grpR)
+tpPts      = input.float(15.0, "Fixed target (points)  [15 pts = $150 per MGC]", minval = 0.1, step = 0.5, group = grpR)
+rr         = input.float(2.0, "Target R multiple (when Take profit = R multiple)", minval = 0.5, step = 0.25, group = grpR)
 minRiskPts = input.float(1.0, "Min stop size (points)", minval = 0.0, step = 0.1, group = grpR)
 maxRiskPts = input.float(15.0, "Max stop size (points)  [15 pts = $150 per MGC]", minval = 0.1, step = 0.5, group = grpR)
 bigStop    = input.string("Cap at max", "If the stop is bigger than max", options = ["Cap at max", "Skip setup"], group = grpR,
@@ -495,14 +498,16 @@ if canArm
         int   zLeft = pick == "FVG" ? bar_index - 2 : candStart
         float ent   = math.round_to_mintick(pick == "FVG" ? (zTop + zBot) / 2 : (isL ? zTop : zBot))
         float buf   = slBufTicks * syminfo.mintick
-        float slRaw = slMode == "Session high/low" ? (isL ? sessLo - buf : sessHi + buf) :
+        float slRaw = slMode == "Fixed points" ? (isL ? ent - slPts : ent + slPts) :
+             slMode == "Session high/low" ? (isL ? sessLo - buf : sessHi + buf) :
              slMode == "Sweep extreme" ? (isL ? sweepExt - buf : sweepExt + buf) : (isL ? zBot - buf : zTop + buf)
         float sl    = math.round_to_mintick(slRaw)
         float risk  = isL ? ent - sl : sl - ent
         if risk > maxRiskPts and bigStop == "Cap at max"     // stop capped at max points (default 15 = $150 per contract)
             sl   := math.round_to_mintick(isL ? ent - maxRiskPts : ent + maxRiskPts)
             risk := isL ? ent - sl : sl - ent
-        float tp    = math.round_to_mintick(isL ? ent + rr * risk : ent - rr * risk)
+        float tpDist = tpMode == "Fixed points" ? tpPts : rr * risk
+        float tp    = math.round_to_mintick(isL ? ent + tpDist : ent - tpDist)
         int   q     = risk > 0 ? (sizeMode == "Fixed contracts" ? fixedQty : int(math.floor(riskUSD / (risk * syminfo.pointvalue)))) : 0
         q := math.min(q, maxQty)
         bool ok = risk > 0 and risk >= minRiskPts and risk <= maxRiskPts + syminfo.mintick and q >= 1
@@ -535,7 +540,7 @@ if canArm
             rewBox  := box.new(bar_index, math.max(ent, tp), bar_index, math.min(ent, tp),
                  border_color = color.new(colBuy, 60), bgcolor = color.new(colBuy, 85))
             label.new(bar_index, ent, (isL ? "BUY LIMIT " : "SELL LIMIT ") + fmt(ent) + "\nSL " + fmt(sl) + "   TP " + fmt(tp) +
-                 "\n" + str.tostring(q) + " x MGC  |  " + pick + "  |  " + str.tostring(rr) + "R",
+                 "\n" + str.tostring(q) + " x MGC  |  " + pick + "  |  1:" + str.tostring(risk > 0 ? tpDist / risk : 0, "#.##"),
                  style = label.style_label_right, color = color.new(isL ? colBuy : colSell, 10), textcolor = color.white, size = size.small)
         else
             label.new(bar_index, isL ? low : high, pick + " skipped\nstop " + str.tostring(risk, "#.##") + " pts",

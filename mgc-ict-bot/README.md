@@ -30,9 +30,8 @@ It draws every part of the setup on the chart, and the same script backtests and
                                                  through it, then
                                                  entry = LIMIT at the edge (on touch)
 
- 3. Stop  = beyond the SESSION low (longs) / SESSION high (shorts) + buffer,
-            capped at 15 points ($150 per MGC contract)
-    Target = R multiple of the stop (default 2R)
+ 3. Stop   = 15 points from entry ($150 per MGC contract)
+    Target = 15 points from entry ($150 per MGC contract)  → 1:1
  4. Order not filled by the end of the session → cancelled. One setup per session.
 ```
 
@@ -113,9 +112,8 @@ When the bot sends a message:
 | | FVG middle candle must be displacement | on |
 | | Breaker lookback from the sweep | 30 candles |
 | | Cancel if TP is reached before fill | on |
-| Risk | Stop placement | Session low (long) / session high (short) + 2 ticks |
-| | Target | 2R |
-| | Max stop | 15 points ($150 per MGC contract). A bigger stop is capped at 15 pts, or the setup is skipped if you choose that. |
+| Risk | Stop | Fixed 15 points ($150 per MGC contract). Other options: session high/low, sweep extreme, setup zone (capped at the max stop). |
+| | Target | Fixed 15 points ($150 per MGC contract). Other option: R multiple of the stop. |
 | | Size | 1 contract fixed, or risk $ per trade |
 | Prop | Close at session end | on |
 | | Daily loss stop | $500 |
