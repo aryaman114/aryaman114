@@ -13,7 +13,7 @@ Two versions of the same strategy:
 ### Sell setup (Asia session)
 ![Sell example: BSL sweep, MSS, Bear BB entry](docs/example_sell.png)
 
-*These are illustrations on simulated candles, built with the same rules as the strategy.* **Buy:** a major SSL is swept and makes the session low. The MSS closes above the internal high. The bullish candle at the top of the move into the low becomes the Bull BB, body to body. The bullish candle just before it is an **inside candle**, so it is not used. The Bottom FVG is also marked, and the buy fills at the top of the Bull BB body. The stop moves to breakeven at +10 points and the trade closes at TP +15. **Sell:** the mirror image. A major BSL is swept and makes the session high, and the sell fills at the bottom of the Bear BB body.
+*These are illustrations on simulated candles, built with the same rules as the strategy.* **Buy:** a major SSL is swept and makes the session low. The MSS closes above the internal high. The bullish candle at the top of the move into the low becomes the Bull BB, body to body. The bullish candle just before it is an **inside candle**, so it is not used. The Bottom FVG is also marked, and the buy fills at the top of the Bull BB body. The stop moves to breakeven at +10 points and the trade closes at TP +15. **Sell:** the mirror image. A major BSL is swept and makes the session high. The two continuous bearish candles before the high form the Bear BB, body to body, and the sell fills at the bottom of the Bear BB body.
 
 ## How to load it
 1. Open a **5-minute** chart of `XAUUSD` (e.g. OANDA:XAUUSD) or `MGC1!` (COMEX Micro Gold).
@@ -27,7 +27,7 @@ Two versions of the same strategy:
 | 2. Reversal + MSS | Candle closes above the last swing high formed before the sweep low | Candle closes below the last swing low formed before the sweep high |
 | 3. Session FVG | **Bottom FVG** = first bullish FVG after the session low | **Top FVG** = first bearish FVG after the session high |
 | 4. Confirmation (5m) | Bottom FVG **and** an Order Block or Bull Breaker | Top FVG **and** OB or Bear Breaker |
-| 5. Breaker | Looking back from the session low, **inside the session only**: the last **bullish** candle that is **not an inside candle** and is the **top of the move down** into the low (its high is above every high after it). Continuous bullish candles directly before it are added body to body; inside candles are never used. Marked once a candle closes above it | Mirror: the last **bearish**, non-inside candle at the **bottom of the move up** into the session high, plus continuous bearish candles before it. Marked once a candle closes below it |
+| 5. Breaker | Looking back from the session low, **inside the session only**: the last **bullish** candle that is **not an inside candle** and is the **top of the move down** into the low (its high is above every high after it). Continuous bullish candles directly before it are added body to body; inside candles are never used. Marked once a candle closes above it | Mirror: the last **bearish**, non-inside candle at the **bottom of the move up** into the session high. If **continuous bearish candles** are present, the **whole run** is the Bear BB, body to body. Marked once a candle closes below it |
 | 6. Entry (limit) | **Top of the Bull BB body** if present, otherwise **midpoint of the Bottom FVG** | **Bottom of the Bear BB body** if present, otherwise **midpoint of the Top FVG** |
 | 7. Stop loss | Sweep swing low, **max 15 points** | Sweep swing high, **max 15 points** |
 | 8. Target | Entry + 15 points | Entry − 15 points |
@@ -86,4 +86,4 @@ These alerts fire when the 5-minute candle closes.
 * Colours are fixed in the code (the `Brush` fields at the top of the class).
 
 ### Inside candle
-A candle whose high **and** low are both inside the previous candle's range (high ≤ previous high and low ≥ previous low). Inside candles are never selected as a breaker block and are skipped when continuous candles are grouped.
+A candle whose high **and** low are both inside the previous candle's range (high ≤ previous high and low ≥ previous low). An inside candle is never selected as the breaker candle itself. When continuous candles are grouped, **buys** skip inside candles (setting *Breaker candles — BUY*), while **sells** use the whole continuous run of bearish candles (setting *Breaker candles — SELL*). Both settings offer: whole continuous run / run without inside candles / last candle only.

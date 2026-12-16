@@ -33,7 +33,7 @@ using NinjaTrader.NinjaScript.DrawingTools;
 
 public enum ICTProfile      { Auto, XAUUSD, MGC }
 public enum ICTRiskMode     { Points, Currency }
-public enum ICTBreakerMode  { ContinuousCandlesBodyToBody, LastCandleOnly }
+public enum ICTBreakerMode  { ContinuousCandlesBodyToBody, ContinuousSkipInsideCandles, LastCandleOnly }
 public enum ICTBreakerEntry { BodyEdge, BodyMidpoint }
 public enum ICTEntryMode    { BreakerThenSessionFVG, SessionFVG }
 public enum ICTSweptLines   { StopAtSweep, KeepExtending, Delete }
@@ -175,7 +175,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RequireFVG           = true;
                 RequireOBorBB        = true;
                 BreakerLookback      = 30;
-                BreakerMode          = ICTBreakerMode.ContinuousCandlesBodyToBody;
+                BuyBreakerMode       = ICTBreakerMode.ContinuousSkipInsideCandles;
+                SellBreakerMode      = ICTBreakerMode.ContinuousCandlesBodyToBody;
                 BreakerEntryLevel    = ICTBreakerEntry.BodyEdge;
                 EntryMode            = ICTEntryMode.BreakerThenSessionFVG;
                 SlBufferPts          = 0;
@@ -431,7 +432,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         // Correct breaker (buy): looking back from the session low, the last BULLISH candle that
         //   • is NOT an inside candle, and
         //   • is the top of the move down into the low (its high is above every high after it).
-        // Continuous bullish candles directly before it are added body to body (inside candles skipped).
+        // Continuous same-colour candles directly before it are added body to body
+        // (BUY default: inside candles in the run skipped; SELL default: whole continuous run).
         // Sell side is the mirror (bearish candle at the bottom of the move up into the session high).
         private void SetBreaker(Zone z, int dir)
         {
@@ -449,9 +451,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             double t = Math.Max(Open[first], Close[first]);
             double b = Math.Min(Open[first], Close[first]);
             int last = first;
-            if (BreakerMode == ICTBreakerMode.ContinuousCandlesBodyToBody)
+            ICTBreakerMode mode = dir == 1 ? BuyBreakerMode : SellBreakerMode;
+            if (mode != ICTBreakerMode.LastCandleOnly)
                 for (int j = first + 1; j <= maxK && IsSameDir(j, dir); j++)
-                    if (!IsInside(j))
+                    if (mode == ICTBreakerMode.ContinuousCandlesBodyToBody || !IsInside(j))
                     {
                         t = Math.Max(t, Math.Max(Open[j], Close[j]));
                         b = Math.Min(b, Math.Min(Open[j], Close[j]));
@@ -990,8 +993,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int BreakerLookback { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Breaker candles", Description = "ContinuousCandlesBodyToBody: the whole run of same-colour candles, first body to last body. LastCandleOnly: only the last candle of the run.", GroupName = "5) Setup rules", Order = 11)]
-        public ICTBreakerMode BreakerMode { get; set; }
+        [Display(Name = "Breaker candles — BUY (bullish)", Description = "ContinuousCandlesBodyToBody: whole run, first body to last body. ContinuousSkipInsideCandles: run without inside candles. LastCandleOnly: breaker candle only. The breaker candle itself is never an inside candle.", GroupName = "5) Setup rules", Order = 11)]
+        public ICTBreakerMode BuyBreakerMode { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Breaker candles — SELL (bearish)", Description = "Same choices as for buys, applied to the bearish breaker of sell setups.", GroupName = "5) Setup rules", Order = 17)]
+        public ICTBreakerMode SellBreakerMode { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "Breaker entry level (if breaker entry is used)", GroupName = "5) Setup rules", Order = 12)]

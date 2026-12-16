@@ -76,8 +76,10 @@ int    fvgGrace    = input.int(2, "Bars after MSS allowed to complete the FVG", 
 bool   reqFVG      = input.bool(true, "Require session FVG (from session top / bottom)", group = G_SET)
 bool   reqOBBB     = input.bool(true, "Require Order Block or Breaker Block", group = G_SET)
 int    bbLook      = input.int(30, "Breaker search lookback (bars)", minval = 5, maxval = 100, group = G_SET)
-string bbMode      = input.string("Continuous candles (body to body)", "Breaker candles", options = ["Continuous candles (body to body)", "Last candle only"], group = G_SET,
-     tooltip = "Continuous candles: when several bullish (buy) / bearish (sell) candles follow each other, the whole run is the breaker, marked from the first body to the last body.\nLast candle only: only the last candle of the run, body to body.")
+string bbModeBuy   = input.string("Continuous candles, skip inside candles", "Breaker candles — BUY (bullish)", options = ["Continuous candles (body to body)", "Continuous candles, skip inside candles", "Last candle only"], group = G_SET,
+     tooltip = "Continuous candles: when several same-colour candles follow each other, the whole run is the breaker, first body to last body (an inside candle that is part of the run is included).\nContinuous candles, skip inside candles: the run is used but inside candles are left out.\nLast candle only: only the breaker candle itself.\nThe breaker candle itself is never an inside candle.")
+string bbModeSell  = input.string("Continuous candles (body to body)", "Breaker candles — SELL (bearish)", options = ["Continuous candles (body to body)", "Continuous candles, skip inside candles", "Last candle only"], group = G_SET,
+     tooltip = "Same choices as for buys, applied to the bearish breaker of sell setups.")
 string entryMode   = input.string("Breaker body, else session FVG 50%", "Entry", options = ["Breaker body, else session FVG 50%", "Session FVG 50%"], group = G_SET,
      tooltip = "Session FVG 50%: buy at the midpoint of the FVG formed from the session bottom, sell at the midpoint of the FVG formed from the session top.\nBreaker body, else session FVG 50%: use the confirmed breaker body when there is one.")
 string bbEntryMd   = input.string("Body edge", "Breaker entry level (if breaker entry is used)", options = ["Body edge", "Body midpoint"], group = G_SET,
@@ -313,7 +315,9 @@ isSameDir(int k, int dir) => dir == 1 ? close[k] > open[k] : close[k] < open[k]
 // Correct breaker (buy): looking back from the session low, the last BULLISH candle that
 //   • is NOT an inside candle, and
 //   • is the top of the move down into the low (its high is above every high after it).
-// Continuous bullish candles directly before it are added body to body (inside candles skipped).
+// Continuous same-colour candles directly before it are added body to body:
+//   BUY default  → inside candles in the run are skipped
+//   SELL default → the whole continuous run is used
 // Sell side is the mirror (bearish candle at the bottom of the move up into the session high).
 setBreaker(Zone z, int dir) =>
     int   maxK  = math.min(bar_index - sB0, bbLook)
@@ -330,10 +334,11 @@ setBreaker(Zone z, int dir) =>
         float t    = math.max(open[first], close[first])
         float b    = math.min(open[first], close[first])
         int   last = first
-        if bbMode == "Continuous candles (body to body)"
+        string mode = dir == 1 ? bbModeBuy : bbModeSell
+        if mode != "Last candle only"
             int j = first + 1
             while j <= maxK and isSameDir(j, dir)
-                if not isInside(j)
+                if mode == "Continuous candles (body to body)" or not isInside(j)
                     t    := math.max(t, open[j], close[j])
                     b    := math.min(b, open[j], close[j])
                     last := j
