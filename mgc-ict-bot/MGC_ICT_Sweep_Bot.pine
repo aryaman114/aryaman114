@@ -18,6 +18,11 @@
 //       target 15 points — other stop/target modes in the inputs
 //    5. One order per session. Unfilled order is cancelled at session end.
 //
+//  REVERSE MODE (on by default): every setup is traded the OPPOSITE way.
+//    A buy setup becomes a SELL STOP at the same entry price, and a sell setup a BUY STOP.
+//    Stop and target are swapped: the stop goes where the target was (15 pts) and the
+//    target goes where the stop was (session low/high, max 15 pts).
+//
 //  Automation: create ONE alert on this strategy with condition
 //  "alert() function calls only" and your connector's webhook URL
 //  (TradersPost / PickMyTrade / CrossTrade ...). See README.md.
@@ -66,6 +71,8 @@ pivLen      = input.int(2, "MSS: swing strength (candles each side)", minval = 1
 priority    = input.string("FVG", "If FVG and Breaker print on the same candle, use", options = ["FVG", "Breaker"], group = grpE)
 cancelIfTP  = input.bool(true, "Cancel pending order if price reaches TP before filling", group = grpE)
 reArm       = input.bool(false, "After that cancel, look for the next setup in the same session", group = grpE)
+reverseMode = input.bool(true, "REVERSE trades (buy setup = SELL, sell setup = BUY)", group = grpE,
+     tooltip = "The order is placed in the opposite direction at the same entry price (as a stop order). The stop and target are swapped: the stop goes where the target was, the target where the stop was.")
 
 grpR = "Risk & targets"
 slMode     = input.string("Session high/low", "Stop loss placement", options = ["Fixed points", "Session high/low", "Sweep extreme", "Setup zone"], group = grpR,
@@ -96,6 +103,8 @@ brokerSym = input.string("MGC1!", "Symbol sent to the connector", group = grpA,
      tooltip = "Use the exact symbol your connector expects, e.g. MGC1! or the contract month such as MGCG2027.")
 msgEntry  = input.text_area('{"ticker":"{{ticker}}","action":"{{action}}","orderType":"limit","limitPrice":{{entry}},"quantity":{{qty}},"stopLoss":{"type":"stop","stopPrice":{{sl}}},"takeProfit":{"limitPrice":{{tp}}}}',
      "Entry order (bracket)", group = grpA, tooltip = "Tokens: {{ticker}} {{action}} {{qty}} {{entry}} {{sl}} {{tp}} {{setup}}")
+msgEntryR = input.text_area('{"ticker":"{{ticker}}","action":"{{action}}","orderType":"stop","stopPrice":{{entry}},"quantity":{{qty}},"stopLoss":{"type":"stop","stopPrice":{{sl}}},"takeProfit":{"limitPrice":{{tp}}}}',
+     "Entry order in REVERSE mode (stop order + bracket)", group = grpA)
 msgCancel = input.text_area('{"ticker":"{{ticker}}","action":"cancel"}', "Cancel pending order", group = grpA)
 msgExit   = input.text_area('{"ticker":"{{ticker}}","action":"exit"}', "Flatten position", group = grpA)
 
@@ -335,7 +344,10 @@ var array<Liq> levels = array.new<Liq>()
 
 var bool   tradeLive   = false
 var bool   tradeFilled = false
-var int    tDir        = 0
+var int    tDir        = 0          // direction of the actual trade
+var int    sDir        = 0          // direction of the setup (before reversing)
+var float  cxPx        = na         // setup target: cancel the order if reached before fill
+var bool   eRev        = false
 var float  ePx         = na
 var float  slPx        = na
 var float  tpPx        = na
@@ -427,7 +439,7 @@ else if curCycle == 2
 string cancelWhy = ""
 string flatWhy   = ""
 if tradeLive and not tradeFilled and cancelIfTP and bar_index > armBar
-    if (tDir == 1 and high >= tpPx) or (tDir == -1 and low <= tpPx)
+    if (sDir == 1 and high >= cxPx) or (sDir == -1 and low <= cxPx)
         cancelWhy := "TP reached before fill"
 if endNow
     if tradeLive and not tradeFilled
@@ -586,16 +598,30 @@ if canArm
         q := math.min(q, maxQty)
         bool ok = risk > 0 and risk >= minRiskPts and risk <= maxRiskPts + syminfo.mintick and q >= 1
         if ok
-            string eid = isL ? "Long" : "Short"
-            strategy.entry(eid, isL ? strategy.long : strategy.short, qty = q, limit = ent, comment = pick)
-            strategy.exit("X" + eid, eid, stop = sl, limit = tp, comment_loss = "SL", comment_profit = "TP")
-            alert(buildMsg(msgEntry, isL ? "buy" : "sell", q, ent, sl, tp, pick), alert.freq_all)
+            // REVERSE mode: opposite direction, stop order at the same price, stop and target swapped
+            bool  goL  = reverseMode ? not isL : isL
+            float oSl  = reverseMode ? tp : sl
+            float oTp  = reverseMode ? sl : tp
+            float oRisk = math.abs(ent - oSl)
+            if reverseMode and sizeMode != "Fixed contracts"
+                q := math.min(int(math.floor(riskUSD / (oRisk * syminfo.pointvalue))), maxQty)
+            q := math.max(q, 1)
+            string eid = goL ? "Long" : "Short"
+            if reverseMode
+                strategy.entry(eid, goL ? strategy.long : strategy.short, qty = q, stop = ent, comment = pick + " REV")
+            else
+                strategy.entry(eid, goL ? strategy.long : strategy.short, qty = q, limit = ent, comment = pick)
+            strategy.exit("X" + eid, eid, stop = oSl, limit = oTp, comment_loss = "SL", comment_profit = "TP")
+            alert(buildMsg(reverseMode ? msgEntryR : msgEntry, goL ? "buy" : "sell", q, ent, oSl, oTp, pick), alert.freq_all)
             tradeLive   := true
             tradeFilled := false
-            tDir        := bias
+            tDir        := goL ? 1 : -1
+            sDir        := bias
+            cxPx        := tp
+            eRev        := reverseMode
             ePx         := ent
-            slPx        := sl
-            tpPx        := tp
+            slPx        := oSl
+            tpPx        := oTp
             eQty        := q
             eSetup      := pick
             armBar      := bar_index
@@ -611,13 +637,13 @@ if canArm
                  text_halign = text.align_left, text_valign = text.align_top)
             midLine := pick == "FVG" ? line.new(zLeft, ent, bar_index, ent, color = zc, style = line.style_dashed) : na
             entLine := line.new(bar_index, ent, bar_index, ent, color = color.white, width = 2)
-            riskBox := box.new(bar_index, math.max(ent, sl), bar_index, math.min(ent, sl),
+            riskBox := box.new(bar_index, math.max(ent, oSl), bar_index, math.min(ent, oSl),
                  border_color = color.new(colSell, 60), bgcolor = color.new(colSell, 85))
-            rewBox  := box.new(bar_index, math.max(ent, tp), bar_index, math.min(ent, tp),
+            rewBox  := box.new(bar_index, math.max(ent, oTp), bar_index, math.min(ent, oTp),
                  border_color = color.new(colBuy, 60), bgcolor = color.new(colBuy, 85))
-            label.new(bar_index, ent, (isL ? "BUY LIMIT " : "SELL LIMIT ") + fmt(ent) + "\nSL " + fmt(sl) + "   TP " + fmt(tp) +
-                 "\n" + str.tostring(q) + " x MGC  |  " + pick + "  |  1:" + str.tostring(risk > 0 ? tpDist / risk : 0, "#.##"),
-                 style = label.style_label_right, color = color.new(isL ? colBuy : colSell, 10), textcolor = color.white, size = size.small)
+            label.new(bar_index, ent, (goL ? "BUY " : "SELL ") + (reverseMode ? "STOP " : "LIMIT ") + fmt(ent) + "\nSL " + fmt(oSl) + "   TP " + fmt(oTp) +
+                 "\n" + str.tostring(q) + " x MGC  |  " + pick + (reverseMode ? " REVERSED" : "") + "  |  1:" + str.tostring(math.abs(oTp - ent) / oRisk, "#.##"),
+                 style = label.style_label_right, color = color.new(goL ? colBuy : colSell, 10), textcolor = color.white, size = size.small)
         else
             if pick == "FVG"
                 cfBar := na
@@ -641,12 +667,12 @@ bgcolor(showSessBg and inAsiaT ? color.new(color.orange, 93) : showSessBg and in
 var table tb = table.new(position.top_right, 2, 7, bgcolor = color.new(color.black, 25), border_color = color.new(color.gray, 70), border_width = 1)
 if showTable and barstate.islast
     string sessTxt  = curCycle == 1 ? "ASIA" + (inTrade ? "  (open)" : "  (watching)") : curCycle == 2 ? "NEW YORK" + (inTrade ? "  (open)" : "  (watching)") : "Off-session"
-    string biasTxt  = curCycle == 0 ? "-" : bias == 1 ? "LONG  - SSL swept (" + sweepName + ")" : bias == -1 ? "SHORT - BSL swept (" + sweepName + ")" : "Waiting for liquidity sweep"
-    string stTxt    = tradeLive ? (tradeFilled ? "IN TRADE" : "Limit order working") : cycState == 2 ? "Done for this session" : curCycle != 0 and bias != 0 ? (useMSS and not mssDone ? "Waiting for MSS (close " + (bias == 1 ? "above " : "below ") + fmt(mssLvl) + ")" : inTrade ? "Looking for first FVG / Breaker" : "Waiting for session open") : "-"
+    string biasTxt  = curCycle == 0 ? "-" : bias != 0 ? ((bias == 1) != reverseMode ? "LONG" : "SHORT") + (reverseMode ? " (reversed)" : "") + " - " + (bias == 1 ? "SSL" : "BSL") + " swept (" + sweepName + ")" : "Waiting for liquidity sweep"
+    string stTxt    = tradeLive ? (tradeFilled ? "IN TRADE" : eRev ? "Stop order working (REVERSED)" : "Limit order working") : cycState == 2 ? "Done for this session" : curCycle != 0 and bias != 0 ? (useMSS and not mssDone ? "Waiting for MSS (close " + (bias == 1 ? "above " : "below ") + fmt(mssLvl) + ")" : inTrade ? "Looking for first FVG / Breaker" : "Waiting for session open") : "-"
     string ordTxt   = tradeLive ? (tDir == 1 ? "BUY " : "SELL ") + str.tostring(eQty) + " @ " + fmt(ePx) + "  SL " + fmt(slPx) + "  TP " + fmt(tpPx) : "-"
     string dayTxt   = str.tostring(dayFills) + " trade(s)  |  P&L $" + str.tostring(dayPnL, "#,##0.00")
     string guardTxt = timeframe.period != "5" ? "Use the 5-minute chart!" : dayLocked ? "DAILY LOSS LIMIT HIT" : "OK"
-    color  biasCol  = bias == 1 and curCycle != 0 ? colBuy : bias == -1 and curCycle != 0 ? colSell : color.white
+    color  biasCol  = curCycle == 0 or bias == 0 ? color.white : (bias == 1) != reverseMode ? colBuy : colSell
     table.cell(tb, 0, 0, "MGC ICT Bot", text_color = color.white, text_size = size.small, text_halign = text.align_left)
     table.cell(tb, 1, 0, syminfo.ticker + "  " + timeframe.period + "m", text_color = color.gray, text_size = size.small, text_halign = text.align_left)
     table.cell(tb, 0, 1, "Session", text_color = color.gray, text_size = size.small, text_halign = text.align_left)

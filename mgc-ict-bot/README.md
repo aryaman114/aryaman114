@@ -42,6 +42,17 @@ It draws every part of the setup on the chart, and the same script backtests and
  5. Order not filled by the end of the session → cancelled. One setup per session.
 ```
 
+### Reverse mode (on by default)
+
+Every setup above is traded the **opposite** way:
+
+| Setup found | Order placed | Stop | Target |
+|---|---|---|---|
+| Buy setup (entry at E) | **SELL STOP** at E | E + 15 pts (where the buy target was) | session low (where the buy stop was) |
+| Sell setup (entry at E) | **BUY STOP** at E | E − 15 pts | session high |
+
+Turn it off with **Entry models → "REVERSE trades"** to go back to the normal direction.
+
 **What counts as liquidity** (each one can be switched on or off):
 
 | Session | Liquidity watched |

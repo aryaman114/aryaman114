@@ -16,6 +16,9 @@
 //       whichever is closer. Target = 15 points.
 //    5. One order per session. Unfilled order is cancelled at session end.
 //
+//  REVERSE MODE (on by default): every setup is traded the OPPOSITE way — a buy setup becomes a
+//  SELL STOP at the same entry price (and vice versa); the stop and target are swapped.
+//
 //  All session times are New York time (converted automatically from your PC time zone).
 //  Install: NinjaTrader 8 → New → NinjaScript Editor → Strategies → right-click → New Strategy,
 //  name it MGCICTSweepBot, replace everything with this file, press F5 to compile.
@@ -135,7 +138,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // live trade
         private bool   tradeLive, tradeFilled, fillEvent, flatSent;
-        private int    tDir, eQty, armBar = -1, tradeId;
+        private int    tDir, sDir, eQty, armBar = -1, tradeId;   // tDir = actual trade, sDir = setup direction
+        private double cxPx;                                     // setup target: cancel if reached before fill
+        private bool   eRev;
         private double ePx, slPx, tpPx;
         private string eSetup = "", zoneTag = "", eid = "";
         private int    zoneLeft;
@@ -185,6 +190,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EntryPriority = MgcIctPriority.FVG;
                 CancelIfTpBeforeFill = true; ReArm = false;
                 UseMSS = true; SwingStrength = 2;
+                ReverseTrades = true;
                 // risk
                 StopMode = MgcIctStopMode.SessionHighLow; StopBufferTicks = 2; FixedStopPoints = 15;
                 TargetMode = MgcIctTargetMode.FixedPoints; TargetPoints = 15; RMultiple = 2;
@@ -463,7 +469,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             string cancelWhy = "", flatWhy = "";
             bool pending = tradeLive && !tradeFilled;
             if (pending && CancelIfTpBeforeFill && CurrentBar > armBar &&
-                ((tDir == 1 && High[0] >= tpPx) || (tDir == -1 && Low[0] <= tpPx)))
+                ((sDir == 1 && High[0] >= cxPx) || (sDir == -1 && Low[0] <= cxPx)))
                 cancelWhy = "TP reached before fill";
             if (endNow)
             {
@@ -633,25 +639,44 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                     if (ok)
                     {
+                        // REVERSE mode: opposite direction, stop order at the same price, stop and target swapped
+                        bool   goL   = ReverseTrades ? !isL : isL;
+                        double oSl   = ReverseTrades ? tp : sl;
+                        double oTp   = ReverseTrades ? sl : tp;
+                        double oRisk = Math.Abs(ent - oSl);
+                        if (ReverseTrades && SizeMode == MgcIctSizeMode.RiskPerTrade)
+                            q = Math.Min((int)Math.Floor(RiskPerTrade / (oRisk * Instrument.MasterInstrument.PointValue)), MaxContracts);
+                        q = Math.Max(q, 1);
+
                         tradeId++;
-                        eid = isL ? "Long" : "Short";
-                        SetStopLoss(eid, CalculationMode.Price, sl, false);
-                        SetProfitTarget(eid, CalculationMode.Price, tp);
-                        if (isL) EnterLongLimit(0, true, q, ent, eid);
-                        else     EnterShortLimit(0, true, q, ent, eid);
+                        eid = goL ? "Long" : "Short";
+                        SetStopLoss(eid, CalculationMode.Price, oSl, false);
+                        SetProfitTarget(eid, CalculationMode.Price, oTp);
+                        if (ReverseTrades)
+                        {
+                            if (goL) EnterLongStopMarket(0, true, q, ent, eid);
+                            else     EnterShortStopMarket(0, true, q, ent, eid);
+                        }
+                        else
+                        {
+                            if (goL) EnterLongLimit(0, true, q, ent, eid);
+                            else     EnterShortLimit(0, true, q, ent, eid);
+                        }
 
                         tradeLive = true; tradeFilled = false; fillEvent = false;
-                        tDir = bias; ePx = ent; slPx = sl; tpPx = tp; eQty = q; eSetup = pick;
+                        tDir = goL ? 1 : -1; sDir = bias; cxPx = tp; eRev = ReverseTrades;
+                        ePx = ent; slPx = oSl; tpPx = oTp; eQty = q; eSetup = pick;
                         armBar = CurrentBar; cycState = 1; cfBar = -1; cbBar = -1;
                         zoneLeft = zLeft; zoneTop = zTop; zoneBot = zBot; zoneIsFvg = isFvg;
                         zoneTag = "MGC_t" + tradeId;
 
-                        Note(zoneTag + "_lbl", (isL ? "BUY LIMIT " : "SELL LIMIT ") + Fmt(ent) + "\nSL " + Fmt(sl) + "   TP " + Fmt(tp)
-                              + "\n" + q + " x MGC  |  " + pick + "  |  1:" + (tpDist / risk).ToString("0.##"),
-                              isL ? Math.Max(zTop, High[0]) : Math.Min(zBot, Low[0]), isL, isL ? buyBrush : sellBrush);
+                        Note(zoneTag + "_lbl", (goL ? "BUY " : "SELL ") + (ReverseTrades ? "STOP " : "LIMIT ") + Fmt(ent)
+                              + "\nSL " + Fmt(oSl) + "   TP " + Fmt(oTp)
+                              + "\n" + q + " x MGC  |  " + pick + (ReverseTrades ? " REVERSED" : "") + "  |  1:" + (Math.Abs(oTp - ent) / oRisk).ToString("0.##"),
+                              isL ? Math.Max(zTop, High[0]) : Math.Min(zBot, Low[0]), isL, goL ? buyBrush : sellBrush);
                         DrawTrade();
-                        Print(string.Format("{0} NY  {1} LIMIT {2} {3}  SL {4}  TP {5}  ({6}, sweep {7})",
-                              endNY, isL ? "BUY" : "SELL", q, Fmt(ent), Fmt(sl), Fmt(tp), pick, sweepName));
+                        Print(string.Format("{0} NY  {1} {2} {3} {4}  SL {5}  TP {6}  ({7}, sweep {8})",
+                              endNY, goL ? "BUY" : "SELL", ReverseTrades ? "STOP" : "LIMIT", q, Fmt(ent), Fmt(oSl), Fmt(oTp), pick, sweepName));
                     }
                     else
                     {
@@ -674,9 +699,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 string sessTxt = curCycle == 1 ? "ASIA" + (inTrade ? " (open)" : " (watching)")
                                : curCycle == 2 ? "NEW YORK" + (inTrade ? " (open)" : " (watching)") : "Off-session";
-                string biasTxt = curCycle == 0 ? "-" : bias == 1 ? "LONG - SSL swept (" + sweepName + ")"
-                               : bias == -1 ? "SHORT - BSL swept (" + sweepName + ")" : "Waiting for liquidity sweep";
-                string stTxt   = tradeLive ? (tradeFilled ? "IN TRADE" : "Limit order working")
+                string biasTxt = curCycle == 0 ? "-" : bias != 0
+                               ? (((bias == 1) != ReverseTrades) ? "LONG" : "SHORT") + (ReverseTrades ? " (reversed)" : "")
+                                 + " - " + (bias == 1 ? "SSL" : "BSL") + " swept (" + sweepName + ")"
+                               : "Waiting for liquidity sweep";
+                string stTxt   = tradeLive ? (tradeFilled ? "IN TRADE" : eRev ? "Stop order working (REVERSED)" : "Limit order working")
                                : cycState == 2 ? "Done for this session"
                                : (curCycle != 0 && bias != 0)
                                  ? (UseMSS && !mssDone ? "Waiting for MSS (close " + (bias == 1 ? "above " : "below ") + (double.IsNaN(mssLvl) ? "-" : Fmt(mssLvl)) + ")"
@@ -823,6 +850,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty][Range(1, 10)]
         [Display(Name = "MSS: swing strength (candles each side)", Order = 10, GroupName = "3. Entry models")]
         public int SwingStrength { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "REVERSE trades (buy setup = SELL, sell setup = BUY)", Order = 11, GroupName = "3. Entry models")]
+        public bool ReverseTrades { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "If FVG and Breaker on same candle, use", Order = 6, GroupName = "3. Entry models")]
