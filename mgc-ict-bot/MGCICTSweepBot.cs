@@ -6,13 +6,15 @@
 //    1. Liquidity sweep first
 //         • Sell-side (a low is taken, candle closes back above)  → only LONGS
 //         • Buy-side  (a high is taken, candle closes back below) → only SHORTS
-//    2. Once the session window is open, take the FIRST entry model after the sweep:
+//    2. Market structure shift (MSS): a candle must CLOSE beyond the last swing high (longs)
+//       or swing low (shorts) after the sweep
+//    3. Once the session window is open, take the FIRST entry model that formed after the sweep:
 //         • Fair Value Gap → limit order at the FVG midpoint (50%)
 //         • Breaker Block  → consecutive same-colour candles (inside candles skipped),
 //                            zone body-to-body, limit at its edge (fills on touch)
-//    3. Stop = session low (long) / session high (short) + buffer, or 15 points,
+//    4. Stop = session low (long) / session high (short) + buffer, or 15 points,
 //       whichever is closer. Target = 15 points.
-//    4. One order per session. Unfilled order is cancelled at session end.
+//    5. One order per session. Unfilled order is cancelled at session end.
 //
 //  All session times are New York time (converted automatically from your PC time zone).
 //  Install: NinjaTrader 8 → New → NinjaScript Editor → Strategies → right-click → New Strategy,
@@ -121,6 +123,13 @@ namespace NinjaTrader.NinjaScript.Strategies
         private string sweepName = "";
         private double candTop = double.NaN, candBot = double.NaN;
         private int    candStart = -1, candRef = -1;
+        private double mssLvl = double.NaN;                 // swing that must be broken for the MSS
+        private int    mssSrcBar = -1;
+        private bool   mssDone;
+        private double cfTop = double.NaN, cfBot = double.NaN;  // first FVG candidate after the sweep
+        private int    cfLeft = -1, cfBar = -1, cbBar = -1;   // cbBar = candle that confirmed the breaker
+        private double lastSH = double.NaN, lastSL = double.NaN;
+        private int    lastSHBar = -1, lastSLBar = -1;
         private List<Liq> levels = new List<Liq>();
         private int    levelId;
 
@@ -175,6 +184,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 UseBreaker = true; BreakerLookback = 30;
                 EntryPriority = MgcIctPriority.FVG;
                 CancelIfTpBeforeFill = true; ReArm = false;
+                UseMSS = true; SwingStrength = 2;
                 // risk
                 StopMode = MgcIctStopMode.SessionHighLow; StopBufferTicks = 2; FixedStopPoints = 15;
                 TargetMode = MgcIctTargetMode.FixedPoints; TargetPoints = 15; RMultiple = 2;
@@ -348,6 +358,21 @@ namespace NinjaTrader.NinjaScript.Strategies
                     lastDir = 0;
             }
 
+            // ── swing points (for MSS): a high/low with SwingStrength lower/higher candles on each side
+            int sw = SwingStrength;
+            if (CurrentBar >= 2 * sw)
+            {
+                bool isPH = true, isPL = true;
+                for (int i = 0; i <= 2 * sw; i++)
+                {
+                    if (i == sw) continue;
+                    if (High[i] >= High[sw]) isPH = false;
+                    if (Low[i] <= Low[sw])   isPL = false;
+                }
+                if (isPH) { lastSH = High[sw]; lastSHBar = CurrentBar - sw; }
+                if (isPL) { lastSL = Low[sw];  lastSLBar = CurrentBar - sw; }
+            }
+
             // ── session state
             bool inAsiaW = UseAsia && InWin(AsiaWatch, AsiaEnd, m);
             bool inNYW   = UseNY   && InWin(NyWatch, NyEnd, m);
@@ -395,6 +420,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 levels.Clear();
                 bias = 0; sweepExt = double.NaN; sweepBar = -1; sweepName = "";
                 candTop = double.NaN; candBot = double.NaN; candStart = -1; candRef = -1;
+                mssLvl = double.NaN; mssSrcBar = -1; mssDone = false; cfBar = -1; cbBar = -1;
                 cycState = 0;
                 if (curCycle == 1)
                 {
@@ -492,6 +518,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                     candBot   = tookL ? pBullBot : pBearBot;
                     candStart = tookL ? pBullStart : pBearStart;
                     candRef   = CurrentBar;
+                    mssLvl    = tookL ? lastSH : lastSL;
+                    mssSrcBar = tookL ? lastSHBar : lastSLBar;
+                    mssDone   = false; cfBar = -1; cbBar = -1;
                     Note("MGC_sw_" + CurrentBar + "_" + lv.Tag, (tookL ? "SSL SWEEP\n" : "BSL SWEEP\n") + lv.Name,
                           tookL ? Low[0] : High[0], !tookL, tookL ? buyBrush : sellBrush);
                 }
@@ -499,12 +528,33 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (bias != 0 && sweepBar >= 0 && CurrentBar > sweepBar)
                 {
                     if (bias == 1 && Low[0] < sweepExt)
-                    { sweepExt = Low[0]; candTop = pBullTop; candBot = pBullBot; candStart = pBullStart; candRef = CurrentBar; }
+                    {
+                        sweepExt = Low[0]; candTop = pBullTop; candBot = pBullBot; candStart = pBullStart; candRef = CurrentBar;
+                        mssLvl = lastSH; mssSrcBar = lastSHBar; mssDone = false; cfBar = -1; cbBar = -1;
+                    }
                     if (bias == -1 && High[0] > sweepExt)
-                    { sweepExt = High[0]; candTop = pBearTop; candBot = pBearBot; candStart = pBearStart; candRef = CurrentBar; }
+                    {
+                        sweepExt = High[0]; candTop = pBearTop; candBot = pBearBot; candStart = pBearStart; candRef = CurrentBar;
+                        mssLvl = lastSL; mssSrcBar = lastSLBar; mssDone = false; cfBar = -1; cbBar = -1;
+                    }
                 }
                 if (bias != 0 && (candStart < 0 || candRef - candStart > BreakerLookback))
                 { candTop = double.NaN; candBot = double.NaN; candStart = -1; }
+
+                // market structure shift: a candle closes beyond the last swing high (long) / swing low (short)
+                if (bias != 0 && !mssDone && !double.IsNaN(mssLvl) && CurrentBar > sweepBar &&
+                    ((bias == 1 && Close[0] > mssLvl) || (bias == -1 && Close[0] < mssLvl)))
+                {
+                    mssDone = true;
+                    if (UseMSS)
+                    {
+                        Brush mc = bias == 1 ? buyBrush : sellBrush;
+                        Draw.Line(this, "MGC_mss_" + CurrentBar, false, Ago(mssSrcBar >= 0 ? mssSrcBar : CurrentBar - 1), mssLvl, 0, mssLvl,
+                                  mc, DashStyleHelper.Dash, 2);
+                        Draw.Text(this, "MGC_msst_" + CurrentBar, false, "MSS", 0, mssLvl, bias == 1 ? 10 : -10, mc, fontBold,
+                                  TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
+                    }
+                }
             }
 
             // ── 5. entry models & order placement
@@ -515,22 +565,46 @@ namespace NinjaTrader.NinjaScript.Strategies
             bool brkBull = !double.IsNaN(candTop) && Close[0] > candTop && Close[1] <= candTop;
             bool brkBear = !double.IsNaN(candBot) && Close[0] < candBot && Close[1] >= candBot;
 
+            // entry candidates: first FVG / breaker formed inside the session after the sweep
+            if (curCycle != 0 && cycState == 0 && bias != 0 && sweepBar >= 0)
+            {
+                // a candidate is used up if price already reached its entry before the order could be placed
+                if (cfBar >= 0 && CurrentBar > cfBar)
+                {
+                    double cfMid = (cfTop + cfBot) / 2;
+                    if ((bias == 1 && Low[0] <= cfMid) || (bias == -1 && High[0] >= cfMid)) cfBar = -1;
+                }
+                if (cbBar >= 0 && CurrentBar > cbBar &&
+                    (candStart < 0 || (bias == 1 && Low[0] <= candTop) || (bias == -1 && High[0] >= candBot)))
+                    cbBar = -1;
+                if (inTrade && UseFVG && cfBar < 0 && CurrentBar - 2 >= sweepBar && (bias == 1 ? fvgBull : fvgBear))
+                {
+                    cfTop = bias == 1 ? Low[0] : l2;
+                    cfBot = bias == 1 ? h2 : High[0];
+                    cfLeft = CurrentBar - 2;
+                    cfBar = CurrentBar;
+                }
+                if (inTrade && UseBreaker && cbBar < 0 && candStart >= 0 && CurrentBar > sweepBar && (bias == 1 ? brkBull : brkBear))
+                    cbBar = CurrentBar;
+            }
+
             bool canArm = curCycle != 0 && cycState == 0 && inTrade && !endNow && bias != 0 && sweepBar >= 0
                           && !tradeLive && Position.MarketPosition == MarketPosition.Flat && !dayLocked
-                          && CurrentBar >= BarsRequiredToTrade;
+                          && CurrentBar >= BarsRequiredToTrade && (!UseMSS || mssDone);
             if (canArm)
             {
                 bool isL    = bias == 1;
-                bool gotFvg = UseFVG && CurrentBar - 2 >= sweepBar && (isL ? fvgBull : fvgBear);
-                bool gotBrk = UseBreaker && candStart >= 0 && CurrentBar > sweepBar && (isL ? brkBull : brkBear);
-                string pick = gotFvg && gotBrk ? (EntryPriority == MgcIctPriority.FVG ? "FVG" : "Breaker")
-                            : gotFvg ? "FVG" : gotBrk ? "Breaker" : "";
+                bool haveF  = cfBar >= 0;
+                bool haveB  = cbBar >= 0 && candStart >= 0;
+                string pick = haveF && haveB ? (cfBar < cbBar ? "FVG" : cbBar < cfBar ? "Breaker"
+                                                : (EntryPriority == MgcIctPriority.FVG ? "FVG" : "Breaker"))
+                            : haveF ? "FVG" : haveB ? "Breaker" : "";
                 if (pick != "")
                 {
                     bool   isFvg = pick == "FVG";
-                    double zTop  = isFvg ? (isL ? Low[0] : l2) : candTop;
-                    double zBot  = isFvg ? (isL ? h2 : High[0]) : candBot;
-                    int    zLeft = isFvg ? CurrentBar - 2 : candStart;
+                    double zTop  = isFvg ? cfTop : candTop;
+                    double zBot  = isFvg ? cfBot : candBot;
+                    int    zLeft = isFvg ? cfLeft : candStart;
                     double ent   = Rnd(isFvg ? (zTop + zBot) / 2 : (isL ? zTop : zBot));
                     double buf   = StopBufferTicks * TickSize;
                     double slRaw;
@@ -568,7 +642,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                         tradeLive = true; tradeFilled = false; fillEvent = false;
                         tDir = bias; ePx = ent; slPx = sl; tpPx = tp; eQty = q; eSetup = pick;
-                        armBar = CurrentBar; cycState = 1;
+                        armBar = CurrentBar; cycState = 1; cfBar = -1; cbBar = -1;
                         zoneLeft = zLeft; zoneTop = zTop; zoneBot = zBot; zoneIsFvg = isFvg;
                         zoneTag = "MGC_t" + tradeId;
 
@@ -581,6 +655,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     }
                     else
                     {
+                        if (isFvg) cfBar = -1; else cbBar = -1;
                         Note("MGC_skip_" + CurrentBar, pick + " skipped\nstop " + risk.ToString("0.##") + " pts",
                               isL ? Low[0] : High[0], !isL, greyBrush);
                     }
@@ -603,7 +678,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                                : bias == -1 ? "SHORT - BSL swept (" + sweepName + ")" : "Waiting for liquidity sweep";
                 string stTxt   = tradeLive ? (tradeFilled ? "IN TRADE" : "Limit order working")
                                : cycState == 2 ? "Done for this session"
-                               : (curCycle != 0 && bias != 0) ? (inTrade ? "Looking for first FVG / Breaker" : "Waiting for session open") : "-";
+                               : (curCycle != 0 && bias != 0)
+                                 ? (UseMSS && !mssDone ? "Waiting for MSS (close " + (bias == 1 ? "above " : "below ") + (double.IsNaN(mssLvl) ? "-" : Fmt(mssLvl)) + ")"
+                                    : inTrade ? "Looking for first FVG / Breaker" : "Waiting for session open")
+                                 : "-";
                 string ordTxt  = tradeLive ? (tDir == 1 ? "BUY " : "SELL ") + eQty + " @ " + Fmt(ePx) + "  SL " + Fmt(slPx) + "  TP " + Fmt(tpPx) : "-";
                 string guard   = barMin != 5 ? "Use the 5-minute chart!" : dayLocked ? "DAILY LOSS LIMIT HIT" : "OK";
                 string txt = "MGC ICT Bot   " + Instrument.MasterInstrument.Name + " " + barMin + "m"
@@ -737,6 +815,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty][Range(3, int.MaxValue)]
         [Display(Name = "Breaker: max candles back from sweep", Order = 5, GroupName = "3. Entry models")]
         public int BreakerLookback { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Require market structure shift (MSS)", Order = 9, GroupName = "3. Entry models")]
+        public bool UseMSS { get; set; }
+
+        [NinjaScriptProperty][Range(1, 10)]
+        [Display(Name = "MSS: swing strength (candles each side)", Order = 10, GroupName = "3. Entry models")]
+        public int SwingStrength { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "If FVG and Breaker on same candle, use", Order = 6, GroupName = "3. Entry models")]

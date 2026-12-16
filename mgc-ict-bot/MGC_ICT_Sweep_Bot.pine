@@ -6,15 +6,17 @@
 //    1. Liquidity sweep first
 //         • Sell-side (a low is taken)  → only LONGS
 //         • Buy-side  (a high is taken) → only SHORTS
-//    2. Once the session window is open, take the FIRST entry model that prints
-//       after the sweep:
+//    2. Market structure shift (MSS): after the sweep, a candle must CLOSE beyond the
+//       last swing high (longs) / swing low (shorts)
+//    3. Once the session window is open, take the FIRST entry model that formed
+//       after the sweep (and is still untouched when the MSS confirms):
 //         • Fair Value Gap  → limit order at the FVG midpoint (50%)
 //         • Breaker Block   → consecutive same-colour candles (inside candles
 //                             skipped), zone marked body-to-body, limit order at the
 //                             edge so it fills when price touches the breaker
-//    3. Stop = session low (long) / session high (short) or 15 points, whichever is closer;
+//    4. Stop = session low (long) / session high (short) or 15 points, whichever is closer;
 //       target 15 points — other stop/target modes in the inputs
-//    4. One order per session. Unfilled order is cancelled at session end.
+//    5. One order per session. Unfilled order is cancelled at session end.
 //
 //  Automation: create ONE alert on this strategy with condition
 //  "alert() function calls only" and your connector's webhook URL
@@ -58,6 +60,9 @@ minFvgTicks = input.int(3, "Min FVG size (ticks)", minval = 1, group = grpE)
 needDisp    = input.bool(true, "FVG middle candle must close in trade direction", group = grpE)
 useBrk      = input.bool(true, "Breaker block  (body-to-body, limit on touch)", group = grpE)
 brkLookback = input.int(30, "Breaker: max candles back from the sweep", minval = 3, group = grpE)
+useMSS      = input.bool(true, "Require market structure shift (MSS) after the sweep", group = grpE,
+     tooltip = "Long: after a sell-side sweep a candle must close above the last swing high. Short: close below the last swing low. Only then is the order placed.")
+pivLen      = input.int(2, "MSS: swing strength (candles each side)", minval = 1, maxval = 10, group = grpE)
 priority    = input.string("FVG", "If FVG and Breaker print on the same candle, use", options = ["FVG", "Breaker"], group = grpE)
 cancelIfTP  = input.bool(true, "Cancel pending order if price reaches TP before filling", group = grpE)
 reArm       = input.bool(false, "After that cancel, look for the next setup in the same session", group = grpE)
@@ -257,6 +262,20 @@ float pBearTop   = bearTop[1]
 float pBearBot   = bearBot[1]
 int   pBearStart = bearStart[1]
 
+// ───────────────────────────── Swing points (for MSS) ─────────────────────────────
+float ph = ta.pivothigh(high, pivLen, pivLen)
+float pl = ta.pivotlow(low, pivLen, pivLen)
+var float lastSH    = na
+var int   lastSHBar = na
+var float lastSL    = na
+var int   lastSLBar = na
+if not na(ph)
+    lastSH    := ph
+    lastSHBar := bar_index - pivLen
+if not na(pl)
+    lastSL    := pl
+    lastSLBar := bar_index - pivLen
+
 // ───────────────────────────── Session state ─────────────────────────────
 string asiaWatchSess = asiaWatch + "-" + str.substring(asiaSess, 5, 9)
 string nyWatchSess   = nyWatch + "-" + str.substring(nySess, 5, 9)
@@ -304,6 +323,14 @@ var float  candTop   = na
 var float  candBot   = na
 var int    candStart = na
 var int    candRef   = na      // candle where the breaker candidate was taken
+var float  mssLvl    = na      // swing high (long) / swing low (short) that must be broken
+var int    mssSrcBar = na
+var bool   mssDone   = false
+var float  cfTop     = na      // first FVG candidate after the sweep
+var float  cfBot     = na
+var int    cfLeft    = na
+var int    cfBar     = na
+var int    cbBar     = na      // candle that confirmed the breaker
 var array<Liq> levels = array.new<Liq>()
 
 var bool   tradeLive   = false
@@ -353,6 +380,11 @@ if newCycle
     candBot   := na
     candStart := na
     candRef   := na
+    mssLvl    := na
+    mssSrcBar := na
+    mssDone   := false
+    cfBar     := na
+    cbBar     := na
     cycState  := 0
     if curCycle == 1
         if asiaUseNY and fresh(nyLockT)
@@ -455,6 +487,11 @@ if curCycle != 0 and cycState == 0
                 candBot   := tookL ? pBullBot : pBearBot
                 candStart := tookL ? pBullStart : pBearStart
                 candRef   := bar_index
+                mssLvl    := tookL ? lastSH : lastSL
+                mssSrcBar := tookL ? lastSHBar : lastSLBar
+                mssDone   := false
+                cfBar     := na
+                cbBar     := na
                 label.new(bar_index, tookL ? low : high, (tookL ? "SSL SWEEP\n" : "BSL SWEEP\n") + lv.name,
                      style = tookL ? label.style_label_up : label.style_label_down,
                      color = color.new(tookL ? colBuy : colSell, 15), textcolor = color.white, size = size.small)
@@ -466,16 +503,34 @@ if curCycle != 0 and cycState == 0
             candBot   := pBullBot
             candStart := pBullStart
             candRef   := bar_index
+            mssLvl    := lastSH
+            mssSrcBar := lastSHBar
+            mssDone   := false
+            cfBar     := na
+            cbBar     := na
         if bias == -1 and high > sweepExt
             sweepExt  := high
             candTop   := pBearTop
             candBot   := pBearBot
             candStart := pBearStart
             candRef   := bar_index
+            mssLvl    := lastSL
+            mssSrcBar := lastSLBar
+            mssDone   := false
+            cfBar     := na
+            cbBar     := na
     if bias != 0 and (na(candStart) or candRef - candStart > brkLookback)
         candTop   := na
         candBot   := na
         candStart := na
+    // market structure shift: a candle closes beyond the last swing high (long) / swing low (short)
+    if bias != 0 and not mssDone and not na(mssLvl) and bar_index > sweepBar
+        if (bias == 1 and close > mssLvl) or (bias == -1 and close < mssLvl)
+            mssDone := true
+            if useMSS
+                line.new(nz(mssSrcBar, bar_index - 1), mssLvl, bar_index, mssLvl, color = bias == 1 ? colBuy : colSell, style = line.style_dashed, width = 2)
+                label.new(bar_index, mssLvl, "MSS", style = bias == 1 ? label.style_label_lower_left : label.style_label_upper_left,
+                     color = color.new(bias == 1 ? colBuy : colSell, 15), textcolor = color.white, size = size.tiny)
 
 // ───────────────────────────── 5. Entry models & order placement ─────────────────────────────
 float h2 = high[2]
@@ -486,17 +541,35 @@ bool fvgBear = high < l2 and (l2 - high) >= minGap and (not needDisp or close[1]
 bool brkBull = close > candTop and close[1] <= candTop
 bool brkBear = close < candBot and close[1] >= candBot
 
+// entry candidates: first FVG / breaker formed inside the session after the sweep
+if curCycle != 0 and cycState == 0 and bias != 0 and not na(sweepBar)
+    // a candidate is used up if price already reached its entry before the order could be placed
+    if not na(cfBar) and bar_index > cfBar
+        float cfMid = (cfTop + cfBot) / 2
+        if (bias == 1 and low <= cfMid) or (bias == -1 and high >= cfMid)
+            cfBar := na
+    if not na(cbBar) and bar_index > cbBar
+        if na(candTop) or (bias == 1 and low <= candTop) or (bias == -1 and high >= candBot)
+            cbBar := na
+    if inTrade and useFVG and na(cfBar) and bar_index - 2 >= sweepBar and (bias == 1 ? fvgBull : fvgBear)
+        cfTop  := bias == 1 ? low : l2
+        cfBot  := bias == 1 ? h2 : high
+        cfLeft := bar_index - 2
+        cfBar  := bar_index
+    if inTrade and useBrk and na(cbBar) and not na(candTop) and bar_index > sweepBar and (bias == 1 ? brkBull : brkBear)
+        cbBar := bar_index
+
 bool canArm = curCycle != 0 and cycState == 0 and inTrade and not endNow and bias != 0 and not na(sweepBar) and
-     not tradeLive and strategy.position_size == 0 and not dayLocked
+     not tradeLive and strategy.position_size == 0 and not dayLocked and (not useMSS or mssDone)
 if canArm
     bool isL    = bias == 1
-    bool gotFvg = useFVG and bar_index - 2 >= sweepBar and (isL ? fvgBull : fvgBear)
-    bool gotBrk = useBrk and not na(candTop) and bar_index > sweepBar and (isL ? brkBull : brkBear)
-    string pick = gotFvg and gotBrk ? priority : gotFvg ? "FVG" : gotBrk ? "Breaker" : ""
+    bool haveF  = not na(cfBar)
+    bool haveB  = not na(cbBar) and not na(candTop)
+    string pick = haveF and haveB ? (cfBar < cbBar ? "FVG" : cbBar < cfBar ? "Breaker" : priority) : haveF ? "FVG" : haveB ? "Breaker" : ""
     if pick != ""
-        float zTop  = pick == "FVG" ? (isL ? low : l2) : candTop
-        float zBot  = pick == "FVG" ? (isL ? h2 : high) : candBot
-        int   zLeft = pick == "FVG" ? bar_index - 2 : candStart
+        float zTop  = pick == "FVG" ? cfTop : candTop
+        float zBot  = pick == "FVG" ? cfBot : candBot
+        int   zLeft = pick == "FVG" ? cfLeft : candStart
         float ent   = math.round_to_mintick(pick == "FVG" ? (zTop + zBot) / 2 : (isL ? zTop : zBot))
         float buf   = slBufTicks * syminfo.mintick
         float slRaw = slMode == "Fixed points" ? (isL ? ent - slPts : ent + slPts) :
@@ -529,6 +602,8 @@ if canArm
             armCount    := tradesNow
             armClosed   := strategy.closedtrades
             cycState    := 1
+            cfBar       := na
+            cbBar       := na
             // ── drawings
             color zc = pick == "FVG" ? colFVG : colBrk
             zoneBox := box.new(zLeft, zTop, bar_index, zBot, border_color = zc, bgcolor = color.new(zc, 82),
@@ -544,6 +619,10 @@ if canArm
                  "\n" + str.tostring(q) + " x MGC  |  " + pick + "  |  1:" + str.tostring(risk > 0 ? tpDist / risk : 0, "#.##"),
                  style = label.style_label_right, color = color.new(isL ? colBuy : colSell, 10), textcolor = color.white, size = size.small)
         else
+            if pick == "FVG"
+                cfBar := na
+            else
+                cbBar := na
             label.new(bar_index, isL ? low : high, pick + " skipped\nstop " + str.tostring(risk, "#.##") + " pts",
                  style = isL ? label.style_label_up : label.style_label_down, color = color.gray, textcolor = color.white, size = size.tiny)
 
@@ -563,7 +642,7 @@ var table tb = table.new(position.top_right, 2, 7, bgcolor = color.new(color.bla
 if showTable and barstate.islast
     string sessTxt  = curCycle == 1 ? "ASIA" + (inTrade ? "  (open)" : "  (watching)") : curCycle == 2 ? "NEW YORK" + (inTrade ? "  (open)" : "  (watching)") : "Off-session"
     string biasTxt  = curCycle == 0 ? "-" : bias == 1 ? "LONG  - SSL swept (" + sweepName + ")" : bias == -1 ? "SHORT - BSL swept (" + sweepName + ")" : "Waiting for liquidity sweep"
-    string stTxt    = tradeLive ? (tradeFilled ? "IN TRADE" : "Limit order working") : cycState == 2 ? "Done for this session" : curCycle != 0 and bias != 0 ? (inTrade ? "Looking for first FVG / Breaker" : "Waiting for session open") : "-"
+    string stTxt    = tradeLive ? (tradeFilled ? "IN TRADE" : "Limit order working") : cycState == 2 ? "Done for this session" : curCycle != 0 and bias != 0 ? (useMSS and not mssDone ? "Waiting for MSS (close " + (bias == 1 ? "above " : "below ") + fmt(mssLvl) + ")" : inTrade ? "Looking for first FVG / Breaker" : "Waiting for session open") : "-"
     string ordTxt   = tradeLive ? (tDir == 1 ? "BUY " : "SELL ") + str.tostring(eQty) + " @ " + fmt(ePx) + "  SL " + fmt(slPx) + "  TP " + fmt(tpPx) : "-"
     string dayTxt   = str.tostring(dayFills) + " trade(s)  |  P&L $" + str.tostring(dayPnL, "#,##0.00")
     string guardTxt = timeframe.period != "5" ? "Use the 5-minute chart!" : dayLocked ? "DAILY LOSS LIMIT HIT" : "OK"

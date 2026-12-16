@@ -21,7 +21,13 @@ It draws every part of the setup on the chart, and the same script backtests and
     Sell-side swept (a low taken, candle closes back above)  → only LONGS
     Buy-side  swept (a high taken, candle closes back below) → only SHORTS
 
- 2. SESSION OPENS → FIRST entry model after the sweep:
+ 2. MARKET STRUCTURE SHIFT (MSS) — confirmation
+    Long : after the sweep a candle CLOSES above the last swing high
+    Short: after the sweep a candle CLOSES below the last swing low
+    (dashed "MSS" line on the chart; can be switched off in the settings)
+
+ 3. SESSION OPEN → FIRST entry model formed after the sweep
+    (an FVG/breaker formed before the MSS is still used if price has not reached it yet):
 
     a) FAIR VALUE GAP                         b) BREAKER BLOCK
        candle1 high < candle3 low (bull)         consecutive same-colour candles
@@ -30,10 +36,10 @@ It draws every part of the setup on the chart, and the same script backtests and
                                                  through it, then
                                                  entry = LIMIT at the edge (on touch)
 
- 3. Stop   = session low (longs) / session high (shorts) + 2 ticks,
+ 4. Stop   = session low (longs) / session high (shorts) + 2 ticks,
              or 15 points from entry, whichever is CLOSER (max $150 per MGC contract)
     Target = 15 points from entry ($150 per MGC contract)  → 1:1
- 4. Order not filled by the end of the session → cancelled. One setup per session.
+ 5. Order not filled by the end of the session → cancelled. One setup per session.
 ```
 
 **What counts as liquidity** (each one can be switched on or off):
