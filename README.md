@@ -1,6 +1,11 @@
 # ICT Sweep → MSS → FVG / Breaker Strategy (XAUUSD · MGC)
 
-TradingView **Pine Script v6** strategy: [`ICT_Sweep_MSS_Strategy.pine`](ICT_Sweep_MSS_Strategy.pine)
+Two versions of the same strategy:
+
+| Platform | File |
+|---|---|
+| TradingView (Pine Script v6) | [`ICT_Sweep_MSS_Strategy.pine`](ICT_Sweep_MSS_Strategy.pine) |
+| NinjaTrader 8 (NinjaScript C#) | [`NinjaTrader/ICTSweepMSSStrategy.cs`](NinjaTrader/ICTSweepMSSStrategy.cs) |
 
 ## How to load it
 1. Open a **5-minute** chart of `XAUUSD` (e.g. OANDA:XAUUSD) or `MGC1!` (COMEX Micro Gold).
@@ -56,3 +61,15 @@ Settings group **8) Alerts** turns each alert on or off:
 
 These alerts fire when the 5-minute candle closes.
 *Optional, for instant fill alerts:* create a **second** alert with **Order fills only** and put `{{strategy.order.alert_message}}` in the message box. It fires the moment an entry, TP, SL or breakeven stop fills. Don't choose "Order fills and alert() function calls" in a single alert, because every fill would then be reported twice.
+
+## NinjaTrader 8 version
+**Install**
+1. Copy `NinjaTrader/ICTSweepMSSStrategy.cs` to `Documents\NinjaTrader 8\bin\Custom\Strategies\`.
+2. In NinjaTrader: **New → NinjaScript Editor**, open the file and press **F5 (Compile)**.
+3. Open a **5-minute** chart of `MGC 02-27` (or the current contract) or `XAUUSD`, right-click → **Strategies** → add **ICTSweepMSSStrategy**, select your account and enable it.
+
+**Differences from the TradingView version**
+* Sessions are typed as numbers in HHMM format: Asia `2000`–`0` (0 = midnight), New York `700`–`1100`. The time zone is a Windows id (`Eastern Standard Time`).
+* Orders: the entry is a limit order with a managed stop loss and profit target. Breakeven moves the stop loss to the average entry price. If price is already back through entry, the trade exits at market.
+* Alerts show in the **Alerts Log** with a sound, and are also printed to the Output window. To get e-mail or SMS, set up a share service in **Tools → Options → Share Services** and type its name in *Share service*. Alerts fire only in real time, not on historical bars.
+* Colours are fixed in the code (the `Brush` fields at the top of the class).

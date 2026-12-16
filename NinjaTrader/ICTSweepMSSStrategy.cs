@@ -1,0 +1,1045 @@
+// ════════════════════════════════════════════════════════════════════════════════
+//  ICT Liquidity Sweep → MSS → FVG / Order Block / Breaker Block  —  XAUUSD · MGC
+//  NinjaTrader 8 strategy (NinjaScript, C#)
+//
+//  Chart     : 5 minute
+//  Sessions  : Asia + New York only (1 trade per session, max 2 trades per day)
+//  Entry     : Limit at breaker body (if present)  •  else FVG midpoint
+//  Stop      : Sweep swing low / high, capped at 15 points
+//  Target    : 15 points  •  optional breakeven after +10 points
+//
+//  Install   : copy this file to  Documents\NinjaTrader 8\bin\Custom\Strategies\
+//              then NinjaScript Editor → Compile (F5).
+// ════════════════════════════════════════════════════════════════════════════════
+#region Using declarations
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.Windows;
+using System.Windows.Media;
+using System.Xml.Serialization;
+using NinjaTrader.Cbi;
+using NinjaTrader.Data;
+using NinjaTrader.Gui;
+using NinjaTrader.Gui.Chart;
+using NinjaTrader.Gui.Tools;
+using NinjaTrader.NinjaScript;
+using NinjaTrader.NinjaScript.DrawingTools;
+#endregion
+
+public enum ICTProfile      { Auto, XAUUSD, MGC }
+public enum ICTRiskMode     { Points, Currency }
+public enum ICTBreakerMode  { ContinuationCandle, GroupBodyToBody }
+public enum ICTBreakerEntry { BodyEdge, BodyMidpoint }
+public enum ICTSweptLines   { StopAtSweep, KeepExtending, Delete }
+
+namespace NinjaTrader.NinjaScript.Strategies
+{
+    public class ICTSweepMSSStrategy : Strategy
+    {
+        #region Internal types
+        private class Liq  { public double Price; public int StartBar; public string Tag; }
+        private class Piv  { public double Price; public int Bar; }
+        private class Side { public int State; public double Ext; public int ExtBar; public double Mss; public int MssBar; }
+
+        private class Plan
+        {
+            public int    Id, Dir, Bar, Sess, FillBar;
+            public double Entry, Sl, Tp, FillPrice;
+            public string Src = "";
+            public bool   Filled, Be, Cancelling, Done;
+            public string Result = "";
+            public bool   HasF, HasO, HasB;
+            public double FTop, FBot, OTop, OBot, BTop, BBot;
+            public int    FBar, OBar, BBar;
+        }
+        #endregion
+
+        #region Fields
+        private const string L_ID = "ICT Long";
+        private const string S_ID = "ICT Short";
+
+        private readonly List<Liq> bsl = new List<Liq>();
+        private readonly List<Liq> ssl = new List<Liq>();
+        private readonly List<Piv> iHi = new List<Piv>();
+        private readonly List<Piv> iLo = new List<Piv>();
+        private Side  bull = new Side();
+        private Side  bear = new Side();
+        private Plan  pend;
+        private Order entryOrder;
+        private int   tagSeq, alertSeq;
+
+        private TimeZoneInfo sessTz;
+        private SimpleFont   font;
+
+        // session tracking
+        private int      prevSess, sessStartBar = -1, sHiBar, sLoBar, curSess;
+        private double   sHi, sLo;
+        private string   sBoxTag = "";
+        private DateTime curDay = DateTime.MinValue;
+        private int      tradesToday;
+        private bool     asiaDone, nyDone;
+
+        // resolved instrument profile
+        private bool        useM;
+        private double      PT, MAXSL, TPD, BED, maxRisk, maxSLPts, tpPts, bePts, lots;
+        private ICTRiskMode riskMd;
+        private int         qty;
+
+        // colours
+        private readonly Brush asiaBr  = Brushes.MediumPurple;
+        private readonly Brush nyBr    = Brushes.Teal;
+        private readonly Brush bslBr   = Brushes.DarkOrange;
+        private readonly Brush sslBr   = Brushes.DeepSkyBlue;
+        private readonly Brush mssBr   = Brushes.DeepPink;
+        private readonly Brush fvgBr   = Brushes.MediumPurple;
+        private readonly Brush obBr    = Brushes.DodgerBlue;
+        private readonly Brush bbBr    = Brushes.Goldenrod;
+        private readonly Brush entBr   = Brushes.RoyalBlue;
+        private readonly Brush tpBr    = Brushes.LimeGreen;
+        private readonly Brush slBr    = Brushes.Red;
+        private readonly Brush greyBr  = Brushes.Gray;
+        #endregion
+
+        protected override void OnStateChange()
+        {
+            if (State == State.SetDefaults)
+            {
+                Description                  = "ICT liquidity sweep + MSS + FVG / OB / breaker block. Asia & New York sessions. XAUUSD and MGC.";
+                Name                         = "ICTSweepMSSStrategy";
+                Calculate                    = Calculate.OnBarClose;
+                EntriesPerDirection          = 1;
+                EntryHandling                = EntryHandling.AllEntries;
+                IsExitOnSessionCloseStrategy = false;
+                IsFillLimitOnTouch           = false;
+                MaximumBarsLookBack          = MaximumBarsLookBack.TwoHundredFiftySix;
+                OrderFillResolution          = OrderFillResolution.Standard;
+                Slippage                     = 0;
+                StartBehavior                = StartBehavior.WaitUntilFlat;
+                TimeInForce                  = TimeInForce.Gtc;
+                TraceOrders                  = false;
+                RealtimeErrorHandling        = RealtimeErrorHandling.StopCancelClose;
+                StopTargetHandling           = StopTargetHandling.PerEntryExecution;
+                BarsRequiredToTrade          = 20;
+                IsInstantiatedOnEachOptimizationIteration = true;
+
+                // 1) Instrument
+                Profile = ICTProfile.Auto;
+
+                // 2) XAUUSD
+                XauPointSize   = 1.0;
+                XauMaxSL       = 15;
+                XauTP          = 15;
+                XauBE          = 10;
+                XauRiskMode    = ICTRiskMode.Points;
+                XauMaxRisk     = 150;
+                XauLots        = 1;
+                XauUnitsPerLot = 100;
+
+                // 3) MGC
+                MgcPointSize   = 1.0;
+                MgcMaxSL       = 15;
+                MgcTP          = 15;
+                MgcBE          = 10;
+                MgcRiskMode    = ICTRiskMode.Currency;
+                MgcMaxRisk     = 150;
+                MgcContracts   = 1;
+
+                // 4) Sessions
+                SessionTimeZone = "Eastern Standard Time";
+                UseAsia         = true;
+                AsiaStart       = 2000;
+                AsiaEnd         = 0;
+                UseNY           = true;
+                NYStart         = 700;
+                NYEnd           = 1100;
+                DayResetHour    = 18;
+
+                // 5) Setup
+                LiqLen               = 5;
+                UseSessionLiquidity  = true;
+                MaxLiqLines          = 8;
+                SweepInSession       = true;
+                MssLen               = 2;
+                MssWindow            = 20;
+                FvgGrace             = 2;
+                RequireFVG           = true;
+                RequireOBorBB        = true;
+                BreakerLookback      = 30;
+                BreakerMode          = ICTBreakerMode.ContinuationCandle;
+                BreakerEntryLevel    = ICTBreakerEntry.BodyEdge;
+                SlBufferPts          = 0;
+                PendingExpiryBars    = 24;
+                CancelIfTPFirst      = true;
+
+                // 6) Trade management
+                MaxTradesPerDay   = 2;
+                OnePerSession     = true;
+                UseBreakeven      = true;
+                CloseAtSessionEnd = false;
+
+                // 7) Visuals
+                ShowSessions   = true;
+                ShowLiquidity  = true;
+                ShowLiqText    = true;
+                SweptLines     = ICTSweptLines.StopAtSweep;
+                ShowMSS        = true;
+                ShowZones      = true;
+                ShowLevels     = true;
+                KeepCancelled  = false;
+                ShowDashboard  = true;
+
+                // 8) Alerts
+                AlertPlaced  = true;
+                AlertEntry   = true;
+                AlertTP      = true;
+                AlertSL      = true;
+                AlertBE      = true;
+                AlertCancel  = false;
+                AlertSound   = true;
+                ShareService = "";
+            }
+            else if (State == State.DataLoaded)
+            {
+                try   { sessTz = TimeZoneInfo.FindSystemTimeZoneById(SessionTimeZone); }
+                catch { sessTz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time"); }
+                font = new SimpleFont("Arial", 11);
+                ResolveProfile();
+            }
+        }
+
+        #region Profile & helpers
+        private void ResolveProfile()
+        {
+            string nm  = Instrument.MasterInstrument.Name.ToUpperInvariant();
+            bool isMgc = nm.Contains("MGC");
+            useM = Profile == ICTProfile.MGC || (Profile == ICTProfile.Auto && isMgc);
+
+            PT       = useM ? MgcPointSize : XauPointSize;
+            maxSLPts = useM ? MgcMaxSL : XauMaxSL;
+            tpPts    = useM ? MgcTP : XauTP;
+            bePts    = useM ? MgcBE : XauBE;
+            riskMd   = useM ? MgcRiskMode : XauRiskMode;
+            maxRisk  = useM ? MgcMaxRisk : XauMaxRisk;
+            lots     = useM ? MgcContracts : XauLots;
+            qty      = Math.Max(1, (int)Math.Round(useM ? MgcContracts : XauLots * XauUnitsPerLot));
+            MAXSL    = maxSLPts * PT;
+            TPD      = tpPts * PT;
+            BED      = bePts * PT;
+        }
+
+        private double R(double price) { return Instrument.MasterInstrument.RoundToTickSize(price); }
+        private string F(double price) { return Instrument.MasterInstrument.FormatPrice(price); }
+        private string N(double v)     { return v.ToString("0.##"); }
+
+        private DateTime ToSessTz(DateTime t)
+        {
+            return TimeZoneInfo.ConvertTime(t, Core.Globals.GeneralOptions.TimeZoneInfo, sessTz);
+        }
+
+        // NinjaTrader time stamps are bar CLOSE times → derive the bar's open time
+        private DateTime BarOpen()
+        {
+            if (BarsPeriod.BarsPeriodType == BarsPeriodType.Minute)
+                return Time[0].AddMinutes(-BarsPeriod.Value);
+            return CurrentBar > 0 ? Time[1] : Time[0];
+        }
+
+        private static bool InSess(int startHHMM, int endHHMM, DateTime t)
+        {
+            int st = (startHHMM / 100) * 60 + startHHMM % 100;
+            int en = (endHHMM / 100) * 60 + endHHMM % 100;
+            int m  = t.Hour * 60 + t.Minute;
+            return st < en ? (m >= st && m < en) : (m >= st || m < en);
+        }
+
+        private int SessIdAt(DateTime t)
+        {
+            if (UseAsia && InSess(AsiaStart, AsiaEnd, t)) return 1;
+            if (UseNY && InSess(NYStart, NYEnd, t)) return 2;
+            return 0;
+        }
+
+        private static string SessName(int id) { return id == 1 ? "Asia" : id == 2 ? "New York" : "Out of session"; }
+        private Brush SessBrush(int id)       { return id == 1 ? asiaBr : nyBr; }
+
+        private bool IsPivotHigh(int len)
+        {
+            double c = High[len];
+            for (int i = 0; i < len; i++)            if (High[i] >= c) return false;
+            for (int i = len + 1; i <= 2 * len; i++) if (High[i] > c)  return false;
+            return true;
+        }
+
+        private bool IsPivotLow(int len)
+        {
+            double c = Low[len];
+            for (int i = 0; i < len; i++)            if (Low[i] <= c) return false;
+            for (int i = len + 1; i <= 2 * len; i++) if (Low[i] < c)  return false;
+            return true;
+        }
+        #endregion
+
+        #region Alerts
+        private void Notify(bool enabled, string evt, Plan p, double price)
+        {
+            if (!enabled || p == null || State != State.Realtime) return;
+            string side = p.Dir == 1 ? "BUY" : "SELL";
+            string msg  = Instrument.FullName + " " + side + " — " + evt + " @ " + F(price)
+                        + "  |  Entry " + F(p.Entry) + "  SL " + F(p.Sl) + "  TP " + F(p.Tp);
+            string sound = AlertSound ? NinjaTrader.Core.Globals.InstallDir + @"\sounds\Alert2.wav" : "";
+            Alert("ICT" + (++alertSeq), Priority.High, msg, sound, 0, Brushes.Black, Brushes.White);
+            Print(Time[0] + "  " + msg);
+            if (!string.IsNullOrWhiteSpace(ShareService))
+                Share(ShareService, msg);
+        }
+        #endregion
+
+        #region Liquidity
+        private void DrawLiq(Liq q, bool isBsl)
+        {
+            if (!ShowLiquidity) return;
+            int ago = CurrentBar - q.StartBar;
+            if (ago < 1) ago = 1;
+            Brush b = isBsl ? bslBr : sslBr;
+            Draw.Ray(this, q.Tag, false, ago, q.Price, ago - 1, q.Price, b, DashStyleHelper.Solid, 1);
+            if (ShowLiqText)
+                Draw.Text(this, q.Tag + "t", false, isBsl ? "BSL" : "SSL", ago, q.Price, isBsl ? 8 : -8,
+                          b, font, TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
+        }
+
+        private void AddLiq(List<Liq> arr, bool isBsl, double price, int startBar)
+        {
+            Liq q = new Liq { Price = price, StartBar = startBar, Tag = (isBsl ? "BSL" : "SSL") + (++tagSeq) };
+            DrawLiq(q, isBsl);
+            arr.Add(q);
+            if (arr.Count > MaxLiqLines)
+            {
+                Liq o = arr[0];
+                arr.RemoveAt(0);
+                RemoveDrawObject(o.Tag);
+                RemoveDrawObject(o.Tag + "t");
+            }
+        }
+
+        private bool CheckSweep(List<Liq> arr, bool isBsl)
+        {
+            bool hit = false;
+            for (int i = arr.Count - 1; i >= 0; i--)
+            {
+                Liq q = arr[i];
+                if (isBsl ? High[0] > q.Price : Low[0] < q.Price)
+                {
+                    hit = true;
+                    if (SweptLines == ICTSweptLines.Delete)
+                    {
+                        RemoveDrawObject(q.Tag);
+                        RemoveDrawObject(q.Tag + "t");
+                    }
+                    else if (SweptLines == ICTSweptLines.StopAtSweep && ShowLiquidity)
+                    {
+                        RemoveDrawObject(q.Tag);
+                        Draw.Line(this, q.Tag, false, CurrentBar - q.StartBar, q.Price, 0, q.Price,
+                                  isBsl ? bslBr : sslBr, DashStyleHelper.Solid, 1);
+                    }
+                    arr.RemoveAt(i);
+                }
+            }
+            return hit;
+        }
+
+        private static Piv FindMss(List<Piv> arr, int beforeBar, double ext, bool wantHigh)
+        {
+            for (int i = arr.Count - 1; i >= 0; i--)
+            {
+                Piv p = arr[i];
+                if (p.Bar < beforeBar && (wantHigh ? p.Price > ext : p.Price < ext))
+                    return p;
+            }
+            return null;
+        }
+        #endregion
+
+        #region Plan drawing
+        private void DrawPlan(Plan p, bool grey)
+        {
+            if (!ShowLevels || p == null) return;
+            string id  = "P" + p.Id;
+            int    sAg = Math.Max(0, CurrentBar - p.Bar);
+            string sd  = p.Dir == 1 ? "BUY" : "SELL";
+            Brush  eB  = grey ? greyBr : entBr, tB = grey ? greyBr : tpBr, lB = grey ? greyBr : slBr;
+
+            string eTxt = "   " + sd + " Entry " + F(p.Entry) + "  (" + p.Src + ")" + (p.Result.Length > 0 ? "  →  " + p.Result : "");
+            string tTxt = "   TP " + F(p.Tp) + "  (" + N(tpPts) + " pts)";
+            string lTxt = "   SL " + F(p.Sl) + "  (" + N(Math.Abs(p.Entry - p.Sl) / PT) + " pts)" + (p.Be ? "  → moved to BE" : "");
+            if (grey) eTxt += "  · cancelled";
+
+            Draw.Line(this, id + "E", false, sAg, p.Entry, 0, p.Entry, eB, DashStyleHelper.Solid, 2);
+            Draw.Line(this, id + "T", false, sAg, p.Tp,    0, p.Tp,    tB, DashStyleHelper.Solid, 1);
+            Draw.Line(this, id + "S", false, sAg, p.Sl,    0, p.Sl,    lB, DashStyleHelper.Solid, 1);
+            Draw.Text(this, id + "Et", false, eTxt, 0, p.Entry, 0, eB, font, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
+            Draw.Text(this, id + "Tt", false, tTxt, 0, p.Tp,    0, tB, font, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
+            Draw.Text(this, id + "St", false, lTxt, 0, p.Sl,    0, lB, font, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
+        }
+
+        // Zones are only extended while the session of the setup is running
+        private void DrawZones(Plan p)
+        {
+            if (!ShowZones || p == null) return;
+            string id = "P" + p.Id;
+            if (p.HasF)
+            {
+                Draw.Rectangle(this, id + "F", false, CurrentBar - p.FBar, p.FTop, 0, p.FBot, fvgBr, fvgBr, 15);
+                Draw.Text(this, id + "Ft", false, "FVG", CurrentBar - p.FBar, (p.FTop + p.FBot) / 2, 0, fvgBr, font, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
+            }
+            if (p.HasO)
+            {
+                Draw.Rectangle(this, id + "O", false, CurrentBar - p.OBar, p.OTop, 0, p.OBot, obBr, obBr, 12);
+                Draw.Text(this, id + "Ot", false, "OB", CurrentBar - p.OBar, (p.OTop + p.OBot) / 2, 0, obBr, font, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
+            }
+            if (p.HasB)
+            {
+                Draw.Rectangle(this, id + "B", false, CurrentBar - p.BBar, p.BTop, 0, p.BBot, bbBr, bbBr, 20);
+                Draw.Text(this, id + "Bt", false, "BB", CurrentBar - p.BBar, (p.BTop + p.BBot) / 2, 0, bbBr, font, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
+            }
+        }
+
+        private void RemovePlan(Plan p)
+        {
+            string id = "P" + p.Id;
+            foreach (string s in new[] { "E", "T", "S", "Et", "Tt", "St", "F", "O", "B", "Ft", "Ot", "Bt" })
+                RemoveDrawObject(id + s);
+        }
+        #endregion
+
+        #region Setup builder
+        private Plan CalcPlan(int dir, Side s)
+        {
+            int  extOff = CurrentBar - s.ExtBar;
+            Plan p      = new Plan { Dir = dir };
+
+            // FVG inside the MSS leg (sweep swing → now) — nearest one
+            for (int k = 0; k <= extOff - 2; k++)
+            {
+                bool gap = dir == 1 ? Low[k] > High[k + 2] : High[k] < Low[k + 2];
+                if (gap)
+                {
+                    p.HasF = true;
+                    p.FTop = dir == 1 ? Low[k] : Low[k + 2];
+                    p.FBot = dir == 1 ? High[k + 2] : High[k];
+                    p.FBar = CurrentBar - k - 2;
+                    break;
+                }
+            }
+
+            // Order block: opposite candle closest to the sweep extreme, inside the session
+            for (int k = 0; k <= extOff + 3 && k <= CurrentBar; k++)
+            {
+                if (CurrentBar - k < sessStartBar) break;
+                bool opp = dir == 1 ? Close[k] < Open[k] : Close[k] > Open[k];
+                if (opp && (!p.HasO || (dir == 1 ? Low[k] < p.OBot : High[k] > p.OTop)))
+                {
+                    p.HasO = true;
+                    p.OTop = High[k];
+                    p.OBot = Low[k];
+                    p.OBar = CurrentBar - k;
+                }
+            }
+
+            // Breaker: last BULLISH candle (buy) / BEARISH candle (sell) before the sweep extreme,
+            // only after the session start, body to body, and broken by the MSS close.
+            int first = -1;
+            int maxK  = Math.Min(extOff + BreakerLookback, CurrentBar);
+            for (int k = extOff + 1; k <= maxK; k++)
+            {
+                if (CurrentBar - k < sessStartBar) break;
+                if (dir == 1 ? Close[k] > Open[k] : Close[k] < Open[k]) { first = k; break; }
+            }
+            if (first >= 0)
+            {
+                int last = first;   // "first" = the most recent candle of the run = continuation candle
+                if (BreakerMode == ICTBreakerMode.GroupBodyToBody)
+                    while (last + 1 <= maxK && CurrentBar - (last + 1) >= sessStartBar
+                           && (dir == 1 ? Close[last + 1] > Open[last + 1] : Close[last + 1] < Open[last + 1]))
+                        last++;
+                double t = double.MinValue, b = double.MaxValue;
+                for (int k = first; k <= last; k++)
+                {
+                    t = Math.Max(t, Math.Max(Open[k], Close[k]));
+                    b = Math.Min(b, Math.Min(Open[k], Close[k]));
+                }
+                if (dir == 1 ? Close[0] > t : Close[0] < b)
+                {
+                    p.HasB = true;
+                    p.BTop = t;
+                    p.BBot = b;
+                    p.BBar = CurrentBar - last;
+                }
+            }
+
+            if ((RequireFVG && !p.HasF) || (RequireOBorBB && !p.HasO && !p.HasB))
+                return null;
+
+            double entry;
+            if (p.HasB)
+            {
+                entry = BreakerEntryLevel == ICTBreakerEntry.BodyMidpoint ? (p.BTop + p.BBot) / 2 : dir == 1 ? p.BTop : p.BBot;
+                p.Src = "Breaker";
+            }
+            else if (p.HasF)
+            {
+                entry = (p.FTop + p.FBot) / 2;
+                p.Src = "FVG 50%";
+            }
+            else
+                return null;
+
+            entry = R(entry);
+            double swingSL = dir == 1 ? s.Ext - SlBufferPts * PT : s.Ext + SlBufferPts * PT;
+            double sl      = R(dir == 1 ? Math.Max(swingSL, entry - MAXSL) : Math.Min(swingSL, entry + MAXSL));
+            double tp      = R(entry + dir * TPD);
+            double dist    = Math.Abs(entry - sl);
+            double risk    = riskMd == ICTRiskMode.Points ? dist / PT : dist * Instrument.MasterInstrument.PointValue * qty;
+            bool   sideOk  = dir == 1 ? (entry < Close[0] && sl < entry) : (entry > Close[0] && sl > entry);
+
+            if (!sideOk || dist <= 0 || risk > maxRisk * (1 + 1e-9) + 1e-9)
+                return null;
+
+            p.Entry = entry;
+            p.Sl    = sl;
+            p.Tp    = tp;
+            return p;
+        }
+        #endregion
+
+        protected override void OnBarUpdate()
+        {
+            if (BarsInProgress != 0) return;
+            if (CurrentBar < Math.Max(BarsRequiredToTrade, 2 * Math.Max(LiqLen, MssLen) + 2)) return;
+
+            DateTime openT = ToSessTz(BarOpen());
+            DateTime nextT = ToSessTz(Time[0]);           // next bar opens when this one closes
+            int  sessId    = SessIdAt(openT);
+            int  nextSess  = SessIdAt(nextT);
+            bool sessStart = sessId != 0 && sessId != prevSess;
+            bool sessEnd   = prevSess != 0 && sessId != prevSess;
+            curSess        = sessId;
+
+            // ── trading-day reset
+            DateTime dayKey = openT.AddHours(24 - DayResetHour).Date;
+            if (dayKey != curDay)
+            {
+                curDay      = dayKey;
+                tradesToday = 0;
+                asiaDone    = false;
+                nyDone      = false;
+            }
+
+            // ── session high / low become liquidity when the session ends
+            if (sessEnd && UseSessionLiquidity && sHi > 0)
+            {
+                AddLiq(bsl, true,  sHi, sHiBar);
+                AddLiq(ssl, false, sLo, sLoBar);
+            }
+
+            // ── session box
+            if (sessStart)
+            {
+                sHi = High[0]; sLo = Low[0];
+                sHiBar = sLoBar = sessStartBar = CurrentBar;
+                sBoxTag = "Sess" + (++tagSeq);
+            }
+            else if (sessId != 0)
+            {
+                if (High[0] > sHi) { sHi = High[0]; sHiBar = CurrentBar; }
+                if (Low[0]  < sLo) { sLo = Low[0];  sLoBar = CurrentBar; }
+            }
+            if (ShowSessions && sessId != 0)
+            {
+                Brush sb = SessBrush(sessId);
+                Draw.Rectangle(this, sBoxTag, false, CurrentBar - sessStartBar, sHi, 0, sLo, sb, sb, 8);
+                Draw.Text(this, sBoxTag + "t", false, SessName(sessId), CurrentBar - sessStartBar, sHi, 10,
+                          sb, font, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
+            }
+            prevSess = sessId;
+
+            // ── trade management
+            if (pend != null && pend.Filled && !pend.Done && Position.MarketPosition != MarketPosition.Flat)
+            {
+                string sig = pend.Dir == 1 ? L_ID : S_ID;
+
+                // breakeven
+                if (UseBreakeven && !pend.Be && CurrentBar > pend.FillBar)
+                {
+                    double ep   = Position.AveragePrice;
+                    bool   trig = pend.Dir == 1 ? High[0] >= ep + BED : Low[0] <= ep - BED;
+                    if (trig)
+                    {
+                        pend.Be = true;
+                        pend.Sl = ep;
+                        bool stillBeyond = pend.Dir == 1 ? Close[0] > ep : Close[0] < ep;
+                        if (stillBeyond)
+                            SetStopLoss(sig, CalculationMode.Price, ep, false);
+                        else if (pend.Dir == 1)
+                            ExitLong("BE exit", L_ID);
+                        else
+                            ExitShort("BE exit", S_ID);
+                        Notify(AlertBE, "SL MOVED TO BREAKEVEN", pend, Close[0]);
+                    }
+                }
+
+                // optional close at session end
+                if (CloseAtSessionEnd && (sessId != pend.Sess || nextSess != pend.Sess))
+                {
+                    if (pend.Dir == 1) ExitLong("Session end", L_ID);
+                    else               ExitShort("Session end", S_ID);
+                }
+            }
+
+            // ── unfilled entry: cancel on session end / expiry / TP reached first
+            if (pend != null && !pend.Filled && !pend.Cancelling)
+            {
+                bool tpFirst = CancelIfTPFirst && (pend.Dir == 1 ? High[0] >= pend.Tp : Low[0] <= pend.Tp);
+                bool expired = CurrentBar - pend.Bar >= PendingExpiryBars;
+                bool outSess = sessId != pend.Sess || nextSess != pend.Sess;
+                if (tpFirst || expired || outSess)
+                {
+                    string why = outSess ? "session end" : tpFirst ? "TP reached first" : "expired";
+                    Notify(AlertCancel, "ORDER CANCELLED (" + why + ")", pend, Close[0]);
+                    pend.Cancelling = true;
+                    if (entryOrder != null)
+                        CancelOrder(entryOrder);
+                    else
+                        ClosePlanAsCancelled();
+                }
+            }
+
+            // ── sweeps
+            bool allowSweep = !SweepInSession || sessId != 0;
+            bool sslHit     = CheckSweep(ssl, false);
+            bool bslHit     = CheckSweep(bsl, true);
+
+            if (sslHit && allowSweep && (bull.State != 1 || Low[0] < bull.Ext))
+            { bull.State = 1; bull.Ext = Low[0]; bull.ExtBar = CurrentBar; }
+            else if (bull.State == 1 && Low[0] < bull.Ext)
+            { bull.Ext = Low[0]; bull.ExtBar = CurrentBar; }
+
+            if (bslHit && allowSweep && (bear.State != 1 || High[0] > bear.Ext))
+            { bear.State = 1; bear.Ext = High[0]; bear.ExtBar = CurrentBar; }
+            else if (bear.State == 1 && High[0] > bear.Ext)
+            { bear.Ext = High[0]; bear.ExtBar = CurrentBar; }
+
+            if (bull.State == 1 && CurrentBar - bull.ExtBar > MssWindow) bull.State = 0;
+            if (bear.State == 1 && CurrentBar - bear.ExtBar > MssWindow) bear.State = 0;
+
+            // ── new BSL / SSL swing levels
+            if (IsPivotHigh(LiqLen)) AddLiq(bsl, true,  High[LiqLen], CurrentBar - LiqLen);
+            if (IsPivotLow(LiqLen))  AddLiq(ssl, false, Low[LiqLen],  CurrentBar - LiqLen);
+
+            // ── internal swings for the MSS
+            if (IsPivotHigh(MssLen)) { iHi.Add(new Piv { Price = High[MssLen], Bar = CurrentBar - MssLen }); if (iHi.Count > 100) iHi.RemoveAt(0); }
+            if (IsPivotLow(MssLen))  { iLo.Add(new Piv { Price = Low[MssLen],  Bar = CurrentBar - MssLen }); if (iLo.Count > 100) iLo.RemoveAt(0); }
+
+            // ── market structure shift
+            if (bull.State == 1 && CurrentBar > bull.ExtBar)
+            {
+                Piv pv = FindMss(iHi, bull.ExtBar, bull.Ext, true);
+                if (pv != null && Close[0] > pv.Price)
+                {
+                    bull.State = 2; bull.Mss = pv.Price; bull.MssBar = CurrentBar;
+                    if (ShowMSS)
+                    {
+                        string tg = "MSS" + (++tagSeq);
+                        Draw.Line(this, tg, false, CurrentBar - pv.Bar, pv.Price, 0, pv.Price, mssBr, DashStyleHelper.Solid, 1);
+                        Draw.Text(this, tg + "t", false, "MSS", (CurrentBar - pv.Bar) / 2, pv.Price, 8, mssBr, font, TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
+                    }
+                }
+            }
+            if (bear.State == 1 && CurrentBar > bear.ExtBar)
+            {
+                Piv pv = FindMss(iLo, bear.ExtBar, bear.Ext, false);
+                if (pv != null && Close[0] < pv.Price)
+                {
+                    bear.State = 2; bear.Mss = pv.Price; bear.MssBar = CurrentBar;
+                    if (ShowMSS)
+                    {
+                        string tg = "MSS" + (++tagSeq);
+                        Draw.Line(this, tg, false, CurrentBar - pv.Bar, pv.Price, 0, pv.Price, mssBr, DashStyleHelper.Solid, 1);
+                        Draw.Text(this, tg + "t", false, "MSS", (CurrentBar - pv.Bar) / 2, pv.Price, -8, mssBr, font, TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
+                    }
+                }
+            }
+
+            if (bull.State == 2 && (Low[0]  < bull.Ext || CurrentBar - bull.MssBar > FvgGrace)) bull.State = 0;
+            if (bear.State == 2 && (High[0] > bear.Ext || CurrentBar - bear.MssBar > FvgGrace)) bear.State = 0;
+
+            // ── arm a new trade
+            bool sessFree = sessId == 1 ? !asiaDone : sessId == 2 ? !nyDone : false;
+            bool canArm   = sessId != 0 && nextSess == sessId && sessStartBar >= 0
+                            && Position.MarketPosition == MarketPosition.Flat && pend == null
+                            && tradesToday < MaxTradesPerDay && (!OnePerSession || sessFree);
+            int  cdir     = bull.State == 2 ? 1 : bear.State == 2 ? -1 : 0;
+
+            if (canArm && cdir != 0)
+            {
+                Plan p = CalcPlan(cdir, cdir == 1 ? bull : bear);
+                if (p != null)
+                {
+                    p.Id   = ++tagSeq;
+                    p.Bar  = CurrentBar;
+                    p.Sess = sessId;
+                    pend   = p;
+
+                    string sig = cdir == 1 ? L_ID : S_ID;
+                    SetStopLoss(sig, CalculationMode.Price, p.Sl, false);
+                    SetProfitTarget(sig, CalculationMode.Price, p.Tp);
+                    if (cdir == 1) { entryOrder = EnterLongLimit(0, true, qty, p.Entry, L_ID);  bull.State = 0; }
+                    else           { entryOrder = EnterShortLimit(0, true, qty, p.Entry, S_ID); bear.State = 0; }
+
+                    Notify(AlertPlaced, "ORDER PLACED (" + p.Src + ")", p, p.Entry);
+                }
+            }
+
+            // ── keep the active plan's drawings moving with price
+            if (pend != null && !pend.Cancelling)
+            {
+                DrawPlan(pend, false);
+                if (sessId == pend.Sess) DrawZones(pend);
+            }
+
+            // ── dashboard
+            if (ShowDashboard)
+                DrawDashboard();
+        }
+
+        private void ClosePlanAsCancelled()
+        {
+            if (pend == null) return;
+            if (KeepCancelled) DrawPlan(pend, true);
+            else               RemovePlan(pend);
+            pend       = null;
+            entryOrder = null;
+        }
+
+        protected override void OnOrderUpdate(Order order, double limitPrice, double stopPrice, int quantity, int filled,
+            double averageFillPrice, OrderState orderState, DateTime time, ErrorCode error, string nativeError)
+        {
+            if (order.Name != L_ID && order.Name != S_ID) return;
+
+            entryOrder = order;
+            if (orderState == OrderState.Cancelled || orderState == OrderState.Rejected)
+            {
+                entryOrder = null;
+                if (pend != null && !pend.Filled)
+                    ClosePlanAsCancelled();
+            }
+            else if (orderState == OrderState.Filled)
+                entryOrder = null;
+        }
+
+        protected override void OnExecutionUpdate(Execution execution, string executionId, double price, int quantity,
+            MarketPosition marketPosition, string orderId, DateTime time)
+        {
+            if (pend == null || execution.Order == null || execution.Order.OrderState != OrderState.Filled) return;
+            Order o = execution.Order;
+
+            // entry filled → count it against the day and the session
+            if ((o.Name == L_ID || o.Name == S_ID) && !pend.Filled)
+            {
+                pend.Filled     = true;
+                pend.Cancelling = false;
+                pend.FillBar    = CurrentBar;
+                pend.FillPrice  = o.AverageFillPrice;
+                tradesToday++;
+                if (pend.Sess == 1) asiaDone = true;
+                else if (pend.Sess == 2) nyDone = true;
+                Notify(AlertEntry, "ENTRY FILLED", pend, o.AverageFillPrice);
+                return;
+            }
+
+            // exit filled → write the result, alert, release the plan
+            if (pend.Filled && o.Name != L_ID && o.Name != S_ID)
+            {
+                string res = o.Name == "Profit target" ? "TP"
+                           : o.Name == "Stop loss"     ? (pend.Be ? "BE" : "SL")
+                           : o.Name == "BE exit"       ? "BE"
+                           : o.Name;
+                pend.Result = res;
+                pend.Done   = true;
+                DrawPlan(pend, false);
+                if (curSess == pend.Sess) DrawZones(pend);
+
+                if (res == "TP")      Notify(AlertTP, "TP HIT", pend, o.AverageFillPrice);
+                else if (res == "SL") Notify(AlertSL, "SL HIT", pend, o.AverageFillPrice);
+                else if (res == "BE") Notify(AlertSL, "BREAKEVEN STOP HIT", pend, o.AverageFillPrice);
+                else                  Notify(AlertSL, "CLOSED (" + res + ")", pend, o.AverageFillPrice);
+
+                pend = null;
+            }
+        }
+
+        private void DrawDashboard()
+        {
+            string status;
+            if (pend != null)
+                status = pend.Filled ? "In trade " + (pend.Dir == 1 ? "BUY" : "SELL") + (pend.Be ? " (SL at BE)" : "")
+                                     : "Pending " + (pend.Dir == 1 ? "BUY" : "SELL") + " @ " + F(pend.Entry);
+            else if (bull.State == 1) status = "SSL swept → waiting MSS";
+            else if (bear.State == 1) status = "BSL swept → waiting MSS";
+            else if (bull.State == 2 || bear.State == 2) status = "MSS → building entry";
+            else status = "Scanning";
+
+            bool tfOk = BarsPeriod.BarsPeriodType == BarsPeriodType.Minute && BarsPeriod.Value == 5;
+            string txt =
+                  "ICT Sweep · MSS   (" + (useM ? "MGC" : "XAUUSD") + " profile)\n"
+                + "Instrument : " + Instrument.FullName + "\n"
+                + "Timeframe  : " + (tfOk ? "5m ✓" : BarsPeriod + "  ⚠ use 5 min") + "\n"
+                + "1 point    : " + N(PT) + " price\n"
+                + "Stop loss  : swing, max " + N(maxSLPts) + " pts\n"
+                + "Target     : " + N(tpPts) + " pts\n"
+                + "Breakeven  : " + (UseBreakeven ? "ON at +" + N(bePts) + " pts" : "OFF") + "\n"
+                + "Max risk   : " + (riskMd == ICTRiskMode.Points ? N(maxRisk) + " pts" : N(maxRisk) + " " + Instrument.MasterInstrument.Currency) + "\n"
+                + "Size       : " + N(lots) + (useM ? " contract" : " lot") + "  (qty " + qty + ")\n"
+                + "Session    : " + SessName(curSess) + "\n"
+                + "Trades     : " + tradesToday + " / " + MaxTradesPerDay + "   Asia " + (asiaDone ? "done" : "open") + " · NY " + (nyDone ? "done" : "open") + "\n"
+                + "Status     : " + status;
+
+            Draw.TextFixed(this, "ictDash", txt, TextPosition.TopRight, Brushes.White, new SimpleFont("Consolas", 11),
+                           Brushes.DimGray, Brushes.Black, 75);
+        }
+
+        #region Properties
+        // 1) Instrument
+        [NinjaScriptProperty]
+        [Display(Name = "Instrument profile", Description = "Auto: MGC symbols use the MGC settings, everything else uses XAUUSD settings.", GroupName = "1) Instrument", Order = 1)]
+        public ICTProfile Profile { get; set; }
+
+        // 2) XAUUSD
+        [NinjaScriptProperty, Range(0.0001, double.MaxValue)]
+        [Display(Name = "Point size (price per 1 point)", Description = "1.0 → 1 point = 1.00 price move. 0.1 for pips, 0.01 for MT5 points.", GroupName = "2) XAUUSD", Order = 1)]
+        public double XauPointSize { get; set; }
+
+        [NinjaScriptProperty, Range(0.1, double.MaxValue)]
+        [Display(Name = "Max stop loss (points)", GroupName = "2) XAUUSD", Order = 2)]
+        public double XauMaxSL { get; set; }
+
+        [NinjaScriptProperty, Range(0.1, double.MaxValue)]
+        [Display(Name = "Take profit (points)", GroupName = "2) XAUUSD", Order = 3)]
+        public double XauTP { get; set; }
+
+        [NinjaScriptProperty, Range(0.1, double.MaxValue)]
+        [Display(Name = "Breakeven trigger (points)", GroupName = "2) XAUUSD", Order = 4)]
+        public double XauBE { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Risk mode", GroupName = "2) XAUUSD", Order = 5)]
+        public ICTRiskMode XauRiskMode { get; set; }
+
+        [NinjaScriptProperty, Range(0.1, double.MaxValue)]
+        [Display(Name = "Max risk per trade", Description = "Points mode: SL points. Currency mode: SL × point value × qty.", GroupName = "2) XAUUSD", Order = 6)]
+        public double XauMaxRisk { get; set; }
+
+        [NinjaScriptProperty, Range(0.01, double.MaxValue)]
+        [Display(Name = "Lots per trade", GroupName = "2) XAUUSD", Order = 7)]
+        public double XauLots { get; set; }
+
+        [NinjaScriptProperty, Range(1, double.MaxValue)]
+        [Display(Name = "Units per lot", Description = "Order quantity for 1 lot. Gold CFD/spot: 1 lot = 100 oz. Use 1 if your connection counts lots.", GroupName = "2) XAUUSD", Order = 8)]
+        public double XauUnitsPerLot { get; set; }
+
+        // 3) MGC
+        [NinjaScriptProperty, Range(0.0001, double.MaxValue)]
+        [Display(Name = "Point size (price per 1 point)", Description = "MGC: 1 point = 1.00 price = 10 USD per contract.", GroupName = "3) MGC", Order = 1)]
+        public double MgcPointSize { get; set; }
+
+        [NinjaScriptProperty, Range(0.1, double.MaxValue)]
+        [Display(Name = "Max stop loss (points)", GroupName = "3) MGC", Order = 2)]
+        public double MgcMaxSL { get; set; }
+
+        [NinjaScriptProperty, Range(0.1, double.MaxValue)]
+        [Display(Name = "Take profit (points)", GroupName = "3) MGC", Order = 3)]
+        public double MgcTP { get; set; }
+
+        [NinjaScriptProperty, Range(0.1, double.MaxValue)]
+        [Display(Name = "Breakeven trigger (points)", GroupName = "3) MGC", Order = 4)]
+        public double MgcBE { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Risk mode", GroupName = "3) MGC", Order = 5)]
+        public ICTRiskMode MgcRiskMode { get; set; }
+
+        [NinjaScriptProperty, Range(0.1, double.MaxValue)]
+        [Display(Name = "Max risk per trade", Description = "Default 150 USD = 15 pts × 10 USD × 1 contract.", GroupName = "3) MGC", Order = 6)]
+        public double MgcMaxRisk { get; set; }
+
+        [NinjaScriptProperty, Range(1, int.MaxValue)]
+        [Display(Name = "Contracts per trade", GroupName = "3) MGC", Order = 7)]
+        public int MgcContracts { get; set; }
+
+        // 4) Sessions
+        [NinjaScriptProperty]
+        [Display(Name = "Session time zone (Windows id)", GroupName = "4) Sessions", Order = 1)]
+        public string SessionTimeZone { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Trade Asia session", GroupName = "4) Sessions", Order = 2)]
+        public bool UseAsia { get; set; }
+
+        [NinjaScriptProperty, Range(0, 2359)]
+        [Display(Name = "Asia start (HHMM)", GroupName = "4) Sessions", Order = 3)]
+        public int AsiaStart { get; set; }
+
+        [NinjaScriptProperty, Range(0, 2359)]
+        [Display(Name = "Asia end (HHMM)", Description = "0 = midnight", GroupName = "4) Sessions", Order = 4)]
+        public int AsiaEnd { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Trade New York session", GroupName = "4) Sessions", Order = 5)]
+        public bool UseNY { get; set; }
+
+        [NinjaScriptProperty, Range(0, 2359)]
+        [Display(Name = "New York start (HHMM)", GroupName = "4) Sessions", Order = 6)]
+        public int NYStart { get; set; }
+
+        [NinjaScriptProperty, Range(0, 2359)]
+        [Display(Name = "New York end (HHMM)", GroupName = "4) Sessions", Order = 7)]
+        public int NYEnd { get; set; }
+
+        [NinjaScriptProperty, Range(0, 23)]
+        [Display(Name = "New trading day starts at (hour)", GroupName = "4) Sessions", Order = 8)]
+        public int DayResetHour { get; set; }
+
+        // 5) Setup
+        [NinjaScriptProperty, Range(2, 50)]
+        [Display(Name = "BSL / SSL swing strength", GroupName = "5) Setup rules", Order = 1)]
+        public int LiqLen { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Add session high / low as BSL / SSL", GroupName = "5) Setup rules", Order = 2)]
+        public bool UseSessionLiquidity { get; set; }
+
+        [NinjaScriptProperty, Range(1, 50)]
+        [Display(Name = "Max active BSL / SSL lines per side", GroupName = "5) Setup rules", Order = 3)]
+        public int MaxLiqLines { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Sweep must happen inside the session", GroupName = "5) Setup rules", Order = 4)]
+        public bool SweepInSession { get; set; }
+
+        [NinjaScriptProperty, Range(1, 10)]
+        [Display(Name = "MSS swing strength", GroupName = "5) Setup rules", Order = 5)]
+        public int MssLen { get; set; }
+
+        [NinjaScriptProperty, Range(3, 100)]
+        [Display(Name = "Max bars from sweep to MSS", GroupName = "5) Setup rules", Order = 6)]
+        public int MssWindow { get; set; }
+
+        [NinjaScriptProperty, Range(0, 5)]
+        [Display(Name = "Bars after MSS to complete FVG", GroupName = "5) Setup rules", Order = 7)]
+        public int FvgGrace { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Require FVG", GroupName = "5) Setup rules", Order = 8)]
+        public bool RequireFVG { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Require Order Block or Breaker", GroupName = "5) Setup rules", Order = 9)]
+        public bool RequireOBorBB { get; set; }
+
+        [NinjaScriptProperty, Range(5, 100)]
+        [Display(Name = "Breaker search lookback (bars)", GroupName = "5) Setup rules", Order = 10)]
+        public int BreakerLookback { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Breaker with continuation candles", Description = "ContinuationCandle: last candle of a same-colour run, body to body. GroupBodyToBody: whole run.", GroupName = "5) Setup rules", Order = 11)]
+        public ICTBreakerMode BreakerMode { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Breaker entry level", GroupName = "5) Setup rules", Order = 12)]
+        public ICTBreakerEntry BreakerEntryLevel { get; set; }
+
+        [NinjaScriptProperty, Range(0, double.MaxValue)]
+        [Display(Name = "Extra SL buffer (points)", GroupName = "5) Setup rules", Order = 13)]
+        public double SlBufferPts { get; set; }
+
+        [NinjaScriptProperty, Range(1, 300)]
+        [Display(Name = "Cancel unfilled entry after (bars)", GroupName = "5) Setup rules", Order = 14)]
+        public int PendingExpiryBars { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Cancel unfilled entry if TP reached first", GroupName = "5) Setup rules", Order = 15)]
+        public bool CancelIfTPFirst { get; set; }
+
+        // 6) Trade management
+        [NinjaScriptProperty, Range(1, 10)]
+        [Display(Name = "Max trades per day", GroupName = "6) Trade management", Order = 1)]
+        public int MaxTradesPerDay { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "One trade per session", GroupName = "6) Trade management", Order = 2)]
+        public bool OnePerSession { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Move SL to breakeven (on / off)", GroupName = "6) Trade management", Order = 3)]
+        public bool UseBreakeven { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Close open trade when its session ends", GroupName = "6) Trade management", Order = 4)]
+        public bool CloseAtSessionEnd { get; set; }
+
+        // 7) Visuals
+        [Display(Name = "Session boxes", GroupName = "7) Visuals", Order = 1)]
+        public bool ShowSessions { get; set; }
+
+        [Display(Name = "BSL / SSL lines", GroupName = "7) Visuals", Order = 2)]
+        public bool ShowLiquidity { get; set; }
+
+        [Display(Name = "BSL / SSL text", GroupName = "7) Visuals", Order = 3)]
+        public bool ShowLiqText { get; set; }
+
+        [Display(Name = "Swept BSL / SSL lines", GroupName = "7) Visuals", Order = 4)]
+        public ICTSweptLines SweptLines { get; set; }
+
+        [Display(Name = "MSS line", GroupName = "7) Visuals", Order = 5)]
+        public bool ShowMSS { get; set; }
+
+        [Display(Name = "FVG / OB / Breaker of traded setup", GroupName = "7) Visuals", Order = 6)]
+        public bool ShowZones { get; set; }
+
+        [Display(Name = "Entry / TP / SL price text", GroupName = "7) Visuals", Order = 7)]
+        public bool ShowLevels { get; set; }
+
+        [Display(Name = "Keep drawings of cancelled setups", GroupName = "7) Visuals", Order = 8)]
+        public bool KeepCancelled { get; set; }
+
+        [Display(Name = "Settings dashboard", GroupName = "7) Visuals", Order = 9)]
+        public bool ShowDashboard { get; set; }
+
+        // 8) Alerts
+        [Display(Name = "Alert: entry order placed", GroupName = "8) Alerts", Order = 1)]
+        public bool AlertPlaced { get; set; }
+
+        [Display(Name = "Alert: entry filled", GroupName = "8) Alerts", Order = 2)]
+        public bool AlertEntry { get; set; }
+
+        [Display(Name = "Alert: TP hit", GroupName = "8) Alerts", Order = 3)]
+        public bool AlertTP { get; set; }
+
+        [Display(Name = "Alert: SL hit (also BE stop / session-end close)", GroupName = "8) Alerts", Order = 4)]
+        public bool AlertSL { get; set; }
+
+        [Display(Name = "Alert: SL moved to breakeven", GroupName = "8) Alerts", Order = 5)]
+        public bool AlertBE { get; set; }
+
+        [Display(Name = "Alert: unfilled entry cancelled", GroupName = "8) Alerts", Order = 6)]
+        public bool AlertCancel { get; set; }
+
+        [Display(Name = "Play alert sound", GroupName = "8) Alerts", Order = 7)]
+        public bool AlertSound { get; set; }
+
+        [Display(Name = "Share service (e-mail / SMS) name", Description = "Name of a share service from Tools → Options → Share Services. Empty = off.", GroupName = "8) Alerts", Order = 8)]
+        public string ShareService { get; set; }
+        #endregion
+    }
+}
