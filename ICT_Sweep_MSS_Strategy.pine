@@ -6,6 +6,7 @@
 //  FVGs      : only 2 per session — first FVG after the session LOW (buys) and after the session HIGH (sells)
 //  Breaker   : continuous same-colour candles, body to body, inside the session
 //  IFVG      : an FVG that fails (candle closes through it), followed by an MSS the other way
+//  Bias      : 1h EMA 14 — buys only above, sells only below
 //  Sweep     : any swing high / low, previous day / session high / low or major BSL / SSL (only major lines drawn)
 //  Entry     : IFVG if present, else breaker body, else midpoint of that session FVG
 //  Stop      : Swing low / high of the sweep, capped at 15 points
@@ -23,6 +24,7 @@ const string G_XAU  = "2) XAUUSD settings"
 const string G_MGC  = "3) MGC settings"
 const string G_SES  = "4) Sessions"
 const string G_SET  = "5) Setup rules"
+const string G_BI   = "5b) Bias (1h EMA)"
 const string G_TM   = "6) Trade management"
 const string G_VIS  = "7) Visuals"
 const string G_AL   = "8) Alerts"
@@ -97,6 +99,15 @@ int    pendExp     = input.int(24, "Cancel unfilled entry after (bars)", minval 
 bool   cancelTP    = input.bool(true, "Cancel unfilled entry if TP level is reached first", group = G_SET)
 
 // Trade management
+// Bias (higher-timeframe EMA)
+bool   useBias  = input.bool(true, "Use EMA bias (buy only above, sell only below)", group = G_BI)
+string biasTf   = input.timeframe("60", "Bias timeframe", group = G_BI)
+int    biasLen  = input.int(14, "Bias EMA length", minval = 1, maxval = 500, group = G_BI)
+string biasRule = input.string("Last closed 1h candle vs EMA", "Bias rule", options = ["Last closed 1h candle vs EMA", "Current price vs 1h EMA"], group = G_BI,
+     tooltip = "Last closed 1h candle vs EMA: bullish when the last completed 1h candle closed above the 1h EMA 14, bearish when below (no repaint).\nCurrent price vs 1h EMA: bullish when the 5m close is above the 1h EMA value.")
+bool   showBEma = input.bool(true, "Show 1h EMA on chart", inline = "be", group = G_BI)
+color  bEmaCol  = input.color(#FFD600, "", inline = "be", group = G_BI)
+
 int    maxDay   = input.int(2, "Max trades per day", minval = 1, maxval = 10, group = G_TM)
 bool   onePerS  = input.bool(true, "One trade per session", group = G_TM)
 bool   useBE    = input.bool(true, "Move SL to breakeven (on / off)", group = G_TM)
@@ -793,11 +804,18 @@ calcPlan(int dir, float ext, int extBar) =>
         ok := sideOk and risk <= maxRisk * (1 + 1e-9) + 1e-9
     [ok, entry, sl, tp, src, oOk, oTop, oBot, oBar]
 
+// ───────────────────────────── BIAS (1h EMA 14) ─────────────────────────────
+// Values of the last COMPLETED higher-timeframe candle (no repaint)
+[hClose, hEma] = request.security(syminfo.tickerid, biasTf, [close[1], ta.ema(close, biasLen)[1]], lookahead = barmerge.lookahead_on)
+float biasPx = biasRule == "Last closed 1h candle vs EMA" ? hClose : close
+int   bias   = na(hEma) or na(biasPx) ? 0 : biasPx > hEma ? 1 : biasPx < hEma ? -1 : 0
+plot(showBEma ? hEma : na, "Bias EMA (1h)", bEmaCol, 2, plot.style_stepline)
+
 // ───────────────────────────── ARM A NEW TRADE ─────────────────────────────
 bool sessFree = sessId == 1 ? not asiaDone : sessId == 2 ? not nyDone : false
 bool canArm   = sessId != 0 and nextSess == sessId and strategy.position_size == 0 and pend.dir == 0
      and tradesToday < maxDay and (not onePerS or sessFree)
-int  cdir     = bull.state == 2 ? 1 : bear.state == 2 ? -1 : 0
+int  cdir     = bull.state == 2 and (not useBias or bias == 1) ? 1 : bear.state == 2 and (not useBias or bias == -1) ? -1 : 0
 
 if canArm and cdir != 0
     [ok, entry, sl, tp, src, oOk, oTop, oBot, oBar] = calcPlan(cdir, cdir == 1 ? bull.ext : bear.ext, cdir == 1 ? bull.extBar : bear.extBar)
@@ -850,7 +868,7 @@ if pend.dir != 0
 
 // ───────────────────────────── DASHBOARD ─────────────────────────────
 string dashPos = dashPosIn == "Top Left" ? position.top_left : dashPosIn == "Bottom Right" ? position.bottom_right : dashPosIn == "Bottom Left" ? position.bottom_left : position.top_right
-var table dash = table.new(dashPos, 2, 15, bgcolor = color.new(#0E1117, 10), frame_color = color.new(#787B86, 50), frame_width = 1, border_color = color.new(#787B86, 80), border_width = 1)
+var table dash = table.new(dashPos, 2, 16, bgcolor = color.new(#0E1117, 10), frame_color = color.new(#787B86, 50), frame_width = 1, border_color = color.new(#787B86, 80), border_width = 1)
 
 dRow(int r, string k, string v, color vc) =>
     table.cell(dash, 0, r, k, text_color = #B2B5BE, text_size = size.small, text_halign = text.align_left)
@@ -874,4 +892,6 @@ if showDash and barstate.islast
     dRow(11, "Asia / NY", (asiaDone ? "done" : "open") + " / " + (nyDone ? "done" : "open"), W)
     dRow(12, "Entry", entryMode, W)
     dRow(13, "Session FVG", "Bottom " + (botF.ok ? "✓" : "–") + "  ·  Top " + (topF.ok ? "✓" : "–") + "   BB: Bull " + (botB.ok ? "✓" : "–") + " · Bear " + (topB.ok ? "✓" : "–") + "   IFVG: Bull " + (botI.ok ? "✓" : "–") + " · Bear " + (topI.ok ? "✓" : "–"), W)
-    dRow(14, "Status", status, W)
+    string bTxt = not useBias ? "OFF" : bias == 1 ? "BULLISH ▲  buys only" : bias == -1 ? "BEARISH ▼  sells only" : "Neutral – no trades"
+    dRow(14, "Bias (" + biasTf + " EMA " + str.tostring(biasLen) + ")", bTxt, not useBias ? #787B86 : bias == 1 ? #00C853 : bias == -1 ? #FF5252 : #787B86)
+    dRow(15, "Status", status, W)

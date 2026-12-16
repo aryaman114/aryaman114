@@ -23,6 +23,7 @@ Two versions of the same strategy:
 ## Trade logic (buy and sell)
 | Step | Buy | Sell |
 |---|---|---|
+| 0. Bias (1h EMA 14) | Last completed **1h candle closed above the 1h EMA 14** → buys only | Last completed **1h candle closed below the 1h EMA 14** → sells only |
 | 1. Liquidity sweep | **Any** SSL is swept: any swing low (default 3 bars each side), previous day low, previous session low or major SSL. The sweep makes the **session bottom** | **Any** BSL is swept: any swing high, previous day high, previous session high or major BSL. The sweep makes the **session top** |
 | 2. Reversal + MSS | Candle closes above the last swing high formed before the sweep low | Candle closes below the last swing low formed before the sweep high |
 | 3. Session FVG | **Bottom FVG** = first bullish FVG after the session low | **Top FVG** = first bearish FVG after the session high |

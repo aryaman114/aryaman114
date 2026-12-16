@@ -39,6 +39,7 @@ public enum ICTEntryMode    { IFVGThenBreakerThenSessionFVG, BreakerThenSessionF
 public enum ICTIfvgEntry    { Edge, Midpoint }
 public enum ICTSweptLines   { StopAtSweep, KeepExtending, Delete }
 public enum ICTSweepSource  { AnySwing, MajorOnly }
+public enum ICTBiasRule     { LastClosedCandleVsEma, CurrentPriceVsEma }
 
 namespace NinjaTrader.NinjaScript.Strategies
 {
@@ -94,6 +95,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double   sHi, sLo;
         private string   sBoxTag = "";
         private DateTime curDay = DateTime.MinValue;
+        private int      bias;                      // 1 bullish, -1 bearish, 0 neutral / not ready
         private int      tradesToday;
         private bool     asiaDone, nyDone;
 
@@ -182,6 +184,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MaxLiqLines          = 4;
                 SweepInSession       = true;
                 SweepSource          = ICTSweepSource.AnySwing;
+                UseBias              = true;
+                BiasMinutes          = 60;
+                BiasEmaLength        = 14;
+                BiasRule             = ICTBiasRule.LastClosedCandleVsEma;
+                AddPlot(new Stroke(Brushes.Gold, 2), PlotStyle.Line, "BiasEMA");
                 SwingLen             = 3;
                 MssLen               = 2;
                 MssWindow            = 20;
@@ -227,6 +234,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AlertCancel  = false;
                 AlertSound   = true;
                 ShareService = "";
+            }
+            else if (State == State.Configure)
+            {
+                AddDataSeries(BarsPeriodType.Minute, BiasMinutes);     // 1h series for the EMA bias
             }
             else if (State == State.DataLoaded)
             {
@@ -588,6 +599,16 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (BarsInProgress != 0) return;
             if (CurrentBar < Math.Max(BarsRequiredToTrade, 2 * Math.Max(LiqLen, Math.Max(MssLen, SwingLen)) + 2)) return;
 
+            // ── bias: 1h EMA 14 (last completed 1h candle with OnBarClose → no repaint)
+            bias = 0;
+            if (CurrentBars[1] > BiasEmaLength)
+            {
+                double ema = EMA(BarsArray[1], BiasEmaLength)[0];
+                double px  = BiasRule == ICTBiasRule.LastClosedCandleVsEma ? Closes[1][0] : Close[0];
+                bias = px > ema ? 1 : px < ema ? -1 : 0;
+                Values[0][0] = ema;
+            }
+
             DateTime openT = ToSessTz(BarOpen());
             DateTime nextT = ToSessTz(Time[0]);           // next bar opens when this one closes
             int  sessId    = SessIdAt(openT);
@@ -791,7 +812,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             bool canArm   = sessId != 0 && nextSess == sessId && sessStartBar >= 0
                             && Position.MarketPosition == MarketPosition.Flat && pend == null
                             && tradesToday < MaxTradesPerDay && (!OnePerSession || sessFree);
-            int  cdir     = bull.State == 2 ? 1 : bear.State == 2 ? -1 : 0;
+            int  cdir     = bull.State == 2 && (!UseBias || bias == 1) ? 1 : bear.State == 2 && (!UseBias || bias == -1) ? -1 : 0;
 
             if (canArm && cdir != 0)
             {
@@ -929,6 +950,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 + "Session FVG: Bottom " + (botF.Ok ? "✓" : "–") + " · Top " + (topF.Ok ? "✓" : "–")
                 + "   BB: Bull " + (botB.Ok ? "✓" : "–") + " · Bear " + (topB.Ok ? "✓" : "–") + "\n"
                 + "IFVG       : Bull " + (botI.Ok ? "✓" : "–") + " · Bear " + (topI.Ok ? "✓" : "–") + "\n"
+                + "Bias       : " + (!UseBias ? "OFF" : (bias == 1 ? "BULLISH ▲ buys only" : bias == -1 ? "BEARISH ▼ sells only" : "neutral – no trades")) + "  (" + BiasMinutes + "m EMA " + BiasEmaLength + ")\n"
                 + "Status     : " + status;
 
             Draw.TextFixed(this, "ictDash", txt, TextPosition.TopRight, Brushes.White, new SimpleFont("Consolas", 11),
@@ -1133,6 +1155,23 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Close open trade when its session ends", GroupName = "6) Trade management", Order = 4)]
         public bool CloseAtSessionEnd { get; set; }
+
+        // 6b) Bias
+        [NinjaScriptProperty]
+        [Display(Name = "Use EMA bias (buy only above, sell only below)", GroupName = "6b) Bias (1h EMA)", Order = 1)]
+        public bool UseBias { get; set; }
+
+        [NinjaScriptProperty, Range(1, 1440)]
+        [Display(Name = "Bias timeframe (minutes)", Description = "60 = 1 hour.", GroupName = "6b) Bias (1h EMA)", Order = 2)]
+        public int BiasMinutes { get; set; }
+
+        [NinjaScriptProperty, Range(1, 500)]
+        [Display(Name = "Bias EMA length", GroupName = "6b) Bias (1h EMA)", Order = 3)]
+        public int BiasEmaLength { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Bias rule", Description = "LastClosedCandleVsEma: last completed 1h candle closed above / below the 1h EMA. CurrentPriceVsEma: 5m close above / below the 1h EMA.", GroupName = "6b) Bias (1h EMA)", Order = 4)]
+        public ICTBiasRule BiasRule { get; set; }
 
         // 7) Visuals
         [Display(Name = "Session boxes", GroupName = "7) Visuals", Order = 1)]
