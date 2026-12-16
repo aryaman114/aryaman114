@@ -149,3 +149,23 @@ MGC math: 1 point = $10 per contract, and 1 tick (0.10) = $1.
 - Fills in the backtest are simulated: a limit fills when it is touched, with 1 tick of slippage and $0.62 commission per side.
 - Detection happens on candle close. The FVG or breaker is confirmed when its candle closes, and only then is the limit order sent.
 - This is a tool for testing and automating your own rules. It does not guarantee results. Trade at your own risk.
+
+---
+
+## NinjaTrader 8 version (`MGCICTSweepBot.cs`)
+
+The same strategy as a NinjaTrader 8 C# (NinjaScript) strategy. NinjaTrader connects straight to Rithmic or Tradovate
+prop accounts, so it places the orders itself. No webhook or connector is needed.
+
+**Install**
+1. Copy `MGCICTSweepBot.cs` to `Documents\NinjaTrader 8\bin\Custom\Strategies\`.
+   - Or: **New → NinjaScript Editor**, right-click **Strategies → New Strategy**, name it `MGCICTSweepBot`, then replace all of its text with this file.
+2. In the NinjaScript Editor press **F5** to compile. The bottom panel must show no errors.
+3. Open a chart: **MGC** front month, **5 Minute**, trading hours **CME US Index Futures ETH** (or the default for MGC). Load enough days (for example 30).
+4. Right-click the chart → **Strategies** → add **MGCICTSweepBot**. Choose your **prop account** (or **Sim101** to test first), then set **Enabled = true**.
+
+**Notes**
+- Session times are entered in **New York time** (HHMM; `0` = midnight). The bot converts them from your PC's time zone automatically.
+- The stop and target are sent as real orders (OCO) to the broker as soon as the entry fills.
+- **Strategy Analyzer** can backtest it with the same settings.
+- Test on **Sim101** or an evaluation account first, and check that your prop firm allows automated strategies.
