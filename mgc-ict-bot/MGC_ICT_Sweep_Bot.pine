@@ -62,13 +62,16 @@ cancelIfTP  = input.bool(true, "Cancel pending order if price reaches TP before 
 reArm       = input.bool(false, "After that cancel, look for the next setup in the same session", group = grpE)
 
 grpR = "Risk & targets"
-slMode     = input.string("Sweep extreme", "Stop loss placement", options = ["Sweep extreme", "Setup zone"], group = grpR)
+slMode     = input.string("Session high/low", "Stop loss placement", options = ["Session high/low", "Sweep extreme", "Setup zone"], group = grpR,
+     tooltip = "Session high/low: LONG stop below the low of the current session, SHORT stop above its high (high/low from the session open up to the entry candle).")
 slBufTicks = input.int(2, "Stop buffer (ticks)", minval = 0, group = grpR)
 rr         = input.float(2.0, "Take profit (R multiple)", minval = 0.5, step = 0.25, group = grpR)
 minRiskPts = input.float(1.0, "Min stop size (points)", minval = 0.0, step = 0.1, group = grpR)
-maxRiskPts = input.float(15.0, "Max stop size (points) - setup skipped if bigger", minval = 0.1, step = 0.5, group = grpR)
+maxRiskPts = input.float(15.0, "Max stop size (points)  [15 pts = $150 per MGC]", minval = 0.1, step = 0.5, group = grpR)
+bigStop    = input.string("Cap at max", "If the stop is bigger than max", options = ["Cap at max", "Skip setup"], group = grpR,
+     tooltip = "Cap at max: the stop is placed exactly max points from the entry (default 15 pts). Skip setup: no trade.")
 sizeMode   = input.string("Fixed contracts", "Position size", options = ["Fixed contracts", "Risk $ per trade"], group = grpR)
-fixedQty   = input.int(2, "Fixed contracts", minval = 1, group = grpR)
+fixedQty   = input.int(1, "Fixed contracts", minval = 1, group = grpR)
 riskUSD    = input.float(200.0, "Risk $ per trade", minval = 1.0, group = grpR)
 maxQty     = input.int(10, "Max contracts (prop limit)", minval = 1, group = grpR)
 
@@ -265,6 +268,16 @@ bool inNYT    = useNY and rawNYT
 int  curCycle = inAsiaW ? 1 : inNYW ? 2 : 0          // 1 = Asia, 2 = New York
 bool newCycle = curCycle != 0 and curCycle != nz(curCycle[1])
 bool inTrade  = curCycle == 1 ? inAsiaT : curCycle == 2 ? inNYT : false
+
+// High / low of the current trade window (used for the stop loss)
+var float sessHi = na
+var float sessLo = na
+if inTrade and not inTrade[1]
+    sessHi := high
+    sessLo := low
+else if inTrade
+    sessHi := math.max(nz(sessHi, high), high)
+    sessLo := math.min(nz(sessLo, low), low)
 
 // End of a trade window: its last candle, or (fallback) the first candle after it
 int  asiaEnd  = sessEndHHMM(asiaSess)
@@ -482,12 +495,17 @@ if canArm
         int   zLeft = pick == "FVG" ? bar_index - 2 : candStart
         float ent   = math.round_to_mintick(pick == "FVG" ? (zTop + zBot) / 2 : (isL ? zTop : zBot))
         float buf   = slBufTicks * syminfo.mintick
-        float sl    = math.round_to_mintick(slMode == "Sweep extreme" ? (isL ? sweepExt - buf : sweepExt + buf) : (isL ? zBot - buf : zTop + buf))
+        float slRaw = slMode == "Session high/low" ? (isL ? sessLo - buf : sessHi + buf) :
+             slMode == "Sweep extreme" ? (isL ? sweepExt - buf : sweepExt + buf) : (isL ? zBot - buf : zTop + buf)
+        float sl    = math.round_to_mintick(slRaw)
         float risk  = isL ? ent - sl : sl - ent
+        if risk > maxRiskPts and bigStop == "Cap at max"     // stop capped at max points (default 15 = $150 per contract)
+            sl   := math.round_to_mintick(isL ? ent - maxRiskPts : ent + maxRiskPts)
+            risk := isL ? ent - sl : sl - ent
         float tp    = math.round_to_mintick(isL ? ent + rr * risk : ent - rr * risk)
         int   q     = risk > 0 ? (sizeMode == "Fixed contracts" ? fixedQty : int(math.floor(riskUSD / (risk * syminfo.pointvalue)))) : 0
         q := math.min(q, maxQty)
-        bool ok = risk > 0 and risk >= minRiskPts and risk <= maxRiskPts and q >= 1
+        bool ok = risk > 0 and risk >= minRiskPts and risk <= maxRiskPts + syminfo.mintick and q >= 1
         if ok
             string eid = isL ? "Long" : "Short"
             strategy.entry(eid, isL ? strategy.long : strategy.short, qty = q, limit = ent, comment = pick)
