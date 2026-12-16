@@ -7,9 +7,13 @@ Two versions of the same strategy:
 | TradingView (Pine Script v6) | [`ICT_Sweep_MSS_Strategy.pine`](ICT_Sweep_MSS_Strategy.pine) |
 | NinjaTrader 8 (NinjaScript C#) | [`NinjaTrader/ICTSweepMSSStrategy.cs`](NinjaTrader/ICTSweepMSSStrategy.cs) |
 
-![Example: how the strategy marks a 5-minute XAUUSD chart (simulated candles)](docs/example_chart.png)
+### Buy setup (New York session)
+![Buy example: SSL sweep, MSS, Bull BB entry](docs/example_buy.png)
 
-*Example on simulated candles: an SSL sweep makes the New York session low, the MSS closes above the internal high, the Bottom FVG and Bull BB are marked, the buy fills at the FVG midpoint, the stop moves to breakeven at +10 points, and the trade closes at TP +15. Later in the session the Top FVG and Bear BB are marked from the session high.*
+### Sell setup (Asia session)
+![Sell example: BSL sweep, MSS, Bear BB entry](docs/example_sell.png)
+
+*These are illustrations on simulated candles, built with the same rules as the strategy.* **Buy:** a major SSL is swept and makes the session low. The MSS closes above the internal high. The Bull BB (two continuous bullish candles, body to body) and the Bottom FVG are marked, and the buy fills at the top of the Bull BB body. The stop moves to breakeven at +10 points and the trade closes at TP +15. **Sell:** the mirror image. A major BSL is swept and makes the session high, and the sell fills at the bottom of the Bear BB body.
 
 ## How to load it
 1. Open a **5-minute** chart of `XAUUSD` (e.g. OANDA:XAUUSD) or `MGC1!` (COMEX Micro Gold).
@@ -23,8 +27,8 @@ Two versions of the same strategy:
 | 2. Reversal + MSS | Candle closes above the last swing high formed before the sweep low | Candle closes below the last swing low formed before the sweep high |
 | 3. Session FVG | **Bottom FVG** = first bullish FVG after the session low | **Top FVG** = first bearish FVG after the session high |
 | 4. Confirmation (5m) | Bottom FVG **and** an Order Block or Bull Breaker | Top FVG **and** OB or Bear Breaker |
-| 5. Breaker | Last **bullish** candle before the session low, **inside the session only**, body to body (continuation candle when bullish candles follow each other). Marked once a candle closes above its body | Last **bearish** candle before the session high, same rules, marked once a candle closes below its body |
-| 6. Entry (limit) | **Midpoint of the Bottom FVG** (option: bull breaker body first) | **Midpoint of the Top FVG** (option: bear breaker body first) |
+| 5. Breaker | Last **bullish** candle before the session low, **inside the session only**. When bullish candles follow each other, the whole run of **continuous candles** is the breaker, marked body to body. Marked once a candle closes above it | Last **bearish** candle (or run of continuous bearish candles) before the session high, same rules, marked once a candle closes below it |
+| 6. Entry (limit) | **Top of the Bull BB body** if present, otherwise **midpoint of the Bottom FVG** | **Bottom of the Bear BB body** if present, otherwise **midpoint of the Top FVG** |
 | 7. Stop loss | Sweep swing low, **max 15 points** | Sweep swing high, **max 15 points** |
 | 8. Target | Entry + 15 points | Entry − 15 points |
 

@@ -4,7 +4,8 @@
 //  Timeframe : 5 minute
 //  Sessions  : Asia + New York only (max 1 trade per session, max 2 trades per day)
 //  FVGs      : only 2 per session — first FVG after the session LOW (buys) and after the session HIGH (sells)
-//  Entry     : Midpoint of that session FVG (option: breaker body first)
+//  Breaker   : continuous same-colour candles, body to body, inside the session
+//  Entry     : Breaker body if present, else midpoint of that session FVG
 //  Stop      : Swing low / high of the sweep, capped at 15 points
 //  Target    : 15 points        •  Optional breakeven after +10 points
 // ════════════════════════════════════════════════════════════════════════════════
@@ -75,9 +76,9 @@ int    fvgGrace    = input.int(2, "Bars after MSS allowed to complete the FVG", 
 bool   reqFVG      = input.bool(true, "Require session FVG (from session top / bottom)", group = G_SET)
 bool   reqOBBB     = input.bool(true, "Require Order Block or Breaker Block", group = G_SET)
 int    bbLook      = input.int(30, "Breaker search lookback (bars)", minval = 5, maxval = 100, group = G_SET)
-string bbMode      = input.string("Continuation candle", "Breaker when candles continue", options = ["Continuation candle", "Group body to body"], group = G_SET,
-     tooltip = "Continuation candle: when several bullish (buy) / bearish (sell) candles are in a row, the last one (the continuation candle) is the breaker, marked body to body.\nGroup body to body: the whole run is one breaker, from the first body to the last body.")
-string entryMode   = input.string("Session FVG 50%", "Entry", options = ["Session FVG 50%", "Breaker body, else session FVG 50%"], group = G_SET,
+string bbMode      = input.string("Continuous candles (body to body)", "Breaker candles", options = ["Continuous candles (body to body)", "Last candle only"], group = G_SET,
+     tooltip = "Continuous candles: when several bullish (buy) / bearish (sell) candles follow each other, the whole run is the breaker, marked from the first body to the last body.\nLast candle only: only the last candle of the run, body to body.")
+string entryMode   = input.string("Breaker body, else session FVG 50%", "Entry", options = ["Breaker body, else session FVG 50%", "Session FVG 50%"], group = G_SET,
      tooltip = "Session FVG 50%: buy at the midpoint of the FVG formed from the session bottom, sell at the midpoint of the FVG formed from the session top.\nBreaker body, else session FVG 50%: use the confirmed breaker body when there is one.")
 string bbEntryMd   = input.string("Body edge", "Breaker entry level (if breaker entry is used)", options = ["Body edge", "Body midpoint"], group = G_SET,
      tooltip = "Body edge: buy at the top of the bullish breaker body, sell at the bottom of the bearish breaker body.")
@@ -313,7 +314,7 @@ setBreaker(Zone z, int dir) =>
                 break
     if first >= 0
         int last = first
-        if bbMode == "Group body to body"
+        if bbMode == "Continuous candles (body to body)"
             while last + 1 <= maxK and (dir == 1 ? close[last + 1] > open[last + 1] : close[last + 1] < open[last + 1])
                 last += 1
         float t = math.max(open[first], close[first])
@@ -642,7 +643,7 @@ calcPlan(int dir, float ext, int extBar) =>
     string src     = ""
     if entryMode == "Breaker body, else session FVG 50%" and z.ok
         entry := bbEntryMd == "Body midpoint" ? (z.top + z.bot) / 2 : dir == 1 ? z.top : z.bot
-        src   := "Breaker"
+        src   := dir == 1 ? "Bull BB" : "Bear BB"
     else if f.ok
         entry := (f.top + f.bot) / 2
         src   := dir == 1 ? "Bottom FVG 50%" : "Top FVG 50%"

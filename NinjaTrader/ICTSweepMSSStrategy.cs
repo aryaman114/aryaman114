@@ -5,7 +5,8 @@
 //  Chart     : 5 minute
 //  Sessions  : Asia + New York only (1 trade per session, max 2 trades per day)
 //  FVGs      : only 2 per session — first FVG after the session LOW (buys) / HIGH (sells)
-//  Entry     : Limit at the midpoint of that session FVG (option: breaker body first)
+//  Breaker   : continuous same-colour candles, body to body, inside the session
+//  Entry     : Limit at the breaker body if present, else midpoint of that session FVG
 //  BSL / SSL : major swings only (internal swings are not drawn)
 //  Stop      : Sweep swing low / high, capped at 15 points
 //  Target    : 15 points  •  optional breakeven after +10 points
@@ -32,9 +33,9 @@ using NinjaTrader.NinjaScript.DrawingTools;
 
 public enum ICTProfile      { Auto, XAUUSD, MGC }
 public enum ICTRiskMode     { Points, Currency }
-public enum ICTBreakerMode  { ContinuationCandle, GroupBodyToBody }
+public enum ICTBreakerMode  { ContinuousCandlesBodyToBody, LastCandleOnly }
 public enum ICTBreakerEntry { BodyEdge, BodyMidpoint }
-public enum ICTEntryMode    { SessionFVG, BreakerThenSessionFVG }
+public enum ICTEntryMode    { BreakerThenSessionFVG, SessionFVG }
 public enum ICTSweptLines   { StopAtSweep, KeepExtending, Delete }
 
 namespace NinjaTrader.NinjaScript.Strategies
@@ -174,9 +175,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RequireFVG           = true;
                 RequireOBorBB        = true;
                 BreakerLookback      = 30;
-                BreakerMode          = ICTBreakerMode.ContinuationCandle;
+                BreakerMode          = ICTBreakerMode.ContinuousCandlesBodyToBody;
                 BreakerEntryLevel    = ICTBreakerEntry.BodyEdge;
-                EntryMode            = ICTEntryMode.SessionFVG;
+                EntryMode            = ICTEntryMode.BreakerThenSessionFVG;
                 SlBufferPts          = 0;
                 PendingExpiryBars    = 24;
                 CancelIfTPFirst      = true;
@@ -432,7 +433,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (dir == 1 ? Close[k] > Open[k] : Close[k] < Open[k]) { first = k; break; }
             if (first < 0) return;
             int last = first;
-            if (BreakerMode == ICTBreakerMode.GroupBodyToBody)
+            if (BreakerMode == ICTBreakerMode.ContinuousCandlesBodyToBody)
                 while (last + 1 <= maxK && (dir == 1 ? Close[last + 1] > Open[last + 1] : Close[last + 1] < Open[last + 1]))
                     last++;
             double t = double.MinValue, b = double.MaxValue;
@@ -484,7 +485,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (EntryMode == ICTEntryMode.BreakerThenSessionFVG && z.Ok)
             {
                 entry = BreakerEntryLevel == ICTBreakerEntry.BodyMidpoint ? (z.Top + z.Bot) / 2 : dir == 1 ? z.Top : z.Bot;
-                p.Src = "Breaker";
+                p.Src = dir == 1 ? "Bull BB" : "Bear BB";
             }
             else if (f.Ok)
             {
@@ -974,7 +975,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int BreakerLookback { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Breaker with continuation candles", Description = "ContinuationCandle: last candle of a same-colour run, body to body. GroupBodyToBody: whole run.", GroupName = "5) Setup rules", Order = 11)]
+        [Display(Name = "Breaker candles", Description = "ContinuousCandlesBodyToBody: the whole run of same-colour candles, first body to last body. LastCandleOnly: only the last candle of the run.", GroupName = "5) Setup rules", Order = 11)]
         public ICTBreakerMode BreakerMode { get; set; }
 
         [NinjaScriptProperty]
@@ -982,7 +983,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public ICTBreakerEntry BreakerEntryLevel { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Entry", Description = "SessionFVG: midpoint of the FVG from the session bottom (buy) / top (sell). BreakerThenSessionFVG: confirmed breaker body first.", GroupName = "5) Setup rules", Order = 16)]
+        [Display(Name = "Entry", Description = "BreakerThenSessionFVG: confirmed breaker body if present, else session FVG midpoint. SessionFVG: always the midpoint of the FVG from the session bottom (buy) / top (sell).", GroupName = "5) Setup rules", Order = 16)]
         public ICTEntryMode EntryMode { get; set; }
 
         [NinjaScriptProperty, Range(0, double.MaxValue)]
