@@ -57,9 +57,14 @@ The bot uses whichever of the FVG or the breaker appears first. If both appear o
 
 ### What is drawn on the chart
 
-![Example of the drawings (illustration with made-up candles)](example-chart.png)
+Examples of every entry type (illustrations with made-up candles, not real prices):
 
-![Sell example with a breaker block (illustration with made-up candles)](example-chart-sell.png)
+| | Fair Value Gap entry | Breaker block entry |
+|---|---|---|
+| **Buy** | ![Buy FVG](example-buy-fvg.png) | ![Buy breaker](example-buy-breaker.png) |
+| **Sell** | ![Sell FVG](example-sell-fvg.png) | ![Sell breaker](example-sell-breaker.png) |
+
+All four on one page: [example-all-entries.png](example-all-entries.png)
 
 - Orange and blue shading for the Asia and NY trade windows
 - Liquidity lines (Asia H/L, London H/L, PDH/PDL, NY H/L). A line turns dotted once it is swept.
