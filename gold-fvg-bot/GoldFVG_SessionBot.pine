@@ -1,0 +1,301 @@
+//@version=6
+// ============================================================================
+//  Gold Session FVG + Order Block Bot  —  XAUUSD / MGC  —  5 minute chart
+// ----------------------------------------------------------------------------
+//  Rules
+//   • Sessions: Asia + New York (times in the "Session timezone" input).
+//   • After a session starts, find the FIRST Fair Value Gap (3-candle gap)
+//     that is created by a displacement candle with an Order Block
+//     (last opposite-colour candle) right before it.
+//       Bullish FVG : low[0]  > high[2]  -> BUY  LIMIT at FVG midpoint
+//       Bearish FVG : high[0] < low[2]   -> SELL LIMIT at FVG midpoint
+//   • Stop loss 15 points, take profit 15 points (1 point = $1 gold move).
+//       MGC  : 1 contract  x 15 pts x $10  = $150
+//       XAUUSD: 10 oz (0.10 lot) x 15 pts   = $150
+//   • Trailing stop activates when trade is +10 points in profit.
+//   • Max 1 trade per session, 2 trades per day.
+//   • Draws session boxes, FVG boxes, OB boxes, and Entry / SL / TP lines.
+// ============================================================================
+strategy("Gold Session FVG + OB Bot [XAUUSD / MGC]", shorttitle="Gold FVG Bot", overlay=true, pyramiding=0, initial_capital=10000, max_boxes_count=500, max_lines_count=500, max_labels_count=500)
+
+// ───────────────────────────── Inputs ─────────────────────────────
+grpS = "Sessions"
+tzIn     = input.string("America/New_York", "Session timezone", group=grpS)
+asiaOn   = input.bool(true, "Asia session", group=grpS, inline="a")
+asiaSess = input.session("2000-2359", "", group=grpS, inline="a")
+nyOn     = input.bool(true, "New York session", group=grpS, inline="n")
+nySess   = input.session("0800-1200", "", group=grpS, inline="n")
+
+grpR = "Risk & trade management (points = price units, 1.0 = $1 move)"
+slPts         = input.float(15.0, "Stop loss (points)", minval=0.1, group=grpR)
+tpPts         = input.float(15.0, "Take profit (points)", minval=0.1, group=grpR)
+trailOn       = input.bool(true, "Use trailing stop", group=grpR)
+trailTrig     = input.float(10.0, "Trailing activates at profit (points)", minval=0.1, group=grpR)
+trailDist     = input.float(5.0, "Trailing distance behind best price (points)", minval=0.1, group=grpR, tooltip="At +10 pts the SL moves to +5 pts and then follows price 5 pts behind. Set to 10 for a pure break-even at +10.")
+sizeMode      = input.string("Risk $", "Position sizing", options=["Risk $", "Fixed qty"], group=grpR)
+riskUsd       = input.float(150.0, "Risk per trade ($)", minval=1, group=grpR)
+fixedQty      = input.float(1.0, "Fixed qty (contracts / units)", minval=0.001, group=grpR)
+qtyStep       = input.float(1.0, "Qty step", minval=0.001, group=grpR, tooltip="MGC = 1 contract. OANDA XAUUSD = 1 unit (1 oz).")
+maxPerDay     = input.int(2, "Max trades per day", minval=1, group=grpR)
+cancelTpFirst = input.bool(true, "Cancel limit if price hits TP level before fill", group=grpR)
+closeAtEnd    = input.bool(false, "Close open trade at session end", group=grpR)
+
+grpF = "FVG / Order block"
+minFvg  = input.float(0.5, "Minimum FVG size (points)", minval=0, group=grpF)
+obLook  = input.int(3, "Order block lookback (candles)", minval=1, maxval=10, group=grpF)
+needOB  = input.bool(true, "Require order block", group=grpF)
+dirMode = input.string("Both", "Direction", options=["Both", "Long only", "Short only"], group=grpF)
+
+grpV = "Drawing"
+showSess = input.bool(true, "Draw session boxes", group=grpV)
+asiaCol  = input.color(color.rgb(33, 150, 243), "Asia colour", group=grpV, inline="sc")
+nyCol    = input.color(color.rgb(255, 152, 0), "NY colour", group=grpV, inline="sc")
+showFvg  = input.bool(true, "Mark FVGs", group=grpV)
+bullCol  = input.color(color.rgb(38, 166, 154), "Bull FVG", group=grpV, inline="fc")
+bearCol  = input.color(color.rgb(239, 83, 80), "Bear FVG", group=grpV, inline="fc")
+showOB   = input.bool(true, "Mark order blocks", group=grpV)
+obCol    = input.color(color.rgb(120, 123, 134), "OB colour", group=grpV)
+fvgExt   = input.int(12, "FVG box length (bars)", minval=1, group=grpV)
+entryCol = input.color(color.rgb(41, 98, 255), "Entry line", group=grpV, inline="lc")
+slCol    = input.color(color.red, "SL line", group=grpV, inline="lc")
+tpCol    = input.color(color.green, "TP line", group=grpV, inline="lc")
+showInfo = input.bool(true, "Show info panel", group=grpV)
+
+// ───────────────────────────── Helpers ─────────────────────────────
+f_qty() =>
+    float q = sizeMode == "Risk $" ? riskUsd / (slPts * syminfo.pointvalue) : fixedQty
+    q := math.floor(q / qtyStep + 1e-9) * qtyStep
+    math.max(q, qtyStep)
+
+// JSON payload for webhook automation (TradersPost / PickMyTrade / your own bridge)
+f_json(string action, int dir, float q, float e, float s, float t) =>
+    '{"ticker":"' + syminfo.ticker + '","action":"' + action + '","side":"' + (dir == 1 ? "buy" : "sell") + '","qty":' + str.tostring(q) + ',"entry":' + str.tostring(e, format.mintick) + ',"sl":' + str.tostring(s, format.mintick) + ',"tp":' + str.tostring(t, format.mintick) + '}'
+
+// Last opposite-colour candle before the displacement candle (= order block).
+// Returns the bar offset (>= 2) or -1 if none in the lookback.
+f_findOB(bool isBull) =>
+    int idx = -1
+    for k = 2 to 1 + obLook
+        bool opp = isBull ? close[k] < open[k] : close[k] > open[k]
+        if opp
+            idx := k
+            break
+    idx
+
+// ───────────────────────────── Session state ─────────────────────────────
+bool inAsia = asiaOn and not na(time(timeframe.period, asiaSess, tzIn))
+bool inNY   = nyOn and not na(time(timeframe.period, nySess, tzIn))
+string curSess = inAsia ? "ASIA" : inNY ? "NY" : ""
+var string prevSess = ""
+bool sessEnded   = prevSess != "" and curSess != prevSess
+bool sessStarted = curSess != "" and curSess != prevSess
+
+// Trading day starts 18:00 (gold futures day) -> shift time by +6h
+int tdT   = time + 6 * 3600 * 1000
+int tdKey = year(tdT, tzIn) * 10000 + month(tdT, tzIn) * 100 + dayofmonth(tdT, tzIn)
+var int lastTd = 0
+var int tradesToday = 0
+if tdKey != lastTd
+    tradesToday := 0
+    lastTd := tdKey
+
+var int   sessStartBar  = -1
+var box   sessBox       = na
+var bool  sessTraded    = false
+var int   pendDir       = 0      //  1 = buy limit pending, -1 = sell limit pending
+var int   posDir        = 0      //  1 = long open, -1 = short open
+var float pEntry        = na
+var float pSL           = na
+var float pTP           = na
+var float curSL         = na
+var float bestPx        = na
+var float pQty          = na
+var int   closedAtPlace = 0
+var string status       = "Waiting for session"
+var line  lnE = na
+var line  lnS = na
+var line  lnT = na
+var label lbE = na
+var label lbS = na
+var label lbT = na
+
+// ───────────────────────── 1. Detect limit-order fill ─────────────────────────
+bool justFilled = false
+if pendDir != 0 and (strategy.position_size != 0 or strategy.closedtrades > closedAtPlace)
+    posDir      := pendDir
+    pendDir     := 0
+    sessTraded  := true
+    tradesToday += 1
+    justFilled  := true
+    curSL       := pSL
+    float ep0 = strategy.position_size != 0 ? strategy.position_avg_price : pEntry
+    bestPx := posDir == 1 ? math.max(ep0, close) : math.min(ep0, close)
+    status := posDir == 1 ? "LONG open" : "SHORT open"
+    label.set_text(lbE, "ENTRY (filled) " + str.tostring(pEntry, format.mintick))
+
+// ───────────────────────── 2. Manage open position ─────────────────────────
+if posDir != 0
+    if strategy.position_size == 0
+        // trade finished (TP / SL / trail / session close)
+        float pnl = strategy.closedtrades.profit(strategy.closedtrades - 1)
+        line.set_x2(lnE, bar_index)
+        line.set_x2(lnS, bar_index)
+        line.set_x2(lnT, bar_index)
+        label.set_x(lbE, bar_index)
+        label.set_x(lbS, bar_index)
+        label.set_x(lbT, bar_index)
+        label.set_text(lbE, "CLOSED  P/L " + str.tostring(pnl, "#.##") + " $")
+        status := "Trade closed (" + str.tostring(pnl, "#.##") + " $)"
+        posDir := 0
+    else
+        float ep = strategy.position_avg_price
+        if trailOn and not justFilled
+            if posDir == 1
+                bestPx := math.max(bestPx, high)
+                if bestPx - ep >= trailTrig
+                    float ns = math.round_to_mintick(bestPx - trailDist)
+                    if ns > curSL
+                        curSL := ns
+                        status := "LONG open – trailing"
+                        alert(f_json("update_sl", 1, pQty, pEntry, curSL, pTP), alert.freq_once_per_bar_close)
+            else
+                bestPx := math.min(bestPx, low)
+                if ep - bestPx >= trailTrig
+                    float ns = math.round_to_mintick(bestPx + trailDist)
+                    if ns < curSL
+                        curSL := ns
+                        status := "SHORT open – trailing"
+                        alert(f_json("update_sl", -1, pQty, pEntry, curSL, pTP), alert.freq_once_per_bar_close)
+        if posDir == 1
+            strategy.exit("XL", "Long", stop=curSL, limit=pTP, comment_profit="TP", comment_loss="SL/Trail", alert_message=f_json("exit", -1, pQty, pEntry, curSL, pTP))
+        else
+            strategy.exit("XS", "Short", stop=curSL, limit=pTP, comment_profit="TP", comment_loss="SL/Trail", alert_message=f_json("exit", 1, pQty, pEntry, curSL, pTP))
+
+// ───────────────────────── 3. Session end ─────────────────────────
+if sessEnded
+    if pendDir != 0
+        strategy.cancel("Long")
+        strategy.cancel("Short")
+        strategy.cancel("XL")
+        strategy.cancel("XS")
+        alert(f_json("cancel", pendDir, pQty, pEntry, pSL, pTP), alert.freq_once_per_bar_close)
+        line.set_x2(lnE, bar_index)
+        line.set_x2(lnS, bar_index)
+        line.set_x2(lnT, bar_index)
+        line.set_style(lnE, line.style_dotted)
+        label.set_x(lbE, bar_index)
+        label.set_x(lbS, bar_index)
+        label.set_x(lbT, bar_index)
+        label.set_text(lbE, "CANCELLED (session end)")
+        pendDir := 0
+        status := "Order cancelled – session ended"
+    if closeAtEnd and posDir != 0
+        strategy.close_all(comment="Session end", alert_message=f_json("close_all", -posDir, pQty, pEntry, curSL, pTP))
+
+// ───────────────────────── 4. Session start / session box ─────────────────────────
+if sessStarted
+    sessStartBar := bar_index
+    sessTraded   := false
+    if pendDir == 0 and posDir == 0
+        status := curSess + " session – scanning for FVG"
+    if showSess
+        color sc = curSess == "ASIA" ? asiaCol : nyCol
+        sessBox := box.new(bar_index, high, bar_index, low, border_color=sc, border_width=1, border_style=line.style_dashed, bgcolor=color.new(sc, 93), text=curSess + " SESSION", text_color=sc, text_size=size.small, text_halign=text.align_left, text_valign=text.align_top)
+else if curSess != "" and showSess and not na(sessBox)
+    box.set_top(sessBox, math.max(box.get_top(sessBox), high))
+    box.set_bottom(sessBox, math.min(box.get_bottom(sessBox), low))
+    box.set_right(sessBox, bar_index)
+
+// ───────────────────────── 5. Pending order: cancel if TP level reached first ─────────────────────────
+if pendDir != 0 and cancelTpFirst
+    bool ranAway = pendDir == 1 ? high >= pTP : low <= pTP
+    if ranAway
+        strategy.cancel(pendDir == 1 ? "Long" : "Short")
+        strategy.cancel(pendDir == 1 ? "XL" : "XS")
+        alert(f_json("cancel", pendDir, pQty, pEntry, pSL, pTP), alert.freq_once_per_bar_close)
+        line.set_x2(lnE, bar_index)
+        line.set_x2(lnS, bar_index)
+        line.set_x2(lnT, bar_index)
+        line.set_style(lnE, line.style_dotted)
+        label.set_x(lbE, bar_index)
+        label.set_x(lbS, bar_index)
+        label.set_x(lbT, bar_index)
+        label.set_text(lbE, "CANCELLED (TP hit before fill)")
+        pendDir := 0
+        status := "Order cancelled – scanning for next FVG"
+
+// ───────────────────────── 6. FVG + Order Block detection ─────────────────────────
+bool inWin   = curSess != "" and sessStartBar >= 0 and bar_index - 2 >= sessStartBar
+bool bullGap = low > high[2] and (low - high[2]) >= minFvg and close[1] > open[1]
+bool bearGap = high < low[2] and (low[2] - high) >= minFvg and close[1] < open[1]
+int  obBull  = f_findOB(true)
+int  obBear  = f_findOB(false)
+bool bullSetup = inWin and bullGap and (not needOB or obBull > 0)
+bool bearSetup = inWin and bearGap and (not needOB or obBear > 0)
+
+if bullSetup or bearSetup
+    int   d   = bullSetup ? 1 : -1
+    float top = d == 1 ? low : low[2]
+    float bot = d == 1 ? high[2] : high
+    int   ob  = d == 1 ? obBull : obBear
+    color fc  = d == 1 ? bullCol : bearCol
+    if showFvg
+        box.new(bar_index - 2, top, bar_index + fvgExt, bot, border_color=fc, bgcolor=color.new(fc, 80), text=d == 1 ? "Bull FVG" : "Bear FVG", text_color=fc, text_size=size.tiny, text_halign=text.align_right, text_valign=text.align_center)
+    if showOB and ob > 0
+        box.new(bar_index - ob, high[ob], bar_index, low[ob], border_color=obCol, border_style=line.style_dotted, bgcolor=color.new(obCol, 85), text="OB", text_color=obCol, text_size=size.tiny, text_halign=text.align_left, text_valign=text.align_bottom)
+
+    bool dirOk    = d == 1 ? dirMode != "Short only" : dirMode != "Long only"
+    bool canTrade = dirOk and pendDir == 0 and posDir == 0 and strategy.position_size == 0 and not sessTraded and tradesToday < maxPerDay
+    if canTrade
+        pEntry := math.round_to_mintick((top + bot) / 2)
+        pSL    := d == 1 ? pEntry - slPts : pEntry + slPts
+        pTP    := d == 1 ? pEntry + tpPts : pEntry - tpPts
+        pQty   := f_qty()
+        if d == 1
+            strategy.entry("Long", strategy.long, qty=pQty, limit=pEntry, comment="FVG Long", alert_message=f_json("entry_filled", 1, pQty, pEntry, pSL, pTP))
+            strategy.exit("XL", "Long", stop=pSL, limit=pTP, comment_profit="TP", comment_loss="SL", alert_message=f_json("exit", -1, pQty, pEntry, pSL, pTP))
+        else
+            strategy.entry("Short", strategy.short, qty=pQty, limit=pEntry, comment="FVG Short", alert_message=f_json("entry_filled", -1, pQty, pEntry, pSL, pTP))
+            strategy.exit("XS", "Short", stop=pSL, limit=pTP, comment_profit="TP", comment_loss="SL", alert_message=f_json("exit", 1, pQty, pEntry, pSL, pTP))
+        alert(f_json(d == 1 ? "buy_limit" : "sell_limit", d, pQty, pEntry, pSL, pTP), alert.freq_once_per_bar_close)
+        pendDir       := d
+        curSL         := pSL
+        closedAtPlace := strategy.closedtrades
+        status        := (d == 1 ? "BUY" : "SELL") + " LIMIT pending @ " + str.tostring(pEntry, format.mintick)
+        int x2 = bar_index + 5
+        lnE := line.new(bar_index, pEntry, x2, pEntry, color=entryCol, width=2, style=line.style_dashed)
+        lnS := line.new(bar_index, pSL, x2, pSL, color=slCol, width=2)
+        lnT := line.new(bar_index, pTP, x2, pTP, color=tpCol, width=2)
+        lbE := label.new(x2, pEntry, (d == 1 ? "BUY LIMIT " : "SELL LIMIT ") + str.tostring(pEntry, format.mintick), style=label.style_label_left, color=entryCol, textcolor=color.white, size=size.small)
+        lbS := label.new(x2, pSL, "SL " + str.tostring(pSL, format.mintick), style=label.style_label_left, color=slCol, textcolor=color.white, size=size.small)
+        lbT := label.new(x2, pTP, "TP " + str.tostring(pTP, format.mintick), style=label.style_label_left, color=tpCol, textcolor=color.white, size=size.small)
+
+// ───────────────────────── 7. Keep active lines extended / trailing SL line ─────────────────────────
+if pendDir != 0 or posDir != 0
+    int xr = bar_index + 5
+    line.set_x2(lnE, xr)
+    line.set_x2(lnT, xr)
+    line.set_xy1(lnS, line.get_x1(lnS), curSL)
+    line.set_xy2(lnS, xr, curSL)
+    label.set_x(lbE, xr)
+    label.set_x(lbT, xr)
+    label.set_xy(lbS, xr, curSL)
+    label.set_text(lbS, (curSL != pSL ? "TRAIL SL " : "SL ") + str.tostring(curSL, format.mintick))
+
+prevSess := curSess
+
+// ───────────────────────── Info panel ─────────────────────────
+var table info = table.new(position.top_right, 2, 6, bgcolor=color.new(color.black, 20), border_width=1, border_color=color.gray)
+if showInfo and barstate.islast
+    table.cell(info, 0, 0, "Gold FVG Bot", text_color=color.yellow, text_size=size.small)
+    table.cell(info, 1, 0, syminfo.ticker, text_color=color.yellow, text_size=size.small)
+    table.cell(info, 0, 1, "Session", text_color=color.white, text_size=size.small)
+    table.cell(info, 1, 1, curSess == "" ? "—" : curSess, text_color=color.white, text_size=size.small)
+    table.cell(info, 0, 2, "Trades today", text_color=color.white, text_size=size.small)
+    table.cell(info, 1, 2, str.tostring(tradesToday) + " / " + str.tostring(maxPerDay), text_color=color.white, text_size=size.small)
+    table.cell(info, 0, 3, "Qty / trade", text_color=color.white, text_size=size.small)
+    table.cell(info, 1, 3, str.tostring(f_qty()), text_color=color.white, text_size=size.small)
+    table.cell(info, 0, 4, "Status", text_color=color.white, text_size=size.small)
+    table.cell(info, 1, 4, status, text_color=color.white, text_size=size.small)
+    table.cell(info, 0, 5, "Timeframe", text_color=color.white, text_size=size.small)
+    table.cell(info, 1, 5, timeframe.period == "5" ? "5m ✔" : "Use 5m chart!", text_color=timeframe.period == "5" ? color.lime : color.red, text_size=size.small)
