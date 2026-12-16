@@ -59,6 +59,8 @@ The bot uses whichever of the FVG or the breaker appears first. If both appear o
 
 ![Example of the drawings (illustration with made-up candles)](example-chart.png)
 
+![Sell example with a breaker block (illustration with made-up candles)](example-chart-sell.png)
+
 - Orange and blue shading for the Asia and NY trade windows
 - Liquidity lines (Asia H/L, London H/L, PDH/PDL, NY H/L). A line turns dotted once it is swept.
 - `SSL SWEEP` / `BSL SWEEP` labels
