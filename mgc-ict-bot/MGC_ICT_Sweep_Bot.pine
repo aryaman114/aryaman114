@@ -36,7 +36,7 @@ asiaSess  = input.session("2000-0000", "Asia trade window", group = grpS)
 asiaWatch = input.string("1800", "Asia: start watching for the sweep at (HHMM)", group = grpS,
      tooltip = "Sweeps that happen from this time until the end of the Asia window count. Entries are only taken inside the trade window.")
 useNY     = input.bool(true, "Trade New York session", group = grpS)
-nySess    = input.session("0830-1100", "New York trade window", group = grpS)
+nySess    = input.session("0700-1100", "New York trade window", group = grpS)
 nyWatch   = input.string("0000", "New York: start watching for the sweep at (HHMM)", group = grpS,
      tooltip = "Default 0000 = a sweep made during London / pre-market also counts. Must not overlap the Asia watch window.")
 
@@ -46,7 +46,7 @@ asiaUsePD     = input.bool(true, "Asia: previous day High / Low", group = grpL)
 nyUseAsia     = input.bool(true, "New York: Asia session High / Low", group = grpL)
 nyUseLon      = input.bool(true, "New York: London session High / Low", group = grpL)
 nyUsePD       = input.bool(true, "New York: previous day High / Low", group = grpL)
-nyRangeSess   = input.session("0830-1700", "New York range (liquidity for Asia)", group = grpL)
+nyRangeSess   = input.session("0700-1700", "New York range (liquidity for Asia)", group = grpL)
 asiaRangeSess = input.session("2000-0000", "Asia range (liquidity for New York)", group = grpL)
 lonRangeSess  = input.session("0200-0500", "London range (liquidity for New York)", group = grpL)
 reqClose      = input.bool(true, "Sweep = wick through the level AND candle closes back inside", group = grpL)

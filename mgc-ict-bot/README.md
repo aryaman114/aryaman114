@@ -8,7 +8,7 @@ It draws every part of the setup on the chart, and the same script backtests and
 |---|---|
 | Instrument | MGC (`COMEX:MGC1!`) |
 | Timeframe | 5 min |
-| Sessions | Asia (20:00–00:00 NY) and New York (08:30–11:00 NY). You can change both. |
+| Sessions | Asia (20:00–00:00 NY) and New York (07:00–11:00 NY). You can change both. |
 | Trades | Max **1 per session**, so max **2 per day** |
 | Direction | Buy and sell, with the same rules mirrored |
 
@@ -106,7 +106,7 @@ When the bot sends a message:
 | Group | Setting | Default |
 |---|---|---|
 | Sessions | Asia window / start watching | `2000-0000` / `1800` |
-| | NY window / start watching | `0830-1100` / `0000` |
+| | NY window / start watching | `0700-1100` / `0000` |
 | Liquidity | Sweep must close back inside the level | on |
 | Entry | Min FVG size | 3 ticks |
 | | FVG middle candle must be displacement | on |
