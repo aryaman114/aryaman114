@@ -1,0 +1,560 @@
+//@version=6
+// ════════════════════════════════════════════════════════════════════════════════
+//  MGC ICT Liquidity-Sweep Bot  —  Asia + New York  —  1 trade per session (max 2/day)
+//
+//  Model (same rules for BUY and SELL, 5-minute chart):
+//    1. Liquidity sweep first
+//         • Sell-side (a low is taken)  → only LONGS
+//         • Buy-side  (a high is taken) → only SHORTS
+//    2. Once the session window is open, take the FIRST entry model that prints
+//       after the sweep:
+//         • Fair Value Gap  → limit order at the FVG midpoint (50%)
+//         • Breaker Block   → consecutive same-colour candles (inside candles
+//                             skipped), zone marked body-to-body, limit order at the
+//                             edge so it fills when price touches the breaker
+//    3. Stop beyond the sweep extreme (or beyond the setup zone), target = R multiple
+//    4. One order per session. Unfilled order is cancelled at session end.
+//
+//  Automation: create ONE alert on this strategy with condition
+//  "alert() function calls only" and your connector's webhook URL
+//  (TradersPost / PickMyTrade / CrossTrade ...). See README.md.
+// ════════════════════════════════════════════════════════════════════════════════
+strategy("MGC ICT Sweep Bot (FVG / Breaker) - Prop", shorttitle = "MGC ICT Bot", overlay = true,
+     pyramiding = 0, initial_capital = 50000, currency = currency.USD,
+     default_qty_type = strategy.fixed, default_qty_value = 1,
+     commission_type = strategy.commission.cash_per_contract, commission_value = 0.62,
+     slippage = 1, process_orders_on_close = false, calc_on_every_tick = false,
+     max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500, max_bars_back = 1000)
+
+const string TZ       = "America/New_York"
+const int    FRESH_MS = 16 * 60 * 60 * 1000   // a range is "today's" liquidity if it closed < 16h ago
+
+// ───────────────────────────── Inputs ─────────────────────────────
+grpS = "Sessions (New York time)"
+useAsia   = input.bool(true, "Trade Asia session", group = grpS)
+asiaSess  = input.session("2000-0000", "Asia trade window", group = grpS)
+asiaWatch = input.string("1800", "Asia: start watching for the sweep at (HHMM)", group = grpS,
+     tooltip = "Sweeps that happen from this time until the end of the Asia window count. Entries are only taken inside the trade window.")
+useNY     = input.bool(true, "Trade New York session", group = grpS)
+nySess    = input.session("0830-1100", "New York trade window", group = grpS)
+nyWatch   = input.string("0000", "New York: start watching for the sweep at (HHMM)", group = grpS,
+     tooltip = "Default 0000 = a sweep made during London / pre-market also counts. Must not overlap the Asia watch window.")
+
+grpL = "Liquidity (must be swept first)"
+asiaUseNY     = input.bool(true, "Asia: previous New York session High / Low", group = grpL)
+asiaUsePD     = input.bool(true, "Asia: previous day High / Low", group = grpL)
+nyUseAsia     = input.bool(true, "New York: Asia session High / Low", group = grpL)
+nyUseLon      = input.bool(true, "New York: London session High / Low", group = grpL)
+nyUsePD       = input.bool(true, "New York: previous day High / Low", group = grpL)
+nyRangeSess   = input.session("0830-1700", "New York range (liquidity for Asia)", group = grpL)
+asiaRangeSess = input.session("2000-0000", "Asia range (liquidity for New York)", group = grpL)
+lonRangeSess  = input.session("0200-0500", "London range (liquidity for New York)", group = grpL)
+reqClose      = input.bool(true, "Sweep = wick through the level AND candle closes back inside", group = grpL)
+
+grpE = "Entry models"
+useFVG      = input.bool(true, "Fair Value Gap  (limit at 50% / midpoint)", group = grpE)
+minFvgTicks = input.int(3, "Min FVG size (ticks)", minval = 1, group = grpE)
+needDisp    = input.bool(true, "FVG middle candle must close in trade direction", group = grpE)
+useBrk      = input.bool(true, "Breaker block  (body-to-body, limit on touch)", group = grpE)
+brkLookback = input.int(30, "Breaker: max candles back from the sweep", minval = 3, group = grpE)
+priority    = input.string("FVG", "If FVG and Breaker print on the same candle, use", options = ["FVG", "Breaker"], group = grpE)
+cancelIfTP  = input.bool(true, "Cancel pending order if price reaches TP before filling", group = grpE)
+reArm       = input.bool(false, "After that cancel, look for the next setup in the same session", group = grpE)
+
+grpR = "Risk & targets"
+slMode     = input.string("Sweep extreme", "Stop loss placement", options = ["Sweep extreme", "Setup zone"], group = grpR)
+slBufTicks = input.int(2, "Stop buffer (ticks)", minval = 0, group = grpR)
+rr         = input.float(2.0, "Take profit (R multiple)", minval = 0.5, step = 0.25, group = grpR)
+minRiskPts = input.float(1.0, "Min stop size (points)", minval = 0.0, step = 0.1, group = grpR)
+maxRiskPts = input.float(15.0, "Max stop size (points) - setup skipped if bigger", minval = 0.1, step = 0.5, group = grpR)
+sizeMode   = input.string("Fixed contracts", "Position size", options = ["Fixed contracts", "Risk $ per trade"], group = grpR)
+fixedQty   = input.int(2, "Fixed contracts", minval = 1, group = grpR)
+riskUSD    = input.float(200.0, "Risk $ per trade", minval = 1.0, group = grpR)
+maxQty     = input.int(10, "Max contracts (prop limit)", minval = 1, group = grpR)
+
+grpP = "Prop-firm guards"
+closeAtEnd  = input.bool(true, "Close an open trade at the end of its session window", group = grpP)
+useDLL      = input.bool(true, "Stop for the day after a loss of $", inline = "dll", group = grpP)
+dllUSD      = input.float(500.0, "", minval = 1.0, inline = "dll", group = grpP)
+useHardFlat = input.bool(true, "Hard flatten at (HHMM NY)", inline = "hf", group = grpP)
+hardFlat    = input.int(1655, "", minval = 0, maxval = 2359, inline = "hf", group = grpP)
+
+grpA = "Automation (webhook messages)"
+brokerSym = input.string("MGC1!", "Symbol sent to the connector", group = grpA,
+     tooltip = "Use the exact symbol your connector expects, e.g. MGC1! or the contract month such as MGCG2027.")
+msgEntry  = input.text_area('{"ticker":"{{ticker}}","action":"{{action}}","orderType":"limit","limitPrice":{{entry}},"quantity":{{qty}},"stopLoss":{"type":"stop","stopPrice":{{sl}}},"takeProfit":{"limitPrice":{{tp}}}}',
+     "Entry order (bracket)", group = grpA, tooltip = "Tokens: {{ticker}} {{action}} {{qty}} {{entry}} {{sl}} {{tp}} {{setup}}")
+msgCancel = input.text_area('{"ticker":"{{ticker}}","action":"cancel"}', "Cancel pending order", group = grpA)
+msgExit   = input.text_area('{"ticker":"{{ticker}}","action":"exit"}', "Flatten position", group = grpA)
+
+grpV = "Visuals"
+showLevels = input.bool(true, "Draw liquidity levels", group = grpV)
+showSessBg = input.bool(true, "Shade trade windows", group = grpV)
+showTable  = input.bool(true, "Show status panel", group = grpV)
+colBuy     = input.color(#089981, "Long / sell-side liquidity", group = grpV)
+colSell    = input.color(#F23645, "Short / buy-side liquidity", group = grpV)
+colFVG     = input.color(#2962FF, "Fair Value Gap", group = grpV)
+colBrk     = input.color(#9C27B0, "Breaker block", group = grpV)
+
+// ───────────────────────────── Types & helpers ─────────────────────────────
+type Liq
+    string name
+    float  price
+    int    srcBar
+    bool   isHigh
+    bool   swept = false
+    line   ln
+    label  lb
+
+inSess(string s) => not na(time(timeframe.period, s, TZ))
+hhmm(int t) => hour(t, TZ) * 100 + minute(t, TZ)
+sessEndHHMM(string s) => int(str.tonumber(str.substring(s, 5, 9)))
+fmt(float x) => str.tostring(x, format.mintick)
+fresh(int t) => not na(t) and time - t <= FRESH_MS
+
+buildMsg(string tpl, string act, int q, float e, float s, float t, string setup) =>
+    string m = str.replace_all(tpl, "{{ticker}}", brokerSym)
+    m := str.replace_all(m, "{{action}}", act)
+    m := str.replace_all(m, "{{qty}}", str.tostring(q))
+    m := str.replace_all(m, "{{entry}}", fmt(e))
+    m := str.replace_all(m, "{{sl}}", fmt(s))
+    m := str.replace_all(m, "{{tp}}", fmt(t))
+    m := str.replace_all(m, "{{setup}}", setup)
+    m
+
+// Tracks the high/low of a session; "locks" them when the session closes.
+rangeTrack(string s) =>
+    bool inS = inSess(s)
+    var float cH = na
+    var float cL = na
+    var int   cHB = na
+    var int   cLB = na
+    var float pH = na
+    var float pL = na
+    var int   pHB = na
+    var int   pLB = na
+    var int   lockT = na
+    bool lockNow = false
+    if inS and not inS[1]
+        cH  := high
+        cL  := low
+        cHB := bar_index
+        cLB := bar_index
+    else if inS
+        if na(cH) or high > cH
+            cH  := high
+            cHB := bar_index
+        if na(cL) or low < cL
+            cL  := low
+            cLB := bar_index
+    if not inS and inS[1] and not na(cH)
+        pH  := cH
+        pL  := cL
+        pHB := cHB
+        pLB := cLB
+        lockT   := time
+        lockNow := true
+    [pH, pL, pHB, pLB, lockT, lockNow]
+
+addLv(array<Liq> arr, string nm, float px, int srcB, bool isH) =>
+    if not na(px)
+        Liq lv = Liq.new(nm, px, srcB, isH)
+        if showLevels
+            color c = isH ? colSell : colBuy
+            lv.ln := line.new(srcB, px, bar_index, px, color = color.new(c, 30), width = 1)
+            lv.lb := label.new(bar_index, px, nm, style = label.style_label_left, color = color.new(color.black, 100), textcolor = c, size = size.small)
+        arr.push(lv)
+    arr.size()
+
+// ───────────────────────────── Session ranges / liquidity ─────────────────────────────
+[nyH, nyL, nyHB, nyLB, nyLockT, nyLockNow] = rangeTrack(nyRangeSess)
+[asH, asL, asHB, asLB, asLockT, asLockNow] = rangeTrack(asiaRangeSess)
+[lnH, lnL, lnHB, lnLB, lnLockT, lnLockNow] = rangeTrack(lonRangeSess)
+
+// Previous (CME) day high / low — the daily bar starts 18:00 NY
+bool newDay = timeframe.change("D")
+var float dH = na
+var float dL = na
+var int   dHB = na
+var int   dLB = na
+var float pdH = na
+var float pdL = na
+var int   pdHB = na
+var int   pdLB = na
+var int   pdLockT = na
+float dHb4 = newDay ? na : dH      // today's high before this candle
+float dLb4 = newDay ? na : dL
+if newDay
+    pdH  := dH
+    pdL  := dL
+    pdHB := dHB
+    pdLB := dLB
+    pdLockT := time
+    dH  := high
+    dL  := low
+    dHB := bar_index
+    dLB := bar_index
+else
+    if na(dH) or high > dH
+        dH  := high
+        dHB := bar_index
+    if na(dL) or low < dL
+        dL  := low
+        dLB := bar_index
+
+// Daily P&L guard
+var float dayStartNet = 0.0
+var int   dayFills    = 0
+if newDay
+    dayStartNet := strategy.netprofit
+    dayFills    := 0
+float dayPnL    = strategy.netprofit - dayStartNet + strategy.openprofit
+bool  dayLocked = useDLL and dayPnL <= -dllUSD
+
+// ───────────────────────────── Candle clusters (for breakers) ─────────────────────────────
+// Consecutive same-colour candles, inside candles ignored, zone = body to body.
+bool isInside = high <= high[1] and low >= low[1]
+var int   lastDir   = 0
+var float bullTop   = na
+var float bullBot   = na
+var int   bullStart = na
+var float bearTop   = na
+var float bearBot   = na
+var int   bearStart = na
+if not isInside
+    if close > open
+        if lastDir == 1
+            bullTop := math.max(bullTop, close)
+            bullBot := math.min(bullBot, open)
+        else
+            bullTop   := close
+            bullBot   := open
+            bullStart := bar_index
+        lastDir := 1
+    else if close < open
+        if lastDir == -1
+            bearTop := math.max(bearTop, open)
+            bearBot := math.min(bearBot, close)
+        else
+            bearTop   := open
+            bearBot   := close
+            bearStart := bar_index
+        lastDir := -1
+    else
+        lastDir := 0
+// cluster as it was BEFORE the current candle
+float pBullTop   = bullTop[1]
+float pBullBot   = bullBot[1]
+int   pBullStart = bullStart[1]
+float pBearTop   = bearTop[1]
+float pBearBot   = bearBot[1]
+int   pBearStart = bearStart[1]
+
+// ───────────────────────────── Session state ─────────────────────────────
+string asiaWatchSess = asiaWatch + "-" + str.substring(asiaSess, 5, 9)
+string nyWatchSess   = nyWatch + "-" + str.substring(nySess, 5, 9)
+bool rawAsiaW = inSess(asiaWatchSess)
+bool rawNYW   = inSess(nyWatchSess)
+bool rawAsiaT = inSess(asiaSess)
+bool rawNYT   = inSess(nySess)
+bool inAsiaW  = useAsia and rawAsiaW
+bool inNYW    = useNY and rawNYW
+bool inAsiaT  = useAsia and rawAsiaT
+bool inNYT    = useNY and rawNYT
+
+int  curCycle = inAsiaW ? 1 : inNYW ? 2 : 0          // 1 = Asia, 2 = New York
+bool newCycle = curCycle != 0 and curCycle != nz(curCycle[1])
+bool inTrade  = curCycle == 1 ? inAsiaT : curCycle == 2 ? inNYT : false
+
+// End of a trade window: its last candle, or (fallback) the first candle after it
+int  asiaEnd  = sessEndHHMM(asiaSess)
+int  nyEnd    = sessEndHHMM(nySess)
+bool tradeRaw = inAsiaT or inNYT
+bool lastBarOfSess = (inAsiaT and hhmm(time_close) == asiaEnd) or (inNYT and hhmm(time_close) == nyEnd)
+var bool endDone = false
+if tradeRaw and not tradeRaw[1]
+    endDone := false
+bool endNow = not endDone and ((tradeRaw and lastBarOfSess) or (tradeRaw[1] and not tradeRaw))
+if endNow
+    endDone := true
+
+var int    cycState  = 0      // 0 = scanning, 1 = order placed, 2 = done for this session
+var int    bias      = 0      // 1 = long (sell-side swept), -1 = short (buy-side swept)
+var float  sweepExt  = na
+var int    sweepBar  = na
+var string sweepName = ""
+var float  candTop   = na
+var float  candBot   = na
+var int    candStart = na
+var int    candRef   = na      // candle where the breaker candidate was taken
+var array<Liq> levels = array.new<Liq>()
+
+var bool   tradeLive   = false
+var bool   tradeFilled = false
+var int    tDir        = 0
+var float  ePx         = na
+var float  slPx        = na
+var float  tpPx        = na
+var int    eQty        = 0
+var string eSetup      = ""
+var int    armBar      = na
+var int    armCount    = 0
+var int    armClosed   = 0
+var bool   flatSent    = false
+var box    zoneBox     = na
+var box    riskBox     = na
+var box    rewBox      = na
+var line   midLine     = na
+var line   entLine     = na
+
+// ───────────────────────────── 1. Fill / exit tracking ─────────────────────────────
+int tradesNow = strategy.closedtrades + strategy.opentrades
+if tradeLive and not tradeFilled and tradesNow > armCount
+    tradeFilled := true
+    dayFills    += 1
+    label.new(bar_index, tDir == 1 ? low : high, "FILLED", style = tDir == 1 ? label.style_label_up : label.style_label_down,
+         color = tDir == 1 ? colBuy : colSell, textcolor = color.white, size = size.tiny)
+if tradeLive and tradeFilled and strategy.opentrades == 0 and strategy.closedtrades > armClosed
+    float pnl = strategy.closedtrades.profit(strategy.closedtrades - 1)
+    label.new(bar_index, tDir == 1 ? high : low, (pnl >= 0 ? "WIN +$" : "LOSS -$") + str.tostring(math.abs(pnl), "#.##"),
+         style = tDir == 1 ? label.style_label_down : label.style_label_up,
+         color = pnl >= 0 ? colBuy : colSell, textcolor = color.white, size = size.small)
+    tradeLive := false
+    if cycState == 1
+        cycState := 2
+if strategy.position_size == 0
+    flatSent := false
+
+// ───────────────────────────── 2. New session cycle → reset + liquidity levels ─────────────────────────────
+if newCycle
+    levels    := array.new<Liq>()
+    bias      := 0
+    sweepExt  := na
+    sweepBar  := na
+    sweepName := ""
+    candTop   := na
+    candBot   := na
+    candStart := na
+    candRef   := na
+    cycState  := 0
+    if curCycle == 1
+        if asiaUseNY and fresh(nyLockT)
+            addLv(levels, "NY High", nyH, nyHB, true)
+            addLv(levels, "NY Low", nyL, nyLB, false)
+        if asiaUsePD and fresh(pdLockT)
+            addLv(levels, "PDH", pdH, pdHB, true)
+            addLv(levels, "PDL", pdL, pdLB, false)
+    else
+        if nyUseAsia and fresh(asLockT)
+            addLv(levels, "Asia High", asH, asHB, true)
+            addLv(levels, "Asia Low", asL, asLB, false)
+        if nyUseLon and fresh(lnLockT)
+            addLv(levels, "London High", lnH, lnHB, true)
+            addLv(levels, "London Low", lnL, lnLB, false)
+        if nyUsePD and fresh(pdLockT)
+            if na(dHb4) or dHb4 <= pdH          // skip a level that was already taken earlier today
+                addLv(levels, "PDH", pdH, pdHB, true)
+            if na(dLb4) or dLb4 >= pdL
+                addLv(levels, "PDL", pdL, pdLB, false)
+else if curCycle == 1
+    if asiaUseNY and nyLockNow
+        addLv(levels, "NY High", nyH, nyHB, true)
+        addLv(levels, "NY Low", nyL, nyLB, false)
+    if asiaUsePD and newDay
+        addLv(levels, "PDH", pdH, pdHB, true)
+        addLv(levels, "PDL", pdL, pdLB, false)
+else if curCycle == 2
+    if nyUseAsia and asLockNow
+        addLv(levels, "Asia High", asH, asHB, true)
+        addLv(levels, "Asia Low", asL, asLB, false)
+    if nyUseLon and lnLockNow
+        addLv(levels, "London High", lnH, lnHB, true)
+        addLv(levels, "London Low", lnL, lnLB, false)
+    if nyUsePD and newDay
+        addLv(levels, "PDH", pdH, pdHB, true)
+        addLv(levels, "PDL", pdL, pdLB, false)
+
+// ───────────────────────────── 3. Guards: cancel / flatten ─────────────────────────────
+string cancelWhy = ""
+string flatWhy   = ""
+if tradeLive and not tradeFilled and cancelIfTP and bar_index > armBar
+    if (tDir == 1 and high >= tpPx) or (tDir == -1 and low <= tpPx)
+        cancelWhy := "TP reached before fill"
+if endNow
+    if tradeLive and not tradeFilled
+        cancelWhy := "Session over - not filled"
+    if closeAtEnd and strategy.position_size != 0
+        flatWhy := "Session end"
+if useHardFlat and hhmm(time_close) == hardFlat
+    if tradeLive and not tradeFilled
+        cancelWhy := "Hard flatten time"
+    if strategy.position_size != 0
+        flatWhy := "Hard flatten time"
+if dayLocked
+    if tradeLive and not tradeFilled
+        cancelWhy := "Daily loss limit"
+    if strategy.position_size != 0
+        flatWhy := "Daily loss limit"
+
+if cancelWhy != ""
+    strategy.cancel("Long")
+    strategy.cancel("Short")
+    strategy.cancel("XLong")
+    strategy.cancel("XShort")
+    alert(buildMsg(msgCancel, "cancel", eQty, ePx, slPx, tpPx, eSetup), alert.freq_all)
+    label.new(bar_index, tDir == 1 ? high : low, "X " + cancelWhy, style = tDir == 1 ? label.style_label_down : label.style_label_up,
+         color = color.gray, textcolor = color.white, size = size.tiny)
+    tradeLive := false
+    cycState  := reArm and cancelWhy == "TP reached before fill" ? 0 : 2
+if flatWhy != "" and not flatSent
+    strategy.close_all(comment = flatWhy, immediately = true)
+    alert(buildMsg(msgExit, strategy.position_size > 0 ? "sell" : "buy", eQty, ePx, slPx, tpPx, eSetup), alert.freq_all)
+    flatSent := true
+
+// ───────────────────────────── 4. Liquidity levels & sweep detection ─────────────────────────────
+if curCycle != 0 and showLevels
+    for lv in levels
+        if not lv.swept
+            line.set_x2(lv.ln, bar_index)
+            label.set_x(lv.lb, bar_index)
+
+if curCycle != 0 and cycState == 0
+    for lv in levels
+        if not lv.swept
+            bool tookH = lv.isHigh and high > lv.price and (not reqClose or close < lv.price)
+            bool tookL = not lv.isHigh and low < lv.price and (not reqClose or close > lv.price)
+            if tookH or tookL
+                lv.swept := true
+                if showLevels
+                    line.set_x2(lv.ln, bar_index)
+                    line.set_style(lv.ln, line.style_dotted)
+                    label.set_x(lv.lb, bar_index)
+                    label.set_text(lv.lb, lv.name + " swept")
+                bias      := tookL ? 1 : -1
+                sweepExt  := tookL ? low : high
+                sweepBar  := bar_index
+                sweepName := lv.name
+                candTop   := tookL ? pBullTop : pBearTop
+                candBot   := tookL ? pBullBot : pBearBot
+                candStart := tookL ? pBullStart : pBearStart
+                candRef   := bar_index
+                label.new(bar_index, tookL ? low : high, (tookL ? "SSL SWEEP\n" : "BSL SWEEP\n") + lv.name,
+                     style = tookL ? label.style_label_up : label.style_label_down,
+                     color = color.new(tookL ? colBuy : colSell, 15), textcolor = color.white, size = size.small)
+    // keep the sweep extreme (stop anchor) and breaker candidate up to date until an order is placed
+    if bias != 0 and not na(sweepBar) and bar_index > sweepBar
+        if bias == 1 and low < sweepExt
+            sweepExt  := low
+            candTop   := pBullTop
+            candBot   := pBullBot
+            candStart := pBullStart
+            candRef   := bar_index
+        if bias == -1 and high > sweepExt
+            sweepExt  := high
+            candTop   := pBearTop
+            candBot   := pBearBot
+            candStart := pBearStart
+            candRef   := bar_index
+    if bias != 0 and (na(candStart) or candRef - candStart > brkLookback)
+        candTop   := na
+        candBot   := na
+        candStart := na
+
+// ───────────────────────────── 5. Entry models & order placement ─────────────────────────────
+float h2 = high[2]
+float l2 = low[2]
+float minGap = minFvgTicks * syminfo.mintick
+bool fvgBull = low > h2 and (low - h2) >= minGap and (not needDisp or close[1] > open[1])
+bool fvgBear = high < l2 and (l2 - high) >= minGap and (not needDisp or close[1] < open[1])
+bool brkBull = close > candTop and close[1] <= candTop
+bool brkBear = close < candBot and close[1] >= candBot
+
+bool canArm = curCycle != 0 and cycState == 0 and inTrade and not endNow and bias != 0 and not na(sweepBar) and
+     not tradeLive and strategy.position_size == 0 and not dayLocked
+if canArm
+    bool isL    = bias == 1
+    bool gotFvg = useFVG and bar_index - 2 >= sweepBar and (isL ? fvgBull : fvgBear)
+    bool gotBrk = useBrk and not na(candTop) and bar_index > sweepBar and (isL ? brkBull : brkBear)
+    string pick = gotFvg and gotBrk ? priority : gotFvg ? "FVG" : gotBrk ? "Breaker" : ""
+    if pick != ""
+        float zTop  = pick == "FVG" ? (isL ? low : l2) : candTop
+        float zBot  = pick == "FVG" ? (isL ? h2 : high) : candBot
+        int   zLeft = pick == "FVG" ? bar_index - 2 : candStart
+        float ent   = math.round_to_mintick(pick == "FVG" ? (zTop + zBot) / 2 : (isL ? zTop : zBot))
+        float buf   = slBufTicks * syminfo.mintick
+        float sl    = math.round_to_mintick(slMode == "Sweep extreme" ? (isL ? sweepExt - buf : sweepExt + buf) : (isL ? zBot - buf : zTop + buf))
+        float risk  = isL ? ent - sl : sl - ent
+        float tp    = math.round_to_mintick(isL ? ent + rr * risk : ent - rr * risk)
+        int   q     = risk > 0 ? (sizeMode == "Fixed contracts" ? fixedQty : int(math.floor(riskUSD / (risk * syminfo.pointvalue)))) : 0
+        q := math.min(q, maxQty)
+        bool ok = risk > 0 and risk >= minRiskPts and risk <= maxRiskPts and q >= 1
+        if ok
+            string eid = isL ? "Long" : "Short"
+            strategy.entry(eid, isL ? strategy.long : strategy.short, qty = q, limit = ent, comment = pick)
+            strategy.exit("X" + eid, eid, stop = sl, limit = tp, comment_loss = "SL", comment_profit = "TP")
+            alert(buildMsg(msgEntry, isL ? "buy" : "sell", q, ent, sl, tp, pick), alert.freq_all)
+            tradeLive   := true
+            tradeFilled := false
+            tDir        := bias
+            ePx         := ent
+            slPx        := sl
+            tpPx        := tp
+            eQty        := q
+            eSetup      := pick
+            armBar      := bar_index
+            armCount    := tradesNow
+            armClosed   := strategy.closedtrades
+            cycState    := 1
+            // ── drawings
+            color zc = pick == "FVG" ? colFVG : colBrk
+            zoneBox := box.new(zLeft, zTop, bar_index, zBot, border_color = zc, bgcolor = color.new(zc, 82),
+                 text = pick == "FVG" ? "FVG" : "BREAKER", text_color = zc, text_size = size.small,
+                 text_halign = text.align_left, text_valign = text.align_top)
+            midLine := pick == "FVG" ? line.new(zLeft, ent, bar_index, ent, color = zc, style = line.style_dashed) : na
+            entLine := line.new(bar_index, ent, bar_index, ent, color = color.white, width = 2)
+            riskBox := box.new(bar_index, math.max(ent, sl), bar_index, math.min(ent, sl),
+                 border_color = color.new(colSell, 60), bgcolor = color.new(colSell, 85))
+            rewBox  := box.new(bar_index, math.max(ent, tp), bar_index, math.min(ent, tp),
+                 border_color = color.new(colBuy, 60), bgcolor = color.new(colBuy, 85))
+            label.new(bar_index, ent, (isL ? "BUY LIMIT " : "SELL LIMIT ") + fmt(ent) + "\nSL " + fmt(sl) + "   TP " + fmt(tp) +
+                 "\n" + str.tostring(q) + " x MGC  |  " + pick + "  |  " + str.tostring(rr) + "R",
+                 style = label.style_label_right, color = color.new(isL ? colBuy : colSell, 10), textcolor = color.white, size = size.small)
+        else
+            label.new(bar_index, isL ? low : high, pick + " skipped\nstop " + str.tostring(risk, "#.##") + " pts",
+                 style = isL ? label.style_label_up : label.style_label_down, color = color.gray, textcolor = color.white, size = size.tiny)
+
+// ───────────────────────────── 6. Extend drawings of the live trade ─────────────────────────────
+if tradeLive
+    box.set_right(zoneBox, bar_index)
+    box.set_right(riskBox, bar_index)
+    box.set_right(rewBox, bar_index)
+    line.set_x2(entLine, bar_index)
+    if not na(midLine)
+        line.set_x2(midLine, bar_index)
+
+// ───────────────────────────── 7. Session shading & status panel ─────────────────────────────
+bgcolor(showSessBg and inAsiaT ? color.new(color.orange, 93) : showSessBg and inNYT ? color.new(color.blue, 93) : na, title = "Trade windows")
+
+var table tb = table.new(position.top_right, 2, 7, bgcolor = color.new(color.black, 25), border_color = color.new(color.gray, 70), border_width = 1)
+if showTable and barstate.islast
+    string sessTxt  = curCycle == 1 ? "ASIA" + (inTrade ? "  (open)" : "  (watching)") : curCycle == 2 ? "NEW YORK" + (inTrade ? "  (open)" : "  (watching)") : "Off-session"
+    string biasTxt  = curCycle == 0 ? "-" : bias == 1 ? "LONG  - SSL swept (" + sweepName + ")" : bias == -1 ? "SHORT - BSL swept (" + sweepName + ")" : "Waiting for liquidity sweep"
+    string stTxt    = tradeLive ? (tradeFilled ? "IN TRADE" : "Limit order working") : cycState == 2 ? "Done for this session" : curCycle != 0 and bias != 0 ? (inTrade ? "Looking for first FVG / Breaker" : "Waiting for session open") : "-"
+    string ordTxt   = tradeLive ? (tDir == 1 ? "BUY " : "SELL ") + str.tostring(eQty) + " @ " + fmt(ePx) + "  SL " + fmt(slPx) + "  TP " + fmt(tpPx) : "-"
+    string dayTxt   = str.tostring(dayFills) + " trade(s)  |  P&L $" + str.tostring(dayPnL, "#,##0.00")
+    string guardTxt = timeframe.period != "5" ? "Use the 5-minute chart!" : dayLocked ? "DAILY LOSS LIMIT HIT" : "OK"
+    color  biasCol  = bias == 1 and curCycle != 0 ? colBuy : bias == -1 and curCycle != 0 ? colSell : color.white
+    table.cell(tb, 0, 0, "MGC ICT Bot", text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(tb, 1, 0, syminfo.ticker + "  " + timeframe.period + "m", text_color = color.gray, text_size = size.small, text_halign = text.align_left)
+    table.cell(tb, 0, 1, "Session", text_color = color.gray, text_size = size.small, text_halign = text.align_left)
+    table.cell(tb, 1, 1, sessTxt, text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(tb, 0, 2, "Bias", text_color = color.gray, text_size = size.small, text_halign = text.align_left)
+    table.cell(tb, 1, 2, biasTxt, text_color = biasCol, text_size = size.small, text_halign = text.align_left)
+    table.cell(tb, 0, 3, "Status", text_color = color.gray, text_size = size.small, text_halign = text.align_left)
+    table.cell(tb, 1, 3, stTxt, text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(tb, 0, 4, "Order", text_color = color.gray, text_size = size.small, text_halign = text.align_left)
+    table.cell(tb, 1, 4, ordTxt, text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(tb, 0, 5, "Today", text_color = color.gray, text_size = size.small, text_halign = text.align_left)
+    table.cell(tb, 1, 5, dayTxt, text_color = dayPnL >= 0 ? colBuy : colSell, text_size = size.small, text_halign = text.align_left)
+    table.cell(tb, 0, 6, "Guard", text_color = color.gray, text_size = size.small, text_halign = text.align_left)
+    table.cell(tb, 1, 6, guardTxt, text_color = guardTxt == "OK" ? color.gray : color.orange, text_size = size.small, text_halign = text.align_left)
