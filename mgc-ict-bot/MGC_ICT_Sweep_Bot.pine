@@ -12,7 +12,8 @@
 //         • Breaker Block   → consecutive same-colour candles (inside candles
 //                             skipped), zone marked body-to-body, limit order at the
 //                             edge so it fills when price touches the breaker
-//    3. Stop 15 points, target 15 points (1:1) — other stop/target modes in the inputs
+//    3. Stop = session low (long) / session high (short) or 15 points, whichever is closer;
+//       target 15 points — other stop/target modes in the inputs
 //    4. One order per session. Unfilled order is cancelled at session end.
 //
 //  Automation: create ONE alert on this strategy with condition
@@ -62,7 +63,7 @@ cancelIfTP  = input.bool(true, "Cancel pending order if price reaches TP before 
 reArm       = input.bool(false, "After that cancel, look for the next setup in the same session", group = grpE)
 
 grpR = "Risk & targets"
-slMode     = input.string("Fixed points", "Stop loss placement", options = ["Fixed points", "Session high/low", "Sweep extreme", "Setup zone"], group = grpR,
+slMode     = input.string("Session high/low", "Stop loss placement", options = ["Fixed points", "Session high/low", "Sweep extreme", "Setup zone"], group = grpR,
      tooltip = "Session high/low: LONG stop below the low of the current session, SHORT stop above its high (high/low from the session open up to the entry candle).")
 slBufTicks = input.int(2, "Stop buffer (ticks)", minval = 0, group = grpR)
 slPts      = input.float(15.0, "Fixed stop (points)  [15 pts = $150 per MGC]", minval = 0.1, step = 0.5, group = grpR)
