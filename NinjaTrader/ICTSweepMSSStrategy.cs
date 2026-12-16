@@ -423,25 +423,40 @@ namespace NinjaTrader.NinjaScript.Strategies
             Draw.Text(this, z.Tag + "t", false, txt, CurrentBar - z.Left, (z.Top + z.Bot) / 2, 0, b, font, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
         }
 
-        // Breaker candidate before the current bar (the bar that just made the session extreme):
-        // last bullish (dir 1) / bearish (dir -1) candle, inside the session, body to body.
+        // Inside candle: its whole range (high and low) sits inside the previous candle's range
+        private bool IsInside(int k)            { return High[k] <= High[k + 1] && Low[k] >= Low[k + 1]; }
+        private bool IsSameDir(int k, int dir)  { return dir == 1 ? Close[k] > Open[k] : Close[k] < Open[k]; }
+
+        // Breaker candidate before the current bar (the bar that just made the session extreme).
+        // Correct breaker (buy): looking back from the session low, the last BULLISH candle that
+        //   • is NOT an inside candle, and
+        //   • is the top of the move down into the low (its high is above every high after it).
+        // Continuous bullish candles directly before it are added body to body (inside candles skipped).
+        // Sell side is the mirror (bearish candle at the bottom of the move up into the session high).
         private void SetBreaker(Zone z, int dir)
         {
-            int maxK  = Math.Min(CurrentBar - sessStartBar, BreakerLookback);
-            int first = -1;
+            int    maxK  = Math.Min(CurrentBar - sessStartBar, Math.Min(BreakerLookback, CurrentBar - 1));
+            int    first = -1;
+            double runEx = dir == 1 ? High[0] : Low[0];
             for (int k = 1; k <= maxK; k++)
-                if (dir == 1 ? Close[k] > Open[k] : Close[k] < Open[k]) { first = k; break; }
+            {
+                bool atTurn = dir == 1 ? High[k] >= runEx : Low[k] <= runEx;
+                if (IsSameDir(k, dir) && !IsInside(k) && atTurn) { first = k; break; }
+                runEx = dir == 1 ? Math.Max(runEx, High[k]) : Math.Min(runEx, Low[k]);
+            }
             if (first < 0) return;
+
+            double t = Math.Max(Open[first], Close[first]);
+            double b = Math.Min(Open[first], Close[first]);
             int last = first;
             if (BreakerMode == ICTBreakerMode.ContinuousCandlesBodyToBody)
-                while (last + 1 <= maxK && (dir == 1 ? Close[last + 1] > Open[last + 1] : Close[last + 1] < Open[last + 1]))
-                    last++;
-            double t = double.MinValue, b = double.MaxValue;
-            for (int k = first; k <= last; k++)
-            {
-                t = Math.Max(t, Math.Max(Open[k], Close[k]));
-                b = Math.Min(b, Math.Min(Open[k], Close[k]));
-            }
+                for (int j = first + 1; j <= maxK && IsSameDir(j, dir); j++)
+                    if (!IsInside(j))
+                    {
+                        t = Math.Max(t, Math.Max(Open[j], Close[j]));
+                        b = Math.Min(b, Math.Min(Open[j], Close[j]));
+                        last = j;
+                    }
             z.Top = t; z.Bot = b; z.Left = CurrentBar - last;
         }
 

@@ -283,8 +283,10 @@ var int   sB0  = na
 //   Bottom FVG = first bullish FVG after the session LOW  → used for BUY entries
 //   Top FVG    = first bearish FVG after the session HIGH → used for SELL entries
 // Breaker blocks (inside the session only):
-//   Bull BB = last bullish candle(s) before the session low, confirmed when a candle closes above its body
-//   Bear BB = last bearish candle(s) before the session high, confirmed when a candle closes below its body
+//   Bull BB = last bullish candle(s) at the top of the move into the session low (no inside candles),
+//             confirmed when a candle closes above its body
+//   Bear BB = last bearish candle(s) at the bottom of the move into the session high (no inside candles),
+//             confirmed when a candle closes below its body
 // A new session low (high) resets the bottom (top) FVG and breaker.
 var Zone botF = Zone.new()
 var Zone topF = Zone.new()
@@ -303,26 +305,39 @@ drawZone(Zone z, color c, string txt) =>
     z.bx := box.new(z.left, z.top, bar_index, z.bot, border_color = c, bgcolor = color.new(c, 82),
          text = txt, text_color = c, text_size = size.tiny, text_halign = text.align_right, text_valign = text.align_center)
 
-// Breaker candidate before the current bar (the bar that just made the session extreme)
+// Inside candle: its whole range (high and low) sits inside the previous candle's range
+isInside(int k) => high[k] <= high[k + 1] and low[k] >= low[k + 1]
+isSameDir(int k, int dir) => dir == 1 ? close[k] > open[k] : close[k] < open[k]
+
+// Breaker candidate before the current bar (the bar that just made the session extreme).
+// Correct breaker (buy): looking back from the session low, the last BULLISH candle that
+//   • is NOT an inside candle, and
+//   • is the top of the move down into the low (its high is above every high after it).
+// Continuous bullish candles directly before it are added body to body (inside candles skipped).
+// Sell side is the mirror (bearish candle at the bottom of the move up into the session high).
 setBreaker(Zone z, int dir) =>
-    int maxK  = math.min(bar_index - sB0, bbLook)
-    int first = -1
+    int   maxK  = math.min(bar_index - sB0, bbLook)
+    int   first = -1
+    float runEx = dir == 1 ? high : low          // extreme of the candles between the candidate and now
     if maxK >= 1
         for k = 1 to maxK
-            if dir == 1 ? close[k] > open[k] : close[k] < open[k]
+            bool atTurn = dir == 1 ? high[k] >= runEx : low[k] <= runEx
+            if isSameDir(k, dir) and not isInside(k) and atTurn
                 first := k
                 break
+            runEx := dir == 1 ? math.max(runEx, high[k]) : math.min(runEx, low[k])
     if first >= 0
-        int last = first
+        float t    = math.max(open[first], close[first])
+        float b    = math.min(open[first], close[first])
+        int   last = first
         if bbMode == "Continuous candles (body to body)"
-            while last + 1 <= maxK and (dir == 1 ? close[last + 1] > open[last + 1] : close[last + 1] < open[last + 1])
-                last += 1
-        float t = math.max(open[first], close[first])
-        float b = math.min(open[first], close[first])
-        if last > first
-            for k = first + 1 to last
-                t := math.max(t, open[k], close[k])
-                b := math.min(b, open[k], close[k])
+            int j = first + 1
+            while j <= maxK and isSameDir(j, dir)
+                if not isInside(j)
+                    t    := math.max(t, open[j], close[j])
+                    b    := math.min(b, open[j], close[j])
+                    last := j
+                j += 1
         z.top  := t
         z.bot  := b
         z.left := bar_index - last
