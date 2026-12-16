@@ -7,6 +7,10 @@ Two versions of the same strategy:
 | TradingView (Pine Script v6) | [`ICT_Sweep_MSS_Strategy.pine`](ICT_Sweep_MSS_Strategy.pine) |
 | NinjaTrader 8 (NinjaScript C#) | [`NinjaTrader/ICTSweepMSSStrategy.cs`](NinjaTrader/ICTSweepMSSStrategy.cs) |
 
+![Example: how the strategy marks a 5-minute XAUUSD chart (simulated candles)](docs/example_chart.png)
+
+*Example on simulated candles: an SSL sweep makes the New York session low, the MSS closes above the internal high, the Bottom FVG and Bull BB are marked, the buy fills at the FVG midpoint, the stop moves to breakeven at +10 points, and the trade closes at TP +15. Later in the session the Top FVG and Bear BB are marked from the session high.*
+
 ## How to load it
 1. Open a **5-minute** chart of `XAUUSD` (e.g. OANDA:XAUUSD) or `MGC1!` (COMEX Micro Gold).
 2. Pine Editor → paste the file → **Save** → **Add to chart**.
