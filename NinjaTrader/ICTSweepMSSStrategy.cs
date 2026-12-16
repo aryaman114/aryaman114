@@ -35,7 +35,8 @@ public enum ICTProfile      { Auto, XAUUSD, MGC }
 public enum ICTRiskMode     { Points, Currency }
 public enum ICTBreakerMode  { ContinuousCandlesBodyToBody, ContinuousSkipInsideCandles, LastCandleOnly }
 public enum ICTBreakerEntry { BodyEdge, BodyMidpoint }
-public enum ICTEntryMode    { BreakerThenSessionFVG, SessionFVG }
+public enum ICTEntryMode    { IFVGThenBreakerThenSessionFVG, BreakerThenSessionFVG, SessionFVG }
+public enum ICTIfvgEntry    { Edge, Midpoint }
 public enum ICTSweptLines   { StopAtSweep, KeepExtending, Delete }
 
 namespace NinjaTrader.NinjaScript.Strategies
@@ -185,7 +186,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BuyBreakerMode       = ICTBreakerMode.ContinuousCandlesBodyToBody;
                 SellBreakerMode      = ICTBreakerMode.ContinuousCandlesBodyToBody;
                 BreakerEntryLevel    = ICTBreakerEntry.BodyEdge;
-                EntryMode            = ICTEntryMode.BreakerThenSessionFVG;
+                EntryMode            = ICTEntryMode.IFVGThenBreakerThenSessionFVG;
+                IfvgEntryLevel       = ICTIfvgEntry.Edge;
                 SlBufferPts          = 0;
                 PendingExpiryBars    = 24;
                 CancelIfTPFirst      = true;
@@ -502,6 +504,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             int  extOff    = CurrentBar - s.ExtBar;
             Zone f         = dir == 1 ? botF : topF;
             Zone z         = dir == 1 ? botB : topB;
+            Zone iz        = dir == 1 ? botI : topI;
+            bool useIf     = EntryMode == ICTEntryMode.IFVGThenBreakerThenSessionFVG;
             bool atExtreme = dir == 1 ? s.Ext <= sLo : s.Ext >= sHi;
             Plan p         = new Plan { Dir = dir };
 
@@ -519,11 +523,16 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
             }
 
-            if (!atExtreme || (RequireFVG && !f.Ok) || (RequireOBorBB && !p.HasO && !z.Ok))
+            if (!atExtreme || (RequireFVG && !f.Ok && !(useIf && iz.Ok)) || (RequireOBorBB && !p.HasO && !z.Ok))
                 return null;
 
             double entry;
-            if (EntryMode == ICTEntryMode.BreakerThenSessionFVG && z.Ok)
+            if (useIf && iz.Ok)
+            {
+                entry = IfvgEntryLevel == ICTIfvgEntry.Edge ? (dir == 1 ? iz.Top : iz.Bot) : (iz.Top + iz.Bot) / 2;
+                p.Src = (dir == 1 ? "Bull IFVG" : "Bear IFVG") + (IfvgEntryLevel == ICTIfvgEntry.Edge ? " edge" : " 50%");
+            }
+            else if (EntryMode != ICTEntryMode.SessionFVG && z.Ok)
             {
                 entry = BreakerEntryLevel == ICTBreakerEntry.BodyMidpoint ? (z.Top + z.Bot) / 2 : dir == 1 ? z.Top : z.Bot;
                 p.Src = dir == 1 ? "Bull BB" : "Bear BB";
@@ -880,7 +889,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 + "Size       : " + N(lots) + (useM ? " contract" : " lot") + "  (qty " + qty + ")\n"
                 + "Session    : " + SessName(curSess) + "\n"
                 + "Trades     : " + tradesToday + " / " + MaxTradesPerDay + "   Asia " + (asiaDone ? "done" : "open") + " · NY " + (nyDone ? "done" : "open") + "\n"
-                + "Entry      : " + (EntryMode == ICTEntryMode.SessionFVG ? "Session FVG 50%" : "Breaker, else session FVG 50%") + "\n"
+                + "Entry      : " + (EntryMode == ICTEntryMode.SessionFVG ? "Session FVG 50%" : EntryMode == ICTEntryMode.BreakerThenSessionFVG ? "Breaker, else session FVG 50%" : "IFVG, else breaker, else FVG 50%") + "\n"
                 + "Session FVG: Bottom " + (botF.Ok ? "✓" : "–") + " · Top " + (topF.Ok ? "✓" : "–")
                 + "   BB: Bull " + (botB.Ok ? "✓" : "–") + " · Bear " + (topB.Ok ? "✓" : "–") + "\n"
                 + "IFVG       : Bull " + (botI.Ok ? "✓" : "–") + " · Bear " + (topI.Ok ? "✓" : "–") + "\n"
@@ -1045,8 +1054,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         public ICTBreakerEntry BreakerEntryLevel { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Entry", Description = "BreakerThenSessionFVG: confirmed breaker body if present, else session FVG midpoint. SessionFVG: always the midpoint of the FVG from the session bottom (buy) / top (sell).", GroupName = "5) Setup rules", Order = 16)]
+        [Display(Name = "Entry", Description = "IFVGThenBreakerThenSessionFVG: IFVG of the setup if present (failed FVG + MSS), else breaker body, else session FVG midpoint. BreakerThenSessionFVG: confirmed breaker body if present, else session FVG midpoint. SessionFVG: always the midpoint of the FVG from the session bottom (buy) / top (sell).", GroupName = "5) Setup rules", Order = 16)]
         public ICTEntryMode EntryMode { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "IFVG entry level (if IFVG entry is used)", Description = "Edge: buy at the TOP edge of the bullish IFVG, sell at the BOTTOM edge of the bearish IFVG (first touch). Midpoint: 50% of the IFVG.", GroupName = "5) Setup rules", Order = 18)]
+        public ICTIfvgEntry IfvgEntryLevel { get; set; }
 
         [NinjaScriptProperty, Range(0, double.MaxValue)]
         [Display(Name = "Extra SL buffer (points)", GroupName = "5) Setup rules", Order = 13)]

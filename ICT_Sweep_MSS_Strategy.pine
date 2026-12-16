@@ -6,7 +6,7 @@
 //  FVGs      : only 2 per session — first FVG after the session LOW (buys) and after the session HIGH (sells)
 //  Breaker   : continuous same-colour candles, body to body, inside the session
 //  IFVG      : an FVG that fails (candle closes through it), followed by an MSS the other way
-//  Entry     : Breaker body if present, else midpoint of that session FVG
+//  Entry     : IFVG if present, else breaker body, else midpoint of that session FVG
 //  Stop      : Swing low / high of the sweep, capped at 15 points
 //  Target    : 15 points        •  Optional breakeven after +10 points
 // ════════════════════════════════════════════════════════════════════════════════
@@ -81,8 +81,10 @@ string bbModeBuy   = input.string("Continuous candles (body to body)", "Breaker 
      tooltip = "Continuous candles: when several same-colour candles follow each other, the whole run is the breaker, first body to last body (an inside candle that is part of the run is included).\nContinuous candles, skip inside candles: the run is used but inside candles are left out.\nLast candle only: only the breaker candle itself.\nThe breaker candle itself is never an inside candle.")
 string bbModeSell  = input.string("Continuous candles (body to body)", "Breaker candles — SELL (bearish)", options = ["Continuous candles (body to body)", "Continuous candles, skip inside candles", "Last candle only"], group = G_SET,
      tooltip = "Same choices as for buys, applied to the bearish breaker of sell setups.")
-string entryMode   = input.string("Breaker body, else session FVG 50%", "Entry", options = ["Breaker body, else session FVG 50%", "Session FVG 50%"], group = G_SET,
-     tooltip = "Session FVG 50%: buy at the midpoint of the FVG formed from the session bottom, sell at the midpoint of the FVG formed from the session top.\nBreaker body, else session FVG 50%: use the confirmed breaker body when there is one.")
+string entryMode   = input.string("IFVG, else breaker body, else session FVG 50%", "Entry", options = ["IFVG, else breaker body, else session FVG 50%", "Breaker body, else session FVG 50%", "Session FVG 50%"], group = G_SET,
+     tooltip = "IFVG, else breaker body, else session FVG 50%: enter at the IFVG of the setup when there is one (failed FVG + MSS), otherwise the confirmed breaker body, otherwise the session FVG midpoint.\nSession FVG 50%: buy at the midpoint of the FVG formed from the session bottom, sell at the midpoint of the FVG formed from the session top.\nBreaker body, else session FVG 50%: use the confirmed breaker body when there is one.")
+string ifEntryMd   = input.string("Edge", "IFVG entry level (if IFVG entry is used)", options = ["Edge", "Midpoint (50%)"], group = G_SET,
+     tooltip = "Edge: buy at the TOP edge of the bullish IFVG, sell at the BOTTOM edge of the bearish IFVG (first touch).\nMidpoint: 50% of the IFVG.")
 string bbEntryMd   = input.string("Body edge", "Breaker entry level (if breaker entry is used)", options = ["Body edge", "Body midpoint"], group = G_SET,
      tooltip = "Body edge: buy at the top of the bullish breaker body, sell at the bottom of the bearish breaker body.")
 float  slBuf       = input.float(0.0, "Extra SL buffer beyond swing (points)", minval = 0, group = G_SET)
@@ -670,6 +672,7 @@ if bear.state == 1 and bar_index > bear.extBar
         bear.mssPiv := pbS
 
 // ───────────────────────────── IFVG ─────────────────────────────
+// Used for entry when present (Entry setting).
 // On the MSS bar: the latest FVG of the move INTO the sweep (completed on or before the sweep candle,
 // opposite direction to the trade) that failed after the sweep, on or before the MSS, is marked as IFVG.
 markIfvg(Zone z, array<Gap> gaps, int sweepBar, color c) =>
@@ -706,6 +709,8 @@ calcPlan(int dir, float ext, int extBar) =>
     int  extOff    = bar_index - extBar
     Zone f         = dir == 1 ? botF : topF
     Zone z         = dir == 1 ? botB : topB
+    Zone iz        = dir == 1 ? botI : topI
+    bool useIf     = entryMode == "IFVG, else breaker body, else session FVG 50%"
     bool atExtreme = dir == 1 ? ext <= sLo : ext >= sHi
 
     // Order block: opposite candle closest to the sweep extreme (inside the session)
@@ -723,10 +728,13 @@ calcPlan(int dir, float ext, int extBar) =>
             oBot := low[k]
             oBar := bar_index - k
 
-    bool   rulesOk = atExtreme and (not reqFVG or f.ok) and (not reqOBBB or oOk or z.ok)
+    bool   rulesOk = atExtreme and (not reqFVG or f.ok or (useIf and iz.ok)) and (not reqOBBB or oOk or z.ok)
     float  entry   = na
     string src     = ""
-    if entryMode == "Breaker body, else session FVG 50%" and z.ok
+    if useIf and iz.ok
+        entry := ifEntryMd == "Edge" ? (dir == 1 ? iz.top : iz.bot) : (iz.top + iz.bot) / 2
+        src   := (dir == 1 ? "Bull IFVG" : "Bear IFVG") + (ifEntryMd == "Edge" ? " edge" : " 50%")
+    else if entryMode != "Session FVG 50%" and z.ok
         entry := bbEntryMd == "Body midpoint" ? (z.top + z.bot) / 2 : dir == 1 ? z.top : z.bot
         src   := dir == 1 ? "Bull BB" : "Bear BB"
     else if f.ok
