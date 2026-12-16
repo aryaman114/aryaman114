@@ -25,7 +25,7 @@ Two versions of the same strategy:
 |---|---|---|
 | 0. Bias (1h EMA 14) | Last completed **1h candle closed above the 1h EMA 14** → buys only | Last completed **1h candle closed below the 1h EMA 14** → sells only |
 | 1. Liquidity sweep | **Any** SSL is swept: any swing low (default 3 bars each side), previous day low, previous session low or major SSL. The sweep makes the **session bottom** | **Any** BSL is swept: any swing high, previous day high, previous session high or major BSL. The sweep makes the **session top** |
-| 2. Reversal + MSS | Candle closes above the last swing high formed before the sweep low | Candle closes below the last swing low formed before the sweep high |
+| 2. Reversal + MSS | A **strong bullish candle** (displacement: body ≥ 3 points and ≥ 50% of its range) closes above the last swing high formed before the sweep low | A **strong bearish candle** (same displacement rule) closes below the last swing low formed before the sweep high |
 | 3. Session FVG | **Bottom FVG** = first bullish FVG after the session low | **Top FVG** = first bearish FVG after the session high |
 | 4. Confirmation (5m) | Bottom FVG **and** an Order Block or Bull Breaker | Top FVG **and** OB or Bear Breaker |
 | 5. Breaker | Looking back from the session low, **inside the session only**: the last **bullish** candle that is **not an inside candle** and is the **top of the move down** into the low (its high is above every high after it). If **continuous bullish candles** are present, the **whole run** is the Bull BB, body to body. Marked once a candle closes above it | Mirror: the last **bearish**, non-inside candle at the **bottom of the move up** into the session high. If **continuous bearish candles** are present, the **whole run** is the Bear BB, body to body. Marked once a candle closes below it |
@@ -36,6 +36,7 @@ Two versions of the same strategy:
 * Trades are placed and filled **only in the Asia (20:00–00:00 NY) and New York (07:00–11:00 NY) sessions**; both times can be changed in the settings. An unfilled entry is cancelled on the last bar of its session.
 * **1 trade per session, max 2 trades per day** (the day resets at 18:00 NY).
 * **Breakeven**: SL moves to entry after +10 points (on/off switch).
+* **One loss per day**: after a losing trade (SL hit; breakeven exits don't count) no new trades until the next trading day (on/off, number of losses allowed).
 * **Risk**: XAUUSD uses *Points* mode (max 150 points). MGC uses *Currency* mode (max 150 USD = 15 pts × 10 USD × 1 contract). A setup whose stop is larger than the maximum risk is skipped.
 * **Size**: 1 lot per trade (XAUUSD: 1 lot = 100 oz units, editable; MGC: 1 contract).
 

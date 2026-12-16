@@ -96,7 +96,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private string   sBoxTag = "";
         private DateTime curDay = DateTime.MinValue;
         private int      bias;                      // 1 bullish, -1 bearish, 0 neutral / not ready
-        private int      tradesToday;
+        private int      tradesToday, lossesToday;
         private bool     asiaDone, nyDone;
 
         // resolved instrument profile
@@ -185,6 +185,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 SweepInSession       = true;
                 SweepSource          = ICTSweepSource.AnySwing;
                 UseBias              = true;
+                UseDisplacement      = true;
+                DispMinBodyPts       = 3.0;
+                DispMinBodyPct       = 50;
+                UseLossLimit         = true;
+                MaxLossesPerDay      = 1;
                 BiasMinutes          = 60;
                 BiasEmaLength        = 14;
                 BiasRule             = ICTBiasRule.LastClosedCandleVsEma;
@@ -360,6 +365,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RemoveDrawObject(o.Tag);
                 RemoveDrawObject(o.Tag + "t");
             }
+        }
+
+        // Displacement: strong candle in the trade direction (big body, small wicks)
+        private bool DispOk(int dir)
+        {
+            if (!UseDisplacement) return true;
+            double body = Math.Abs(Close[0] - Open[0]), rng = High[0] - Low[0];
+            bool dirOk = dir == 1 ? Close[0] > Open[0] : Close[0] < Open[0];
+            return dirOk && body >= DispMinBodyPts * PT && (rng <= 0 || body >= rng * DispMinBodyPct / 100.0);
         }
 
         private static void AddHid(List<double> arr, double price)
@@ -626,6 +640,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 dHi = High[0]; dLo = Low[0];
                 curDay      = dayKey;
                 tradesToday = 0;
+                lossesToday = 0;
                 asiaDone    = false;
                 nyDone      = false;
             }
@@ -786,7 +801,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (bull.State == 1 && CurrentBar > bull.ExtBar)
             {
                 Piv pv = FindMss(iHi, bull.ExtBar, bull.Ext, true);
-                if (pv != null && Close[0] > pv.Price)
+                if (pv != null && Close[0] > pv.Price && DispOk(1))
                 {
                     bull.State = 2; bull.Mss = pv.Price; bull.MssBar = CurrentBar; bull.MssPiv = pv.Bar;
                 }
@@ -794,7 +809,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (bear.State == 1 && CurrentBar > bear.ExtBar)
             {
                 Piv pv = FindMss(iLo, bear.ExtBar, bear.Ext, false);
-                if (pv != null && Close[0] < pv.Price)
+                if (pv != null && Close[0] < pv.Price && DispOk(-1))
                 {
                     bear.State = 2; bear.Mss = pv.Price; bear.MssBar = CurrentBar; bear.MssPiv = pv.Bar;
                 }
@@ -811,7 +826,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             bool sessFree = sessId == 1 ? !asiaDone : sessId == 2 ? !nyDone : false;
             bool canArm   = sessId != 0 && nextSess == sessId && sessStartBar >= 0
                             && Position.MarketPosition == MarketPosition.Flat && pend == null
-                            && tradesToday < MaxTradesPerDay && (!OnePerSession || sessFree);
+                            && tradesToday < MaxTradesPerDay && (!OnePerSession || sessFree)
+                            && (!UseLossLimit || lossesToday < MaxLossesPerDay);
             int  cdir     = bull.State == 2 && (!UseBias || bias == 1) ? 1 : bear.State == 2 && (!UseBias || bias == -1) ? -1 : 0;
 
             if (canArm && cdir != 0)
@@ -910,6 +926,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                            : o.Name;
                 pend.Result = res;
                 pend.Done   = true;
+                // losing trade (breakeven exits do not count)
+                if (res != "BE" && (o.AverageFillPrice - pend.FillPrice) * pend.Dir < 0) lossesToday++;
                 DrawPlan(pend, false);
                 if (curSess == pend.Sess) DrawZones(pend);
 
@@ -932,6 +950,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             else if (bear.State == 1) status = "BSL swept → waiting MSS";
             else if (bull.State == 2 || bear.State == 2) status = "MSS → building entry";
             else status = "Scanning";
+            if (pend == null && UseLossLimit && lossesToday >= MaxLossesPerDay) status = "Day stopped (loss limit)";
 
             bool tfOk = BarsPeriod.BarsPeriodType == BarsPeriodType.Minute && BarsPeriod.Value == 5;
             string txt =
@@ -945,7 +964,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 + "Max risk   : " + (riskMd == ICTRiskMode.Points ? N(maxRisk) + " pts" : N(maxRisk) + " " + Instrument.MasterInstrument.Currency) + "\n"
                 + "Size       : " + N(lots) + (useM ? " contract" : " lot") + "  (qty " + qty + ")\n"
                 + "Session    : " + SessName(curSess) + "\n"
-                + "Trades     : " + tradesToday + " / " + MaxTradesPerDay + "   Asia " + (asiaDone ? "done" : "open") + " · NY " + (nyDone ? "done" : "open") + "\n"
+                + "Trades     : " + tradesToday + " / " + MaxTradesPerDay + "  losses " + lossesToday + (UseLossLimit ? " / " + MaxLossesPerDay : "") + "   Asia " + (asiaDone ? "done" : "open") + " · NY " + (nyDone ? "done" : "open") + "\n"
                 + "Entry      : " + (EntryMode == ICTEntryMode.SessionFVG ? "Session FVG 50%" : EntryMode == ICTEntryMode.BreakerThenSessionFVG ? "Breaker, else session FVG 50%" : "IFVG, else breaker, else FVG 50%") + "\n"
                 + "Session FVG: Bottom " + (botF.Ok ? "✓" : "–") + " · Top " + (topF.Ok ? "✓" : "–")
                 + "   BB: Bull " + (botB.Ok ? "✓" : "–") + " · Bear " + (topB.Ok ? "✓" : "–") + "\n"
@@ -1155,6 +1174,26 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Close open trade when its session ends", GroupName = "6) Trade management", Order = 4)]
         public bool CloseAtSessionEnd { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Stop trading for the day after a loss", Description = "After this many losing trades (SL hit, not breakeven) no new trades until the next trading day.", GroupName = "6) Trade management", Order = 5)]
+        public bool UseLossLimit { get; set; }
+
+        [NinjaScriptProperty, Range(1, 10)]
+        [Display(Name = "Losing trades allowed per day", GroupName = "6) Trade management", Order = 6)]
+        public int MaxLossesPerDay { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Displacement filter (strong MSS candle)", Description = "The MSS candle must be strong in the trade direction: body at least the points below and at least this % of its range.", GroupName = "5) Setup rules", Order = 21)]
+        public bool UseDisplacement { get; set; }
+
+        [NinjaScriptProperty, Range(0.0, 100.0)]
+        [Display(Name = "Min MSS candle body (points)", GroupName = "5) Setup rules", Order = 22)]
+        public double DispMinBodyPts { get; set; }
+
+        [NinjaScriptProperty, Range(0, 100)]
+        [Display(Name = "Min MSS body % of candle range", GroupName = "5) Setup rules", Order = 23)]
+        public int DispMinBodyPct { get; set; }
 
         // 6b) Bias
         [NinjaScriptProperty]

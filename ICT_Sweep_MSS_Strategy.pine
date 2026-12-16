@@ -6,6 +6,7 @@
 //  FVGs      : only 2 per session — first FVG after the session LOW (buys) and after the session HIGH (sells)
 //  Breaker   : continuous same-colour candles, body to body, inside the session
 //  IFVG      : an FVG that fails (candle closes through it), followed by an MSS the other way
+//  Filters   : displacement on the MSS candle · stop for the day after 1 loss
 //  Bias      : 1h EMA 14 — buys only above, sells only below
 //  Sweep     : any swing high / low, previous day / session high / low or major BSL / SSL (only major lines drawn)
 //  Entry     : IFVG if present, else breaker body, else midpoint of that session FVG
@@ -80,6 +81,10 @@ int    maxLiq      = input.int(4, "Max active BSL / SSL lines per side", minval 
 bool   sweepInSess = input.bool(true, "Sweep must happen inside the session", group = G_SET)
 int    mssLen      = input.int(2, "MSS swing strength (internal structure)", minval = 1, maxval = 10, group = G_SET)
 int    mssWindow   = input.int(20, "Max bars from sweep to MSS", minval = 3, maxval = 100, group = G_SET)
+bool   useDisp     = input.bool(true, "Displacement filter (strong MSS candle)", group = G_SET,
+     tooltip = "The candle that makes the MSS must be a strong candle in the trade direction: body at least the points below AND at least this % of its whole range (small wicks). Weak breaks are ignored; a later strong candle can still confirm the MSS.")
+float  dispPts     = input.float(3.0, "Min MSS candle body (points)", minval = 0, step = 0.5, group = G_SET)
+int    dispPct     = input.int(50, "Min MSS body % of candle range", minval = 0, maxval = 100, group = G_SET)
 int    fvgGrace    = input.int(2, "Bars after MSS allowed to complete the FVG", minval = 0, maxval = 5, group = G_SET)
 bool   reqFVG      = input.bool(true, "Require session FVG (from session top / bottom)", group = G_SET)
 bool   reqOBBB     = input.bool(true, "Require Order Block or Breaker Block", group = G_SET)
@@ -110,6 +115,9 @@ color  bEmaCol  = input.color(#FFD600, "", inline = "be", group = G_BI)
 
 int    maxDay   = input.int(2, "Max trades per day", minval = 1, maxval = 10, group = G_TM)
 bool   onePerS  = input.bool(true, "One trade per session", group = G_TM)
+bool   useLossL = input.bool(true, "Stop trading for the day after a loss", group = G_TM,
+     tooltip = "After this many losing trades (SL hit, not breakeven) no new trades until the next trading day.")
+int    maxLoss  = input.int(1, "Losing trades allowed per day", minval = 1, maxval = 10, group = G_TM)
 bool   useBE    = input.bool(true, "Move SL to breakeven (on / off)", group = G_TM)
 bool   closeEnd = input.bool(false, "Close open trade when its session ends", group = G_TM)
 
@@ -261,7 +269,9 @@ bool newDay = bar_index == 0 or dayKey != dayKey[1]
 var int  tradesToday = 0
 var bool asiaDone    = false
 var bool nyDone      = false
+var int  lossesToday = 0
 if newDay
+    lossesToday := 0
     tradesToday := 0
     asiaDone    := false
     nyDone      := false
@@ -575,6 +585,9 @@ if pend.dir != 0 and pend.filled and strategy.position_size == 0
     float  xp = strategy.closedtrades.exit_price(ci)
     if not na(pend.tE)
         pend.tE.set_text(pend.tE.get_text() + "  →  " + ec)
+    // losing trade (breakeven exits do not count)
+    if ec != "BE" and strategy.closedtrades.profit(ci) < 0
+        lossesToday += 1
     if ec == "TP"
         if alTP
             alert(alertMsg("TP HIT", pend.dir, pend.entry, pend.sl, pend.tp, xp), alert.freq_all)
@@ -689,6 +702,13 @@ if not na(ipl)
         iLo.shift()
 
 // ───────────────────────────── MARKET STRUCTURE SHIFT ─────────────────────────────
+// Displacement: strong candle in the trade direction (big body, small wicks)
+dispOk(int dir) =>
+    float body = math.abs(close - open)
+    float rng  = high - low
+    bool  dirOk = dir == 1 ? close > open : close < open
+    not useDisp or (dirOk and body >= dispPts * PT and (rng <= 0 or body >= rng * dispPct / 100))
+
 // Bullish MSS: close above the last swing high that formed before the sweep low.
 // Bearish MSS: close below the last swing low that formed before the sweep high.
 findMss(array<Piv> arr, int beforeBar, float ext, bool wantHigh) =>
@@ -706,7 +726,7 @@ findMss(array<Piv> arr, int beforeBar, float ext, bool wantHigh) =>
 
 if bull.state == 1 and bar_index > bull.extBar
     [lvB, pbB] = findMss(iHi, bull.extBar, bull.ext, true)
-    if not na(lvB) and close > lvB
+    if not na(lvB) and close > lvB and dispOk(1)
         bull.state  := 2
         bull.mss    := lvB
         bull.mssBar := bar_index
@@ -714,7 +734,7 @@ if bull.state == 1 and bar_index > bull.extBar
 
 if bear.state == 1 and bar_index > bear.extBar
     [lvS, pbS] = findMss(iLo, bear.extBar, bear.ext, false)
-    if not na(lvS) and close < lvS
+    if not na(lvS) and close < lvS and dispOk(-1)
         bear.state  := 2
         bear.mss    := lvS
         bear.mssBar := bar_index
@@ -814,7 +834,7 @@ plot(showBEma ? hEma : na, "Bias EMA (1h)", bEmaCol, 2, plot.style_stepline)
 // ───────────────────────────── ARM A NEW TRADE ─────────────────────────────
 bool sessFree = sessId == 1 ? not asiaDone : sessId == 2 ? not nyDone : false
 bool canArm   = sessId != 0 and nextSess == sessId and strategy.position_size == 0 and pend.dir == 0
-     and tradesToday < maxDay and (not onePerS or sessFree)
+     and tradesToday < maxDay and (not onePerS or sessFree) and (not useLossL or lossesToday < maxLoss)
 int  cdir     = bull.state == 2 and (not useBias or bias == 1) ? 1 : bear.state == 2 and (not useBias or bias == -1) ? -1 : 0
 
 if canArm and cdir != 0
@@ -877,6 +897,8 @@ dRow(int r, string k, string v, color vc) =>
 if showDash and barstate.islast
     color W = #D1D4DC
     string status = pend.dir != 0 ? (pend.filled ? "In trade " + (pend.dir == 1 ? "BUY" : "SELL") + (pend.be ? " (SL at BE)" : "") : "Pending " + (pend.dir == 1 ? "BUY" : "SELL") + " @ " + fmt(pend.entry)) : bull.state == 1 ? "SSL swept → waiting MSS" : bear.state == 1 ? "BSL swept → waiting MSS" : bull.state == 2 or bear.state == 2 ? "MSS → building entry" : "Scanning"
+    if pend.dir == 0 and useLossL and lossesToday >= maxLoss
+        status := "Day stopped (loss limit)"
     bool   tfOk   = timeframe.period == "5"
     dRow(0,  "ICT Sweep · MSS", prof + " profile", #FFB300)
     dRow(1,  "Symbol", syminfo.ticker, W)
@@ -888,7 +910,8 @@ if showDash and barstate.islast
     dRow(7,  "Max risk", riskMd == "Points" ? str.tostring(maxRisk) + " pts" : str.tostring(maxRisk) + " " + syminfo.currency, W)
     dRow(8,  "Size", str.tostring(lots) + (useM ? " contract" : " lot") + "  (qty " + str.tostring(QTY) + ")", W)
     dRow(9,  "Session", sessName(sessId), sessId == 0 ? #787B86 : sessColor(sessId))
-    dRow(10, "Trades today", str.tostring(tradesToday) + " / " + str.tostring(maxDay), tradesToday >= maxDay ? #FF5252 : W)
+    bool lossStop = useLossL and lossesToday >= maxLoss
+    dRow(10, "Trades today", str.tostring(tradesToday) + " / " + str.tostring(maxDay) + "   losses " + str.tostring(lossesToday) + (useLossL ? " / " + str.tostring(maxLoss) : ""), tradesToday >= maxDay or lossStop ? #FF5252 : W)
     dRow(11, "Asia / NY", (asiaDone ? "done" : "open") + " / " + (nyDone ? "done" : "open"), W)
     dRow(12, "Entry", entryMode, W)
     dRow(13, "Session FVG", "Bottom " + (botF.ok ? "✓" : "–") + "  ·  Top " + (topF.ok ? "✓" : "–") + "   BB: Bull " + (botB.ok ? "✓" : "–") + " · Bear " + (topB.ok ? "✓" : "–") + "   IFVG: Bull " + (botI.ok ? "✓" : "–") + " · Bear " + (topI.ok ? "✓" : "–"), W)
