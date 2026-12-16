@@ -46,6 +46,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private class Liq  { public double Price; public int StartBar; public string Tag; }
         private class Piv  { public double Price; public int Bar; }
         private class Side { public int State; public double Ext; public int ExtBar; public double Mss; public int MssBar, MssPiv; }
+        private class Gap  { public double Top, Bot; public int Left; public int FailBar = -1; }
         private class Zone { public double Top = double.NaN, Bot = double.NaN; public int Left; public bool Ok; public string Tag = ""; }
 
         private class Plan
@@ -81,6 +82,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         // session tracking
         private int      prevSess, sessStartBar = -1, sHiBar, sLoBar, curSess;
         private Zone     botF = new Zone(), topF = new Zone(), botB = new Zone(), topB = new Zone();
+        // IFVG: an FVG that FAILED (a candle closed through it) and then an MSS formed the other way.
+        //   Bull IFVG = failed bearish FVG + bullish MSS  ·  Bear IFVG = failed bullish FVG + bearish MSS
+        private Zone     botI = new Zone(), topI = new Zone();
+        private readonly List<Gap> bearGaps = new List<Gap>(), bullGaps = new List<Gap>();
         private double   sHi, sLo;
         private string   sBoxTag = "";
         private DateTime curDay = DateTime.MinValue;
@@ -103,6 +108,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private readonly Brush bearFvgBr = Brushes.IndianRed;
         private readonly Brush bullBBBr  = Brushes.Goldenrod;
         private readonly Brush bearBBBr  = Brushes.MediumSlateBlue;
+        private readonly Brush bullIfBr  = Brushes.YellowGreen;
+        private readonly Brush bearIfBr  = Brushes.HotPink;
         private readonly Brush obBr      = Brushes.DodgerBlue;
         private readonly Brush entBr   = Brushes.RoyalBlue;
         private readonly Brush tpBr    = Brushes.LimeGreen;
@@ -175,7 +182,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RequireFVG           = true;
                 RequireOBorBB        = true;
                 BreakerLookback      = 30;
-                BuyBreakerMode       = ICTBreakerMode.ContinuousSkipInsideCandles;
+                BuyBreakerMode       = ICTBreakerMode.ContinuousCandlesBodyToBody;
                 SellBreakerMode      = ICTBreakerMode.ContinuousCandlesBodyToBody;
                 BreakerEntryLevel    = ICTBreakerEntry.BodyEdge;
                 EntryMode            = ICTEntryMode.BreakerThenSessionFVG;
@@ -198,6 +205,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowZones      = true;
                 ShowSessionFVG = true;
                 ShowBreakers   = true;
+                ShowIFVG       = true;
                 ShowLevels     = true;
                 KeepCancelled  = false;
                 ShowDashboard  = true;
@@ -424,6 +432,21 @@ namespace NinjaTrader.NinjaScript.Strategies
             Draw.Text(this, z.Tag + "t", false, txt, CurrentBar - z.Left, (z.Top + z.Bot) / 2, 0, b, font, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
         }
 
+        private void MarkIfvg(Zone z, List<Gap> gaps, int sweepBar, Brush b)
+        {
+            for (int i = gaps.Count - 1; i >= 0; i--)
+            {
+                Gap g = gaps[i];
+                if (g.FailBar >= 0 && g.Left + 2 <= sweepBar && g.FailBar >= sweepBar && g.FailBar <= CurrentBar)
+                {
+                    ResetZone(z);
+                    z.Top = g.Top; z.Bot = g.Bot; z.Left = g.Left; z.Ok = true;
+                    DrawSessZone(z, b, "IFVG", ShowIFVG);
+                    return;
+                }
+            }
+        }
+
         // Inside candle: its whole range (high and low) sits inside the previous candle's range
         private bool IsInside(int k)            { return High[k] <= High[k + 1] && Low[k] >= Low[k + 1]; }
         private bool IsSameDir(int k, int dir)  { return dir == 1 ? Close[k] > Open[k] : Close[k] < Open[k]; }
@@ -433,7 +456,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         //   • is NOT an inside candle, and
         //   • is the top of the move down into the low (its high is above every high after it).
         // Continuous same-colour candles directly before it are added body to body
-        // (BUY default: inside candles in the run skipped; SELL default: whole continuous run).
+        // (BUY and SELL default: the whole continuous run).
         // Sell side is the mirror (bearish candle at the bottom of the move up into the session high).
         private void SetBreaker(Zone z, int dir)
         {
@@ -569,17 +592,27 @@ namespace NinjaTrader.NinjaScript.Strategies
                 sBoxTag = "Sess" + (++tagSeq);
                 botF = NewZone("BotFVG"); topF = NewZone("TopFVG");
                 botB = NewZone("BullBB"); topB = NewZone("BearBB");
+                botI = NewZone("BullIFVG"); topI = NewZone("BearIFVG");
+                bearGaps.Clear(); bullGaps.Clear();
             }
             else if (sessId != 0)
             {
                 // a new session high / low resets the top / bottom FVG and breaker
-                if (High[0] > sHi) { sHi = High[0]; sHiBar = CurrentBar; ResetZone(topF); ResetZone(topB); SetBreaker(topB, -1); }
-                if (Low[0]  < sLo) { sLo = Low[0];  sLoBar = CurrentBar; ResetZone(botF); ResetZone(botB); SetBreaker(botB, 1); }
+                if (High[0] > sHi) { sHi = High[0]; sHiBar = CurrentBar; ResetZone(topF); ResetZone(topB); ResetZone(topI); SetBreaker(topB, -1); }
+                if (Low[0]  < sLo) { sLo = Low[0];  sLoBar = CurrentBar; ResetZone(botF); ResetZone(botB); ResetZone(botI); SetBreaker(botB, 1); }
             }
 
             // ── only 2 FVGs per session + breaker blocks (inside the session only)
             if (sessId != 0)
             {
+                // every FVG of the session is tracked so it can become an IFVG when it fails
+                foreach (Gap g in bearGaps) if (g.FailBar < 0 && Close[0] > g.Top) g.FailBar = CurrentBar;
+                foreach (Gap g in bullGaps) if (g.FailBar < 0 && Close[0] < g.Bot) g.FailBar = CurrentBar;
+                if (CurrentBar - 2 >= sessStartBar && High[0] < Low[2])
+                { bearGaps.Add(new Gap { Top = Low[2], Bot = High[0], Left = CurrentBar - 2 }); if (bearGaps.Count > 30) bearGaps.RemoveAt(0); }
+                if (CurrentBar - 2 >= sessStartBar && Low[0] > High[2])
+                { bullGaps.Add(new Gap { Top = Low[0], Bot = High[2], Left = CurrentBar - 2 }); if (bullGaps.Count > 30) bullGaps.RemoveAt(0); }
+
                 // Bottom FVG: first bullish gap after the session low
                 if (!botF.Ok && CurrentBar - 2 >= sLoBar && Low[0] > High[2])
                 { botF.Top = Low[0]; botF.Bot = High[2]; botF.Left = CurrentBar - 2; botF.Ok = true; }
@@ -594,6 +627,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DrawSessZone(topF, bearFvgBr, "Top FVG",    ShowSessionFVG);
                 DrawSessZone(botB, bullBBBr,  "Bull BB",    ShowBreakers);
                 DrawSessZone(topB, bearBBBr,  "Bear BB",    ShowBreakers);
+                DrawSessZone(botI, bullIfBr,  "IFVG",       ShowIFVG);
+                DrawSessZone(topI, bearIfBr,  "IFVG",       ShowIFVG);
             }
             if (ShowSessions && sessId != 0)
             {
@@ -698,6 +733,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                     bear.State = 2; bear.Mss = pv.Price; bear.MssBar = CurrentBar; bear.MssPiv = pv.Bar;
                 }
             }
+
+            // ── IFVG: on the MSS bar, the latest FVG of the move into the sweep that failed after the sweep
+            if (curSess != 0 && bull.State == 2 && bull.MssBar == CurrentBar) MarkIfvg(botI, bearGaps, bull.ExtBar, bullIfBr);
+            if (curSess != 0 && bear.State == 2 && bear.MssBar == CurrentBar) MarkIfvg(topI, bullGaps, bear.ExtBar, bearIfBr);
 
             if (bull.State == 2 && (Low[0]  < bull.Ext || CurrentBar - bull.MssBar > FvgGrace)) bull.State = 0;
             if (bear.State == 2 && (High[0] > bear.Ext || CurrentBar - bear.MssBar > FvgGrace)) bear.State = 0;
@@ -844,6 +883,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 + "Entry      : " + (EntryMode == ICTEntryMode.SessionFVG ? "Session FVG 50%" : "Breaker, else session FVG 50%") + "\n"
                 + "Session FVG: Bottom " + (botF.Ok ? "✓" : "–") + " · Top " + (topF.Ok ? "✓" : "–")
                 + "   BB: Bull " + (botB.Ok ? "✓" : "–") + " · Bear " + (topB.Ok ? "✓" : "–") + "\n"
+                + "IFVG       : Bull " + (botI.Ok ? "✓" : "–") + " · Bear " + (topI.Ok ? "✓" : "–") + "\n"
                 + "Status     : " + status;
 
             Draw.TextFixed(this, "ictDash", txt, TextPosition.TopRight, Brushes.White, new SimpleFont("Consolas", 11),
@@ -1061,6 +1101,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [Display(Name = "Breaker blocks (in session)", GroupName = "7) Visuals", Order = 11)]
         public bool ShowBreakers { get; set; }
+
+        [Display(Name = "IFVG (failed FVG + MSS)", Description = "An FVG that fails (a candle closes through it), followed by an MSS in the other direction, is marked as IFVG.", GroupName = "7) Visuals", Order = 12)]
+        public bool ShowIFVG { get; set; }
 
         [Display(Name = "Entry / TP / SL price text", GroupName = "7) Visuals", Order = 7)]
         public bool ShowLevels { get; set; }

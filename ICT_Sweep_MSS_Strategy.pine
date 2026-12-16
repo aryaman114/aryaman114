@@ -5,6 +5,7 @@
 //  Sessions  : Asia + New York only (max 1 trade per session, max 2 trades per day)
 //  FVGs      : only 2 per session — first FVG after the session LOW (buys) and after the session HIGH (sells)
 //  Breaker   : continuous same-colour candles, body to body, inside the session
+//  IFVG      : an FVG that fails (candle closes through it), followed by an MSS the other way
 //  Entry     : Breaker body if present, else midpoint of that session FVG
 //  Stop      : Swing low / high of the sweep, capped at 15 points
 //  Target    : 15 points        •  Optional breakeven after +10 points
@@ -76,7 +77,7 @@ int    fvgGrace    = input.int(2, "Bars after MSS allowed to complete the FVG", 
 bool   reqFVG      = input.bool(true, "Require session FVG (from session top / bottom)", group = G_SET)
 bool   reqOBBB     = input.bool(true, "Require Order Block or Breaker Block", group = G_SET)
 int    bbLook      = input.int(30, "Breaker search lookback (bars)", minval = 5, maxval = 100, group = G_SET)
-string bbModeBuy   = input.string("Continuous candles, skip inside candles", "Breaker candles — BUY (bullish)", options = ["Continuous candles (body to body)", "Continuous candles, skip inside candles", "Last candle only"], group = G_SET,
+string bbModeBuy   = input.string("Continuous candles (body to body)", "Breaker candles — BUY (bullish)", options = ["Continuous candles (body to body)", "Continuous candles, skip inside candles", "Last candle only"], group = G_SET,
      tooltip = "Continuous candles: when several same-colour candles follow each other, the whole run is the breaker, first body to last body (an inside candle that is part of the run is included).\nContinuous candles, skip inside candles: the run is used but inside candles are left out.\nLast candle only: only the breaker candle itself.\nThe breaker candle itself is never an inside candle.")
 string bbModeSell  = input.string("Continuous candles (body to body)", "Breaker candles — SELL (bearish)", options = ["Continuous candles (body to body)", "Continuous candles, skip inside candles", "Last candle only"], group = G_SET,
      tooltip = "Same choices as for buys, applied to the bearish breaker of sell setups.")
@@ -110,6 +111,9 @@ color  bearFvgCol = input.color(#EF5350, "Bear", inline = "fv", group = G_VIS)
 bool   showSBB    = input.bool(true, "Breaker blocks (in session)", inline = "bb", group = G_VIS)
 color  bullBBCol  = input.color(#FFB300, "Bull", inline = "bb", group = G_VIS)
 color  bearBBCol  = input.color(#7C4DFF, "Bear", inline = "bb", group = G_VIS)
+bool   showIFVG   = input.bool(true, "IFVG (failed FVG + MSS)", inline = "if", group = G_VIS)
+color  bullIfCol  = input.color(#9CCC65, "Bull", inline = "if", group = G_VIS)
+color  bearIfCol  = input.color(#F06292, "Bear", inline = "if", group = G_VIS)
 bool   showZones  = input.bool(true, "Order block of the traded setup", inline = "ob", group = G_VIS)
 color  obCol      = input.color(#42A5F5, "", inline = "ob", group = G_VIS)
 bool   showLvls   = input.bool(true, "Entry / TP / SL price text", group = G_VIS)
@@ -146,6 +150,13 @@ type Zone
     int   left
     bool  ok = false    // FVG found / breaker confirmed
     box   bx
+
+// Any FVG inside the session, kept so it can turn into an IFVG
+type Gap
+    float top
+    float bot
+    int   left
+    int   failBar       // bar whose close went through the gap (na = still valid)
 
 type Side
     int   state = 0     // 0 = idle, 1 = liquidity swept (waiting MSS), 2 = MSS done (building entry)
@@ -294,6 +305,13 @@ var Zone botF = Zone.new()
 var Zone topF = Zone.new()
 var Zone botB = Zone.new()
 var Zone topB = Zone.new()
+// IFVG: an FVG that FAILED (a candle closed through it) and then an MSS formed the other way.
+//   Bull IFVG = failed bearish FVG + bullish MSS   (buy side, support)
+//   Bear IFVG = failed bullish FVG + bearish MSS   (sell side, resistance)
+var Zone botI = Zone.new()
+var Zone topI = Zone.new()
+var array<Gap> bearGaps = array.new<Gap>()
+var array<Gap> bullGaps = array.new<Gap>()
 
 resetZone(Zone z) =>
     box.delete(z.bx)
@@ -316,8 +334,7 @@ isSameDir(int k, int dir) => dir == 1 ? close[k] > open[k] : close[k] < open[k]
 //   • is NOT an inside candle, and
 //   • is the top of the move down into the low (its high is above every high after it).
 // Continuous same-colour candles directly before it are added body to body:
-//   BUY default  → inside candles in the run are skipped
-//   SELL default → the whole continuous run is used
+//   BUY and SELL default → the whole continuous run is used (setting can skip inside candles)
 // Sell side is the mirror (bearish candle at the bottom of the move up into the session high).
 setBreaker(Zone z, int dir) =>
     int   maxK  = math.min(bar_index - sB0, bbLook)
@@ -363,6 +380,10 @@ if sessStart
     topF := Zone.new()
     botB := Zone.new()
     topB := Zone.new()
+    botI := Zone.new()
+    topI := Zone.new()
+    bearGaps.clear()
+    bullGaps.clear()
     if showSess
         color c = sessColor(sessId)
         sBox := box.new(bar_index, high, bar_index, low, border_color = c, border_width = 1, bgcolor = color.new(c, 90),
@@ -373,12 +394,14 @@ else if sessId != 0
         sHiB := bar_index
         resetZone(topF)
         resetZone(topB)
+        resetZone(topI)
         setBreaker(topB, -1)
     if low < sLo
         sLo  := low
         sLoB := bar_index
         resetZone(botF)
         resetZone(botB)
+        resetZone(botI)
         setBreaker(botB, 1)
     if not na(sBox)
         sBox.set_right(bar_index)
@@ -386,6 +409,21 @@ else if sessId != 0
         sBox.set_bottom(sLo)
 
 if sessId != 0
+    // Track every FVG of the session and mark the bar where it fails
+    for g in bearGaps
+        if na(g.failBar) and close > g.top
+            g.failBar := bar_index
+    for g in bullGaps
+        if na(g.failBar) and close < g.bot
+            g.failBar := bar_index
+    if bar_index - 2 >= sB0 and high < low[2]
+        bearGaps.push(Gap.new(low[2], high, bar_index - 2, na))
+        if bearGaps.size() > 30
+            bearGaps.shift()
+    if bar_index - 2 >= sB0 and low > high[2]
+        bullGaps.push(Gap.new(low, high[2], bar_index - 2, na))
+        if bullGaps.size() > 30
+            bullGaps.shift()
     // Bottom FVG: first bullish gap after the session low
     if not botF.ok and bar_index - 2 >= sLoB and low > high[2]
         botF.top  := low
@@ -420,6 +458,10 @@ if sessId != 0
         botB.bx.set_right(bar_index)
     if not na(topB.bx)
         topB.bx.set_right(bar_index)
+    if not na(botI.bx)
+        botI.bx.set_right(bar_index)
+    if not na(topI.bx)
+        topI.bx.set_right(bar_index)
 
 // ───────────────────────────── PLAN DRAWING HELPERS ─────────────────────────────
 setPlanX(Plan p, int x) =>
@@ -627,6 +669,29 @@ if bear.state == 1 and bar_index > bear.extBar
         bear.mssBar := bar_index
         bear.mssPiv := pbS
 
+// ───────────────────────────── IFVG ─────────────────────────────
+// On the MSS bar: the latest FVG of the move INTO the sweep (completed on or before the sweep candle,
+// opposite direction to the trade) that failed after the sweep, on or before the MSS, is marked as IFVG.
+markIfvg(Zone z, array<Gap> gaps, int sweepBar, color c) =>
+    int n = gaps.size()
+    if n > 0
+        for i = n - 1 to 0
+            Gap g = gaps.get(i)
+            if not na(g.failBar) and g.left + 2 <= sweepBar and g.failBar >= sweepBar and g.failBar <= bar_index
+                resetZone(z)
+                z.top  := g.top
+                z.bot  := g.bot
+                z.left := g.left
+                z.ok   := true
+                if showIFVG
+                    drawZone(z, c, "IFVG")
+                break
+
+if sessId != 0 and bull.state == 2 and bull.mssBar == bar_index
+    markIfvg(botI, bearGaps, bull.extBar, bullIfCol)
+if sessId != 0 and bear.state == 2 and bear.mssBar == bar_index
+    markIfvg(topI, bullGaps, bear.extBar, bearIfCol)
+
 // MSS setups expire if the swing is broken or the FVG did not complete in time
 if bull.state == 2 and (low < bull.ext or bar_index - bull.mssBar > fvgGrace)
     bull.state := 0
@@ -762,5 +827,5 @@ if showDash and barstate.islast
     dRow(10, "Trades today", str.tostring(tradesToday) + " / " + str.tostring(maxDay), tradesToday >= maxDay ? #FF5252 : W)
     dRow(11, "Asia / NY", (asiaDone ? "done" : "open") + " / " + (nyDone ? "done" : "open"), W)
     dRow(12, "Entry", entryMode, W)
-    dRow(13, "Session FVG", "Bottom " + (botF.ok ? "✓" : "–") + "  ·  Top " + (topF.ok ? "✓" : "–") + "   BB: Bull " + (botB.ok ? "✓" : "–") + " · Bear " + (topB.ok ? "✓" : "–"), W)
+    dRow(13, "Session FVG", "Bottom " + (botF.ok ? "✓" : "–") + "  ·  Top " + (topF.ok ? "✓" : "–") + "   BB: Bull " + (botB.ok ? "✓" : "–") + " · Bear " + (topB.ok ? "✓" : "–") + "   IFVG: Bull " + (botI.ok ? "✓" : "–") + " · Bear " + (topI.ok ? "✓" : "–"), W)
     dRow(14, "Status", status, W)
