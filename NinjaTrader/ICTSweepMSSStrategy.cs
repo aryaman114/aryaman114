@@ -38,6 +38,7 @@ public enum ICTBreakerEntry { BodyEdge, BodyMidpoint }
 public enum ICTEntryMode    { IFVGThenBreakerThenSessionFVG, BreakerThenSessionFVG, SessionFVG }
 public enum ICTIfvgEntry    { Edge, Midpoint }
 public enum ICTSweptLines   { StopAtSweep, KeepExtending, Delete }
+public enum ICTSweepSource  { AnySwing, MajorOnly }
 
 namespace NinjaTrader.NinjaScript.Strategies
 {
@@ -69,6 +70,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private readonly List<Liq> bsl = new List<Liq>();
         private readonly List<Liq> ssl = new List<Liq>();
+        // hidden liquidity (not drawn): any swing high / low + previous day high / low
+        private readonly List<double> hBsl = new List<double>(), hSsl = new List<double>();
+        private double dHi = double.NaN, dLo = double.NaN;
         private readonly List<Piv> iHi = new List<Piv>();
         private readonly List<Piv> iLo = new List<Piv>();
         private Side  bull = new Side();
@@ -177,6 +181,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 UseSessionLiquidity  = true;
                 MaxLiqLines          = 4;
                 SweepInSession       = true;
+                SweepSource          = ICTSweepSource.AnySwing;
+                SwingLen             = 3;
                 MssLen               = 2;
                 MssWindow            = 20;
                 FvgGrace             = 2;
@@ -343,6 +349,20 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RemoveDrawObject(o.Tag);
                 RemoveDrawObject(o.Tag + "t");
             }
+        }
+
+        private static void AddHid(List<double> arr, double price)
+        {
+            arr.Add(price);
+            if (arr.Count > 50) arr.RemoveAt(0);
+        }
+
+        private bool CheckHidden(List<double> arr, bool isBsl)
+        {
+            bool hit = false;
+            for (int i = arr.Count - 1; i >= 0; i--)
+                if (isBsl ? High[0] > arr[i] : Low[0] < arr[i]) { hit = true; arr.RemoveAt(i); }
+            return hit;
         }
 
         private bool CheckSweep(List<Liq> arr, bool isBsl)
@@ -566,7 +586,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         protected override void OnBarUpdate()
         {
             if (BarsInProgress != 0) return;
-            if (CurrentBar < Math.Max(BarsRequiredToTrade, 2 * Math.Max(LiqLen, MssLen) + 2)) return;
+            if (CurrentBar < Math.Max(BarsRequiredToTrade, 2 * Math.Max(LiqLen, Math.Max(MssLen, SwingLen)) + 2)) return;
 
             DateTime openT = ToSessTz(BarOpen());
             DateTime nextT = ToSessTz(Time[0]);           // next bar opens when this one closes
@@ -580,10 +600,18 @@ namespace NinjaTrader.NinjaScript.Strategies
             DateTime dayKey = openT.AddHours(24 - DayResetHour).Date;
             if (dayKey != curDay)
             {
+                // previous trading-day high / low become (hidden) liquidity
+                if (!double.IsNaN(dHi)) { AddHid(hBsl, dHi); AddHid(hSsl, dLo); }
+                dHi = High[0]; dLo = Low[0];
                 curDay      = dayKey;
                 tradesToday = 0;
                 asiaDone    = false;
                 nyDone      = false;
+            }
+            else
+            {
+                dHi = Math.Max(dHi, High[0]);
+                dLo = Math.Min(dLo, Low[0]);
             }
 
             // ── session high / low become liquidity when the session ends
@@ -701,8 +729,13 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             // ── sweeps
             bool allowSweep = !SweepInSession || sessId != 0;
-            bool sslHit     = CheckSweep(ssl, false);
-            bool bslHit     = CheckSweep(bsl, true);
+            bool anySw      = SweepSource == ICTSweepSource.AnySwing;
+            bool sslMaj     = CheckSweep(ssl, false);
+            bool bslMaj     = CheckSweep(bsl, true);
+            bool sslHid     = CheckHidden(hSsl, false);
+            bool bslHid     = CheckHidden(hBsl, true);
+            bool sslHit     = sslMaj || (anySw && sslHid);
+            bool bslHit     = bslMaj || (anySw && bslHid);
 
             if (sslHit && allowSweep && (bull.State != 1 || Low[0] < bull.Ext))
             { bull.State = 1; bull.Ext = Low[0]; bull.ExtBar = CurrentBar; }
@@ -720,6 +753,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             // ── new BSL / SSL swing levels
             if (IsPivotHigh(LiqLen)) AddLiq(bsl, true,  High[LiqLen], CurrentBar - LiqLen);
             if (IsPivotLow(LiqLen))  AddLiq(ssl, false, Low[LiqLen],  CurrentBar - LiqLen);
+            // ── any swing high / low (hidden liquidity, not drawn)
+            if (IsPivotHigh(SwingLen)) AddHid(hBsl, High[SwingLen]);
+            if (IsPivotLow(SwingLen))  AddHid(hSsl, Low[SwingLen]);
 
             // ── internal swings for the MSS
             if (IsPivotHigh(MssLen)) { iHi.Add(new Piv { Price = High[MssLen], Bar = CurrentBar - MssLen }); if (iHi.Count > 100) iHi.RemoveAt(0); }
@@ -1016,6 +1052,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Sweep must happen inside the session", GroupName = "5) Setup rules", Order = 4)]
         public bool SweepInSession { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Liquidity that counts as a sweep", Description = "AnySwing: a sweep of ANY swing high / low (strength below), the previous day high / low, a previous session high / low or a major BSL / SSL starts a setup. MajorOnly: only the drawn BSL / SSL lines. Only major lines are drawn.", GroupName = "5) Setup rules", Order = 19)]
+        public ICTSweepSource SweepSource { get; set; }
+
+        [NinjaScriptProperty, Range(1, 20)]
+        [Display(Name = "Any-swing strength (bars each side)", Description = "Swing high / low with this many bars on each side counts as liquidity for AnySwing. Not drawn.", GroupName = "5) Setup rules", Order = 20)]
+        public int SwingLen { get; set; }
 
         [NinjaScriptProperty, Range(1, 10)]
         [Display(Name = "MSS swing strength", GroupName = "5) Setup rules", Order = 5)]

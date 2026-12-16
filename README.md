@@ -23,7 +23,7 @@ Two versions of the same strategy:
 ## Trade logic (buy and sell)
 | Step | Buy | Sell |
 |---|---|---|
-| 1. Liquidity | SSL (major swing low / session low) is swept and the sweep makes the **session bottom** | BSL (major swing high / session high) is swept and the sweep makes the **session top** |
+| 1. Liquidity sweep | **Any** SSL is swept: any swing low (default 3 bars each side), previous day low, previous session low or major SSL. The sweep makes the **session bottom** | **Any** BSL is swept: any swing high, previous day high, previous session high or major BSL. The sweep makes the **session top** |
 | 2. Reversal + MSS | Candle closes above the last swing high formed before the sweep low | Candle closes below the last swing low formed before the sweep high |
 | 3. Session FVG | **Bottom FVG** = first bullish FVG after the session low | **Top FVG** = first bearish FVG after the session high |
 | 4. Confirmation (5m) | Bottom FVG **and** an Order Block or Bull Breaker | Top FVG **and** OB or Bear Breaker |
@@ -40,7 +40,7 @@ Two versions of the same strategy:
 
 ## On the chart
 * Session boxes for Asia and New York.
-* BSL / SSL as **solid lines extended to the right**, only at **major swings** (default swing strength 20 bars each side, max 4 lines per side) plus each session's high / low. Internal swings are not drawn. A swept line stops at the sweep candle; no X marks are drawn.
+* BSL / SSL as **solid lines extended to the right**, only at **major swings** (default swing strength 20 bars each side, max 4 lines per side) plus each session's high / low. Internal swings are not drawn, but they still count as liquidity for the sweep (setting *Liquidity that counts as a sweep*: Any swing / Major only). A swept line stops at the sweep candle; no X marks are drawn.
 * **Only 2 FVGs per session**: *Bottom FVG* (from the session low) and *Top FVG* (from the session high). A new session low or high replaces the old one.
 * **Breaker blocks** (*Bull BB* / *Bear BB*), only inside the session.
 * **IFVG**: an FVG of the move **into the sweep** (inside the session) that **fails** after the sweep (a candle closes through it), followed by an **MSS** in the other direction. A failed bearish FVG + bullish MSS = bullish IFVG; a failed bullish FVG + bearish MSS = bearish IFVG. Marked on the MSS candle and **used for entry when present** (see step 6).

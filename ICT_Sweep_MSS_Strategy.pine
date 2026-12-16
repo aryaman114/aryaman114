@@ -6,6 +6,7 @@
 //  FVGs      : only 2 per session — first FVG after the session LOW (buys) and after the session HIGH (sells)
 //  Breaker   : continuous same-colour candles, body to body, inside the session
 //  IFVG      : an FVG that fails (candle closes through it), followed by an MSS the other way
+//  Sweep     : any swing high / low, previous day / session high / low or major BSL / SSL (only major lines drawn)
 //  Entry     : IFVG if present, else breaker body, else midpoint of that session FVG
 //  Stop      : Swing low / high of the sweep, capped at 15 points
 //  Target    : 15 points        •  Optional breakeven after +10 points
@@ -69,6 +70,10 @@ int    resetHr  = input.int(18, "New trading day starts at (hour)", minval = 0, 
 int    liqLen      = input.int(20, "Major swing strength (BSL / SSL)", minval = 5, maxval = 100, group = G_SET,
      tooltip = "Only MAJOR swings are marked as BSL / SSL: a swing high (low) needs this many lower highs (higher lows) on EACH side. 20 bars on 5m = 100 minutes each side. Internal swings are not drawn.")
 bool   useSessLiq  = input.bool(true, "Add each session's high / low as BSL / SSL", group = G_SET)
+string sweepSrc    = input.string("Any swing (internal + major)", "Liquidity that counts as a sweep", options = ["Any swing (internal + major)", "Major BSL / SSL only"], group = G_SET,
+     tooltip = "Any swing: a sweep of ANY swing high / low (strength below), the previous day high / low, a previous session high / low or a major BSL / SSL starts a setup. Then MSS + FVG / IFVG / breaker → entry.\nOnly the major BSL / SSL lines are drawn on the chart.")
+int    swpLen      = input.int(3, "Any-swing strength (bars each side)", minval = 1, maxval = 20, group = G_SET,
+     tooltip = "A swing high (low) with this many lower highs (higher lows) on each side counts as liquidity for 'Any swing'. Not drawn.")
 int    maxLiq      = input.int(4, "Max active BSL / SSL lines per side", minval = 1, maxval = 50, group = G_SET)
 bool   sweepInSess = input.bool(true, "Sweep must happen inside the session", group = G_SET)
 int    mssLen      = input.int(2, "MSS swing strength (internal structure)", minval = 1, maxval = 10, group = G_SET)
@@ -253,6 +258,26 @@ if newDay
 // ───────────────────────────── LIQUIDITY (BSL / SSL) ─────────────────────────────
 var array<Liq> bslArr = array.new<Liq>()
 var array<Liq> sslArr = array.new<Liq>()
+// Hidden liquidity (not drawn): any swing high / low + previous day high / low
+var array<Liq> hBslArr = array.new<Liq>()
+var array<Liq> hSslArr = array.new<Liq>()
+addHid(array<Liq> arr, float price) =>
+    arr.push(Liq.new(price))
+    if arr.size() > 50
+        arr.shift()
+
+// Previous trading-day high / low become (hidden) liquidity at the new day
+var float dHi = na
+var float dLo = na
+if newDay
+    if not na(dHi)
+        addHid(hBslArr, dHi)
+        addHid(hSslArr, dLo)
+    dHi := high
+    dLo := low
+else
+    dHi := math.max(dHi, high)
+    dLo := math.min(dLo, low)
 
 addLiq(array<Liq> arr, bool isBsl, float price, int x1) =>
     color c = isBsl ? bslCol : sslCol
@@ -276,7 +301,7 @@ checkSweep(array<Liq> arr, bool isBsl) =>
             Liq q = arr.get(i)
             if isBsl ? high > q.price : low < q.price
                 hit := true
-                if sweptMode == "Delete"
+                if sweptMode == "Delete" and not na(q.ln)
                     line.delete(q.ln)
                     label.delete(q.lb)
                 else if sweptMode == "Stop at sweep" and not na(q.ln)
@@ -593,8 +618,13 @@ var Side bull = Side.new()   // SSL swept → looking for BUY
 var Side bear = Side.new()   // BSL swept → looking for SELL
 
 bool allowSweep = not sweepInSess or sessId != 0
-bool sslHit     = checkSweep(sslArr, false)
-bool bslHit     = checkSweep(bslArr, true)
+bool anySw      = sweepSrc == "Any swing (internal + major)"
+bool sslMaj     = checkSweep(sslArr, false)
+bool bslMaj     = checkSweep(bslArr, true)
+bool sslHid     = checkSweep(hSslArr, false)
+bool bslHid     = checkSweep(hBslArr, true)
+bool sslHit     = sslMaj or (anySw and sslHid)
+bool bslHit     = bslMaj or (anySw and bslHid)
 
 if sslHit and allowSweep and (bull.state != 1 or low < bull.ext)
     bull.state  := 1
@@ -624,6 +654,14 @@ if not na(ph)
     addLiq(bslArr, true, ph, bar_index - liqLen)
 if not na(pl)
     addLiq(sslArr, false, pl, bar_index - liqLen)
+
+// Any swing high / low (hidden liquidity, not drawn)
+float sph = ta.pivothigh(high, swpLen, swpLen)
+float spl = ta.pivotlow(low, swpLen, swpLen)
+if not na(sph)
+    addHid(hBslArr, sph)
+if not na(spl)
+    addHid(hSslArr, spl)
 
 // Internal structure swings used for the MSS
 var array<Piv> iHi = array.new<Piv>()
