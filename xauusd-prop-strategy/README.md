@@ -8,11 +8,12 @@ A rule-based gold (XAUUSD) strategy built on three things: a **liquidity sweep**
 | [`tradingview/xauusd_session_prop.pine`](tradingview/xauusd_session_prop.pine) | TradingView Pine v6 strategy for quick visual backtests |
 | [`tradingview/long_entry_module.pine`](tradingview/long_entry_module.pine) | TradingView buy-only entry module (see section 6) |
 | [`tradingview/short_entry_module.pine`](tradingview/short_entry_module.pine) | TradingView sell-only entry module (see section 6) |
+| [`ninjatrader/XauSweepMssEma14Prop.cs`](ninjatrader/XauSweepMssEma14Prop.cs) | NinjaTrader 8 strategy, same rules as the TradingView script (see section 6b) |
 | [`images/`](images) | Sell and buy setup charts and the NY trend entry chart (section 2), entry / stop loss / target chart (section 3) |
 
 > ⚠️ **Not financial advice.** Nothing here has been backtested on your broker's data yet. Before risking a paid challenge, run the backtest and forward-test steps in the checklist at the bottom.
 
-**Setups at a glance:** see the [sell setup and buy setup charts](#2-entry-rules-m15-sell-setup-and-buy-setup) in section 2. The charts are illustrations with made-up prices, not backtests.
+**Setups at a glance:** see the [sell setup and buy setup charts](#2-entry-rules-m5-entry-m15-bias-sell-setup-and-buy-setup) in section 2. The charts are illustrations with made-up prices, not backtests.
 
 ---
 
@@ -244,6 +245,31 @@ The script shows a **Diagnostics** panel (top right) that counts every step. Eac
 | Max drawdown | "hit … (stopped)" | The 8% drawdown was reached and trading stopped. *Stop trading for good after max drawdown* is **off** by default in TradingView so later entries stay visible |
 
 Also make sure trade markers are on: strategy settings → **Style** → tick **Trades on chart**.
+
+## 6b. Using the NinjaTrader 8 version
+
+[`ninjatrader/XauSweepMssEma14Prop.cs`](ninjatrader/XauSweepMssEma14Prop.cs) is a NinjaScript strategy with the same rules and defaults as the TradingView script:
+- Sweep → MSS → entry on the 5m EMA 14, with the bias from the last closed 15m candle.
+- NY trend entry (FVG entry, stop at the first order block). The OB is candle 1 of the first FVG.
+- 50% partial at 1R, then the stop goes to break-even; the runner targets the opposite liquidity.
+- Risk: 0.5% (0.25% after a loss), 3% daily loss limit, 8% max drawdown, 1 trade per session, 2 per day.
+
+**Install**
+1. Copy the file to `Documents\NinjaTrader 8\bin\Custom\Strategies\`.
+2. In NinjaTrader: **New → NinjaScript Editor**, open *Strategies → XauSweepMssEma14Prop*, press **F5** to compile.
+3. Open a **5-minute chart** of gold: **MGC** (micro gold, $10 per $1 move) or **GC** ($100 per $1), or your broker's XAUUSD. Use the instrument's full (ETH) trading hours, so the Asia session is on the chart.
+4. Right-click the chart → **Strategies** → add *XauSweepMssEma14Prop*. Set **Account size** to your challenge size, then enable it.
+
+**Notes**
+- **Time zone:** session times are New York time. The strategy converts bar times itself, whatever time zone NinjaTrader is set to.
+- **Trading day:** *Trading day starts at (NY hour)* is **18** for CME gold (MGC / GC) and **17** for most forex XAUUSD feeds. It sets the previous-day high/low and the 2-trades-per-day cap.
+- **Position size** is whole contracts. With $100k and 0.5% risk ($500), a $10 stop is 5 MGC but 0 GC (one GC contract would risk $1,000). Use **MGC** unless the account is large. *Skip: size rounds to 0* in the panel counts setups skipped for this reason.
+- **Partial:** the order is sent as two legs, *ICT S partial* / *ICT L partial* (target at 1R) and *ICT S* / *ICT L* (target at the liquidity). With 1 contract there is no partial leg, but the stop still moves to break-even at 1R.
+- **Limit orders** are re-sent on every candle while the setup is valid; that is how the EMA-touch limit follows the EMA. A setup that is no longer valid is simply not re-sent, so NinjaTrader cancels it at the end of the candle.
+- **Daily loss and drawdown** are worked out from *Account size* plus the strategy's own closed and open P&L, not from your broker account. *Stop trading for good after max drawdown* is off by default, like in TradingView.
+- **Chart:** the strategy draws the killzone boxes, liquidity lines, sweeps, MSS, FVG and OB boxes, entry / SL / TP / partial lines, BUY / SELL fill labels and a Diagnostics panel with the same rows as the TradingView table (top right). Turn *Show drawings* off for faster long backtests.
+- **Not included:** the MT5 news filter and spread filter, and the *Extended* drawing mode.
+- Run it in the **Strategy Analyzer** on 5-minute data first, then on a sim account, before any real or prop account.
 
 ---
 
