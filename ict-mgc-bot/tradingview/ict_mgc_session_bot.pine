@@ -50,7 +50,9 @@ float  minBody     = input.float(0.0, "Min MSS candle body (points)", minval = 0
 
 string G_E = "4. Entry"
 string entryModel  = input.string("FVG then Breaker", "Entry model", options = ["FVG then Breaker", "FVG only", "Breaker only"], group = G_E)
-string entryLvl    = input.string("Edge", "Entry level in zone", options = ["Edge", "Midpoint (CE)"], group = G_E)
+float  smallFvg    = input.float(3.0, "Small FVG threshold (points)", minval = 0, step = 0.5, group = G_E, tooltip = "An FVG smaller than this is entered on the first touch (edge)")
+string entryLvl    = input.string("Midpoint (CE)", "Entry level for larger FVG", options = ["Edge", "Midpoint (CE)"], group = G_E)
+string brkLvl      = input.string("Edge", "Entry level for breaker", options = ["Edge", "Midpoint (CE)"], group = G_E)
 float  minFvg      = input.float(0.5, "Min FVG size (points)", minval = 0, step = 0.1, group = G_E)
 int    expiryBars  = input.int(6, "Cancel unfilled entry after (bars)", minval = 1, group = G_E)
 bool   cancelIfTp  = input.bool(true, "Cancel if target hit before fill", group = G_E)
@@ -220,8 +222,8 @@ cancelJson() =>
 exitJson() =>
     '{"ticker":"' + alertTicker + '","action":"exit"}'
 
-entryFromZone(float top, float bot, int d) =>
-    float raw = entryLvl == "Midpoint (CE)" ? (top + bot) / 2 : d == 1 ? top : bot
+entryFromZone(float top, float bot, int d, string lvl) =>
+    float raw = lvl == "Midpoint (CE)" ? (top + bot) / 2 : d == 1 ? top : bot
     math.round_to_mintick(raw)
 
 // Cancel a working limit (if any), clean the drawings and go back to idle
@@ -257,7 +259,9 @@ findZone(Setup st) =>
                 float top = bull ? low[i] : low[i + 2]
                 float bot = bull ? high[i + 2] : high[i]
                 if top - bot > 0 and top - bot >= minFvg
-                    float e = entryFromZone(top, bot, st.dir)
+                    // small FVG -> first touch (edge); larger FVG -> "Entry level for larger FVG"
+                    string lvl = top - bot < smallFvg ? "Edge" : entryLvl
+                    float e = entryFromZone(top, bot, st.dir, lvl)
                     bool ok = bull ? e < close : e > close
                     if ok and i > 0
                         for j = 0 to i - 1
@@ -266,7 +270,7 @@ findZone(Setup st) =>
                                 break
                     if ok
                         found := true
-                        nm := "FVG"
+                        nm := lvl == "Edge" ? "FVG touch" : "FVG CE"
                         zt := top
                         zb := bot
                         zbar := bar_index - i - 2
@@ -280,7 +284,7 @@ findZone(Setup st) =>
                 break
             bool candle = bull ? close[b] > open[b] : close[b] < open[b]
             if candle
-                float e = entryFromZone(high[b], low[b], st.dir)
+                float e = entryFromZone(high[b], low[b], st.dir, brkLvl)
                 if bull ? e < close : e > close
                     found := true
                     nm := "Breaker"

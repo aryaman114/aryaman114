@@ -46,7 +46,11 @@ When the session low or high is closer than 15 points, the stop goes there and t
   minimum size is 0.5 points. The bot uses the newest FVG that price hasn't traded back into yet.
 - **Breaker block**: the last up-close candle (for longs) or down-close candle (for shorts) at the swing that price ran from
   into the sweep. The MSS has broken through it, so it flips to support (or resistance).
-- **Entry level**: the *Edge* (first touch of the zone) or the *Midpoint* (50%, "consequent encroachment"). You choose this in the settings.
+- **Entry level**:
+  - **FVG smaller than 3 points**: the limit goes at the **first touch** of the gap. That's the top of a bullish FVG or the bottom of a bearish one.
+  - **FVG of 3 points or more**: the limit goes at the **midpoint** (50%, "consequent encroachment"). You can switch this to the edge.
+  - **Breaker**: the edge (first touch).
+  The 3-point threshold and each level can be changed in the settings.
 - **Unfilled orders** are cancelled after 6 bars (90 minutes), if the target is reached first, or when the session ends.
 
 ---
@@ -138,7 +142,9 @@ When the session low or high is closer than 15 points, the stop goes there and t
 | | Max bars from sweep to MSS | 6 (90 min) |
 | | Min MSS candle body | 0 points |
 | Entry | Entry model | FVG then Breaker |
-| | Entry level | Edge |
+| | Small FVG threshold | 3 points (smaller FVG = enter on first touch) |
+| | Entry level for larger FVG | Midpoint (CE) |
+| | Entry level for breaker | Edge |
 | | Min FVG size | 0.5 points |
 | | Cancel unfilled after | 6 bars (90 min) |
 | | Cancel if target hit before fill | on |

@@ -194,7 +194,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 // 4. Entry
                 EntryModel             = IctEntryModel.FvgThenBreaker;
-                EntryLevel             = IctEntryLevel.Edge;
+                SmallFvgPoints         = 3;
+                EntryLevel             = IctEntryLevel.Midpoint;
+                BreakerEntryLevel      = IctEntryLevel.Edge;
                 MinFvgPoints           = 0.5;
                 EntryExpiryBars        = 6;
                 CancelIfTargetHitFirst = true;
@@ -594,11 +596,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                     if (top - bottom <= 0 || top - bottom < MinFvgPoints)
                         continue;
 
-                    double entry = EntryFromZone(top, bottom);
+                    // Small FVG (under the threshold): enter on the first touch of the gap.
+                    // Larger FVG: use the "Entry level for larger FVG" setting (midpoint by default).
+                    bool small = top - bottom < SmallFvgPoints;
+                    IctEntryLevel level = small ? IctEntryLevel.Edge : EntryLevel;
+                    double entry = EntryFromZone(top, bottom, level);
                     if (!EntryStillValid(entry, i))
                         continue;
 
-                    SetZone("FVG", top, bottom, CurrentBar - (i + 2), entry);
+                    SetZone(level == IctEntryLevel.Edge ? "FVG touch" : "FVG CE", top, bottom, CurrentBar - (i + 2), entry);
                     return true;
                 }
             }
@@ -616,7 +622,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     if (!candle)
                         continue;
 
-                    double entry = EntryFromZone(High[b], Low[b]);
+                    double entry = EntryFromZone(High[b], Low[b], BreakerEntryLevel);
                     if (!EntryStillValid(entry, 0))
                         break;
 
@@ -627,9 +633,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             return false;
         }
 
-        private double EntryFromZone(double top, double bottom)
+        private double EntryFromZone(double top, double bottom, IctEntryLevel level)
         {
-            double raw = EntryLevel == IctEntryLevel.Midpoint ? (top + bottom) / 2.0
+            double raw = level == IctEntryLevel.Midpoint ? (top + bottom) / 2.0
                        : (direction == 1 ? top : bottom);
             return RoundTick(raw);
         }
@@ -1118,18 +1124,26 @@ namespace NinjaTrader.NinjaScript.Strategies
         public IctEntryModel EntryModel { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Entry level in zone", GroupName = "4. Entry", Order = 2)]
+        [Range(0, double.MaxValue)]
+        [Display(Name = "Small FVG threshold (points)", Description = "An FVG smaller than this is entered on the first touch (edge)", GroupName = "4. Entry", Order = 2)]
+        public double SmallFvgPoints { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Entry level for larger FVG", Description = "Used when the FVG is at least the small-FVG threshold", GroupName = "4. Entry", Order = 3)]
         public IctEntryLevel EntryLevel { get; set; }
 
+        [Display(Name = "Entry level for breaker", GroupName = "4. Entry", Order = 4)]
+        public IctEntryLevel BreakerEntryLevel { get; set; }
+
         [Range(0, double.MaxValue)]
-        [Display(Name = "Min FVG size (points)", GroupName = "4. Entry", Order = 3)]
+        [Display(Name = "Min FVG size (points)", GroupName = "4. Entry", Order = 5)]
         public double MinFvgPoints { get; set; }
 
         [Range(1, 200)]
-        [Display(Name = "Cancel unfilled entry after (bars)", GroupName = "4. Entry", Order = 4)]
+        [Display(Name = "Cancel unfilled entry after (bars)", GroupName = "4. Entry", Order = 6)]
         public int EntryExpiryBars { get; set; }
 
-        [Display(Name = "Cancel if target hit before fill", GroupName = "4. Entry", Order = 5)]
+        [Display(Name = "Cancel if target hit before fill", GroupName = "4. Entry", Order = 7)]
         public bool CancelIfTargetHitFirst { get; set; }
 
         // ---------- 5. Chart ----------
