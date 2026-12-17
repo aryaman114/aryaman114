@@ -49,6 +49,9 @@ G_CRV = "Phase 2 – Engineering Liquidity (Curve)"
 pivLen       = input.int(3, "Swing pivot strength (bars each side)", minval = 1, group = G_CRV)
 minStages    = input.int(2, "Min curve stages (new swing extremes)", minval = 1, group = G_CRV)
 maxCurveBars = input.int(200, "Max curve length (bars)", minval = 10, group = G_CRV)
+fvgMinAtr    = input.float(0.3, "Min FVG size (x ATR)", minval = 0, step = 0.05, group = G_CRV,
+     tooltip = "Ignore tiny gaps. Applies to left-side FVGs and the MSS FVG.")
+maxFvg       = input.int(6, "Max left-side FVGs kept", minval = 1, maxval = 50, group = G_CRV)
 
 G_SMR = "Phase 3 – Smart Money Reversal / MSS"
 needDisp   = input.bool(true, "Require displacement candle for MSS", group = G_SMR)
@@ -81,7 +84,10 @@ sessStr = input.session("0700-1100", "Session", group = G_SES)
 sessTz  = input.string("America/New_York", "Session timezone", group = G_SES)
 
 G_VIS = "Visuals"
-showDash = input.bool(true, "Show dashboard", group = G_VIS)
+showDash  = input.bool(true, "Show dashboard", group = G_VIS)
+showLsFvg = input.bool(true, "Show left-side FVG boxes", group = G_VIS)
+keepFail  = input.bool(false, "Keep drawings of failed setups", group = G_VIS,
+     tooltip = "Off = boxes/labels of setups that never produced a trade are deleted.")
 
 // ───────────────────────────── HTF PD arrays ─────────────────────────────
 autoHTF() =>
@@ -142,8 +148,9 @@ float consHi = ta.highest(high, consLen)
 float consLo = ta.lowest(low, consLen)
 bool  isCons = (consHi - consLo) <= consAtrMult * atr
 
-bool bullFvg = low > high[2]
-bool bearFvg = high < low[2]
+float fvgMin = fvgMinAtr * atr
+bool bullFvg = low > high[2] and low - high[2] >= fvgMin
+bool bearFvg = high < low[2] and low[2] - high >= fvgMin
 
 bool bullZoneOk = not na(hBullTop) and low <= hBullTop + tol and high >= hBullBot - tol
 bool bearZoneOk = not na(hBearTop) and high >= hBearBot - tol and low <= hBearTop + tol
@@ -187,14 +194,33 @@ var array<float> lsTop = array.new<float>()
 var array<float> lsBot = array.new<float>()
 var array<box>   lsBox = array.new<box>()
 
+var box   ocBox  = na
+var label smrLbl = na
+
 pushFvg(float t, float b, color c) =>
+    box bx = showLsFvg ? box.new(bar_index - 2, t, bar_index, b, border_color = color.new(c, 50), bgcolor = color.new(c, 80)) : na
     array.push(lsTop, t)
     array.push(lsBot, b)
-    array.push(lsBox, box.new(bar_index - 2, t, bar_index, b, border_color = color.new(c, 50), bgcolor = color.new(c, 80)))
-    if array.size(lsTop) > 20
+    array.push(lsBox, bx)
+    if array.size(lsTop) > maxFvg
         array.shift(lsTop)
         array.shift(lsBot)
-        array.shift(lsBox)
+        box old = array.shift(lsBox)
+        if not na(old)
+            box.delete(old)
+
+// Drop left-side FVGs that price has already closed through (no longer "open")
+dropFilledFvg(int d) =>
+    int n = array.size(lsTop)
+    if n > 0
+        for i = n - 1 to 0
+            bool filled = d == 1 ? close > array.get(lsTop, i) : close < array.get(lsBot, i)
+            if filled
+                array.remove(lsTop, i)
+                array.remove(lsBot, i)
+                box old = array.remove(lsBox, i)
+                if not na(old)
+                    box.delete(old)
 
 fnum(float x) =>
     na(x) ? "null" : str.tostring(x, format.mintick)
@@ -227,7 +253,7 @@ if mState == 0
         array.clear(lsTop)
         array.clear(lsBot)
         array.clear(lsBox)
-        box.new(ocStart, ocHigh, ocEnd, ocLow, border_color = color.gray, bgcolor = color.new(color.gray, 75),
+        ocBox := box.new(ocStart, ocHigh, ocEnd, ocLow, border_color = color.gray, bgcolor = color.new(color.gray, 75),
              text = "Original Consolidation", text_size = size.small, text_color = color.white, text_valign = text.align_top)
     else if isCons
         ocHigh  := consHi
@@ -238,6 +264,7 @@ if mState == 0
 // ───────────────────────────── BUY MODEL (MMBM) ─────────────────────────────
 else if mState == 1 and mDir == 1
     // Phase 2: sell-side curve – record left-side bearish FVGs, count lower swing lows
+    dropFilledFvg(1)
     if bearFvg
         pushFvg(low[2], high, color.red)
     if not na(pl) and bar_index - pivLen >= curveStart
@@ -257,7 +284,7 @@ else if mState == 1 and mDir == 1
         mssLvlBar := okPH ? lastPHBar : ocEnd
         dFvgTop   := na
         dFvgBot   := na
-        label.new(bar_index, low, "SMR\nsweep", style = label.style_label_up, color = color.new(color.teal, 10),
+        smrLbl := label.new(bar_index, low, "SMR\nsweep", style = label.style_label_up, color = color.new(color.teal, 10),
              textcolor = color.white, size = size.small)
     else if close > ocHigh or bar_index - curveStart > maxCurveBars
         doReset := true
@@ -329,6 +356,7 @@ else if mState == 2 and mDir == 1
 // ───────────────────────────── SELL MODEL (MMSM) ─────────────────────────────
 else if mState == 1 and mDir == -1
     // Phase 2: buy-side curve – record left-side bullish FVGs, count higher swing highs
+    dropFilledFvg(-1)
     if bullFvg
         pushFvg(low, high[2], color.blue)
     if not na(ph) and bar_index - pivLen >= curveStart
@@ -348,7 +376,7 @@ else if mState == 1 and mDir == -1
         mssLvlBar := okPL ? lastPLBar : ocEnd
         dFvgTop   := na
         dFvgBot   := na
-        label.new(bar_index, high, "SMR\nsweep", style = label.style_label_down, color = color.new(color.maroon, 10),
+        smrLbl := label.new(bar_index, high, "SMR\nsweep", style = label.style_label_down, color = color.new(color.maroon, 10),
              textcolor = color.white, size = size.small)
     else if close < ocLow or bar_index - curveStart > maxCurveBars
         doReset := true
@@ -445,9 +473,24 @@ else if mState == 3
 // keep left-side FVG boxes extending while a model is active
 if mState != 0 and not doReset and array.size(lsBox) > 0
     for i = 0 to array.size(lsBox) - 1
-        box.set_right(array.get(lsBox, i), bar_index)
+        box bx = array.get(lsBox, i)
+        if not na(bx)
+            box.set_right(bx, bar_index)
 
 if doReset
+    // setup failed before an order was placed -> remove its drawings
+    if na(placeBar) and not keepFail
+        if array.size(lsBox) > 0
+            for i = 0 to array.size(lsBox) - 1
+                box bx = array.get(lsBox, i)
+                if not na(bx)
+                    box.delete(bx)
+        if not na(ocBox)
+            box.delete(ocBox)
+        if not na(smrLbl)
+            label.delete(smrLbl)
+    ocBox      := na
+    smrLbl     := na
     mState     := 0
     mDir       := 0
     curveStart := na
