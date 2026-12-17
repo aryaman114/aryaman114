@@ -18,9 +18,9 @@ It works long and short, and takes **at most 2 trades a day: one in the Asia ses
 | Step | Timeframe | Long (buy) | Short (sell) |
 |---|---|---|---|
 | 1. Bias | **1H** | The last 1H close broke above a 1H swing high → **bullish** | The last 1H close broke below a 1H swing low → **bearish** |
-| 2. Liquidity sweep | **5m** | Price trades **below** a prior 5m swing low (sell-side liquidity) | Price trades **above** a prior 5m swing high (buy-side liquidity) |
-| 3. Reversal / MSS | 5m | A candle **closes above** the last 5m swing high | A candle **closes below** the last 5m swing low |
-| 4. Entry | 5m | Limit buy at the **bullish FVG** from the displacement. If there is no FVG, at the **bullish breaker** | Limit sell at the **bearish FVG**, else the **bearish breaker** |
+| 2. Liquidity sweep | **15m** | Price trades **below** a prior 15m swing low (sell-side liquidity) | Price trades **above** a prior 15m swing high (buy-side liquidity) |
+| 3. Reversal / MSS | 15m | A candle **closes above** the last 15m swing high | A candle **closes below** the last 15m swing low |
+| 4. Entry | 15m | Limit buy at the **bullish FVG** from the displacement. If there is no FVG, at the **bullish breaker** | Limit sell at the **bearish FVG**, else the **bearish breaker** |
 | 5. Stop loss | — | **15 points** or the **session low**, whichever is the smaller loss | **15 points** or the **session high**, whichever is the smaller loss |
 | 6. Target | — | **+12 points** | **−12 points** |
 
@@ -37,17 +37,17 @@ When the session low or high is closer than 15 points, the stop goes there and t
 - Optional daily loss limit and daily profit target in $.
 
 ### How each ICT idea is coded
-- **Swing high / low**: a candle whose high (low) beats the N candles on each side. The default N is 3 on 1H and 2 on 5m.
-- **Liquidity sweep**: price trades through an untouched 5m swing level from the last 72 bars (6 hours), against the bias.
+- **Swing high / low**: a candle whose high (low) beats the N candles on each side. The default N is 3 on 1H and 2 on 15m.
+- **Liquidity sweep**: price trades through an untouched 15m swing level from the last 24 bars (6 hours), against the bias.
   The level and the "SSL/BSL sweep" label are drawn on the chart.
-- **MSS**: a 5m candle *closes* through the most recent swing within 12 bars of the sweep. You can also require a
+- **MSS**: a 15m candle *closes* through the most recent swing within 6 bars (90 minutes) of the sweep. You can also require a
   minimum body size for displacement.
 - **FVG**: a 3-candle gap in the move away from the sweep (candle 1 high < candle 3 low for a bullish gap). The default
   minimum size is 0.5 points. The bot uses the newest FVG that price hasn't traded back into yet.
 - **Breaker block**: the last up-close candle (for longs) or down-close candle (for shorts) at the swing that price ran from
   into the sweep. The MSS has broken through it, so it flips to support (or resistance).
 - **Entry level**: the *Edge* (first touch of the zone) or the *Midpoint* (50%, "consequent encroachment"). You choose this in the settings.
-- **Unfilled orders** are cancelled after 12 bars, if the target is reached first, or when the session ends.
+- **Unfilled orders** are cancelled after 6 bars (90 minutes), if the target is reached first, or when the session ends.
 
 ---
 
@@ -78,13 +78,13 @@ When the session low or high is closer than 15 points, the stop goes there and t
    `Documents\NinjaTrader 8\bin\Custom\Strategies\`
    (or NinjaScript Editor → right-click *Strategies* → *New Strategy*, paste the file's contents and save it as `IctMgcSessionBot`).
 2. In the NinjaScript Editor press **F5** to compile. You should hear the success sound.
-3. Open a **5-minute MGC chart** (front month, e.g. `MGC 02-27`). Use the instrument's default
+3. Open a **15-minute MGC chart** (front month, e.g. `MGC 02-27`). Use the instrument's default
    **ETH (24-hour)** trading-hours template so the Asia session is loaded, and load 10 or more days of data so the 1H bias has history.
 4. Right-click → **Strategies** → add **IctMgcSessionBot**. Pick your account (start with **Sim101**). Check the settings,
    set it **Enabled**, then OK.
 5. *Start behavior* is **Wait until flat**, so the bot never inherits a position from the historical backtest.
 
-**Backtest:** Control Center → New → **Strategy Analyzer**. Use MGC, 5 minutes, 3 to 12 months.
+**Backtest:** Control Center → New → **Strategy Analyzer**. Use MGC, 15 minutes, 3 to 12 months.
 **Forward test:** use NinjaTrader **Playback** with Market Replay data, then **Sim101** live for a few weeks.
 
 ### Prop-firm checklist
@@ -100,7 +100,7 @@ When the session low or high is closer than 15 points, the stop goes there and t
 ## TradingView: install and alerts
 
 1. Pine Editor → paste `tradingview/ict_mgc_session_bot.pine` → **Add to chart**.
-2. Use the chart **MGC1!** (COMEX_MINI) on **5 minutes**.
+2. Use the chart **MGC1!** (COMEX_MINI) on **15 minutes**.
 3. The Strategy Tester shows the backtest. All rules and colors are in ⚙ Settings.
 4. **Automation:** create an alert on the strategy with the condition *"alert() function calls only"*, then set the webhook URL
    of your bridge. The bot sends:
@@ -133,14 +133,14 @@ When the session low or high is closer than 15 points, the stop goes there and t
 | | Max trades per day / per session | 2 / 1 |
 | | Daily loss limit / profit target $ | 0 (off) |
 | Structure | 1H swing strength | 3 |
-| | 5m swing strength | 2 |
-| | Liquidity lookback | 72 bars |
-| | Max bars from sweep to MSS | 12 |
+| | 15m swing strength | 2 |
+| | Liquidity lookback | 24 bars (6 h) |
+| | Max bars from sweep to MSS | 6 (90 min) |
 | | Min MSS candle body | 0 points |
 | Entry | Entry model | FVG then Breaker |
 | | Entry level | Edge |
 | | Min FVG size | 0.5 points |
-| | Cancel unfilled after | 12 bars |
+| | Cancel unfilled after | 6 bars (90 min) |
 | | Cancel if target hit before fill | on |
 
 ## Notes and limitations

@@ -1,12 +1,12 @@
 // =====================================================================================
 //  ICT MGC Session Bot  -  NinjaTrader 8 strategy
 // -------------------------------------------------------------------------------------
-//  Instrument : MGC (Micro Gold futures). Apply to a 5-minute MGC chart.
+//  Instrument : MGC (Micro Gold futures). Apply to a 15-minute MGC chart.
 //  Model      : ICT market structure
 //               1) 1H bias from the last break of a 1H swing high or low
-//               2) 5m liquidity sweep against the bias (sell-side for longs,
+//               2) 15m liquidity sweep against the bias (sell-side for longs,
 //                  buy-side for shorts)
-//               3) Market structure shift (MSS): a 5m close through the last swing
+//               3) Market structure shift (MSS): a 15m close through the last swing
 //               4) Entry on a limit order at the FVG left by the displacement, or at the
 //                  breaker block if there is no FVG
 //  Risk       : Stop = 15 points OR the session low/high, whichever is the SMALLER loss
@@ -75,7 +75,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private const string LiveTargetTag = "ICT_LIVE_TARGET";
         private const int    TradingDayStartHour = 18;   // CME Globex day starts 18:00 New York time
 
-        // 5m structure
+        // 15m structure
         private readonly List<SwingPoint> swingHighs = new List<SwingPoint>();
         private readonly List<SwingPoint> swingLows  = new List<SwingPoint>();
         private readonly List<SwingPoint> sweptHighsThisBar = new List<SwingPoint>();
@@ -143,7 +143,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "ICT model for MGC: 1H bias, then a 5m liquidity sweep, an MSS and an FVG or breaker entry. "
+                Description = "ICT model for MGC: 1H bias, then a 15m liquidity sweep, an MSS and an FVG or breaker entry. "
                             + "One trade in Asia and one in New York, at most 2 a day.";
                 Name = "IctMgcSessionBot";
                 Calculate = Calculate.OnBarClose;
@@ -188,15 +188,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // 3. Market structure
                 HtfSwingStrength      = 3;
                 LtfSwingStrength      = 2;
-                LiquidityLookbackBars = 72;
-                SweepValidityBars     = 12;
+                LiquidityLookbackBars = 24;
+                SweepValidityBars     = 6;
                 MinMssBodyPoints      = 0;
 
                 // 4. Entry
                 EntryModel             = IctEntryModel.FvgThenBreaker;
                 EntryLevel             = IctEntryLevel.Edge;
                 MinFvgPoints           = 0.5;
-                EntryExpiryBars        = 12;
+                EntryExpiryBars        = 6;
                 CancelIfTargetHitFirst = true;
 
                 // 5. Chart
@@ -227,8 +227,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 labelFont = new SimpleFont("Arial", 10);
                 dashFont  = new SimpleFont("Consolas", 12);
 
-                if (BarsPeriod.BarsPeriodType != BarsPeriodType.Minute || BarsPeriod.Value != 5)
-                    Print(Name + ": this model is built for a 5-minute primary chart (current: " + BarsPeriod + ").");
+                if (BarsPeriod.BarsPeriodType != BarsPeriodType.Minute || BarsPeriod.Value != 15)
+                    Print(Name + ": this model is built for a 15-minute primary chart (current: " + BarsPeriod + ").");
                 if (Instrument != null && Instrument.MasterInstrument.Name != "MGC")
                     Print(Name + ": built for MGC; running on " + Instrument.MasterInstrument.Name + ". Check the point settings.");
             }
@@ -306,7 +306,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         #endregion
 
-        #region 5m swings and liquidity
+        #region 15m swings and liquidity
 
         private bool IsPivotHigh(int barsAgo, int strength)
         {
@@ -1097,11 +1097,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "5m swing strength (bars each side)", GroupName = "3. Market structure", Order = 2)]
+        [Display(Name = "15m swing strength (bars each side)", GroupName = "3. Market structure", Order = 2)]
         public int LtfSwingStrength { get; set; }
 
         [Range(5, 500)]
-        [Display(Name = "Liquidity lookback (5m bars)", GroupName = "3. Market structure", Order = 3)]
+        [Display(Name = "Liquidity lookback (15m bars)", GroupName = "3. Market structure", Order = 3)]
         public int LiquidityLookbackBars { get; set; }
 
         [Range(1, 100)]

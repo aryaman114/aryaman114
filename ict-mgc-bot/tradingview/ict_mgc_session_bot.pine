@@ -3,13 +3,13 @@
 // -------------------------------------------------------------------------------------
 //  Same rules as the NinjaTrader version:
 //    1) 1H bias from the last break of a 1H swing high or low
-//    2) 5m liquidity sweep against the bias
-//    3) Market structure shift (close through the last 5m swing)
+//    2) 15m liquidity sweep against the bias
+//    3) Market structure shift (close through the last 15m swing)
 //    4) Limit entry at the FVG, or at the breaker if there is no FVG
 //    Stop  : 15 points or the session low/high, whichever is the smaller loss
 //    Target: 12 points
 //    Max 1 trade in Asia and 1 in New York, at most 2 a day
-//  Use on MGC1! (or COMEX_MINI:MGC1!) on a 5-minute chart.
+//  Use on MGC1! (or COMEX_MINI:MGC1!) on a 15-minute chart.
 //  Change any rule or color from the Settings panel.
 //  For automation, create an alert with "alert() function calls only" and send it to a
 //  webhook bridge (TradersPost, PickMyTrade, CrossTrade ...). Adjust the JSON for your bridge.
@@ -43,16 +43,16 @@ float  dailyLoss   = input.float(0.0, "Daily loss limit $ (0 = off)", minval = 0
 string G_M = "3. Market structure"
 string htfTf       = input.timeframe("60", "Bias timeframe", group = G_M)
 int    htfLen      = input.int(3, "HTF swing strength", minval = 1, maxval = 10, group = G_M)
-int    ltfLen      = input.int(2, "5m swing strength", minval = 1, maxval = 10, group = G_M)
-int    liqLook     = input.int(72, "Liquidity lookback (bars)", minval = 5, maxval = 400, group = G_M)
-int    sweepValid  = input.int(12, "Max bars from sweep to MSS", minval = 1, group = G_M)
+int    ltfLen      = input.int(2, "15m swing strength", minval = 1, maxval = 10, group = G_M)
+int    liqLook     = input.int(24, "Liquidity lookback (bars)", minval = 5, maxval = 400, group = G_M)
+int    sweepValid  = input.int(6, "Max bars from sweep to MSS", minval = 1, group = G_M)
 float  minBody     = input.float(0.0, "Min MSS candle body (points)", minval = 0, group = G_M)
 
 string G_E = "4. Entry"
 string entryModel  = input.string("FVG then Breaker", "Entry model", options = ["FVG then Breaker", "FVG only", "Breaker only"], group = G_E)
 string entryLvl    = input.string("Edge", "Entry level in zone", options = ["Edge", "Midpoint (CE)"], group = G_E)
 float  minFvg      = input.float(0.5, "Min FVG size (points)", minval = 0, step = 0.1, group = G_E)
-int    expiryBars  = input.int(12, "Cancel unfilled entry after (bars)", minval = 1, group = G_E)
+int    expiryBars  = input.int(6, "Cancel unfilled entry after (bars)", minval = 1, group = G_E)
 bool   cancelIfTp  = input.bool(true, "Cancel if target hit before fill", group = G_E)
 
 string G_D = "5. Chart"
@@ -160,7 +160,7 @@ if sess != 0 and showSess and not na(sessBox)
     sessBox.set_bottom(sLo)
     sessBox.set_right(bar_index)
 
-// ───────────────────────────── 5m swings and liquidity ─────────────────────────────
+// ───────────────────────────── 15m swings and liquidity ─────────────────────────────
 float ph5 = ta.pivothigh(high, ltfLen, ltfLen)
 float pl5 = ta.pivotlow(low, ltfLen, ltfLen)
 
@@ -431,7 +431,7 @@ var table dash = table.new(position.top_right, 2, 7, bgcolor = color.new(color.b
 if showDash and barstate.islast
     string stTxt = S.state == 0 ? (dayLocked ? "Locked for the day" : "Waiting for a sweep") : S.state == 1 ? "Swept, waiting for MSS" : S.state == 2 ? "Limit working (" + S.zName + ")" : "In trade"
     table.cell(dash, 0, 0, "ICT MGC Session Bot", text_color = color.white, text_size = size.small)
-    table.cell(dash, 1, 0, timeframe.period == "5" ? "" : "Use a 5m chart!", text_color = color.yellow, text_size = size.small)
+    table.cell(dash, 1, 0, timeframe.period == "15" ? "" : "Use a 15m chart!", text_color = color.yellow, text_size = size.small)
     table.cell(dash, 0, 1, "1H bias", text_color = color.white, text_size = size.small)
     table.cell(dash, 1, 1, htfBias == 1 ? "BULLISH" : htfBias == -1 ? "BEARISH" : "none", text_color = htfBias == 1 ? color.lime : htfBias == -1 ? color.red : color.gray, text_size = size.small)
     table.cell(dash, 0, 2, "Session", text_color = color.white, text_size = size.small)
