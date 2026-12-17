@@ -21,11 +21,11 @@ It works long and short, and takes **at most 2 trades a day: one in the Asia ses
 | 2. Liquidity sweep | **15m** | Price trades **below** a prior 15m swing low (sell-side liquidity) | Price trades **above** a prior 15m swing high (buy-side liquidity) |
 | 3. Reversal / MSS | 15m | A candle **closes above** the last 15m swing high | A candle **closes below** the last 15m swing low |
 | 4. Entry | 15m | Limit buy at the **bullish FVG** from the displacement. If there is no FVG, at the **bullish breaker** | Limit sell at the **bearish FVG**, else the **bearish breaker** |
-| 5. Stop loss | — | **15 points** or the **session low**, whichever is the smaller loss | **15 points** or the **session high**, whichever is the smaller loss |
+| 5. Stop loss | — | **12 points** or the **session low**, whichever is the smaller loss | **12 points** or the **session high**, whichever is the smaller loss |
 | 6. Target | — | **+12 points** | **−12 points** |
 
-On MGC 1 point = $10 per contract, so the maximum stop is **$150** and the target is **$120** per contract.
-When the session low or high is closer than 15 points, the stop goes there and the risk is smaller.
+On MGC 1 point = $10 per contract, so the maximum stop is **$120** and the target is **$120** per contract.
+When the session low or high is closer than 12 points, the stop goes there and the risk is smaller.
 
 ### Trade limits
 - **Asia session**: 20:00 to 00:00 New York time. At most 1 trade.
@@ -97,7 +97,7 @@ When the session low or high is closer than 15 points, the stop goes there and t
 
 ### Prop-firm checklist
 - Most firms want you **flat before 16:59 New York time**. The flatten window does this (16:50 by default).
-- Daily loss limit: with 2 trades × $150 the most a 1-contract day can lose is about $300. Set
+- Daily loss limit: with 2 trades × $120 the most a 1-contract day can lose is about $240. Set
   *Daily loss limit $* below your firm's limit if you trade more contracts.
 - *Contracts*: start with **1**. The risk per trade is `stop points × $10 × contracts`.
 - Some firms (and some evaluation types) ban fully automated trading or certain news events. Check your rules.
@@ -134,7 +134,7 @@ When the session low or high is closer than 15 points, the stop goes there and t
 | | Prop flatten | 16:50, on |
 | | Close open trade at session end | off |
 | Risk | Contracts | 1 |
-| | Max stop (points) | 15 |
+| | Max stop (points) | 12 |
 | | Target (points) | 12 |
 | | Stop buffer beyond session H/L | 0 ticks |
 | | Min stop (points) | 0 (off) |
@@ -157,6 +157,6 @@ When the session low or high is closer than 15 points, the stop goes there and t
 ## Notes and limitations
 - ICT concepts are partly discretionary. This code is one precise, testable version of them. Change the
   swing strength, FVG size and timing windows to match how *you* read the chart, and compare the results in the backtest.
-- The stop rule follows your spec exactly: `min(15 points, distance to the session low or high)`. When the session extreme
+- The stop rule follows your spec exactly: `min(12 points, distance to the session low or high)`. When the session extreme
   is very close, the stop can be tight. Use *Stop buffer* or *Min stop* if you want more room.
 - In NinjaTrader all times use New York time, whatever time zone your PC is set to.
