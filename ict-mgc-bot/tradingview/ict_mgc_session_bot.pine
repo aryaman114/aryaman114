@@ -9,8 +9,6 @@
 //    Stop  : 15 points or the session low/high, whichever is the smaller loss
 //    Target: 15 points
 //    Max 1 trade in Asia and 1 in New York, at most 2 a day
-//    Filters: sweeps of KEY liquidity only (previous day, Asia, London, previous New York
-//    session highs/lows), no entries around the 8:30 news, breakeven stop
 //  Use on MGC1! (or COMEX_MINI:MGC1!) on a 15-minute chart.
 //  Change any rule or color from the Settings panel.
 //  For automation, create an alert with "alert() function calls only" and send it to a
@@ -36,10 +34,8 @@ string G_R = "2. Risk / prop firm"
 int    qty         = input.int(1, "Contracts", minval = 1, group = G_R)
 float  maxStopPts  = input.float(15.0, "Max stop (points)", minval = 0.1, step = 0.5, group = G_R, tooltip = "The stop is this OR the session low/high, whichever is the smaller loss")
 float  tgtPts      = input.float(15.0, "Target (points)", minval = 0.1, step = 0.5, group = G_R)
-int    bufTicks    = input.int(10, "Stop buffer beyond session H/L (ticks)", minval = 0, group = G_R)
-float  minStopPts  = input.float(4.0, "Min stop (points, 0 = off)", minval = 0, group = G_R, tooltip = "If the session low/high stop would be tighter than this, widen it to this")
-float  beTrig      = input.float(10.0, "Breakeven after (points, 0 = off)", minval = 0, step = 0.5, group = G_R)
-int    beOff       = input.int(2, "Breakeven offset (ticks)", minval = 0, group = G_R)
+int    bufTicks    = input.int(0, "Stop buffer beyond session H/L (ticks)", minval = 0, group = G_R)
+float  minStopPts  = input.float(0.0, "Min stop (points, 0 = off)", minval = 0, group = G_R)
 int    maxPerDay   = input.int(2, "Max trades per day", minval = 1, group = G_R)
 int    maxPerSess  = input.int(1, "Max trades per session", minval = 1, group = G_R)
 float  dailyLoss   = input.float(0.0, "Daily loss limit $ (0 = off)", minval = 0, group = G_R)
@@ -50,14 +46,14 @@ int    htfLen      = input.int(1, "HTF swing strength", minval = 1, maxval = 10,
 int    ltfLen      = input.int(2, "15m swing strength", minval = 1, maxval = 10, group = G_M)
 int    liqLook     = input.int(24, "Liquidity lookback (bars)", minval = 5, maxval = 400, group = G_M)
 int    sweepValid  = input.int(6, "Max bars from sweep to MSS", minval = 1, group = G_M)
-float  minBody     = input.float(2.0, "Min MSS candle body (points)", minval = 0, group = G_M)
+float  minBody     = input.float(0.0, "Min MSS candle body (points)", minval = 0, group = G_M)
 
 string G_E = "4. Entry"
 string entryModel  = input.string("FVG then Breaker", "Entry model", options = ["FVG then Breaker", "FVG only", "Breaker only"], group = G_E)
 float  smallFvg    = input.float(3.0, "Small FVG threshold (points)", minval = 0, step = 0.5, group = G_E, tooltip = "An FVG smaller than this is entered on the first touch (edge)")
 string entryLvl    = input.string("Midpoint (CE)", "Entry level for larger FVG", options = ["Edge", "Midpoint (CE)"], group = G_E)
 string brkLvl      = input.string("Edge", "Entry level for breaker", options = ["Edge", "Midpoint (CE)"], group = G_E)
-float  minFvg      = input.float(1.0, "Min FVG size (points)", minval = 0, step = 0.1, group = G_E)
+float  minFvg      = input.float(0.5, "Min FVG size (points)", minval = 0, step = 0.1, group = G_E)
 int    expiryBars  = input.int(6, "Cancel unfilled entry after (bars)", minval = 1, group = G_E)
 bool   cancelIfTp  = input.bool(true, "Cancel if target hit before fill", group = G_E)
 
@@ -75,15 +71,7 @@ color  liqCol      = input.color(color.new(color.fuchsia, 0), "Liquidity", group
 color  mssCol      = input.color(color.new(color.gray, 0), "MSS / HTF", group = G_D, inline = "c3")
 color  sessCol     = input.color(color.new(color.gray, 0), "Session", group = G_D, inline = "c3")
 
-string G_F = "6. Filters"
-string sweepSrc    = input.string("Key levels", "Liquidity to sweep", options = ["Key levels", "Swing points", "Both"], group = G_F, tooltip = "Key levels: previous day, Asia, London and previous New York session highs/lows. Swing points: any 15m swing.")
-string londonSess  = input.session("0200-0500", "London range", group = G_F)
-bool   useNews     = input.bool(true, "News filter (no entries)", group = G_F, inline = "nw")
-int    newsStart   = input.int(815, "from (HHMM)", minval = 0, maxval = 2359, group = G_F, inline = "nw")
-int    newsEnd     = input.int(845, "to (HHMM)", minval = 0, maxval = 2359, group = G_F, inline = "nw", tooltip = "Checked on the candle CLOSE time, so 08:15-08:45 covers the 08:30 releases on 15m")
-bool   showKeys    = input.bool(true, "Show key liquidity levels", group = G_F)
-
-string G_A = "7. Automation alerts"
+string G_A = "6. Automation alerts"
 bool   alertsOn    = input.bool(true, "Send JSON alerts (order / cancel / flatten)", group = G_A)
 string alertTicker = input.string("MGC1!", "Ticker in alert JSON", group = G_A)
 
@@ -106,8 +94,6 @@ type Setup
     string stopNote = ""
     int    oBar
     int    ctAtOrder = 0
-    float  best
-    bool   beDone = false
     box    zBox
     line   eLine
     line   sLine
@@ -117,13 +103,6 @@ type Setup
     label  tLbl
 
 var Setup S = Setup.new()
-
-type Rng
-    bool  act = false
-    float hi
-    float lo
-    int   hiB
-    int   loB
 
 // ───────────────────────────── 1H bias (no repaint) ─────────────────────────────
 htfCalc() =>
@@ -245,120 +224,6 @@ if loP.size() > 0
                 sweptLo := loP.get(i)
                 sweptLoBar := loB.get(i)
 
-// ───────────────────────────── Key liquidity levels ─────────────────────────────
-// previous day high/low, Asia high/low, London high/low and the previous New York session high/low
-var array<float>  klP = array.new<float>()
-var array<int>    klB = array.new<int>()
-var array<bool>   klH = array.new<bool>()
-var array<bool>   klS = array.new<bool>()
-var array<string> klN = array.new<string>()
-var array<line>   klL = array.new<line>()
-
-addLevel(string nm, float p, int b, bool isH) =>
-    klP.push(p)
-    klB.push(b)
-    klH.push(isH)
-    klS.push(false)
-    klN.push(nm)
-    line ln = na
-    if showKeys and sweepSrc != "Swing points"
-        ln := line.new(b, p, bar_index, p, color = color.new(liqCol, 30), style = line.style_dotted, width = 1)
-        label.new(b, p, nm, style = isH ? label.style_label_down : label.style_label_up, color = color.new(liqCol, 100), textcolor = color.new(liqCol, 20), size = size.tiny)
-    klL.push(ln)
-
-// remove levels: all except unswept New York ones (onlyNY = false), or only the New York ones (onlyNY = true)
-removeLevels(bool onlyNY) =>
-    int n = klP.size()
-    if n > 0
-        for i = n - 1 to 0
-            bool isNY = str.startswith(klN.get(i), "NY")
-            bool drop = onlyNY ? isNY : (klS.get(i) or not isNY)
-            if drop
-                klP.remove(i)
-                klB.remove(i)
-                klH.remove(i)
-                klS.remove(i)
-                klN.remove(i)
-                klL.remove(i)
-
-trackRng(Rng r, bool inWin) =>
-    bool done = false
-    if inWin
-        if not r.act
-            r.act := true
-            r.hi := high
-            r.lo := low
-            r.hiB := bar_index
-            r.loB := bar_index
-        else
-            if high > r.hi
-                r.hi := high
-                r.hiB := bar_index
-            if low < r.lo
-                r.lo := low
-                r.loB := bar_index
-    else if r.act
-        r.act := false
-        done := true
-    done
-
-var Rng dayR = Rng.new()
-var Rng asiaR = Rng.new()
-var Rng lonR = Rng.new()
-var Rng nyR = Rng.new()
-
-// new trading day: previous day high/low become key levels
-if timeframe.change("D")
-    removeLevels(false)
-    if dayR.act
-        addLevel("PDH", dayR.hi, dayR.hiB, true)
-        addLevel("PDL", dayR.lo, dayR.loB, false)
-    dayR.act := false
-bool dayTracked = trackRng(dayR, true)
-
-if trackRng(asiaR, not na(time(timeframe.period, asiaSess, TZ)))
-    addLevel("Asia high", asiaR.hi, asiaR.hiB, true)
-    addLevel("Asia low", asiaR.lo, asiaR.loB, false)
-if trackRng(lonR, not na(time(timeframe.period, londonSess, TZ)))
-    addLevel("London high", lonR.hi, lonR.hiB, true)
-    addLevel("London low", lonR.lo, lonR.loB, false)
-if trackRng(nyR, not na(time(timeframe.period, nySess, TZ)))
-    removeLevels(true)
-    addLevel("NY high", nyR.hi, nyR.hiB, true)
-    addLevel("NY low", nyR.lo, nyR.loB, false)
-
-// key liquidity taken by this bar
-float keyHi = na
-int   keyHiBar = na
-string keyHiName = ""
-float keyLo = na
-int   keyLoBar = na
-string keyLoName = ""
-if klP.size() > 0
-    for i = 0 to klP.size() - 1
-        if not klS.get(i) and klB.get(i) < bar_index
-            float p = klP.get(i)
-            if klH.get(i) and high > p
-                klS.set(i, true)
-                if na(keyHi) or p > keyHi
-                    keyHi := p
-                    keyHiBar := klB.get(i)
-                    keyHiName := klN.get(i)
-            else if not klH.get(i) and low < p
-                klS.set(i, true)
-                if na(keyLo) or p < keyLo
-                    keyLo := p
-                    keyLoBar := klB.get(i)
-                    keyLoName := klN.get(i)
-        if not klS.get(i) and not na(klL.get(i))
-            klL.get(i).set_x2(bar_index)
-
-// news window, checked on the candle close time
-int closeMin = hour(time_close, TZ) * 60 + minute(time_close, TZ)
-int nwS = math.floor(newsStart / 100) * 60 + newsStart % 100
-int nwE = math.floor(newsEnd / 100) * 60 + newsEnd % 100
-bool inNews = useNews and (nwS < nwE ? (closeMin >= nwS and closeMin < nwE) : (closeMin >= nwS or closeMin < nwE))
-
 // ───────────────────────────── Helpers ─────────────────────────────
 fmt(float v) => str.tostring(v, format.mintick)
 
@@ -448,33 +313,8 @@ findZone(Setup st) =>
 if S.state == 2
     if strategy.opentrades > 0 or strategy.closedtrades > S.ctAtOrder
         S.state := 3
-        S.best := strategy.position_avg_price
-        S.beDone := false
         tradesDay += 1
         tradesSess += 1
-
-// Breakeven: once the trade is beTrig points in profit, move the stop to entry + beOff ticks
-if S.state == 3 and strategy.position_size != 0 and beTrig > 0 and not S.beDone
-    bool isLong = strategy.position_size > 0
-    float avg = strategy.position_avg_price
-    S.best := isLong ? math.max(nz(S.best, avg), high) : math.min(nz(S.best, avg), low)
-    if (isLong ? S.best - avg : avg - S.best) >= beTrig
-        float be = math.round_to_mintick(isLong ? avg + beOff * syminfo.mintick : avg - beOff * syminfo.mintick)
-        if isLong ? be <= S.stop : be >= S.stop
-            S.beDone := true
-        else if isLong ? close > be + syminfo.mintick : close < be - syminfo.mintick
-            string id = isLong ? "L" : "S"
-            S.stop := be
-            S.stopNote := "breakeven"
-            S.beDone := true
-            strategy.exit(id + "X", from_entry = id, stop = S.stop, limit = S.target, comment_loss = "BE", comment_profit = "TP")
-            if alertsOn
-                alert('{"ticker":"' + alertTicker + '","action":"update_stop","stopPrice":' + fmt(S.stop) + '}', alert.freq_all)
-            if showDraw
-                S.sLine.set_y1(S.stop)
-                S.sLine.set_y2(S.stop)
-                S.sLbl.set_y(S.stop)
-                S.sLbl.set_text("SL " + fmt(S.stop) + " (breakeven)")
 
 if S.state == 3 and strategy.position_size == 0
     float pnl = 0.0
@@ -507,27 +347,13 @@ if inFlat
         resetSetup(S, "Flatten time")
 
 // ───────────────────────────── Setup state machine ─────────────────────────────
-if inNews and S.state == 2
-    resetSetup(S, "News time")
-
-bool canStart = sess != 0 and htfBias != 0 and not dayLocked and not inFlat and not inNews and tradesDay < maxPerDay and tradesSess < maxPerSess and strategy.position_size == 0 and strategy.opentrades == 0
+bool canStart = sess != 0 and htfBias != 0 and not dayLocked and not inFlat and tradesDay < maxPerDay and tradesSess < maxPerSess and strategy.position_size == 0 and strategy.opentrades == 0
 
 // Step 2: liquidity sweep against the bias
 if S.state == 0 and canStart
     bool  bull = htfBias == 1
-    float lvl = na
-    int   lvlBar = na
-    string lvlName = ""
-    if sweepSrc != "Swing points"
-        lvl := bull ? keyLo : keyHi
-        lvlBar := bull ? keyLoBar : keyHiBar
-        lvlName := bull ? keyLoName : keyHiName
-    if sweepSrc != "Key levels"
-        float swp = bull ? sweptLo : sweptHi
-        if not na(swp) and (na(lvl) or (bull ? swp < lvl : swp > lvl))
-            lvl := swp
-            lvlBar := bull ? sweptLoBar : sweptHiBar
-            lvlName := bull ? "SSL" : "BSL"
+    float lvl = bull ? sweptLo : sweptHi
+    int   lvlBar = bull ? sweptLoBar : sweptHiBar
     int   nLeg = bull ? hiP.size() : loP.size()
     if not na(lvl) and nLeg > 0
         S.dir := htfBias
@@ -539,7 +365,7 @@ if S.state == 0 and canStart
         S.mssLvl := bull ? hiP.last() : loP.last()
         if showDraw
             line.new(lvlBar, lvl, bar_index, lvl, color = liqCol, style = line.style_dashed, width = 2)
-            label.new(bar_index, lvl, lvlName + " sweep", style = bull ? label.style_label_up : label.style_label_down, color = color.new(liqCol, 100), textcolor = liqCol, size = size.small)
+            label.new(bar_index, lvl, bull ? "SSL sweep" : "BSL sweep", style = bull ? label.style_label_up : label.style_label_down, color = color.new(liqCol, 100), textcolor = liqCol, size = size.small)
 
 // Step 3: MSS, then Step 4: zone, then Step 5: order
 if S.state == 1
@@ -558,9 +384,7 @@ if S.state == 1
                 line.new(S.mssSwBar, S.mssLvl, bar_index, S.mssLvl, color = mssCol, width = 2)
                 label.new(math.round((S.mssSwBar + bar_index) / 2), S.mssLvl, "MSS", style = bull ? label.style_label_down : label.style_label_up, color = color.new(mssCol, 100), textcolor = mssCol, size = size.small)
             [found, nm, zt, zb, zbar, en] = findZone(S)
-            if inNews
-                resetSetup(S, "News time")
-            else if not found
+            if not found
                 resetSetup(S, "MSS, no FVG or breaker")
             else
                 float buf = bufTicks * syminfo.mintick
@@ -568,37 +392,36 @@ if S.state == 1
                 float sDist = bull ? en - structural : structural - en
                 bool useStruct = sDist > 0 and sDist <= maxStopPts
                 float stopDist = useStruct ? sDist : maxStopPts
-                // a very tight stop gets hit by normal 15m noise: widen it to the minimum (never past the max)
-                bool widened = minStopPts > 0 and stopDist < minStopPts
-                if widened
-                    stopDist := math.min(minStopPts, maxStopPts)
-                S.zName := nm
-                S.zTop := zt
-                S.zBot := zb
-                S.zBar := zbar
-                S.entry := en
-                S.stop := math.round_to_mintick(bull ? en - stopDist : en + stopDist)
-                S.target := math.round_to_mintick(bull ? en + tgtPts : en - tgtPts)
-                S.stopNote := widened ? "min " + str.tostring(stopDist) + " pts" : useStruct ? (bull ? "session low" : "session high") : str.tostring(maxStopPts) + " pts"
-                S.oBar := bar_index
-                S.ctAtOrder := strategy.closedtrades
-                S.state := 2
-                string id = bull ? "L" : "S"
-                strategy.entry(id, bull ? strategy.long : strategy.short, qty = qty, limit = S.entry, comment = (bull ? "Buy " : "Sell ") + nm)
-                strategy.exit(id + "X", from_entry = id, stop = S.stop, limit = S.target, comment_loss = "SL", comment_profit = "TP")
-                if alertsOn
-                    alert(orderJson(S.dir, S.entry, S.stop, S.target), alert.freq_all)
-                if showDraw
-                    color zc = bull ? bullCol : bearCol
-                    float pv = syminfo.pointvalue * qty
-                    S.zBox := box.new(S.zBar, S.zTop, bar_index, S.zBot, border_color = zc, bgcolor = color.new(zc, 75), text = nm, text_color = zc, text_size = size.small, text_halign = text.align_left)
-                    S.eLine := line.new(bar_index, S.entry, bar_index + 1, S.entry, color = entryCol, width = 2)
-                    S.sLine := line.new(bar_index, S.stop, bar_index + 1, S.stop, color = stopCol, width = 2)
-                    S.tLine := line.new(bar_index, S.target, bar_index + 1, S.target, color = tgtCol, width = 2)
-                    S.eLbl := label.new(bar_index + 1, S.entry, (bull ? "BUY " : "SELL ") + fmt(S.entry), style = label.style_label_left, color = color.new(entryCol, 20), textcolor = color.white, size = size.small)
-                    S.sLbl := label.new(bar_index + 1, S.stop, "SL " + fmt(S.stop) + "  -$" + str.tostring(math.abs(S.entry - S.stop) * pv, "#") + " (" + S.stopNote + ")", style = label.style_label_left, color = color.new(stopCol, 20), textcolor = color.white, size = size.small)
-                    string tTxt = "TP " + fmt(S.target) + "  +$" + str.tostring(math.abs(S.target - S.entry) * pv, "#")
-                    S.tLbl := label.new(bar_index + 1, S.target, tTxt, style = label.style_label_left, color = color.new(tgtCol, 20), textcolor = color.white, size = size.small)
+                if minStopPts > 0 and stopDist < minStopPts
+                    resetSetup(S, "Stop below minimum")
+                else
+                    S.zName := nm
+                    S.zTop := zt
+                    S.zBot := zb
+                    S.zBar := zbar
+                    S.entry := en
+                    S.stop := math.round_to_mintick(bull ? en - stopDist : en + stopDist)
+                    S.target := math.round_to_mintick(bull ? en + tgtPts : en - tgtPts)
+                    S.stopNote := useStruct ? (bull ? "session low" : "session high") : str.tostring(maxStopPts) + " pts"
+                    S.oBar := bar_index
+                    S.ctAtOrder := strategy.closedtrades
+                    S.state := 2
+                    string id = bull ? "L" : "S"
+                    strategy.entry(id, bull ? strategy.long : strategy.short, qty = qty, limit = S.entry, comment = (bull ? "Buy " : "Sell ") + nm)
+                    strategy.exit(id + "X", from_entry = id, stop = S.stop, limit = S.target, comment_loss = "SL", comment_profit = "TP")
+                    if alertsOn
+                        alert(orderJson(S.dir, S.entry, S.stop, S.target), alert.freq_all)
+                    if showDraw
+                        color zc = bull ? bullCol : bearCol
+                        float pv = syminfo.pointvalue * qty
+                        S.zBox := box.new(S.zBar, S.zTop, bar_index, S.zBot, border_color = zc, bgcolor = color.new(zc, 75), text = nm, text_color = zc, text_size = size.small, text_halign = text.align_left)
+                        S.eLine := line.new(bar_index, S.entry, bar_index + 1, S.entry, color = entryCol, width = 2)
+                        S.sLine := line.new(bar_index, S.stop, bar_index + 1, S.stop, color = stopCol, width = 2)
+                        S.tLine := line.new(bar_index, S.target, bar_index + 1, S.target, color = tgtCol, width = 2)
+                        S.eLbl := label.new(bar_index + 1, S.entry, (bull ? "BUY " : "SELL ") + fmt(S.entry), style = label.style_label_left, color = color.new(entryCol, 20), textcolor = color.white, size = size.small)
+                        S.sLbl := label.new(bar_index + 1, S.stop, "SL " + fmt(S.stop) + "  -$" + str.tostring(math.abs(S.entry - S.stop) * pv, "#") + " (" + S.stopNote + ")", style = label.style_label_left, color = color.new(stopCol, 20), textcolor = color.white, size = size.small)
+                        string tTxt = "TP " + fmt(S.target) + "  +$" + str.tostring(math.abs(S.target - S.entry) * pv, "#")
+                        S.tLbl := label.new(bar_index + 1, S.target, tTxt, style = label.style_label_left, color = color.new(tgtCol, 20), textcolor = color.white, size = size.small)
         else if bar_index - S.sweepBar >= sweepValid
             resetSetup(S, "No MSS in time")
 

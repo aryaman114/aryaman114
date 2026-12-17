@@ -11,8 +11,6 @@
 //                  breaker block if there is no FVG
 //  Risk       : Stop = 15 points OR the session low/high, whichever is the SMALLER loss
 //               Target = 15 points
-//  Filters    : Sweeps of KEY liquidity only (previous day, Asia, London, previous New York
-//               session highs/lows), no entries around the 8:30 news, breakeven stop.
 //  Limits     : At most 1 trade in the Asia session and 1 in the New York session.
 //               At most 2 trades per trading day (the CME day starts at 18:00 New York time).
 //  Chart      : Draws everything: session boxes, 1H levels, the sweep, the MSS,
@@ -46,13 +44,6 @@ public enum IctEntryModel
     FvgThenBreaker,
     FvgOnly,
     BreakerOnly
-}
-
-public enum IctSweepSource
-{
-    KeyLevels,      // previous day, Asia, London and previous New York session highs/lows
-    SwingPoints,    // any 15m swing high/low
-    Both
 }
 
 public enum IctEntryLevel
@@ -111,36 +102,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double pnlToday;
         private bool   dayLocked;
         private bool   inFlattenWindow;
-        private bool   inNewsWindow;
-
-        // Key liquidity levels (previous day / Asia / London / previous New York session)
-        private class KeyLevel
-        {
-            public string Name;
-            public double Price;
-            public int    Bar;
-            public bool   IsHigh;
-            public bool   Swept;
-        }
-
-        private class RangeTracker
-        {
-            public bool   Active;
-            public double Hi, Lo;
-            public int    HiBar, LoBar;
-        }
-
-        private readonly List<KeyLevel> keyLevels = new List<KeyLevel>();
-        private readonly List<KeyLevel> sweptKeyThisBar = new List<KeyLevel>();
-        private readonly RangeTracker dayRange    = new RangeTracker();
-        private readonly RangeTracker asiaRange   = new RangeTracker();
-        private readonly RangeTracker londonRange = new RangeTracker();
-        private readonly RangeTracker nyRange     = new RangeTracker();
-        private int keyLevelId;
-
-        // Breakeven
-        private bool   breakevenDone;
-        private double bestPriceInTrade;
 
         // Active setup
         private SetupState state = SetupState.Idle;
@@ -219,10 +180,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Contracts            = 1;
                 MaxStopPoints       = 15;
                 TargetPoints        = 15;
-                StopBufferTicks     = 10;
-                MinStopPoints       = 4;
-                BreakevenTriggerPoints = 10;
-                BreakevenOffsetTicks   = 2;
+                StopBufferTicks     = 0;
+                MinStopPoints       = 0;
                 MaxTradesPerDay     = 2;
                 MaxTradesPerSession = 1;
                 MaxDailyLossCurrency   = 0;
@@ -233,21 +192,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                 LtfSwingStrength      = 2;
                 LiquidityLookbackBars = 24;
                 SweepValidityBars     = 6;
-                MinMssBodyPoints      = 2;
-                SweepSource           = IctSweepSource.KeyLevels;
-                LondonStart           = 200;
-                LondonEnd             = 500;
-                UseNewsFilter         = true;
-                NewsStart             = 815;
-                NewsEnd               = 845;
-                ShowKeyLevels         = true;
+                MinMssBodyPoints      = 0;
 
                 // 4. Entry
                 EntryModel             = IctEntryModel.FvgThenBreaker;
                 SmallFvgPoints         = 3;
                 EntryLevel             = IctEntryLevel.Midpoint;
                 BreakerEntryLevel      = IctEntryLevel.Edge;
-                MinFvgPoints           = 1.0;
+                MinFvgPoints           = 0.5;
                 EntryExpiryBars        = 6;
                 CancelIfTargetHitFirst = true;
 
@@ -308,15 +260,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             DateTime et = ToEastern(Time[0]);
             RollTradingDay(et);
             UpdateSwings();
-            UpdateKeyLevels(et);
             HandleSession(GetSession(et));
             UpdateFlattenWindow(et);
-            UpdateNewsWindow(et);
 
             if (state == SetupState.InTrade && Position.MarketPosition == MarketPosition.Flat)
                 FinalizeTrade();
-            else if (state == SetupState.InTrade)
-                ManageBreakeven(High[0], Low[0], Close[0]);
 
             if (CurrentBar >= BarsRequiredToTrade)
             {
@@ -335,7 +283,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                     CreateLiveLines();
 
                 DrawActiveTrade();
-                DrawKeyLevels();
                 DrawHtfLevels();
                 DrawDashboard();
             }
@@ -466,22 +413,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // New York morning that follows it count as the same day.
             DateTime day = et.AddHours(24 - TradingDayStartHour).Date;
             if (day == tradingDay)
-            {
-                if (dayRange.Active)
-                    ExtendRange(dayRange);
                 return;
-            }
-
-            // New day: keep only the unswept New York levels from the day that just ended,
-            // then add the previous day's high and low.
-            keyLevels.RemoveAll(k => k.Swept || !k.Name.StartsWith("NY"));
-            if (dayRange.Active)
-            {
-                AddKeyLevel("PDH", dayRange.Hi, dayRange.HiBar, true);
-                AddKeyLevel("PDL", dayRange.Lo, dayRange.LoBar, false);
-            }
-            StartRange(dayRange);
-
             tradingDay  = day;
             tradesToday = 0;
             pnlToday    = 0;
@@ -548,23 +480,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ResetSetup("Flatten time");
         }
 
-        // No new entries (and no working entry orders) around scheduled news. The check uses the bar's
-        // CLOSE time, so with 15m bars the default 08:15-08:45 window covers the 08:30 releases.
-        private void UpdateNewsWindow(DateTime et)
-        {
-            int now = et.Hour * 60 + et.Minute;
-            inNewsWindow = UseNewsFilter && InWindow(now, NewsStart, NewsEnd);
-            if (inNewsWindow && state == SetupState.Pending)
-                ResetSetup("News time");
-        }
-
         private bool CanStartSetup()
         {
             return currentSession != SessionKind.None
                 && htfBias != 0
                 && !dayLocked
                 && !inFlattenWindow
-                && !inNewsWindow
                 && tradesToday < MaxTradesPerDay
                 && tradesThisSession < MaxTradesPerSession
                 && Position.MarketPosition == MarketPosition.Flat;
@@ -586,37 +507,17 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void TryDetectSweep()
         {
             bool bull = htfBias == 1;
+            List<SwingPoint> swept = bull ? sweptLowsThisBar : sweptHighsThisBar;
 
-            // Collect the liquidity taken by this bar on the side against the bias
-            double bestPrice = double.NaN;
-            int    bestBar = -1;
-            string bestName = string.Empty;
-
-            if (SweepSource != IctSweepSource.SwingPoints)
+            SwingPoint best = null;
+            foreach (SwingPoint sp in swept)
             {
-                foreach (KeyLevel kl in sweptKeyThisBar)
-                {
-                    if (kl.IsHigh == bull)
-                        continue;
-                    if (double.IsNaN(bestPrice) || (bull ? kl.Price < bestPrice : kl.Price > bestPrice))
-                    {
-                        bestPrice = kl.Price; bestBar = kl.Bar; bestName = kl.Name;
-                    }
-                }
+                if (CurrentBar - sp.Bar > LiquidityLookbackBars)
+                    continue;
+                if (best == null || (bull ? sp.Price < best.Price : sp.Price > best.Price))
+                    best = sp;
             }
-            if (SweepSource != IctSweepSource.KeyLevels)
-            {
-                foreach (SwingPoint sp in bull ? sweptLowsThisBar : sweptHighsThisBar)
-                {
-                    if (CurrentBar - sp.Bar > LiquidityLookbackBars)
-                        continue;
-                    if (double.IsNaN(bestPrice) || (bull ? sp.Price < bestPrice : sp.Price > bestPrice))
-                    {
-                        bestPrice = sp.Price; bestBar = sp.Bar; bestName = bull ? "SSL" : "BSL";
-                    }
-                }
-            }
-            if (double.IsNaN(bestPrice))
+            if (best == null)
                 return;
 
             // The swing whose break will confirm the MSS: last swing high (longs) or swing low (shorts)
@@ -629,8 +530,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             tag           = "ICT" + setupId + "_";
             sweepBar      = CurrentBar;
             sweepExtreme  = bull ? Low[0] : High[0];
-            sweptLevel    = bestPrice;
-            sweptLevelBar = bestBar;
+            sweptLevel    = best.Price;
+            sweptLevelBar = best.Bar;
             legStartBar   = leg.Bar;
             mssSwingBar   = leg.Bar;
             mssLevel      = leg.Price;
@@ -640,7 +541,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 Draw.Line(this, tag + "liq", false, CurrentBar - sweptLevelBar, sweptLevel, 0, sweptLevel,
                     LiquidityBrush, DashStyleHelper.Dash, 2);
-                DrawLabel(tag + "liqLbl", bestName + " sweep", 0, sweptLevel, bull ? -14 : 14, LiquidityBrush);
+                DrawLabel(tag + "liqLbl", bull ? "SSL sweep" : "BSL sweep", 0, sweptLevel, bull ? -14 : 14, LiquidityBrush);
                 if (bull)
                     Draw.TriangleUp(this, tag + "sw", false, 0, Low[0] - 4 * TickSize, LiquidityBrush);
                 else
@@ -680,9 +581,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     DrawLabel(tag + "mssLbl", "MSS", (CurrentBar - mssSwingBar) / 2, mssLevel, bull ? 12 : -12, MssBrush);
                 }
 
-                if (inNewsWindow)
-                    ResetSetup("News time");
-                else if (FindEntryZone())
+                if (FindEntryZone())
                     PlaceEntry();
                 else
                     ResetSetup("MSS, no FVG or breaker");
@@ -794,11 +693,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 stopSource = MaxStopPoints.ToString("0.##") + " pts";
             }
 
-            // A very tight stop gets hit by normal 15m noise: widen it to the minimum (never past the max)
             if (stopDist < MinStopPoints)
             {
-                stopDist   = Math.Min(MinStopPoints, MaxStopPoints);
-                stopSource = "min " + stopDist.ToString("0.##") + " pts";
+                ResetSetup("Stop below minimum");
+                return;
             }
 
             stopPrice   = RoundTick(bull ? entryPrice - stopDist : entryPrice + stopDist);
@@ -869,117 +767,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             state = SetupState.Idle;
         }
 
-        #region Key liquidity levels
-
-        private void StartRange(RangeTracker r)
-        {
-            r.Active = true;
-            r.Hi = High[0]; r.HiBar = CurrentBar;
-            r.Lo = Low[0];  r.LoBar = CurrentBar;
-        }
-
-        private void ExtendRange(RangeTracker r)
-        {
-            if (High[0] > r.Hi) { r.Hi = High[0]; r.HiBar = CurrentBar; }
-            if (Low[0]  < r.Lo) { r.Lo = Low[0];  r.LoBar = CurrentBar; }
-        }
-
-        // Builds the range while the bar opens inside the window; when the window ends,
-        // its high and low become key liquidity levels.
-        private void TrackWindow(RangeTracker r, bool inWindow, string name)
-        {
-            if (inWindow)
-            {
-                if (!r.Active) StartRange(r);
-                else ExtendRange(r);
-                return;
-            }
-            if (!r.Active)
-                return;
-            r.Active = false;
-            if (name == "NY")
-                keyLevels.RemoveAll(k => k.Name.StartsWith("NY"));   // keep only the latest New York session
-            AddKeyLevel(name + " high", r.Hi, r.HiBar, true);
-            AddKeyLevel(name + " low",  r.Lo, r.LoBar, false);
-        }
-
-        private void AddKeyLevel(string name, double price, int bar, bool isHigh)
-        {
-            keyLevels.Add(new KeyLevel { Name = name, Price = price, Bar = bar, IsHigh = isHigh, Swept = false });
-            keyLevelId++;
-        }
-
-        private void UpdateKeyLevels(DateTime et)
-        {
-            DateTime barOpen = et.AddMinutes(-BarsPeriod.Value);
-            int m = barOpen.Hour * 60 + barOpen.Minute;
-            TrackWindow(asiaRange,   InWindow(m, AsiaStart, AsiaEnd),       "Asia");
-            TrackWindow(londonRange, InWindow(m, LondonStart, LondonEnd),   "London");
-            TrackWindow(nyRange,     InWindow(m, NewYorkStart, NewYorkEnd), "NY");
-
-            sweptKeyThisBar.Clear();
-            foreach (KeyLevel kl in keyLevels)
-            {
-                if (kl.Swept || kl.Bar >= CurrentBar)
-                    continue;
-                if (kl.IsHigh ? High[0] > kl.Price : Low[0] < kl.Price)
-                {
-                    kl.Swept = true;
-                    sweptKeyThisBar.Add(kl);
-                }
-            }
-        }
-
-        private void DrawKeyLevels()
-        {
-            if (!ShowKeyLevels || SweepSource == IctSweepSource.SwingPoints)
-                return;
-            foreach (KeyLevel kl in keyLevels)
-            {
-                if (kl.Swept || kl.Bar > CurrentBar)
-                    continue;
-                string t = "ICT_KL_" + kl.Name + "_" + kl.Bar;
-                Draw.Line(this, t, false, CurrentBar - kl.Bar, kl.Price, 0, kl.Price, LiquidityBrush, DashStyleHelper.Dot, 1);
-                DrawLabel(t + "_lbl", kl.Name, 0, kl.Price, kl.IsHigh ? 8 : -8, LiquidityBrush);
-            }
-        }
-
-        #endregion
-
-        // Breakeven: once the trade has moved BreakevenTriggerPoints in profit, move the stop to
-        // entry plus BreakevenOffsetTicks (to cover commissions).
-        private void ManageBreakeven(double hi, double lo, double last)
-        {
-            if (BreakevenTriggerPoints <= 0 || breakevenDone || Position.MarketPosition == MarketPosition.Flat)
-                return;
-
-            bool isLong = Position.MarketPosition == MarketPosition.Long;
-            double fill = Position.AveragePrice;
-            bestPriceInTrade = isLong ? Math.Max(bestPriceInTrade, hi) : Math.Min(bestPriceInTrade, lo);
-
-            if ((isLong ? bestPriceInTrade - fill : fill - bestPriceInTrade) < BreakevenTriggerPoints)
-                return;
-
-            double be = RoundTick(isLong ? fill + BreakevenOffsetTicks * TickSize : fill - BreakevenOffsetTicks * TickSize);
-            if (isLong ? be <= stopPrice : be >= stopPrice)
-            {
-                breakevenDone = true;   // the stop is already at or beyond breakeven (e.g. dragged)
-                return;
-            }
-            // A stop can only rest on the correct side of the market; if price is already back
-            // through the breakeven level, wait for it to come back.
-            if (isLong ? last <= be + TickSize : last >= be - TickSize)
-                return;
-
-            stopPrice  = be;
-            stopSource = "breakeven";
-            SetStopLoss(isLong ? LongSignal : ShortSignal, CalculationMode.Price, stopPrice, false);
-            breakevenDone = true;
-            if (liveStopLine != null)
-                SnapLine(liveStopLine, stopPrice);
-            Print(Name + ": stop moved to breakeven " + stopPrice);
-        }
-
         private void FinalizeTrade()
         {
             double pnl = 0;
@@ -1036,8 +823,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 tradesToday++;
                 tradesThisSession++;
                 tradeCountAtEntry = SystemPerformance.AllTrades.Count;
-                breakevenDone     = false;
-                bestPriceInTrade  = price;
                 state             = SetupState.InTrade;
             }
         }
@@ -1058,18 +843,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         protected override void OnMarketData(MarketDataEventArgs marketDataUpdate)
         {
-            if (State != State.Realtime)
+            if (State != State.Realtime || !AllowLineModification || !ShowDrawings)
                 return;
-            if (!AllowLineModification || !ShowDrawings)
-            {
-                if (marketDataUpdate.MarketDataType == MarketDataType.Last && state == SetupState.InTrade && !breakevenDone)
-                    ManageBreakeven(marketDataUpdate.Price, marketDataUpdate.Price, marketDataUpdate.Price);
-                return;
-            }
             if (marketDataUpdate.MarketDataType != MarketDataType.Last)
                 return;
-            if (state == SetupState.InTrade && !breakevenDone)
-                ManageBreakeven(marketDataUpdate.Price, marketDataUpdate.Price, marketDataUpdate.Price);
             if (state != SetupState.Pending && state != SetupState.InTrade)
                 return;
             if ((DateTime.Now - lastLineSync).TotalMilliseconds < 200)
@@ -1310,7 +1087,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int StopBufferTicks { get; set; }
 
         [Range(0, double.MaxValue)]
-        [Display(Name = "Min stop (points, 0 = off)", Description = "If the session low/high stop would be tighter than this, widen it to this", GroupName = "2. Risk / prop firm", Order = 5)]
+        [Display(Name = "Min stop (points, 0 = off)", Description = "Skip the trade if the stop would be tighter than this", GroupName = "2. Risk / prop firm", Order = 5)]
         public double MinStopPoints { get; set; }
 
         [NinjaScriptProperty]
@@ -1321,14 +1098,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(1, int.MaxValue)]
         [Display(Name = "Max trades per session", GroupName = "2. Risk / prop firm", Order = 7)]
         public int MaxTradesPerSession { get; set; }
-
-        [Range(0, double.MaxValue)]
-        [Display(Name = "Breakeven after (points, 0 = off)", Description = "Move the stop to entry once the trade is this many points in profit", GroupName = "2. Risk / prop firm", Order = 6)]
-        public double BreakevenTriggerPoints { get; set; }
-
-        [Range(0, 100)]
-        [Display(Name = "Breakeven offset (ticks)", Description = "Stop goes this many ticks past entry, to cover commissions", GroupName = "2. Risk / prop firm", Order = 6)]
-        public int BreakevenOffsetTicks { get; set; }
 
         [Range(0, double.MaxValue)]
         [Display(Name = "Daily loss limit $ (0 = off)", GroupName = "2. Risk / prop firm", Order = 8)]
@@ -1388,33 +1157,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [Display(Name = "Cancel if target hit before fill", GroupName = "4. Entry", Order = 7)]
         public bool CancelIfTargetHitFirst { get; set; }
-
-        // ---------- 6. Filters ----------
-        [NinjaScriptProperty]
-        [Display(Name = "Liquidity to sweep", Description = "KeyLevels: previous day, Asia, London and previous New York session highs/lows. SwingPoints: any 15m swing. Both: either", GroupName = "6. Filters", Order = 1)]
-        public IctSweepSource SweepSource { get; set; }
-
-        [Range(0, 2359)]
-        [Display(Name = "London range start (HHMM)", GroupName = "6. Filters", Order = 2)]
-        public int LondonStart { get; set; }
-
-        [Range(0, 2359)]
-        [Display(Name = "London range end (HHMM)", GroupName = "6. Filters", Order = 3)]
-        public int LondonEnd { get; set; }
-
-        [Display(Name = "News filter (no entries)", GroupName = "6. Filters", Order = 4)]
-        public bool UseNewsFilter { get; set; }
-
-        [Range(0, 2359)]
-        [Display(Name = "News window start (HHMM)", GroupName = "6. Filters", Order = 5)]
-        public int NewsStart { get; set; }
-
-        [Range(0, 2359)]
-        [Display(Name = "News window end (HHMM)", GroupName = "6. Filters", Order = 6)]
-        public int NewsEnd { get; set; }
-
-        [Display(Name = "Show key liquidity levels", GroupName = "6. Filters", Order = 7)]
-        public bool ShowKeyLevels { get; set; }
 
         // ---------- 5. Chart ----------
         [Display(Name = "Show drawings", GroupName = "5. Chart", Order = 1)]
