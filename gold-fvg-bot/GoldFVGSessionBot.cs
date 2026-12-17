@@ -423,8 +423,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             bool lastBarOfSess = cur != "" && next != cur;
 
             // new trading day (starts 18:00 New York)
-            DateTime td = openNY.AddHours(6).Date;
-            if (td != lastTd) { tradesToday = 0; lastTd = td; }
+            DateTime tradingDay = openNY.AddHours(6).Date;
+            if (tradingDay != lastTd) { tradesToday = 0; lastTd = tradingDay; }
 
             if (endPending)
             {
