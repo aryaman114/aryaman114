@@ -7,8 +7,7 @@
 //    3) Market structure shift (close through the last 15m swing)
 //    4) Limit entry at the FVG, or at the breaker if there is no FVG
 //    Stop  : 15 points or the session low/high, whichever is the smaller loss
-//    Target: next untouched 15m liquidity (swing high for longs, swing low for shorts) - default.
-//            Other exit modes: EMA 14 cross, or a fixed 15 points
+//    Target: 15 points
 //    Max 1 trade in Asia and 1 in New York, at most 2 a day
 //  Use on MGC1! (or COMEX_MINI:MGC1!) on a 15-minute chart.
 //  Change any rule or color from the Settings panel.
@@ -34,11 +33,7 @@ bool   closeAtEnd  = input.bool(false, "Close open trade when its session ends",
 string G_R = "2. Risk / prop firm"
 int    qty         = input.int(1, "Contracts", minval = 1, group = G_R)
 float  maxStopPts  = input.float(15.0, "Max stop (points)", minval = 0.1, step = 0.5, group = G_R, tooltip = "The stop is this OR the session low/high, whichever is the smaller loss")
-string exitMode    = input.string("15m liquidity", "Exit mode", options = ["15m liquidity", "EMA cross", "Fixed points"], group = G_R, tooltip = "15m liquidity: target the next untouched 15m swing high (long) / swing low (short). EMA cross: exit on a close across the EMA. Fixed points: fixed target")
-int    emaLen      = input.int(14, "Exit EMA period", minval = 1, group = G_R)
-float  tgtPts      = input.float(15.0, "Target (points)", minval = 0.1, step = 0.5, group = G_R, tooltip = "Fixed points mode, and the fallback when no 15m liquidity is found")
-float  minTgtPts   = input.float(5.0, "Liquidity target: min distance (points)", minval = 0, step = 0.5, group = G_R)
-int    tgtOffTicks = input.int(1, "Liquidity target: ticks before level", minval = 0, group = G_R)
+float  tgtPts      = input.float(15.0, "Target (points)", minval = 0.1, step = 0.5, group = G_R)
 int    bufTicks    = input.int(0, "Stop buffer beyond session H/L (ticks)", minval = 0, group = G_R)
 float  minStopPts  = input.float(0.0, "Min stop (points, 0 = off)", minval = 0, group = G_R)
 int    maxPerDay   = input.int(2, "Max trades per day", minval = 1, group = G_R)
@@ -97,11 +92,8 @@ type Setup
     float  stop
     float  target
     string stopNote = ""
-    string tgtNote = ""
-    line   liqLine
     int    oBar
     int    ctAtOrder = 0
-    bool   emaArmed = false
     box    zBox
     line   eLine
     line   sLine
@@ -148,10 +140,6 @@ int htfBias = nz(htfBiasRaw)
 plot(showHtf ? htfSH : na, "1H swing high", color.new(mssCol, 30), 1, plot.style_linebr)
 plot(showHtf ? htfSL : na, "1H swing low", color.new(mssCol, 30), 1, plot.style_linebr)
 
-bool  useEma = exitMode == "EMA cross"
-bool  useLiq = exitMode == "15m liquidity"
-float exitEma = ta.ema(close, emaLen)
-plot(useEma ? exitEma : na, "Exit EMA", color.new(color.orange, 0), 2)
 
 // ───────────────────────────── Trading day / sessions ─────────────────────────────
 var int   tradesDay = 0
@@ -252,21 +240,6 @@ entryFromZone(float top, float bot, int d, string lvl) =>
     float raw = lvl == "Midpoint (CE)" ? (top + bot) / 2 : d == 1 ? top : bot
     math.round_to_mintick(raw)
 
-// Nearest untouched 15m swing high above the entry (long) / swing low below it (short), at least minTgtPts away
-findLiqTarget(bool bull, float entry) =>
-    float best = na
-    int bestBar = na
-    int n = bull ? hiP.size() : loP.size()
-    if n > 0
-        for i = 0 to n - 1
-            bool swept = bull ? hiS.get(i) : loS.get(i)
-            float p = bull ? hiP.get(i) : loP.get(i)
-            bool farEnough = bull ? p >= entry + minTgtPts : p <= entry - minTgtPts
-            if not swept and farEnough and (na(best) or (bull ? p < best : p > best))
-                best := p
-                bestBar := bull ? hiB.get(i) : loB.get(i)
-    [best, bestBar]
-
 // Cancel a working limit (if any), clean the drawings and go back to idle
 resetSetup(Setup st, string why) =>
     if st.state == 2
@@ -277,7 +250,6 @@ resetSetup(Setup st, string why) =>
         st.eLine.delete()
         st.sLine.delete()
         st.tLine.delete()
-        st.liqLine.delete()
         st.eLbl.delete()
         st.sLbl.delete()
         st.tLbl.delete()
@@ -341,22 +313,8 @@ findZone(Setup st) =>
 if S.state == 2
     if strategy.opentrades > 0 or strategy.closedtrades > S.ctAtOrder
         S.state := 3
-        S.emaArmed := false
         tradesDay += 1
         tradesSess += 1
-
-// EMA exit: a long exits on a close below the EMA, a short on a close above.
-// It arms only after a close on the profit side of the EMA, because the pullback entry
-// often fills while price is on the wrong side. Until then the stop protects the trade.
-if useEma and S.state == 3 and strategy.position_size != 0
-    bool isLong = strategy.position_size > 0
-    if not S.emaArmed
-        if isLong ? close > exitEma : close < exitEma
-            S.emaArmed := true
-    else if isLong ? close < exitEma : close > exitEma
-        strategy.close(isLong ? "L" : "S", comment = "EMA exit")
-        if alertsOn
-            alert(exitJson(), alert.freq_all)
 
 if S.state == 3 and strategy.position_size == 0
     float pnl = 0.0
@@ -443,30 +401,14 @@ if S.state == 1
                     S.zBar := zbar
                     S.entry := en
                     S.stop := math.round_to_mintick(bull ? en - stopDist : en + stopDist)
-                    S.target := useEma ? na : math.round_to_mintick(bull ? en + tgtPts : en - tgtPts)
-                    S.tgtNote := str.tostring(tgtPts) + " pts"
-                    S.liqLine := na
-                    float liqPx = na
-                    int liqBar = na
-                    if useLiq
-                        [lp, lb] = findLiqTarget(bull, en)
-                        liqPx := lp
-                        liqBar := lb
-                        if na(lp)
-                            S.tgtNote := "no liquidity, " + str.tostring(tgtPts) + " pts"
-                        else
-                            S.target := math.round_to_mintick(bull ? lp - tgtOffTicks * syminfo.mintick : lp + tgtOffTicks * syminfo.mintick)
-                            S.tgtNote := bull ? "15m BSL" : "15m SSL"
+                    S.target := math.round_to_mintick(bull ? en + tgtPts : en - tgtPts)
                     S.stopNote := useStruct ? (bull ? "session low" : "session high") : str.tostring(maxStopPts) + " pts"
                     S.oBar := bar_index
                     S.ctAtOrder := strategy.closedtrades
                     S.state := 2
                     string id = bull ? "L" : "S"
                     strategy.entry(id, bull ? strategy.long : strategy.short, qty = qty, limit = S.entry, comment = (bull ? "Buy " : "Sell ") + nm)
-                    if useEma
-                        strategy.exit(id + "X", from_entry = id, stop = S.stop, comment_loss = "SL")
-                    else
-                        strategy.exit(id + "X", from_entry = id, stop = S.stop, limit = S.target, comment_loss = "SL", comment_profit = "TP")
+                    strategy.exit(id + "X", from_entry = id, stop = S.stop, limit = S.target, comment_loss = "SL", comment_profit = "TP")
                     if alertsOn
                         alert(orderJson(S.dir, S.entry, S.stop, S.target), alert.freq_all)
                     if showDraw
@@ -475,15 +417,11 @@ if S.state == 1
                         S.zBox := box.new(S.zBar, S.zTop, bar_index, S.zBot, border_color = zc, bgcolor = color.new(zc, 75), text = nm, text_color = zc, text_size = size.small, text_halign = text.align_left)
                         S.eLine := line.new(bar_index, S.entry, bar_index + 1, S.entry, color = entryCol, width = 2)
                         S.sLine := line.new(bar_index, S.stop, bar_index + 1, S.stop, color = stopCol, width = 2)
-                        if not useEma
-                            S.tLine := line.new(bar_index, S.target, bar_index + 1, S.target, color = tgtCol, width = 2)
+                        S.tLine := line.new(bar_index, S.target, bar_index + 1, S.target, color = tgtCol, width = 2)
                         S.eLbl := label.new(bar_index + 1, S.entry, (bull ? "BUY " : "SELL ") + fmt(S.entry), style = label.style_label_left, color = color.new(entryCol, 20), textcolor = color.white, size = size.small)
                         S.sLbl := label.new(bar_index + 1, S.stop, "SL " + fmt(S.stop) + "  -$" + str.tostring(math.abs(S.entry - S.stop) * pv, "#") + " (" + S.stopNote + ")", style = label.style_label_left, color = color.new(stopCol, 20), textcolor = color.white, size = size.small)
-                        string tTxt = useEma ? "Exit: close " + (bull ? "below" : "above") + " EMA " + str.tostring(emaLen) : "TP " + fmt(S.target) + "  +$" + str.tostring(math.abs(S.target - S.entry) * pv, "#") + " (" + S.tgtNote + ")"
-                        if useLiq and not na(liqPx)
-                            S.liqLine := line.new(liqBar, liqPx, bar_index + 1, liqPx, color = tgtCol, style = line.style_dotted, width = 2)
-                            label.new(liqBar, liqPx, bull ? "$$$ BSL (target)" : "$$$ SSL (target)", style = bull ? label.style_label_down : label.style_label_up, color = color.new(tgtCol, 100), textcolor = tgtCol, size = size.small)
-                        S.tLbl := label.new(bar_index + 1, useEma ? exitEma : S.target, tTxt, style = label.style_label_left, color = color.new(tgtCol, 20), textcolor = color.white, size = size.small)
+                        string tTxt = "TP " + fmt(S.target) + "  +$" + str.tostring(math.abs(S.target - S.entry) * pv, "#")
+                        S.tLbl := label.new(bar_index + 1, S.target, tTxt, style = label.style_label_left, color = color.new(tgtCol, 20), textcolor = color.white, size = size.small)
         else if bar_index - S.sweepBar >= sweepValid
             resetSetup(S, "No MSS in time")
 
@@ -492,7 +430,7 @@ if S.state == 2 and bar_index > S.oBar
     string why = ""
     if bar_index - S.oBar >= expiryBars
         why := "Entry expired"
-    else if cancelIfTp and not useEma and (S.dir == 1 ? high >= S.target : low <= S.target)
+    else if cancelIfTp and (S.dir == 1 ? high >= S.target : low <= S.target)
         why := "Target hit before fill"
     if why != ""
         resetSetup(S, why)
@@ -504,13 +442,9 @@ if showDraw and (S.state == 2 or S.state == 3)
     S.sLine.set_x2(bar_index + 1)
     if not na(S.tLine)
         S.tLine.set_x2(bar_index + 1)
-    if not na(S.liqLine)
-        S.liqLine.set_x2(bar_index + 1)
     S.eLbl.set_x(bar_index + 1)
     S.sLbl.set_x(bar_index + 1)
     S.tLbl.set_x(bar_index + 1)
-    if useEma
-        S.tLbl.set_y(exitEma)
 
 // ───────────────────────────── Dashboard ─────────────────────────────
 var table dash = table.new(position.top_right, 2, 7, bgcolor = color.new(color.black, 25), border_width = 1)
@@ -529,4 +463,4 @@ if showDash and barstate.islast
     table.cell(dash, 0, 5, "State", text_color = color.white, text_size = size.small)
     table.cell(dash, 1, 5, stTxt, text_color = color.white, text_size = size.small)
     table.cell(dash, 0, 6, "Stop / Target", text_color = color.white, text_size = size.small)
-    table.cell(dash, 1, 6, "min(" + str.tostring(maxStopPts) + " pts, session H/L) / " + (useEma ? "EMA " + str.tostring(emaLen) + " cross" : useLiq ? "15m liquidity" : str.tostring(tgtPts) + " pts"), text_color = color.white, text_size = size.small)
+    table.cell(dash, 1, 6, "min(" + str.tostring(maxStopPts) + " pts, session H/L) / " + str.tostring(tgtPts) + " pts", text_color = color.white, text_size = size.small)

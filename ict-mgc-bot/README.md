@@ -5,7 +5,7 @@ It works long and short, and takes **at most 2 trades a day: one in the Asia ses
 
 | File | Platform | Purpose |
 |---|---|---|
-| `ninjatrader/IctMgcSessionBot.cs` | NinjaTrader 8 | Full automation for prop accounts (Apex, Topstep and others on Rithmic, Tradovate or CQG). Draws everything. **Drag the entry or stop line (or the target line in the liquidity and fixed-target modes) and the live order moves with it.** |
+| `ninjatrader/IctMgcSessionBot.cs` | NinjaTrader 8 | Full automation for prop accounts (Apex, Topstep and others on Rithmic, Tradovate or CQG). Draws everything. **Drag the entry, stop or target line and the live order moves with it.** |
 | `tradingview/ict_mgc_session_bot.pine` | TradingView (Pine v6) | Same rules for visual backtesting, plus JSON webhook alerts for bridges like TradersPost, PickMyTrade or CrossTrade. |
 
 > **Risk warning.** This is a tool, not a promise of profit. Run it on Sim or Playback for at least 2 to 4 weeks before
@@ -22,20 +22,9 @@ It works long and short, and takes **at most 2 trades a day: one in the Asia ses
 | 3. Reversal / MSS | 15m | A candle **closes above** the last 15m swing high | A candle **closes below** the last 15m swing low |
 | 4. Entry | 15m | Limit buy at the **bullish FVG** from the displacement. If there is no FVG, at the **bullish breaker** | Limit sell at the **bearish FVG**, else the **bearish breaker** |
 | 5. Stop loss | — | **15 points** or the **session low**, whichever is the smaller loss | **15 points** or the **session high**, whichever is the smaller loss |
-| 6. Target | **15m** | The next **untouched 15m swing high** above the entry (buy-side liquidity) | The next **untouched 15m swing low** below the entry (sell-side liquidity) |
+| 6. Target | — | **+15 points** | **−15 points** |
 
-On MGC 1 point = $10 per contract, so the maximum stop is **$150** per contract.
-
-**Liquidity target details:** "untouched" means no candle has traded through that swing since it formed, so the resting
-orders above the high (below the low) are still there. The bot picks the nearest such swing that is at least
-**5 points** from the entry (*Liquidity target: min distance*), and places the take-profit **1 tick before** it
-(*ticks before level*) so the order fills even if price only just reaches it. If there is no untouched swing far enough
-away, it falls back to a fixed **15-point** target. The target liquidity is drawn as a green dotted line from its
-swing, labelled "$$$ BSL (target)" or "$$$ SSL (target)".
-
-Other exit modes (*Exit mode* setting): **EmaCross** exits when a 15m candle closes back across the EMA 14. The exit
-only arms after a close on the profit side, because the pullback entry often fills on the wrong side of the EMA.
-**FixedPoints** uses a fixed 15-point target.
+On MGC 1 point = $10 per contract, so the maximum stop is **$150** and the target is **$150** per contract.
 When the session low or high is closer than 15 points, the stop goes there and the risk is smaller.
 
 ### Trade limits
@@ -62,7 +51,7 @@ When the session low or high is closer than 15 points, the stop goes there and t
   - **FVG of 3 points or more**: the limit goes at the **midpoint** (50%, "consequent encroachment"). You can switch this to the edge.
   - **Breaker**: the edge (first touch).
   The 3-point threshold and each level can be changed in the settings.
-- **Unfilled orders** are cancelled after 6 bars (90 minutes) or when the session ends. They are also cancelled if the target is reached first (not in EmaCross mode).
+- **Unfilled orders** are cancelled after 6 bars (90 minutes) or when the session ends. They are also cancelled if the target is reached first.
 
 ---
 
@@ -73,9 +62,8 @@ When the session low or high is closer than 15 points, the stop goes there and t
 - A magenta dashed line at the **swept liquidity**, with a triangle on the sweep candle
 - A grey **MSS** line from the broken swing to the break candle
 - A blue (bullish) or orange (bearish) **FVG or Breaker** box
-- **Entry, stop and target lines** (blue entry, red stop, green target), no boxes. Labels show the prices, $ risk and $ reward, plus where the stop and target came from
-- The **15m liquidity used as the target**: a green dotted line from its swing, labelled "$$$ BSL (target)" or "$$$ SSL (target)". In *EmaCross* mode the orange EMA 14 is drawn instead
-- Result labels (+$xx / −$xx), and an "EMA exit" label where the EMA exit fired, and grey "x reason" notes when a setup is cancelled
+- **Entry, stop and target lines** (blue entry, red stop, green target), no boxes. Labels show the prices, $ risk and $ reward, plus the reason for the stop
+- Result labels (+$150 / −$xx) and grey "x reason" notes when a setup is cancelled
 - A **dashboard**: 1H bias, session, trades today (x/2), day P&L and current state
 
 ### Changing things
@@ -83,7 +71,7 @@ When the session low or high is closer than 15 points, the stop goes there and t
    entry level, expiry, colors and on/off switches for drawings. In NinjaTrader, right-click the chart → Strategies → edit.
    In TradingView, open the strategy's ⚙ Settings.
 2. **Drag the lines (NinjaTrader, real time).** While an order or position is live, the bot shows dashed lines for
-   **ENTRY** and **STOP** (plus **TARGET**, except in EmaCross mode). Drag any of them and the bot amends the order within about 200 ms. If a drop is
+   **ENTRY**, **STOP** and **TARGET**. Drag any of them and the bot amends the order within about 200 ms. If a drop is
    invalid, for example a stop above the price on a long, the line snaps back. Turn this off with *Drag lines to modify orders*.
 
 ---
@@ -143,11 +131,7 @@ When the session low or high is closer than 15 points, the stop goes there and t
 | | Close open trade at session end | off |
 | Risk | Contracts | 1 |
 | | Max stop (points) | 15 |
-| | Exit mode | Liquidity (next untouched 15m swing) |
-| | Liquidity target: min distance | 5 points |
-| | Liquidity target: ticks before level | 1 |
-| | Exit EMA period (EmaCross mode) | 14 |
-| | Target (points: FixedPoints mode, and the liquidity fallback) | 15 |
+| | Target (points) | 15 |
 | | Stop buffer beyond session H/L | 0 ticks |
 | | Min stop (points) | 0 (off) |
 | | Max trades per day / per session | 2 / 1 |
@@ -163,7 +147,7 @@ When the session low or high is closer than 15 points, the stop goes there and t
 | | Entry level for breaker | Edge |
 | | Min FVG size | 0.5 points |
 | | Cancel unfilled after | 6 bars (90 min) |
-| | Cancel if target hit before fill | on (not in EmaCross mode) |
+| | Cancel if target hit before fill | on |
 
 ## Notes and limitations
 - ICT concepts are partly discretionary. This code is one precise, testable version of them. Change the

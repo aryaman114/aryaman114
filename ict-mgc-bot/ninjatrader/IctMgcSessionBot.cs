@@ -10,8 +10,7 @@
 //               4) Entry on a limit order at the FVG left by the displacement, or at the
 //                  breaker block if there is no FVG
 //  Risk       : Stop = 15 points OR the session low/high, whichever is the SMALLER loss
-//               Target = next untouched 15m liquidity: swing high for longs, swing low for shorts
-//                        (default). Other exit modes: EMA 14 cross or a fixed 15 points
+//               Target = 15 points
 //  Limits     : At most 1 trade in the Asia session and 1 in the New York session.
 //               At most 2 trades per trading day (the CME day starts at 18:00 New York time).
 //  Chart      : Draws everything: session boxes, 1H levels, the sweep, the MSS,
@@ -37,7 +36,6 @@ using NinjaTrader.Gui;
 using NinjaTrader.Gui.Tools;
 using NinjaTrader.NinjaScript;
 using NinjaTrader.NinjaScript.DrawingTools;
-using NinjaTrader.NinjaScript.Indicators;
 #endregion
 
 // Enums used by the property grid must be declared outside the strategy class.
@@ -46,13 +44,6 @@ public enum IctEntryModel
     FvgThenBreaker,
     FvgOnly,
     BreakerOnly
-}
-
-public enum IctTargetMode
-{
-    Liquidity,      // target = next untouched 15m swing high (long) / swing low (short)
-    EmaCross,       // exit when a candle closes across the EMA
-    FixedPoints     // fixed target in points
 }
 
 public enum IctEntryLevel
@@ -131,11 +122,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double entryPrice;
         private double stopPrice;
         private double targetPrice = double.NaN;
-        private EMA    exitEma;
-        private bool   emaExitArmed;
         private string stopSource = string.Empty;
-        private string targetSource = string.Empty;
-        private int    targetLiqBar = -1;
         private int    orderBar;
         private Order  entryOrder;
         private bool   fillCounted;
@@ -193,10 +180,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Contracts            = 1;
                 MaxStopPoints       = 15;
                 TargetPoints        = 15;
-                TargetMode          = IctTargetMode.Liquidity;
-                MinTargetPoints     = 5;
-                TargetOffsetTicks   = 1;
-                ExitEmaPeriod       = 14;
                 StopBufferTicks     = 0;
                 MinStopPoints       = 0;
                 MaxTradesPerDay     = 2;
@@ -248,10 +231,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 labelFont = new SimpleFont("Arial", 10);
                 dashFont  = new SimpleFont("Consolas", 12);
 
-                exitEma = EMA(Close, ExitEmaPeriod);
-                if (TargetMode == IctTargetMode.EmaCross)
-                    AddChartIndicator(exitEma);
-
                 if (BarsPeriod.BarsPeriodType != BarsPeriodType.Minute || BarsPeriod.Value != 15)
                     Print(Name + ": this model is built for a 15-minute primary chart (current: " + BarsPeriod + ").");
                 if (Instrument != null && Instrument.MasterInstrument.Name != "MGC")
@@ -286,8 +265,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (state == SetupState.InTrade && Position.MarketPosition == MarketPosition.Flat)
                 FinalizeTrade();
-            else if (state == SetupState.InTrade)
-                ManageEmaExit();
 
             if (CurrentBar >= BarsRequiredToTrade)
             {
@@ -725,33 +702,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             stopPrice   = RoundTick(bull ? entryPrice - stopDist : entryPrice + stopDist);
             string signal = bull ? LongSignal : ShortSignal;
             SetStopLoss(signal, CalculationMode.Price, stopPrice, false);
-            targetLiqBar = -1;
-            if (TargetMode == IctTargetMode.Liquidity)
-            {
-                // Target the next untouched 15m liquidity beyond the entry
-                SwingPoint liq = FindLiquidityTarget(bull, entryPrice);
-                if (liq != null)
-                {
-                    double offset = TargetOffsetTicks * TickSize;
-                    targetPrice  = RoundTick(bull ? liq.Price - offset : liq.Price + offset);
-                    targetLiqBar = liq.Bar;
-                    targetSource = bull ? "15m BSL" : "15m SSL";
-                }
-                else
-                {
-                    targetPrice  = RoundTick(bull ? entryPrice + TargetPoints : entryPrice - TargetPoints);
-                    targetSource = "no liquidity, " + TargetPoints.ToString("0.##") + " pts";
-                }
-                SetProfitTarget(signal, CalculationMode.Price, targetPrice);
-            }
-            else if (TargetMode == IctTargetMode.FixedPoints)
-            {
-                targetPrice  = RoundTick(bull ? entryPrice + TargetPoints : entryPrice - TargetPoints);
-                targetSource = TargetPoints.ToString("0.##") + " pts";
-                SetProfitTarget(signal, CalculationMode.Price, targetPrice);
-            }
-            else
-                targetPrice = double.NaN;   // exit comes from the EMA cross instead
+            targetPrice = RoundTick(bull ? entryPrice + TargetPoints : entryPrice - TargetPoints);
+            SetProfitTarget(signal, CalculationMode.Price, targetPrice);
 
             fillCounted = false;
             orderBar    = CurrentBar;
@@ -780,7 +732,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (CurrentBar - orderBar >= EntryExpiryBars)
                 reason = "Entry expired";
-            else if (CancelIfTargetHitFirst && HasPriceTarget && CurrentBar > orderBar
+            else if (CancelIfTargetHitFirst && CurrentBar > orderBar
                      && (bull ? High[0] >= targetPrice : Low[0] <= targetPrice))
                 reason = "Target hit before fill";
 
@@ -805,8 +757,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                     RemoveDrawObject(tag + "eLbl");
                     RemoveDrawObject(tag + "sLbl");
                     RemoveDrawObject(tag + "tLbl");
-                    RemoveDrawObject(tag + "liqT");
-                    RemoveDrawObject(tag + "liqTLbl");
                 }
                 if (!string.IsNullOrEmpty(reason))
                     DrawLabel(tag + "why", "x " + reason, 0, direction == 1 ? Low[0] : High[0],
@@ -815,55 +765,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             RemoveLiveLines();
             state = SetupState.Idle;
-        }
-
-        private bool HasPriceTarget
-        {
-            get { return TargetMode != IctTargetMode.EmaCross; }
-        }
-
-        // Nearest untouched 15m swing high above the entry (long) or swing low below it (short),
-        // at least MinTargetPoints away. Untouched = no candle has traded through it since it formed.
-        private SwingPoint FindLiquidityTarget(bool bull, double entry)
-        {
-            SwingPoint best = null;
-            foreach (SwingPoint sp in bull ? swingHighs : swingLows)
-            {
-                if (sp.Swept)
-                    continue;
-                if (bull ? sp.Price < entry + MinTargetPoints : sp.Price > entry - MinTargetPoints)
-                    continue;
-                if (best == null || (bull ? sp.Price < best.Price : sp.Price > best.Price))
-                    best = sp;
-            }
-            return best;
-        }
-
-        // EMA exit. A long exits when a candle closes below the EMA, a short when one closes above.
-        // The entry is a pullback, so price is often on the wrong side of the EMA when the order
-        // fills. The exit therefore arms only after a close on the profit side of the EMA;
-        // until then the stop loss protects the trade.
-        private void ManageEmaExit()
-        {
-            if (TargetMode != IctTargetMode.EmaCross || Position.MarketPosition == MarketPosition.Flat)
-                return;
-
-            bool isLong = Position.MarketPosition == MarketPosition.Long;
-            double e = exitEma[0];
-
-            if (!emaExitArmed)
-            {
-                if (isLong ? Close[0] > e : Close[0] < e)
-                    emaExitArmed = true;
-                return;
-            }
-
-            if (isLong ? Close[0] < e : Close[0] > e)
-            {
-                ExitPosition("EMA exit");
-                if (ShowDrawings)
-                    DrawLabel(tag + "emaX", "EMA exit", 0, Close[0], isLong ? -16 : 16, TargetBrush);
-            }
         }
 
         private void FinalizeTrade()
@@ -922,7 +823,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 tradesToday++;
                 tradesThisSession++;
                 tradeCountAtEntry = SystemPerformance.AllTrades.Count;
-                emaExitArmed      = false;
                 state             = SetupState.InTrade;
             }
         }
@@ -1021,11 +921,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             liveStopLine   = Draw.HorizontalLine(this, LiveStopTag,   stopPrice,   StopBrush,   DashStyleHelper.Dash, 2);
             liveEntryLine.IsLocked  = false;
             liveStopLine.IsLocked   = false;
-            if (HasPriceTarget)
-            {
-                liveTargetLine = Draw.HorizontalLine(this, LiveTargetTag, targetPrice, TargetBrush, DashStyleHelper.Dash, 2);
-                liveTargetLine.IsLocked = false;
-            }
+            liveTargetLine = Draw.HorizontalLine(this, LiveTargetTag, targetPrice, TargetBrush, DashStyleHelper.Dash, 2);
+            liveTargetLine.IsLocked = false;
         }
 
         private void RemoveLiveLines()
@@ -1062,31 +959,14 @@ namespace NinjaTrader.NinjaScript.Strategies
             // Entry, stop and target as lines (no risk/reward boxes)
             Draw.Line(this, tag + "eLn", false, start, entryPrice, 0, entryPrice, EntryBrush, DashStyleHelper.Solid, 2);
             Draw.Line(this, tag + "sLn", false, start, stopPrice, 0, stopPrice, StopBrush, DashStyleHelper.Solid, 2);
-            if (HasPriceTarget)
-                Draw.Line(this, tag + "tLn", false, start, targetPrice, 0, targetPrice, TargetBrush, DashStyleHelper.Solid, 2);
-
-            // Mark the 15m liquidity used as the target, from the swing that created it
-            if (targetLiqBar >= 0)
-            {
-                double offset = TargetOffsetTicks * TickSize;
-                double liqPrice = bull ? targetPrice + offset : targetPrice - offset;
-                Draw.Line(this, tag + "liqT", false, CurrentBar - targetLiqBar, liqPrice, 0, liqPrice,
-                    TargetBrush, DashStyleHelper.Dot, 2);
-                DrawLabel(tag + "liqTLbl", bull ? "$$$ BSL (target)" : "$$$ SSL (target)", CurrentBar - targetLiqBar, liqPrice,
-                    bull ? 12 : -12, TargetBrush);
-            }
+            Draw.Line(this, tag + "tLn", false, start, targetPrice, 0, targetPrice, TargetBrush, DashStyleHelper.Solid, 2);
 
             DrawLabel(tag + "eLbl", (bull ? "BUY " : "SELL ") + entryPrice.ToString("0.0") + "  [" + zoneName + "]",
                 0, entryPrice, 0, EntryBrush);
             DrawLabel(tag + "sLbl", "SL " + stopPrice.ToString("0.0") + "  -$" + (Math.Abs(entryPrice - stopPrice) * pv).ToString("0")
                 + "  (" + stopSource + ")", 0, stopPrice, bull ? -10 : 10, StopBrush);
-            if (HasPriceTarget)
-                DrawLabel(tag + "tLbl", "TP " + targetPrice.ToString("0.0") + "  +$" + (Math.Abs(targetPrice - entryPrice) * pv).ToString("0")
-                    + "  (" + targetSource + ")", 0, targetPrice, bull ? 10 : -10, TargetBrush);
-            else
-                DrawLabel(tag + "tLbl", "Exit: close " + (bull ? "below" : "above") + " EMA " + ExitEmaPeriod
-                    + (state == SetupState.InTrade && !emaExitArmed ? " (arms after a close " + (bull ? "above" : "below") + ")" : ""),
-                    0, exitEma[0], bull ? 10 : -10, TargetBrush);
+            DrawLabel(tag + "tLbl", "TP " + targetPrice.ToString("0.0") + "  +$" + (Math.Abs(targetPrice - entryPrice) * pv).ToString("0"),
+                0, targetPrice, bull ? 10 : -10, TargetBrush);
         }
 
         private void DrawHtfLevels()
@@ -1197,26 +1077,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         public double MaxStopPoints { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Exit mode", Description = "Liquidity: next untouched 15m swing high/low. EmaCross: exit when a candle closes across the EMA. FixedPoints: fixed target", GroupName = "2. Risk / prop firm", Order = 3)]
-        public IctTargetMode TargetMode { get; set; }
-
-        [NinjaScriptProperty]
-        [Range(1, 500)]
-        [Display(Name = "Exit EMA period", GroupName = "2. Risk / prop firm", Order = 3)]
-        public int ExitEmaPeriod { get; set; }
-
-        [NinjaScriptProperty]
         [Range(0.1, double.MaxValue)]
-        [Display(Name = "Target (points)", Description = "FixedPoints mode, and the fallback when no 15m liquidity is found", GroupName = "2. Risk / prop firm", Order = 3)]
+        [Display(Name = "Target (points)", GroupName = "2. Risk / prop firm", Order = 3)]
         public double TargetPoints { get; set; }
 
-        [Range(0, double.MaxValue)]
-        [Display(Name = "Liquidity target: min distance (points)", Description = "Ignore liquidity closer than this to the entry", GroupName = "2. Risk / prop firm", Order = 3)]
-        public double MinTargetPoints { get; set; }
-
-        [Range(0, 100)]
-        [Display(Name = "Liquidity target: ticks before level", Description = "Take profit this many ticks before the swing so the order fills", GroupName = "2. Risk / prop firm", Order = 3)]
-        public int TargetOffsetTicks { get; set; }
 
         [Range(0, int.MaxValue)]
         [Display(Name = "Stop buffer beyond session H/L (ticks)", GroupName = "2. Risk / prop firm", Order = 4)]
