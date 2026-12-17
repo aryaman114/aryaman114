@@ -17,7 +17,7 @@ It works long and short, and takes **at most 2 trades a day: one in the Asia ses
 
 | Step | Timeframe | Long (buy) | Short (sell) |
 |---|---|---|---|
-| 1. Bias | **1H** | The last 1H close broke above a 1H swing high → **bullish** | The last 1H close broke below a 1H swing low → **bearish** |
+| 1. Bias | **1H** | The most recent 1H break of structure was a close above a swing high → **bullish** | The most recent 1H break of structure was a close below a swing low → **bearish** |
 | 2. Liquidity sweep | **15m** | Price trades **below** a prior 15m swing low (sell-side liquidity) | Price trades **above** a prior 15m swing high (buy-side liquidity) |
 | 3. Reversal / MSS | 15m | A candle **closes above** the last 15m swing high | A candle **closes below** the last 15m swing low |
 | 4. Entry | 15m | Limit buy at the **bullish FVG** from the displacement. If there is no FVG, at the **bullish breaker** | Limit sell at the **bearish FVG**, else the **bearish breaker** |

@@ -111,13 +111,26 @@ htfCalc() =>
     var float sh = na
     var float sl = na
     var int b = 0
+    var bool shBroken = false
+    var bool slBroken = false
     if not na(ph)
         sh := ph
+        shBroken := false
     if not na(pl)
         sl := pl
-    if not na(sh) and close > sh
+        slBroken := false
+    // most recent break of structure sets the bias; each swing can be broken only once
+    bool bullBos = not na(sh) and not shBroken and close > sh
+    bool bearBos = not na(sl) and not slBroken and close < sl
+    if bullBos
+        shBroken := true
+    if bearBos
+        slBroken := true
+    if bullBos and bearBos
+        b := close >= open ? 1 : -1
+    else if bullBos
         b := 1
-    else if not na(sl) and close < sl
+    else if bearBos
         b := -1
     [b[1], sh[1], sl[1]]
 

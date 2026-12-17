@@ -85,6 +85,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private int    htfBias;                 // 1 bullish, -1 bearish, 0 none yet
         private double htfSwingHigh = double.NaN;
         private double htfSwingLow  = double.NaN;
+        private bool   htfHighBroken;
+        private bool   htfLowBroken;
         private double drawnHtfHigh = double.NaN;
         private double drawnHtfLow  = double.NaN;
 
@@ -296,13 +298,22 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (CurrentBar < 2 * n)
                 return;
 
-            if (IsPivotHigh(n, n)) htfSwingHigh = High[n];
-            if (IsPivotLow(n, n))  htfSwingLow  = Low[n];
+            if (IsPivotHigh(n, n)) { htfSwingHigh = High[n]; htfHighBroken = false; }
+            if (IsPivotLow(n, n))  { htfSwingLow  = Low[n];  htfLowBroken  = false; }
 
-            // Bias = direction of the last 1H break of structure (close beyond a swing)
-            if (!double.IsNaN(htfSwingHigh) && Close[0] > htfSwingHigh)
+            // Bias = direction of the MOST RECENT 1H break of structure. Each swing can be
+            // broken only once, so an old broken swing high can't keep the bias bullish
+            // after a newer swing low has been broken (and vice versa).
+            bool bullBos = !double.IsNaN(htfSwingHigh) && !htfHighBroken && Close[0] > htfSwingHigh;
+            bool bearBos = !double.IsNaN(htfSwingLow)  && !htfLowBroken  && Close[0] < htfSwingLow;
+            if (bullBos) htfHighBroken = true;
+            if (bearBos) htfLowBroken  = true;
+
+            if (bullBos && bearBos)
+                htfBias = Close[0] >= Open[0] ? 1 : -1;
+            else if (bullBos)
                 htfBias = 1;
-            else if (!double.IsNaN(htfSwingLow) && Close[0] < htfSwingLow)
+            else if (bearBos)
                 htfBias = -1;
         }
 
