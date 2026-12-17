@@ -37,7 +37,7 @@ When the session low or high is closer than 15 points, the stop goes there and t
 - Optional daily loss limit and daily profit target in $.
 
 ### How each ICT idea is coded
-- **Swing high / low**: a candle whose high (low) beats the N candles on each side. The default N is 3 on 1H and 2 on 15m.
+- **Swing high / low**: a candle whose high (low) beats the N candles on each side. The default N is 1 on 1H and 2 on 15m.
 - **Liquidity sweep**: price trades through an untouched 15m swing level from the last 24 bars (6 hours), against the bias.
   The level and the "SSL/BSL sweep" label are drawn on the chart.
 - **MSS**: a 15m candle *closes* through the most recent swing within 6 bars (90 minutes) of the sweep. You can also require a
@@ -136,7 +136,7 @@ When the session low or high is closer than 15 points, the stop goes there and t
 | | Min stop (points) | 0 (off) |
 | | Max trades per day / per session | 2 / 1 |
 | | Daily loss limit / profit target $ | 0 (off) |
-| Structure | 1H swing strength | 3 |
+| Structure | 1H swing strength | 1 |
 | | 15m swing strength | 2 |
 | | Liquidity lookback | 24 bars (6 h) |
 | | Max bars from sweep to MSS | 6 (90 min) |

@@ -42,7 +42,7 @@ float  dailyLoss   = input.float(0.0, "Daily loss limit $ (0 = off)", minval = 0
 
 string G_M = "3. Market structure"
 string htfTf       = input.timeframe("60", "Bias timeframe", group = G_M)
-int    htfLen      = input.int(3, "HTF swing strength", minval = 1, maxval = 10, group = G_M)
+int    htfLen      = input.int(1, "HTF swing strength", minval = 1, maxval = 10, group = G_M)
 int    ltfLen      = input.int(2, "15m swing strength", minval = 1, maxval = 10, group = G_M)
 int    liqLook     = input.int(24, "Liquidity lookback (bars)", minval = 5, maxval = 400, group = G_M)
 int    sweepValid  = input.int(6, "Max bars from sweep to MSS", minval = 1, group = G_M)

@@ -186,7 +186,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DailyProfitTargetCurrency = 0;
 
                 // 3. Market structure
-                HtfSwingStrength      = 3;
+                HtfSwingStrength      = 1;
                 LtfSwingStrength      = 2;
                 LiquidityLookbackBars = 24;
                 SweepValidityBars     = 6;
