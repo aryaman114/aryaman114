@@ -1,0 +1,446 @@
+// =====================================================================================
+//  ICT MGC Session Bot  -  TradingView strategy (Pine Script v6)
+// -------------------------------------------------------------------------------------
+//  Same rules as the NinjaTrader version:
+//    1) 1H bias from the last break of a 1H swing high or low
+//    2) 5m liquidity sweep against the bias
+//    3) Market structure shift (close through the last 5m swing)
+//    4) Limit entry at the FVG, or at the breaker if there is no FVG
+//    Stop  : 15 points or the session low/high, whichever is the smaller loss
+//    Target: 12 points
+//    Max 1 trade in Asia and 1 in New York, at most 2 a day
+//  Use on MGC1! (or COMEX_MINI:MGC1!) on a 5-minute chart.
+//  Change any rule or color from the Settings panel.
+//  For automation, create an alert with "alert() function calls only" and send it to a
+//  webhook bridge (TradersPost, PickMyTrade, CrossTrade ...). Adjust the JSON for your bridge.
+//
+//  DISCLAIMER: For education and research. Futures trading carries substantial risk.
+// =====================================================================================
+//@version=6
+strategy("ICT MGC Session Bot", shorttitle = "ICT MGC", overlay = true, initial_capital = 50000, default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 0, max_bars_back = 500, max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
+
+// ───────────────────────────── Inputs ─────────────────────────────
+string G_S = "1. Sessions"
+string TZ          = input.string("America/New_York", "Time zone", group = G_S)
+bool   useAsia     = input.bool(true, "Asia", group = G_S, inline = "as")
+string asiaSess    = input.session("2000-0000", "", group = G_S, inline = "as")
+bool   useNY       = input.bool(true, "New York", group = G_S, inline = "ny")
+string nySess      = input.session("0830-1100", "", group = G_S, inline = "ny")
+bool   useFlat     = input.bool(true, "Prop-firm flatten", group = G_S, inline = "fl")
+string flatSess    = input.session("1650-1800", "", group = G_S, inline = "fl")
+bool   closeAtEnd  = input.bool(false, "Close open trade when its session ends", group = G_S)
+
+string G_R = "2. Risk / prop firm"
+int    qty         = input.int(1, "Contracts", minval = 1, group = G_R)
+float  maxStopPts  = input.float(15.0, "Max stop (points)", minval = 0.1, step = 0.5, group = G_R, tooltip = "The stop is this OR the session low/high, whichever is the smaller loss")
+float  tgtPts      = input.float(12.0, "Target (points)", minval = 0.1, step = 0.5, group = G_R)
+int    bufTicks    = input.int(0, "Stop buffer beyond session H/L (ticks)", minval = 0, group = G_R)
+float  minStopPts  = input.float(0.0, "Min stop (points, 0 = off)", minval = 0, group = G_R)
+int    maxPerDay   = input.int(2, "Max trades per day", minval = 1, group = G_R)
+int    maxPerSess  = input.int(1, "Max trades per session", minval = 1, group = G_R)
+float  dailyLoss   = input.float(0.0, "Daily loss limit $ (0 = off)", minval = 0, group = G_R)
+
+string G_M = "3. Market structure"
+string htfTf       = input.timeframe("60", "Bias timeframe", group = G_M)
+int    htfLen      = input.int(3, "HTF swing strength", minval = 1, maxval = 10, group = G_M)
+int    ltfLen      = input.int(2, "5m swing strength", minval = 1, maxval = 10, group = G_M)
+int    liqLook     = input.int(72, "Liquidity lookback (bars)", minval = 5, maxval = 400, group = G_M)
+int    sweepValid  = input.int(12, "Max bars from sweep to MSS", minval = 1, group = G_M)
+float  minBody     = input.float(0.0, "Min MSS candle body (points)", minval = 0, group = G_M)
+
+string G_E = "4. Entry"
+string entryModel  = input.string("FVG then Breaker", "Entry model", options = ["FVG then Breaker", "FVG only", "Breaker only"], group = G_E)
+string entryLvl    = input.string("Edge", "Entry level in zone", options = ["Edge", "Midpoint (CE)"], group = G_E)
+float  minFvg      = input.float(0.5, "Min FVG size (points)", minval = 0, step = 0.1, group = G_E)
+int    expiryBars  = input.int(12, "Cancel unfilled entry after (bars)", minval = 1, group = G_E)
+bool   cancelIfTp  = input.bool(true, "Cancel if target hit before fill", group = G_E)
+
+string G_D = "5. Chart"
+bool   showDraw    = input.bool(true, "Show setup drawings", group = G_D)
+bool   showSess    = input.bool(true, "Show session boxes", group = G_D)
+bool   showHtf     = input.bool(true, "Show 1H swing levels", group = G_D)
+bool   showDash    = input.bool(true, "Show dashboard", group = G_D)
+color  bullCol     = input.color(color.new(color.blue, 0), "Bullish zone", group = G_D, inline = "c1")
+color  bearCol     = input.color(color.new(color.orange, 0), "Bearish zone", group = G_D, inline = "c1")
+color  entryCol    = input.color(color.new(color.blue, 0), "Entry", group = G_D, inline = "c2")
+color  stopCol     = input.color(color.new(color.red, 0), "Stop", group = G_D, inline = "c2")
+color  tgtCol      = input.color(color.new(color.green, 0), "Target", group = G_D, inline = "c2")
+color  liqCol      = input.color(color.new(color.fuchsia, 0), "Liquidity", group = G_D, inline = "c3")
+color  mssCol      = input.color(color.new(color.gray, 0), "MSS / HTF", group = G_D, inline = "c3")
+color  sessCol     = input.color(color.new(color.gray, 0), "Session", group = G_D, inline = "c3")
+
+string G_A = "6. Automation alerts"
+bool   alertsOn    = input.bool(true, "Send JSON alerts (order / cancel / flatten)", group = G_A)
+string alertTicker = input.string("MGC1!", "Ticker in alert JSON", group = G_A)
+
+// ───────────────────────────── Types ─────────────────────────────
+type Setup
+    int    state = 0        // 0 idle, 1 swept, 2 pending limit, 3 in trade
+    int    dir = 0          // 1 long, -1 short
+    int    sweepBar
+    float  sweepExt
+    int    legBar
+    int    mssSwBar
+    float  mssLvl
+    string zName = ""
+    float  zTop
+    float  zBot
+    int    zBar
+    float  entry
+    float  stop
+    float  target
+    string stopNote = ""
+    int    oBar
+    int    ctAtOrder = 0
+    box    zBox
+    box    tpBox
+    box    slBox
+    line   eLine
+    label  eLbl
+    label  sLbl
+    label  tLbl
+
+var Setup S = Setup.new()
+
+// ───────────────────────────── 1H bias (no repaint) ─────────────────────────────
+htfCalc() =>
+    float ph = ta.pivothigh(high, htfLen, htfLen)
+    float pl = ta.pivotlow(low, htfLen, htfLen)
+    var float sh = na
+    var float sl = na
+    var int b = 0
+    if not na(ph)
+        sh := ph
+    if not na(pl)
+        sl := pl
+    if not na(sh) and close > sh
+        b := 1
+    else if not na(sl) and close < sl
+        b := -1
+    [b[1], sh[1], sl[1]]
+
+[htfBiasRaw, htfSH, htfSL] = request.security(syminfo.tickerid, htfTf, htfCalc(), lookahead = barmerge.lookahead_on)
+int htfBias = nz(htfBiasRaw)
+
+plot(showHtf ? htfSH : na, "1H swing high", color.new(mssCol, 30), 1, plot.style_linebr)
+plot(showHtf ? htfSL : na, "1H swing low", color.new(mssCol, 30), 1, plot.style_linebr)
+
+// ───────────────────────────── Trading day / sessions ─────────────────────────────
+var int   tradesDay = 0
+var int   tradesSess = 0
+var float pnlDay = 0.0
+var bool  dayLocked = false
+if timeframe.change("D")
+    tradesDay := 0
+    pnlDay := 0.0
+    dayLocked := false
+
+bool inAsia = useAsia and not na(time(timeframe.period, asiaSess, TZ))
+bool inNY   = useNY and not na(time(timeframe.period, nySess, TZ))
+bool inFlat = useFlat and not na(time(timeframe.period, flatSess, TZ))
+int  sess   = inAsia ? 1 : inNY ? 2 : 0
+int  prevSess = nz(sess[1])
+bool sessStarted = sess != 0 and sess != prevSess
+bool sessEnded   = prevSess != 0 and sess != prevSess
+
+var float sHi = na
+var float sLo = na
+var box   sessBox = na
+if sessStarted
+    sHi := high
+    sLo := low
+    tradesSess := 0
+    if showSess
+        sessBox := box.new(bar_index, high, bar_index, low, border_color = color.new(sessCol, 50), bgcolor = color.new(sessCol, 92), text = sess == 1 ? "ASIA" : "NEW YORK", text_size = size.small, text_color = sessCol, text_halign = text.align_left, text_valign = text.align_top)
+else if sess != 0
+    sHi := math.max(sHi, high)
+    sLo := math.min(sLo, low)
+if sess != 0 and showSess and not na(sessBox)
+    sessBox.set_top(sHi)
+    sessBox.set_bottom(sLo)
+    sessBox.set_right(bar_index)
+
+// ───────────────────────────── 5m swings and liquidity ─────────────────────────────
+float ph5 = ta.pivothigh(high, ltfLen, ltfLen)
+float pl5 = ta.pivotlow(low, ltfLen, ltfLen)
+
+var array<float> hiP = array.new<float>()
+var array<int>   hiB = array.new<int>()
+var array<bool>  hiS = array.new<bool>()
+var array<float> loP = array.new<float>()
+var array<int>   loB = array.new<int>()
+var array<bool>  loS = array.new<bool>()
+
+if not na(ph5)
+    hiP.push(ph5)
+    hiB.push(bar_index - ltfLen)
+    hiS.push(false)
+if not na(pl5)
+    loP.push(pl5)
+    loB.push(bar_index - ltfLen)
+    loS.push(false)
+if hiP.size() > 200
+    hiP.shift()
+    hiB.shift()
+    hiS.shift()
+if loP.size() > 200
+    loP.shift()
+    loB.shift()
+    loS.shift()
+
+// liquidity taken by this bar (the most extreme level within the lookback)
+float sweptHi = na
+int   sweptHiBar = na
+float sweptLo = na
+int   sweptLoBar = na
+if hiP.size() > 0
+    for i = 0 to hiP.size() - 1
+        if not hiS.get(i) and hiB.get(i) < bar_index and high > hiP.get(i)
+            hiS.set(i, true)
+            if bar_index - hiB.get(i) <= liqLook and (na(sweptHi) or hiP.get(i) > sweptHi)
+                sweptHi := hiP.get(i)
+                sweptHiBar := hiB.get(i)
+if loP.size() > 0
+    for i = 0 to loP.size() - 1
+        if not loS.get(i) and loB.get(i) < bar_index and low < loP.get(i)
+            loS.set(i, true)
+            if bar_index - loB.get(i) <= liqLook and (na(sweptLo) or loP.get(i) < sweptLo)
+                sweptLo := loP.get(i)
+                sweptLoBar := loB.get(i)
+
+// ───────────────────────────── Helpers ─────────────────────────────
+fmt(float v) => str.tostring(v, format.mintick)
+
+orderJson(int d, float e, float s, float t) =>
+    '{"ticker":"' + alertTicker + '","action":"' + (d == 1 ? "buy" : "sell") + '","orderType":"limit","limitPrice":' + fmt(e) + ',"quantity":' + str.tostring(qty) + ',"stopLoss":{"type":"stop","stopPrice":' + fmt(s) + '},"takeProfit":{"limitPrice":' + fmt(t) + '}}'
+
+cancelJson() =>
+    '{"ticker":"' + alertTicker + '","action":"cancel"}'
+
+exitJson() =>
+    '{"ticker":"' + alertTicker + '","action":"exit"}'
+
+entryFromZone(float top, float bot, int d) =>
+    float raw = entryLvl == "Midpoint (CE)" ? (top + bot) / 2 : d == 1 ? top : bot
+    math.round_to_mintick(raw)
+
+// Cancel a working limit (if any), clean the drawings and go back to idle
+resetSetup(Setup st, string why) =>
+    if st.state == 2
+        strategy.cancel(st.dir == 1 ? "L" : "S")
+        strategy.cancel(st.dir == 1 ? "LX" : "SX")
+        if alertsOn
+            alert(cancelJson(), alert.freq_all)
+        st.tpBox.delete()
+        st.slBox.delete()
+        st.eLine.delete()
+        st.eLbl.delete()
+        st.sLbl.delete()
+        st.tLbl.delete()
+    if showDraw and why != ""
+        label.new(bar_index, st.dir == 1 ? low : high, "x " + why, style = st.dir == 1 ? label.style_label_up : label.style_label_down, color = color.new(color.gray, 100), textcolor = color.gray, size = size.tiny)
+    st.state := 0
+
+// FVG in the displacement leg, else the breaker candle at the swing that started the leg into the sweep
+findZone(Setup st) =>
+    bool   found = false
+    string nm = ""
+    float  zt = na
+    float  zb = na
+    int    zbar = na
+    float  en = na
+    bool   bull = st.dir == 1
+    if entryModel != "Breaker only"
+        int maxI = bar_index - st.sweepBar - 1
+        if maxI >= 0
+            for i = 0 to maxI
+                float top = bull ? low[i] : low[i + 2]
+                float bot = bull ? high[i + 2] : high[i]
+                if top - bot > 0 and top - bot >= minFvg
+                    float e = entryFromZone(top, bot, st.dir)
+                    bool ok = bull ? e < close : e > close
+                    if ok and i > 0
+                        for j = 0 to i - 1
+                            if bull ? low[j] <= e : high[j] >= e
+                                ok := false
+                                break
+                    if ok
+                        found := true
+                        nm := "FVG"
+                        zt := top
+                        zb := bot
+                        zbar := bar_index - i - 2
+                        en := e
+                        break
+    if not found and entryModel != "FVG only"
+        int b0 = bar_index - st.legBar
+        for k = 0 to 5
+            int b = b0 + k
+            if b > 450
+                break
+            bool candle = bull ? close[b] > open[b] : close[b] < open[b]
+            if candle
+                float e = entryFromZone(high[b], low[b], st.dir)
+                if bull ? e < close : e > close
+                    found := true
+                    nm := "Breaker"
+                    zt := high[b]
+                    zb := low[b]
+                    zbar := bar_index - b
+                    en := e
+                break
+    [found, nm, zt, zb, zbar, en]
+
+// ───────────────────────────── Fill / exit tracking ─────────────────────────────
+if S.state == 2
+    if strategy.opentrades > 0 or strategy.closedtrades > S.ctAtOrder
+        S.state := 3
+        tradesDay += 1
+        tradesSess += 1
+
+if S.state == 3 and strategy.position_size == 0
+    float pnl = 0.0
+    if strategy.closedtrades > S.ctAtOrder
+        for i = S.ctAtOrder to strategy.closedtrades - 1
+            pnl += strategy.closedtrades.profit(i)
+    pnlDay += pnl
+    if dailyLoss > 0 and pnlDay <= -dailyLoss
+        dayLocked := true
+    if showDraw
+        bool win = pnl >= 0
+        label.new(bar_index, (win == (S.dir == 1)) ? high : low, (win ? "+$" : "-$") + str.tostring(math.abs(pnl), "#"), style = (win == (S.dir == 1)) ? label.style_label_down : label.style_label_up, color = win ? tgtCol : stopCol, textcolor = color.white, size = size.small)
+    S.state := 0
+
+// ───────────────────────────── Session end / prop flatten ─────────────────────────────
+if sessEnded
+    if S.state == 1 or S.state == 2
+        resetSetup(S, "Session over")
+    if closeAtEnd and strategy.position_size != 0
+        strategy.close_all(comment = "Session end")
+        if alertsOn
+            alert(exitJson(), alert.freq_all)
+
+if inFlat
+    if strategy.position_size != 0
+        strategy.close_all(comment = "Prop flatten")
+        if alertsOn
+            alert(exitJson(), alert.freq_all)
+    if S.state == 1 or S.state == 2
+        resetSetup(S, "Flatten time")
+
+// ───────────────────────────── Setup state machine ─────────────────────────────
+bool canStart = sess != 0 and htfBias != 0 and not dayLocked and not inFlat and tradesDay < maxPerDay and tradesSess < maxPerSess and strategy.position_size == 0 and strategy.opentrades == 0
+
+// Step 2: liquidity sweep against the bias
+if S.state == 0 and canStart
+    bool  bull = htfBias == 1
+    float lvl = bull ? sweptLo : sweptHi
+    int   lvlBar = bull ? sweptLoBar : sweptHiBar
+    int   nLeg = bull ? hiP.size() : loP.size()
+    if not na(lvl) and nLeg > 0
+        S.dir := htfBias
+        S.state := 1
+        S.sweepBar := bar_index
+        S.sweepExt := bull ? low : high
+        S.legBar := bull ? hiB.last() : loB.last()
+        S.mssSwBar := S.legBar
+        S.mssLvl := bull ? hiP.last() : loP.last()
+        if showDraw
+            line.new(lvlBar, lvl, bar_index, lvl, color = liqCol, style = line.style_dashed, width = 2)
+            label.new(bar_index, lvl, bull ? "SSL sweep" : "BSL sweep", style = bull ? label.style_label_up : label.style_label_down, color = color.new(liqCol, 100), textcolor = liqCol, size = size.small)
+
+// Step 3: MSS, then Step 4: zone, then Step 5: order
+if S.state == 1
+    bool bull = S.dir == 1
+    if htfBias != S.dir
+        resetSetup(S, "Bias changed")
+    else
+        S.sweepExt := bull ? math.min(S.sweepExt, low) : math.max(S.sweepExt, high)
+        int lastB = bull ? (hiB.size() > 0 ? hiB.last() : na) : (loB.size() > 0 ? loB.last() : na)
+        if not na(lastB) and lastB > S.mssSwBar
+            S.mssSwBar := lastB
+            S.mssLvl := bull ? hiP.last() : loP.last()
+        bool broke = bull ? close > S.mssLvl : close < S.mssLvl
+        if broke and math.abs(close - open) >= minBody
+            if showDraw
+                line.new(S.mssSwBar, S.mssLvl, bar_index, S.mssLvl, color = mssCol, width = 2)
+                label.new(math.round((S.mssSwBar + bar_index) / 2), S.mssLvl, "MSS", style = bull ? label.style_label_down : label.style_label_up, color = color.new(mssCol, 100), textcolor = mssCol, size = size.small)
+            [found, nm, zt, zb, zbar, en] = findZone(S)
+            if not found
+                resetSetup(S, "MSS, no FVG or breaker")
+            else
+                float buf = bufTicks * syminfo.mintick
+                float structural = bull ? sLo - buf : sHi + buf
+                float sDist = bull ? en - structural : structural - en
+                bool useStruct = sDist > 0 and sDist <= maxStopPts
+                float stopDist = useStruct ? sDist : maxStopPts
+                if minStopPts > 0 and stopDist < minStopPts
+                    resetSetup(S, "Stop below minimum")
+                else
+                    S.zName := nm
+                    S.zTop := zt
+                    S.zBot := zb
+                    S.zBar := zbar
+                    S.entry := en
+                    S.stop := math.round_to_mintick(bull ? en - stopDist : en + stopDist)
+                    S.target := math.round_to_mintick(bull ? en + tgtPts : en - tgtPts)
+                    S.stopNote := useStruct ? (bull ? "session low" : "session high") : str.tostring(maxStopPts) + " pts"
+                    S.oBar := bar_index
+                    S.ctAtOrder := strategy.closedtrades
+                    S.state := 2
+                    string id = bull ? "L" : "S"
+                    strategy.entry(id, bull ? strategy.long : strategy.short, qty = qty, limit = S.entry, comment = (bull ? "Buy " : "Sell ") + nm)
+                    strategy.exit(id + "X", from_entry = id, stop = S.stop, limit = S.target, comment_loss = "SL", comment_profit = "TP")
+                    if alertsOn
+                        alert(orderJson(S.dir, S.entry, S.stop, S.target), alert.freq_all)
+                    if showDraw
+                        color zc = bull ? bullCol : bearCol
+                        float pv = syminfo.pointvalue * qty
+                        S.zBox := box.new(S.zBar, S.zTop, bar_index, S.zBot, border_color = zc, bgcolor = color.new(zc, 75), text = nm, text_color = zc, text_size = size.small, text_halign = text.align_left)
+                        S.tpBox := box.new(bar_index, S.entry, bar_index + 1, S.target, border_color = color.new(tgtCol, 60), bgcolor = color.new(tgtCol, 85))
+                        S.slBox := box.new(bar_index, S.entry, bar_index + 1, S.stop, border_color = color.new(stopCol, 60), bgcolor = color.new(stopCol, 85))
+                        S.eLine := line.new(bar_index, S.entry, bar_index + 1, S.entry, color = entryCol, width = 2)
+                        S.eLbl := label.new(bar_index + 1, S.entry, (bull ? "BUY " : "SELL ") + fmt(S.entry), style = label.style_label_left, color = color.new(entryCol, 20), textcolor = color.white, size = size.small)
+                        S.sLbl := label.new(bar_index + 1, S.stop, "SL " + fmt(S.stop) + "  -$" + str.tostring(math.abs(S.entry - S.stop) * pv, "#") + " (" + S.stopNote + ")", style = label.style_label_left, color = color.new(stopCol, 20), textcolor = color.white, size = size.small)
+                        S.tLbl := label.new(bar_index + 1, S.target, "TP " + fmt(S.target) + "  +$" + str.tostring(math.abs(S.target - S.entry) * pv, "#"), style = label.style_label_left, color = color.new(tgtCol, 20), textcolor = color.white, size = size.small)
+        else if bar_index - S.sweepBar >= sweepValid
+            resetSetup(S, "No MSS in time")
+
+// Pending limit: expiry and invalidation
+if S.state == 2 and bar_index > S.oBar
+    string why = ""
+    if bar_index - S.oBar >= expiryBars
+        why := "Entry expired"
+    else if cancelIfTp and (S.dir == 1 ? high >= S.target : low <= S.target)
+        why := "Target hit before fill"
+    if why != ""
+        resetSetup(S, why)
+
+// Extend the active drawings to the current bar
+if showDraw and (S.state == 2 or S.state == 3)
+    S.zBox.set_right(bar_index)
+    S.tpBox.set_right(bar_index + 1)
+    S.slBox.set_right(bar_index + 1)
+    S.eLine.set_x2(bar_index + 1)
+    S.eLbl.set_x(bar_index + 1)
+    S.sLbl.set_x(bar_index + 1)
+    S.tLbl.set_x(bar_index + 1)
+
+// ───────────────────────────── Dashboard ─────────────────────────────
+var table dash = table.new(position.top_right, 2, 7, bgcolor = color.new(color.black, 25), border_width = 1)
+if showDash and barstate.islast
+    string stTxt = S.state == 0 ? (dayLocked ? "Locked for the day" : "Waiting for a sweep") : S.state == 1 ? "Swept, waiting for MSS" : S.state == 2 ? "Limit working (" + S.zName + ")" : "In trade"
+    table.cell(dash, 0, 0, "ICT MGC Session Bot", text_color = color.white, text_size = size.small)
+    table.cell(dash, 1, 0, timeframe.period == "5" ? "" : "Use a 5m chart!", text_color = color.yellow, text_size = size.small)
+    table.cell(dash, 0, 1, "1H bias", text_color = color.white, text_size = size.small)
+    table.cell(dash, 1, 1, htfBias == 1 ? "BULLISH" : htfBias == -1 ? "BEARISH" : "none", text_color = htfBias == 1 ? color.lime : htfBias == -1 ? color.red : color.gray, text_size = size.small)
+    table.cell(dash, 0, 2, "Session", text_color = color.white, text_size = size.small)
+    table.cell(dash, 1, 2, sess == 1 ? "Asia" : sess == 2 ? "New York" : "out of session", text_color = color.white, text_size = size.small)
+    table.cell(dash, 0, 3, "Trades today", text_color = color.white, text_size = size.small)
+    table.cell(dash, 1, 3, str.tostring(tradesDay) + " / " + str.tostring(maxPerDay), text_color = color.white, text_size = size.small)
+    table.cell(dash, 0, 4, "Day P&L", text_color = color.white, text_size = size.small)
+    table.cell(dash, 1, 4, (pnlDay >= 0 ? "+$" : "-$") + str.tostring(math.abs(pnlDay), "#"), text_color = pnlDay >= 0 ? color.lime : color.red, text_size = size.small)
+    table.cell(dash, 0, 5, "State", text_color = color.white, text_size = size.small)
+    table.cell(dash, 1, 5, stTxt, text_color = color.white, text_size = size.small)
+    table.cell(dash, 0, 6, "Stop / Target", text_color = color.white, text_size = size.small)
+    table.cell(dash, 1, 6, "min(" + str.tostring(maxStopPts) + " pts, session H/L) / " + str.tostring(tgtPts) + " pts", text_color = color.white, text_size = size.small)
