@@ -6,8 +6,8 @@
 //    2) 15m liquidity sweep against the bias
 //    3) Market structure shift (close through the last 15m swing)
 //    4) Limit entry at the FVG, or at the breaker if there is no FVG
-//    Stop  : 12 points or the session low/high, whichever is the smaller loss
-//    Target: 12 points
+//    Stop  : 15 points or the session low/high, whichever is the smaller loss
+//    Target: 15 points
 //    Max 1 trade in Asia and 1 in New York, at most 2 a day
 //  Use on MGC1! (or COMEX_MINI:MGC1!) on a 15-minute chart.
 //  Change any rule or color from the Settings panel.
@@ -32,8 +32,8 @@ bool   closeAtEnd  = input.bool(false, "Close open trade when its session ends",
 
 string G_R = "2. Risk / prop firm"
 int    qty         = input.int(1, "Contracts", minval = 1, group = G_R)
-float  maxStopPts  = input.float(12.0, "Max stop (points)", minval = 0.1, step = 0.5, group = G_R, tooltip = "The stop is this OR the session low/high, whichever is the smaller loss")
-float  tgtPts      = input.float(12.0, "Target (points)", minval = 0.1, step = 0.5, group = G_R)
+float  maxStopPts  = input.float(15.0, "Max stop (points)", minval = 0.1, step = 0.5, group = G_R, tooltip = "The stop is this OR the session low/high, whichever is the smaller loss")
+float  tgtPts      = input.float(15.0, "Target (points)", minval = 0.1, step = 0.5, group = G_R)
 int    bufTicks    = input.int(0, "Stop buffer beyond session H/L (ticks)", minval = 0, group = G_R)
 float  minStopPts  = input.float(0.0, "Min stop (points, 0 = off)", minval = 0, group = G_R)
 int    maxPerDay   = input.int(2, "Max trades per day", minval = 1, group = G_R)

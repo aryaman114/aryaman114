@@ -9,8 +9,8 @@
 //               3) Market structure shift (MSS): a 15m close through the last swing
 //               4) Entry on a limit order at the FVG left by the displacement, or at the
 //                  breaker block if there is no FVG
-//  Risk       : Stop = 12 points OR the session low/high, whichever is the SMALLER loss
-//               Target = 12 points
+//  Risk       : Stop = 15 points OR the session low/high, whichever is the SMALLER loss
+//               Target = 15 points
 //  Limits     : At most 1 trade in the Asia session and 1 in the New York session.
 //               At most 2 trades per trading day (the CME day starts at 18:00 New York time).
 //  Chart      : Draws everything: session boxes, 1H levels, the sweep, the MSS,
@@ -177,8 +177,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 // 2. Risk / prop firm
                 Contracts            = 1;
-                MaxStopPoints       = 12;
-                TargetPoints        = 12;
+                MaxStopPoints       = 15;
+                TargetPoints        = 15;
                 StopBufferTicks     = 0;
                 MinStopPoints       = 0;
                 MaxTradesPerDay     = 2;
@@ -714,7 +714,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             entryPrice   = entry;
         }
 
-        // Step 5: risk. The stop is 12 points or the session low/high, whichever is the smaller loss.
+        // Step 5: risk. The stop is 15 points or the session low/high, whichever is the smaller loss.
         private void PlaceEntry()
         {
             bool bull = direction == 1;
