@@ -29,7 +29,7 @@ When the session low or high is closer than 15 points, the stop goes there and t
 
 ### Trade limits
 - **Asia session**: 20:00 to 00:00 New York time. At most 1 trade.
-- **New York session**: 08:30 to 11:00 New York time. At most 1 trade.
+- **New York session**: 07:00 to 10:30 New York time. At most 1 trade.
 - **At most 2 trades per trading day.** The CME trading day starts at 18:00 New York time, so the Asia session
   and the New York morning that follows it count as the same day.
 - Only a **filled** trade counts. If the limit order is never filled, the bot can look for another setup in the same session.
@@ -122,7 +122,7 @@ When the session low or high is closer than 15 points, the stop goes there and t
 | Group | Setting | Default |
 |---|---|---|
 | Sessions | Asia | 20:00 to 00:00 NY time, on |
-| | New York | 08:30 to 11:00 NY time, on |
+| | New York | 07:00 to 10:30 NY time, on |
 | | Prop flatten | 16:50, on |
 | | Close open trade at session end | off |
 | Risk | Contracts | 1 |

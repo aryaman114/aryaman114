@@ -168,8 +168,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AsiaStart      = 2000;
                 AsiaEnd        = 0;
                 TradeNewYork   = true;
-                NewYorkStart   = 830;
-                NewYorkEnd     = 1100;
+                NewYorkStart   = 700;
+                NewYorkEnd     = 1030;
                 CloseAtSessionEnd = false;
                 UseFlattenTime = true;
                 FlattenTime    = 1650;
