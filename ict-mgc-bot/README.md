@@ -18,14 +18,28 @@ It works long and short, and takes **at most 2 trades a day: one in the Asia ses
 | Step | Timeframe | Long (buy) | Short (sell) |
 |---|---|---|---|
 | 1. Bias | **1H** | The most recent 1H break of structure was a close above a swing high → **bullish** | The most recent 1H break of structure was a close below a swing low → **bearish** |
-| 2. Liquidity sweep | **15m** | Price trades **below** a prior 15m swing low (sell-side liquidity) | Price trades **above** a prior 15m swing high (buy-side liquidity) |
+| 2. Liquidity sweep | **15m** | Price trades **below** a key low: previous day, Asia, London or previous New York session low (sell-side liquidity) | Price trades **above** a key high (buy-side liquidity) |
 | 3. Reversal / MSS | 15m | A candle **closes above** the last 15m swing high | A candle **closes below** the last 15m swing low |
 | 4. Entry | 15m | Limit buy at the **bullish FVG** from the displacement. If there is no FVG, at the **bullish breaker** | Limit sell at the **bearish FVG**, else the **bearish breaker** |
-| 5. Stop loss | — | **15 points** or the **session low**, whichever is the smaller loss | **15 points** or the **session high**, whichever is the smaller loss |
+| 5. Stop loss | — | **15 points** or **1 point below the session low**, whichever is the smaller loss (at least 4 points) | **15 points** or **1 point above the session high**, whichever is the smaller loss (at least 4 points) |
 | 6. Target | — | **+15 points** | **−15 points** |
 
 On MGC 1 point = $10 per contract, so the maximum stop is **$150** and the target is **$150** per contract.
 When the session low or high is closer than 15 points, the stop goes there and the risk is smaller.
+Once a trade is **10 points in profit**, the stop moves to **breakeven** (entry + 2 ticks).
+
+### Improvements (filters for better trades)
+| Improvement | Default | What it does |
+|---|---|---|
+| **Key liquidity only** | on | A sweep only counts if it takes a level that matters: **PDH/PDL** (previous day high/low), the **Asia** high/low, the **London** high/low (02:00–05:00) or the **previous New York session** high/low. Any small 15m swing no longer triggers a setup. The levels are drawn as dotted magenta lines. *Liquidity to sweep* = `SwingPoints` or `Both` brings back the old behaviour. |
+| **Breakeven stop** | 10 points | When the trade has moved 10 points in your favour, the stop moves to entry + 2 ticks, so a winning trade can't turn into a full loss. `0` = off. |
+| **Stop buffer** | 10 ticks (1 point) | The stop sits 1 point past the session low/high instead of exactly on it, so a 1-tick wick doesn't stop you out. |
+| **Minimum stop** | 4 points | If the session low/high stop would be tighter than 4 points, it is **widened** to 4. Very tight stops get hit by normal 15m noise. |
+| **News filter** | 08:15–08:45 | No new entries, and any working entry order is cancelled, around the 08:30 releases (CPI, NFP, claims). It is checked on the 15m candle close time. |
+| **Displacement** | MSS body ≥ 2 points, FVG ≥ 1 point | Skips weak structure breaks and tiny gaps. |
+
+With key levels only you get **fewer trades**, but each one is a cleaner ICT setup. If the backtest shows too few trades,
+set *Liquidity to sweep* to `Both`.
 
 ### Trade limits
 - **Asia session**: 20:00 to 00:00 New York time. At most 1 trade.
@@ -38,12 +52,13 @@ When the session low or high is closer than 15 points, the stop goes there and t
 
 ### How each ICT idea is coded
 - **Swing high / low**: a candle whose high (low) beats the N candles on each side. The default N is 1 on 1H and 2 on 15m.
-- **Liquidity sweep**: price trades through an untouched 15m swing level from the last 24 bars (6 hours), against the bias.
-  The level and the "SSL/BSL sweep" label are drawn on the chart.
+- **Liquidity sweep**: price trades through an untouched key level (PDH/PDL, Asia, London or previous New York high/low),
+  against the bias. Each level can be swept once. With *SwingPoints* or *Both*, any untouched 15m swing from the last
+  24 bars (6 hours) also counts. The level and a "PDL sweep" / "Asia high sweep" style label are drawn on the chart.
 - **MSS**: a 15m candle *closes* through the most recent swing within 6 bars (90 minutes) of the sweep. You can also require a
   minimum body size for displacement.
 - **FVG**: a 3-candle gap in the move away from the sweep (candle 1 high < candle 3 low for a bullish gap). The default
-  minimum size is 0.5 points. The bot uses the newest FVG that price hasn't traded back into yet.
+  minimum size is 1 point. The bot uses the newest FVG that price hasn't traded back into yet.
 - **Breaker block**: the last up-close candle (for longs) or down-close candle (for shorts) at the swing that price ran from
   into the sweep. The MSS has broken through it, so it flips to support (or resistance).
 - **Entry level**:
@@ -59,6 +74,7 @@ When the session low or high is closer than 15 points, the stop goes there and t
 
 - Grey **session boxes** for Asia and New York, which show the session high and low used for the stop
 - Dotted **1H swing high and low** lines, the levels that set the bias
+- Dotted magenta **key liquidity levels** (PDH, PDL, Asia high/low, London high/low, NY high/low), extended until they are swept
 - A magenta dashed line at the **swept liquidity**, with a triangle on the sweep candle
 - A grey **MSS** line from the broken swing to the break candle
 - A blue (bullish) or orange (bearish) **FVG or Breaker** box
@@ -132,26 +148,33 @@ When the session low or high is closer than 15 points, the stop goes there and t
 | Risk | Contracts | 1 |
 | | Max stop (points) | 15 |
 | | Target (points) | 15 |
-| | Stop buffer beyond session H/L | 0 ticks |
-| | Min stop (points) | 0 (off) |
+| | Stop buffer beyond session H/L | 10 ticks (1 point) |
+| | Min stop (points, widens the stop) | 4 |
+| | Breakeven after / offset | 10 points / 2 ticks |
 | | Max trades per day / per session | 2 / 1 |
 | | Daily loss limit / profit target $ | 0 (off) |
 | Structure | 1H swing strength | 1 |
 | | 15m swing strength | 2 |
 | | Liquidity lookback | 24 bars (6 h) |
 | | Max bars from sweep to MSS | 6 (90 min) |
-| | Min MSS candle body | 0 points |
+| | Min MSS candle body | 2 points |
 | Entry | Entry model | FVG then Breaker |
 | | Small FVG threshold | 3 points (smaller FVG = enter on first touch) |
 | | Entry level for larger FVG | Midpoint (CE) |
 | | Entry level for breaker | Edge |
-| | Min FVG size | 0.5 points |
+| | Min FVG size | 1 point |
 | | Cancel unfilled after | 6 bars (90 min) |
 | | Cancel if target hit before fill | on |
+| Filters | Liquidity to sweep | KeyLevels |
+| | London range | 02:00–05:00 |
+| | News filter | on, 08:15–08:45 |
+| | Show key liquidity levels | on |
 
 ## Notes and limitations
 - ICT concepts are partly discretionary. This code is one precise, testable version of them. Change the
   swing strength, FVG size and timing windows to match how *you* read the chart, and compare the results in the backtest.
-- The stop rule follows your spec exactly: `min(15 points, distance to the session low or high)`. When the session extreme
-  is very close, the stop can be tight. Use *Stop buffer* or *Min stop* if you want more room.
+- The stop rule is `min(15 points, distance to the session low/high + 1 point buffer)`, widened to at least 4 points.
+  Set *Stop buffer* and *Min stop* to 0 for the original rule: exactly the session low/high.
+- In TradingView the breakeven move sends an `update_stop` alert. Your webhook bridge has to support moving the stop,
+  otherwise the broker-side stop stays where it was. In NinjaTrader the stop order itself is moved.
 - In NinjaTrader all times use New York time, whatever time zone your PC is set to.
