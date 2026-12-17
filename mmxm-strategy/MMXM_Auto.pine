@@ -36,7 +36,7 @@ htfManual  = input.timeframe("240", "Manual HTF", group = G_HTF)
 pdType     = input.string("FVG + Order Block", "PD array type", options = ["FVG", "Order Block", "FVG + Order Block"], group = G_HTF)
 requireHTF = input.bool(true, "Require SMR at HTF PD array", group = G_HTF)
 zoneTolAtr = input.float(0.25, "Zone tolerance (x ATR)", minval = 0, step = 0.05, group = G_HTF)
-showHTF    = input.bool(true, "Show HTF PD arrays", group = G_HTF)
+showHTF    = input.bool(false, "Show HTF PD arrays", group = G_HTF)
 
 G_OC = "Phase 1 – Original Consolidation"
 atrLen      = input.int(14, "ATR length", minval = 1, group = G_OC)
@@ -47,7 +47,11 @@ ocMaxAge    = input.int(10, "Breakout must happen within N bars of range", minva
 
 G_CRV = "Phase 2 – Engineering Liquidity (Curve)"
 pivLen       = input.int(3, "Swing pivot strength (bars each side)", minval = 1, group = G_CRV)
-minStages    = input.int(2, "Min curve stages (new swing extremes)", minval = 1, group = G_CRV)
+stageMode    = input.string("Re-accumulation ranges", "Stage definition", options = ["Re-accumulation ranges", "Swing extremes"], group = G_CRV,
+     tooltip = "Re-accumulation ranges = small consolidations inside the curve that price breaks in the curve direction (the boxes in the schematic).")
+minStages    = input.int(2, "Min curve stages", minval = 1, group = G_CRV)
+reLen        = input.int(5, "Re-accumulation range bars", minval = 2, group = G_CRV)
+reAtrMult    = input.float(1.5, "Re-accumulation max height (x ATR)", minval = 0.1, step = 0.1, group = G_CRV)
 maxCurveBars = input.int(200, "Max curve length (bars)", minval = 10, group = G_CRV)
 fvgMinAtr    = input.float(0.3, "Min FVG size (x ATR)", minval = 0, step = 0.05, group = G_CRV,
      tooltip = "Ignore tiny gaps. Applies to left-side FVGs and the MSS FVG.")
@@ -85,7 +89,9 @@ sessTz  = input.string("America/New_York", "Session timezone", group = G_SES)
 
 G_VIS = "Visuals"
 showDash  = input.bool(true, "Show dashboard", group = G_VIS)
-showLsFvg = input.bool(true, "Show left-side FVG boxes", group = G_VIS)
+showLsFvg = input.bool(false, "Show left-side FVG boxes", group = G_VIS)
+showExtra = input.bool(false, "Show SMR / MSS / skip labels", group = G_VIS)
+showLines = input.bool(false, "Show entry / SL / TP lines", group = G_VIS)
 keepFail  = input.bool(false, "Keep drawings of failed setups", group = G_VIS,
      tooltip = "Off = boxes/labels of setups that never produced a trade are deleted.")
 
@@ -148,6 +154,10 @@ float consHi = ta.highest(high, consLen)
 float consLo = ta.lowest(low, consLen)
 bool  isCons = (consHi - consLo) <= consAtrMult * atr
 
+float reHi = ta.highest(high, reLen)
+float reLo = ta.lowest(low, reLen)
+bool  isRe = (reHi - reLo) <= reAtrMult * atr
+
 float fvgMin = fvgMinAtr * atr
 bool bullFvg = low > high[2] and low - high[2] >= fvgMin
 bool bearFvg = high < low[2] and low[2] - high >= fvgMin
@@ -196,6 +206,16 @@ var array<box>   lsBox = array.new<box>()
 
 var box   ocBox  = na
 var label smrLbl = na
+
+// Re-accumulation / re-distribution ranges inside the curve
+var array<box> reBoxes  = array.new<box>()
+var int        reStages = 0
+var float      reHigh   = na
+var float      reLow    = na
+var int        reStart  = na
+var int        reEnd    = na
+var int        reFloor  = na
+var int        dFvgBar  = na
 
 pushFvg(float t, float b, color c) =>
     box bx = showLsFvg ? box.new(bar_index - 2, t, bar_index, b, border_color = color.new(c, 50), bgcolor = color.new(c, 80)) : na
@@ -250,6 +270,13 @@ if mState == 0
     if mState == 1
         stages   := 0
         stageExt := na
+        reStages := 0
+        reHigh   := na
+        reLow    := na
+        reStart  := na
+        reEnd    := na
+        reFloor  := bar_index
+        array.clear(reBoxes)
         array.clear(lsTop)
         array.clear(lsBot)
         array.clear(lsBox)
@@ -271,9 +298,23 @@ else if mState == 1 and mDir == 1
         if na(stageExt) or pl < stageExt
             stages   += 1
             stageExt := pl
+    // stepped ranges inside the sell-side curve
+    if not na(reHigh) and bar_index - reEnd <= ocMaxAge and close < reLow - breakAtr * atr
+        array.push(reBoxes, box.new(reStart, reHigh, reEnd, reLow, border_color = color.new(color.red, 30),
+             bgcolor = color.new(color.red, 75), text = "Re-distribution", text_size = size.tiny, text_color = color.white, text_valign = text.align_top))
+        reStages += 1
+        reFloor  := bar_index
+        reHigh   := na
+        reLow    := na
+    else if isRe and bar_index - reLen + 1 >= reFloor
+        reHigh  := reHi
+        reLow   := reLo
+        reStart := bar_index - reLen + 1
+        reEnd   := bar_index
+    int nStages = stageMode == "Swing extremes" ? stages : reStages
     // Phase 3: sweep of the last curve low at the HTF key level
     bool atKey = bullZoneOk or bullZoneOk[1] or bullZoneOk[2]
-    bool sweep = stages >= minStages and not na(lastPL) and lastPLBar >= curveStart and low < lastPL and (not requireHTF or atKey)
+    bool sweep = nStages >= minStages and not na(lastPL) and lastPLBar >= curveStart and low < lastPL and (not requireHTF or atKey)
     if sweep
         mState  := 2
         smrExt  := low
@@ -284,8 +325,9 @@ else if mState == 1 and mDir == 1
         mssLvlBar := okPH ? lastPHBar : ocEnd
         dFvgTop   := na
         dFvgBot   := na
-        smrLbl := label.new(bar_index, low, "SMR\nsweep", style = label.style_label_up, color = color.new(color.teal, 10),
-             textcolor = color.white, size = size.small)
+        if showExtra
+            smrLbl := label.new(bar_index, low, "SMR\nsweep", style = label.style_label_up, color = color.new(color.teal, 10),
+                 textcolor = color.white, size = size.small)
     else if close > ocHigh or bar_index - curveStart > maxCurveBars
         doReset := true
 
@@ -299,13 +341,15 @@ else if mState == 2 and mDir == 1
         dFvgTop := na
         dFvgBot := na
     if bullFvg and bar_index - 2 >= smrBar
+        dFvgBar := bar_index - 2
         dFvgTop := low
         dFvgBot := high[2]
     bool disp = not needDisp or (close - open) >= dispAtr * atr
     bool mss  = close > mssLvl and disp and (not needFvg or not na(dFvgTop))
     if mss
-        line.new(mssLvlBar, mssLvl, bar_index, mssLvl, color = color.teal, style = line.style_dashed, width = 2)
-        label.new(bar_index, mssLvl, "MSS ▲", style = label.style_label_lower_left, color = color(na), textcolor = color.teal, size = size.small)
+        if showExtra
+            line.new(mssLvlBar, mssLvl, bar_index, mssLvl, color = color.teal, style = line.style_dashed, width = 2)
+            label.new(bar_index, mssLvl, "MSS ▲", style = label.style_label_lower_left, color = color(na), textcolor = color.teal, size = size.small)
         // Phase 4: entry / risk
         float stopPx   = smrExt - slBufAtr * atr
         bool  useLimit = entryMode == "Limit @ MSS FVG" and not na(dFvgTop)
@@ -341,14 +385,19 @@ else if mState == 2 and mDir == 1
             tSL           := stopPx
             tTP1          := tp1
             tTP2          := tp2
-            line.new(bar_index, entryPx, bar_index + 15, entryPx, color = color.blue, width = 2)
-            line.new(bar_index, stopPx, bar_index + 15, stopPx, color = color.red, width = 2)
-            line.new(bar_index, tp2, bar_index + 15, tp2, color = color.green, width = 2)
-            if not na(tp1)
-                line.new(bar_index, tp1, bar_index + 15, tp1, color = color.green, style = line.style_dotted)
+            if not na(dFvgTop)
+                box.new(dFvgBar, dFvgTop, bar_index + 15, dFvgBot, border_color = color.new(color.teal, 0),
+                     bgcolor = color.new(color.teal, 70), text = "Entry FVG", text_size = size.tiny, text_color = color.white)
+            if showLines
+                line.new(bar_index, entryPx, bar_index + 15, entryPx, color = color.blue, width = 2)
+                line.new(bar_index, stopPx, bar_index + 15, stopPx, color = color.red, width = 2)
+                line.new(bar_index, tp2, bar_index + 15, tp2, color = color.green, width = 2)
+                if not na(tp1)
+                    line.new(bar_index, tp1, bar_index + 15, tp1, color = color.green, style = line.style_dotted)
         else
-            label.new(bar_index, high, "skip RR " + str.tostring(rr, "#.##"), style = label.style_label_down,
-                 color = color.new(color.gray, 30), textcolor = color.white, size = size.tiny)
+            if showExtra
+                label.new(bar_index, high, "skip RR " + str.tostring(rr, "#.##"), style = label.style_label_down,
+                     color = color.new(color.gray, 30), textcolor = color.white, size = size.tiny)
             doReset := true
     else if (not na(smrZone) and close < smrZone - tol) or bar_index - smrBar > mssMaxBars
         doReset := true
@@ -363,9 +412,23 @@ else if mState == 1 and mDir == -1
         if na(stageExt) or ph > stageExt
             stages   += 1
             stageExt := ph
+    // stepped ranges inside the buy-side curve
+    if not na(reHigh) and bar_index - reEnd <= ocMaxAge and close > reHigh + breakAtr * atr
+        array.push(reBoxes, box.new(reStart, reHigh, reEnd, reLow, border_color = color.new(color.blue, 30),
+             bgcolor = color.new(color.blue, 75), text = "Re-accumulation", text_size = size.tiny, text_color = color.white, text_valign = text.align_top))
+        reStages += 1
+        reFloor  := bar_index
+        reHigh   := na
+        reLow    := na
+    else if isRe and bar_index - reLen + 1 >= reFloor
+        reHigh  := reHi
+        reLow   := reLo
+        reStart := bar_index - reLen + 1
+        reEnd   := bar_index
+    int nStages = stageMode == "Swing extremes" ? stages : reStages
     // Phase 3: sweep of the last curve high at the HTF key level
     bool atKey = bearZoneOk or bearZoneOk[1] or bearZoneOk[2]
-    bool sweep = stages >= minStages and not na(lastPH) and lastPHBar >= curveStart and high > lastPH and (not requireHTF or atKey)
+    bool sweep = nStages >= minStages and not na(lastPH) and lastPHBar >= curveStart and high > lastPH and (not requireHTF or atKey)
     if sweep
         mState  := 2
         smrExt  := high
@@ -376,8 +439,9 @@ else if mState == 1 and mDir == -1
         mssLvlBar := okPL ? lastPLBar : ocEnd
         dFvgTop   := na
         dFvgBot   := na
-        smrLbl := label.new(bar_index, high, "SMR\nsweep", style = label.style_label_down, color = color.new(color.maroon, 10),
-             textcolor = color.white, size = size.small)
+        if showExtra
+            smrLbl := label.new(bar_index, high, "SMR\nsweep", style = label.style_label_down, color = color.new(color.maroon, 10),
+                 textcolor = color.white, size = size.small)
     else if close < ocLow or bar_index - curveStart > maxCurveBars
         doReset := true
 
@@ -391,13 +455,15 @@ else if mState == 2 and mDir == -1
         dFvgTop := na
         dFvgBot := na
     if bearFvg and bar_index - 2 >= smrBar
+        dFvgBar := bar_index - 2
         dFvgTop := low[2]
         dFvgBot := high
     bool disp = not needDisp or (open - close) >= dispAtr * atr
     bool mss  = close < mssLvl and disp and (not needFvg or not na(dFvgTop))
     if mss
-        line.new(mssLvlBar, mssLvl, bar_index, mssLvl, color = color.maroon, style = line.style_dashed, width = 2)
-        label.new(bar_index, mssLvl, "MSS ▼", style = label.style_label_upper_left, color = color(na), textcolor = color.maroon, size = size.small)
+        if showExtra
+            line.new(mssLvlBar, mssLvl, bar_index, mssLvl, color = color.maroon, style = line.style_dashed, width = 2)
+            label.new(bar_index, mssLvl, "MSS ▼", style = label.style_label_upper_left, color = color(na), textcolor = color.maroon, size = size.small)
         // Phase 4: entry / risk
         float stopPx   = smrExt + slBufAtr * atr
         bool  useLimit = entryMode == "Limit @ MSS FVG" and not na(dFvgTop)
@@ -433,14 +499,19 @@ else if mState == 2 and mDir == -1
             tSL           := stopPx
             tTP1          := tp1
             tTP2          := tp2
-            line.new(bar_index, entryPx, bar_index + 15, entryPx, color = color.blue, width = 2)
-            line.new(bar_index, stopPx, bar_index + 15, stopPx, color = color.red, width = 2)
-            line.new(bar_index, tp2, bar_index + 15, tp2, color = color.green, width = 2)
-            if not na(tp1)
-                line.new(bar_index, tp1, bar_index + 15, tp1, color = color.green, style = line.style_dotted)
+            if not na(dFvgTop)
+                box.new(dFvgBar, dFvgTop, bar_index + 15, dFvgBot, border_color = color.new(color.orange, 0),
+                     bgcolor = color.new(color.orange, 70), text = "Entry FVG", text_size = size.tiny, text_color = color.white)
+            if showLines
+                line.new(bar_index, entryPx, bar_index + 15, entryPx, color = color.blue, width = 2)
+                line.new(bar_index, stopPx, bar_index + 15, stopPx, color = color.red, width = 2)
+                line.new(bar_index, tp2, bar_index + 15, tp2, color = color.green, width = 2)
+                if not na(tp1)
+                    line.new(bar_index, tp1, bar_index + 15, tp1, color = color.green, style = line.style_dotted)
         else
-            label.new(bar_index, low, "skip RR " + str.tostring(rr, "#.##"), style = label.style_label_up,
-                 color = color.new(color.gray, 30), textcolor = color.white, size = size.tiny)
+            if showExtra
+                label.new(bar_index, low, "skip RR " + str.tostring(rr, "#.##"), style = label.style_label_up,
+                     color = color.new(color.gray, 30), textcolor = color.white, size = size.tiny)
             doReset := true
     else if (not na(smrZone) and close > smrZone + tol) or bar_index - smrBar > mssMaxBars
         doReset := true
@@ -485,6 +556,9 @@ if doReset
                 box bx = array.get(lsBox, i)
                 if not na(bx)
                     box.delete(bx)
+        if array.size(reBoxes) > 0
+            for i = 0 to array.size(reBoxes) - 1
+                box.delete(array.get(reBoxes, i))
         if not na(ocBox)
             box.delete(ocBox)
         if not na(smrLbl)
@@ -517,6 +591,14 @@ if doReset
     array.clear(lsTop)
     array.clear(lsBot)
     array.clear(lsBox)
+    array.clear(reBoxes)
+    reStages   := 0
+    reHigh     := na
+    reLow      := na
+    reStart    := na
+    reEnd      := na
+    reFloor    := na
+    dFvgBar    := na
 
 // ───────────────────────────── Plots / dashboard ─────────────────────────────
 pBT = plot(showHTF ? hBullTop : na, "HTF bullish PD array top", color = color.new(color.teal, 40), style = plot.style_linebr)
@@ -525,7 +607,7 @@ fill(pBT, pBB, color = color.new(color.teal, 88), title = "HTF bullish PD array"
 pST = plot(showHTF ? hBearTop : na, "HTF bearish PD array top", color = color.new(color.maroon, 40), style = plot.style_linebr)
 pSB = plot(showHTF ? hBearBot : na, "HTF bearish PD array bottom", color = color.new(color.maroon, 40), style = plot.style_linebr)
 fill(pST, pSB, color = color.new(color.maroon, 88), title = "HTF bearish PD array")
-plot(mState >= 2 ? mssLvl : na, "MSS level", color = color.new(color.orange, 0), style = plot.style_linebr)
+plot(showExtra and mState >= 2 ? mssLvl : na, "MSS level", color = color.new(color.orange, 0), style = plot.style_linebr)
 
 var table dash = table.new(position.top_right, 2, 6, bgcolor = color.new(color.black, 25), border_width = 1)
 if showDash and barstate.islast
@@ -540,7 +622,7 @@ if showDash and barstate.islast
     table.cell(dash, 0, 2, "Model", text_color = color.silver, text_size = size.small)
     table.cell(dash, 1, 2, model, text_color = mDir == 1 ? color.teal : mDir == -1 ? color.red : color.white, text_size = size.small)
     table.cell(dash, 0, 3, "Stages", text_color = color.silver, text_size = size.small)
-    table.cell(dash, 1, 3, str.tostring(stages) + " / " + str.tostring(minStages), text_color = color.white, text_size = size.small)
+    table.cell(dash, 1, 3, str.tostring(stageMode == "Swing extremes" ? stages : reStages) + " / " + str.tostring(minStages), text_color = color.white, text_size = size.small)
     table.cell(dash, 0, 4, "OC range", text_color = color.silver, text_size = size.small)
     table.cell(dash, 1, 4, fnum(ocLow) + " – " + fnum(ocHigh), text_color = color.white, text_size = size.small)
     table.cell(dash, 0, 5, "Entry / SL / TP", text_color = color.silver, text_size = size.small)
