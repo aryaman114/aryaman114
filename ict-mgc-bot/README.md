@@ -42,10 +42,6 @@ When the session low or high is closer than 15 points, the stop goes there and t
   The level and the "SSL/BSL sweep" label are drawn on the chart.
 - **MSS**: a 15m candle *closes* through the most recent swing within 6 bars (90 minutes) of the sweep. You can also require a
   minimum body size for displacement.
-- **MSS + FVG**: the FVG created by the MSS (displacement) candle is the main entry. That gap only exists once the *next*
-  candle closes, so after the MSS the bot waits up to **2 bars** (*Bars to wait for FVG after MSS*) for it to form, then
-  places the limit order on it. During the wait it cancels the setup if price trades back past the sweep low (high), and
-  if no FVG forms it falls back to the breaker.
 - **FVG**: a 3-candle gap in the move away from the sweep (candle 1 high < candle 3 low for a bullish gap). The default
   minimum size is 0.5 points. The bot uses the newest FVG that price hasn't traded back into yet.
 - **Breaker block**: the last up-close candle (for longs) or down-close candle (for shorts) at the swing that price ran from
@@ -150,7 +146,6 @@ When the session low or high is closer than 15 points, the stop goes there and t
 | | Entry level for larger FVG | Midpoint (CE) |
 | | Entry level for breaker | Edge |
 | | Min FVG size | 0.5 points |
-| | Bars to wait for FVG after MSS | 2 |
 | | Cancel unfilled after | 6 bars (90 min) |
 | | Cancel if target hit before fill | on |
 
