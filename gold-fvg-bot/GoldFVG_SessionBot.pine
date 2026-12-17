@@ -11,7 +11,8 @@
 //     is ignored. One entry (one limit order) per session.
 //       Bullish FVG : low[0]  > high[2]  -> BUY  LIMIT at FVG midpoint
 //       Bearish FVG : high[0] < low[2]   -> SELL LIMIT at FVG midpoint
-//   • Stop loss 15 points, take profit 15 points (1 point = $1 gold move).
+//   • Stop loss = session low (buy) / session high (sell) or 15 points,
+//     whichever is closer to entry. Take profit 15 points (1 point = $1 move).
 //       MGC  : 1 contract  x 15 pts x $10  = $150
 //       XAUUSD: 10 oz (0.10 lot) x 15 pts   = $150
 //   • Trailing stop activates when trade is +10 points in profit.
@@ -32,12 +33,14 @@ nyOn     = input.bool(true, "New York session", group=grpS, inline="n")
 nySess   = input.session("0800-1200", "", group=grpS, inline="n")
 
 grpR = "Risk & trade management (points = price units, 1.0 = $1 move)"
-slPts         = input.float(15.0, "Stop loss (points)", minval=0.1, group=grpR)
+slMode        = input.string("Closer of session high/low and fixed", "Stop loss mode", options=["Closer of session high/low and fixed", "Fixed points only"], group=grpR, tooltip="Buy: SL = session low or entry - fixed points, whichever is closer to entry. Sell: SL = session high or entry + fixed points, whichever is closer.")
+slPts         = input.float(15.0, "Stop loss fixed / maximum (points)", minval=0.1, group=grpR)
+slBuf         = input.float(0.0, "Buffer beyond session high/low (points)", minval=0, group=grpR)
 tpPts         = input.float(15.0, "Take profit (points)", minval=0.1, group=grpR)
 trailOn       = input.bool(true, "Use trailing stop", group=grpR)
 trailTrig     = input.float(10.0, "Trailing activates at profit (points)", minval=0.1, group=grpR)
 trailDist     = input.float(5.0, "Trailing distance behind best price (points)", minval=0.1, group=grpR, tooltip="At +10 pts the SL moves to +5 pts and then follows price 5 pts behind. Set to 10 for a pure break-even at +10.")
-sizeMode      = input.string("Risk $", "Position sizing", options=["Risk $", "Fixed qty"], group=grpR)
+sizeMode      = input.string("Risk $", "Position sizing", options=["Risk $", "Fixed qty"], group=grpR, tooltip="Risk $ sizes the position on the fixed/maximum SL (15 pts). A closer session-high/low SL keeps the same size, so it risks less.")
 riskUsd       = input.float(150.0, "Risk per trade ($)", minval=1, group=grpR)
 fixedQty      = input.float(1.0, "Fixed qty (contracts / units)", minval=0.001, group=grpR)
 qtyStep       = input.float(1.0, "Qty step", minval=0.001, group=grpR, tooltip="MGC = 1 contract. OANDA XAUUSD = 1 unit (1 oz).")
@@ -201,6 +204,9 @@ if tdKey != lastTd
     lastTd := tdKey
 
 var int   sessStartBar  = -1
+var float sHi           = na     // session high so far
+var float sLo           = na     // session low so far
+var string slTag        = ""     // " (sess low)" / " (sess high)" when SL is the session extreme
 var box   sessBox       = na
 var bool  sessTraded    = false
 var bool  sessSetupDone = false  // first FVG of this session already found
@@ -308,6 +314,8 @@ if sessEnded
 // ───────────────────────── 4. Session start / session box ─────────────────────────
 if sessStarted
     sessStartBar  := bar_index
+    sHi           := high
+    sLo           := low
     sessTraded    := false
     sessSetupDone := false
     if pendDir == 0 and posDir == 0
@@ -316,7 +324,10 @@ if sessStarted
         color  sc  = curSess == "ASIA" ? asiaCol : nyCol
         string stx = sessTxtOn ? (curSess == "ASIA" ? asiaTxt : nyTxt) : ""
         sessBox := box.new(bar_index, high, bar_index, low, border_color=f_op(sc, sessBrOp), border_width=sessBrW, border_style=f_style(sessBrSty), bgcolor=f_op(sc, sessOp), text=stx, text_color=f_op(sc, sessTxtOp), text_size=f_size(sessTxtSz), text_halign=f_halign(sessTxtPos), text_valign=f_valign(sessTxtPos))
-else if curSess != "" and showSess and not na(sessBox)
+else if curSess != ""
+    sHi := math.max(sHi, high)
+    sLo := math.min(sLo, low)
+if not sessStarted and curSess != "" and showSess and not na(sessBox)
     box.set_top(sessBox, math.max(box.get_top(sessBox), high))
     box.set_bottom(sessBox, math.min(box.get_bottom(sessBox), low))
     box.set_right(sessBox, bar_index)
@@ -363,7 +374,11 @@ if bullSetup or bearSetup
         status := "First FVG marked – no entry (trade still open or daily limit)"
     if canTrade
         pEntry := math.round_to_mintick((top + bot) / 2)
-        pSL    := d == 1 ? pEntry - slPts : pEntry + slPts
+        float fixSL  = d == 1 ? pEntry - slPts : pEntry + slPts
+        float sessSL = math.round_to_mintick(d == 1 ? sLo - slBuf : sHi + slBuf)
+        bool  useSess = slMode != "Fixed points only" and (d == 1 ? sessSL > fixSL and sessSL < pEntry : sessSL < fixSL and sessSL > pEntry)
+        pSL    := useSess ? sessSL : fixSL
+        slTag  := useSess ? (d == 1 ? " (sess low)" : " (sess high)") : ""
         pTP    := d == 1 ? pEntry + tpPts : pEntry - tpPts
         pQty   := f_qty()
         if d == 1
@@ -391,7 +406,7 @@ if bullSetup or bearSetup
             lnT := line.new(bar_index, pTP, x2, pTP, color=f_op(tpCol, lineOp), width=tpW, style=f_style(tpSty))
         if showLbl
             lbE := label.new(x2, pEntry, f_lbl(d == 1 ? buyTxt : sellTxt, pEntry), style=label.style_label_left, color=f_op(entryCol, lblOp), textcolor=f_op(lblTxtCol, lblTxtOp), size=f_size(lblSz))
-            lbS := label.new(x2, pSL, f_lbl(slTxt, pSL), style=label.style_label_left, color=f_op(slCol, lblOp), textcolor=f_op(lblTxtCol, lblTxtOp), size=f_size(lblSz))
+            lbS := label.new(x2, pSL, f_lbl(slTxt + slTag, pSL), style=label.style_label_left, color=f_op(slCol, lblOp), textcolor=f_op(lblTxtCol, lblTxtOp), size=f_size(lblSz))
             lbT := label.new(x2, pTP, f_lbl(tpTxt, pTP), style=label.style_label_left, color=f_op(tpCol, lblOp), textcolor=f_op(lblTxtCol, lblTxtOp), size=f_size(lblSz))
 
 // ───────────────────────── 7. Keep active drawings extended / trailing SL line ─────────────────────────
@@ -404,7 +419,7 @@ if pendDir != 0 or posDir != 0
     label.set_x(lbE, xr)
     label.set_x(lbT, xr)
     label.set_xy(lbS, xr, curSL)
-    label.set_text(lbS, f_lbl(curSL != pSL ? trailTxt : slTxt, curSL))
+    label.set_text(lbS, f_lbl(curSL != pSL ? trailTxt : slTxt + slTag, curSL))
     if fvgExtTrade and not na(tradeFvgBx)
         box.set_right(tradeFvgBx, xr)
 

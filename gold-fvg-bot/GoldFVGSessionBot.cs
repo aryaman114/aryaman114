@@ -43,6 +43,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     public enum GfvgTextPos { TopLeft, TopCenter, TopRight, MiddleLeft, MiddleCenter, MiddleRight, BottomLeft, BottomCenter, BottomRight }
     public enum GfvgDirection { Both, LongOnly, ShortOnly }
     public enum GfvgSizing { RiskMoney, FixedQuantity }
+    public enum GfvgSlMode { CloserOfSessionHighLowAndFixed, FixedPointsOnly }
 
     public class GoldFVGSessionBot : Strategy
     {
@@ -69,6 +70,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private DateTime lastTd = DateTime.MinValue;
         private string status = "Waiting for session";
         private string entryLbl = "";
+        private string slTag = "";
 
         // deferred drawing end (from OnMarketData / OnOrderUpdate)
         private bool   endPending, endCancelled;
@@ -104,7 +106,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 NyOn   = true;  NyStart   = "08:00"; NyEnd   = "12:00";
 
                 // risk
-                SlPoints = 15; TpPoints = 15;
+                SlMode = GfvgSlMode.CloserOfSessionHighLowAndFixed; SlPoints = 15; SlBuffer = 0; TpPoints = 15;
                 UseTrail = true; TrailTrigger = 10; TrailDistance = 5;
                 Sizing = GfvgSizing.RiskMoney; RiskMoney = 150; FixedQty = 1;
                 MaxTradesPerDay = 2; CancelIfTpFirst = true; CloseAtSessionEnd = false;
@@ -320,7 +322,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (ShowLabels)
             {
                 DrawLabel("GFVG_EL_" + id, entryLbl, endAgo, pEntry, EntryBrush);
-                DrawLabel("GFVG_SLL_" + id, Lbl(Math.Abs(curSL - pSL) > TickSize / 2 ? TrailText : SlText, curSL), endAgo, curSL, SlBrush);
+                DrawLabel("GFVG_SLL_" + id, Lbl(Math.Abs(curSL - pSL) > TickSize / 2 ? TrailText : SlText + slTag, curSL), endAgo, curSL, SlBrush);
                 DrawLabel("GFVG_TPL_" + id, Lbl(TpText, pTP), endAgo, pTP, TpBrush);
             }
             if (FvgStretch && fvgOfTrade)
@@ -501,7 +503,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                     else
                     {
                         pEntry = Rt((fvgTop + fvgBot) / 2.0);
-                        pSL    = Rt(d == 1 ? pEntry - SlPoints : pEntry + SlPoints);
+                        // SL = session low (buy) / session high (sell) or fixed points, whichever is closer to entry
+                        double fixSL  = Rt(d == 1 ? pEntry - SlPoints : pEntry + SlPoints);
+                        double sessSL = Rt(d == 1 ? sessLo - SlBuffer : sessHi + SlBuffer);
+                        bool useSess  = SlMode == GfvgSlMode.CloserOfSessionHighLowAndFixed &&
+                                        (d == 1 ? (sessSL > fixSL && sessSL < pEntry) : (sessSL < fixSL && sessSL > pEntry));
+                        pSL    = useSess ? sessSL : fixSL;
+                        slTag  = useSess ? (d == 1 ? " (sess low)" : " (sess high)") : "";
                         pTP    = Rt(d == 1 ? pEntry + TpPoints : pEntry - TpPoints);
                         curSL  = pSL;
                         int qty = CalcQty();
@@ -636,9 +644,18 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ───── 2. Risk
         [NinjaScriptProperty]
+        [Display(Name = "Stop loss mode", Description = "Buy: SL = session low or entry - fixed points, whichever is closer. Sell: session high or entry + fixed points, whichever is closer.", Order = 0, GroupName = "2. Risk & trade management")]
+        public GfvgSlMode SlMode { get; set; }
+
+        [NinjaScriptProperty]
         [Range(0.01, double.MaxValue)]
-        [Display(Name = "Stop loss (points)", Order = 1, GroupName = "2. Risk & trade management")]
+        [Display(Name = "Stop loss fixed / maximum (points)", Order = 1, GroupName = "2. Risk & trade management")]
         public double SlPoints { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, double.MaxValue)]
+        [Display(Name = "Buffer beyond session high/low (points)", Order = 1, GroupName = "2. Risk & trade management")]
+        public double SlBuffer { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.01, double.MaxValue)]

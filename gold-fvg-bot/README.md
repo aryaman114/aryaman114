@@ -21,10 +21,14 @@ Two versions of the same strategy:
    - Only the **first** valid FVG (and its order block) of each session is used and marked
      on the chart. Later FVGs in that session are ignored. *(TradingView script; the MT5 EA
      still marks every FVG and can re-arm after a cancel.)*
-3. **Stop loss 15 points, take profit 15 points** (1 point = $1 move in gold).
+3. **Stop loss = session low (buy) / session high (sell) or 15 points, whichever is closer to the entry.**
+   **Take profit 15 points** (1 point = $1 move in gold). The session high/low is the range of the
+   session up to the moment the order is placed. You can add a buffer beyond it, or switch
+   "Stop loss mode" to fixed 15 points only. *(TradingView and NinjaTrader; the MT5 EA uses fixed 15 points.)*
    - MGC: 1 contract × 15 × $10 = **$150**
    - XAUUSD: 0.10 lot (10 oz) × 15 = **$150**
-   - Lot size is worked out automatically from **Risk $ = 150** (you can switch to a fixed size).
+   - Lot size is worked out automatically from **Risk $ = 150** on the 15-point maximum stop (you can switch to a fixed size).
+     A closer session high/low stop keeps the same size, so that trade risks less than $150.
 4. **Trailing stop**: when the trade is **+10 points** in profit, the stop loss starts trailing
    **5 points** behind price, so +5 is locked in at that moment.
    Set the trailing distance to 10 if you want a plain break-even move at +10.
