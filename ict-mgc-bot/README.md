@@ -6,6 +6,7 @@ It works long and short, and takes **at most 2 trades a day: one in the Asia ses
 | File | Platform | Purpose |
 |---|---|---|
 | `ninjatrader/IctMgcSessionBot.cs` | NinjaTrader 8 | Full automation for prop accounts (Apex, Topstep and others on Rithmic, Tradovate or CQG). Draws everything. **Drag the entry, stop or target line and the live order moves with it.** |
+| `ninjatrader/IctNyScalper.cs` | NinjaTrader 8 | Separate New York session scalper (1m chart, 10–15 point targets). See below. |
 | `tradingview/ict_mgc_session_bot.pine` | TradingView (Pine v6) | Same rules for visual backtesting, plus JSON webhook alerts for bridges like TradersPost, PickMyTrade or CrossTrade. |
 
 > **Risk warning.** This is a tool, not a promise of profit. Run it on Sim or Playback for at least 2 to 4 weeks before
@@ -148,6 +149,27 @@ When the session low or high is closer than 15 points, the stop goes there and t
 | | Min FVG size | 0.5 points |
 | | Cancel unfilled after | 6 bars (90 min) |
 | | Cancel if target hit before fill | on |
+
+## Second strategy: ICT NY Scalper (`ninjatrader/IctNyScalper.cs`)
+
+A separate New York session scalping model for **10–15 point** moves on MGC. Apply it to a **1-minute** MGC chart.
+The strategy adds the 5m and 15m series itself.
+
+| Step | Rule |
+|---|---|
+| Levels | Previous day H/L, Asia H/L (20:00–00:00), London H/L (02:00–05:00), overnight H/L (18:00–08:20), drawn as dotted lines |
+| Bias | Last **15m** break of structure (default), or **London direction** (London took only the Asia high → bullish, only the Asia low → bearish) |
+| Sweep | From the **08:20 COMEX open**, price takes one of the levels **against** the bias |
+| Confirm | Within **30 min**: a **5m candle closes back inside** the level **and** a **1m MSS** (body ≥ 1.5 points) |
+| Entry | Limit at the **1m FVG** of that move: edge if the gap < 2 points, else midpoint. Only in **08:35–09:30** or **10:00–11:00** |
+| Stop | 1 point beyond the sweep wick, **max 8 points** (the trade is skipped if wider) |
+| Targets | **TP1 +10** (half the contracts), **TP2 +15** or the next opposite level, whichever is closer. The stop moves to **breakeven** at TP1 |
+| Day | Max **2 trades**; stop after **1 win** or **2 losses**; flat by **12:00** |
+| Filters | 5m ATR(14) ≥ 1.5 points; buy only below / sell only above the overnight midpoint; *Skip dates* (FOMC) and *Late-start dates* (CPI/NFP: window 1 starts 08:45), typed as `2027-01-28, 2027-03-17` |
+
+Default **2 contracts** (1 at TP1, 1 runner to TP2). With 1 contract, the whole position goes to TP2 and the stop moves
+to breakeven when TP1 is reached. Max risk with 2 contracts = 8 points × $10 × 2 = **$160** per trade.
+The entry, stop, TP1 and TP2 lines can be dragged in real time, like in the main bot.
 
 ## Notes and limitations
 - ICT concepts are partly discretionary. This code is one precise, testable version of them. Change the
