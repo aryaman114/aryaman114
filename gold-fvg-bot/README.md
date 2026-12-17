@@ -6,6 +6,7 @@ Two versions of the same strategy:
 |---|---|---|
 | `GoldFVG_SessionBot.pine` | TradingView (Pine Script v6 strategy) | **XAUUSD and MGC**: backtesting, chart drawings, webhook alerts for automation |
 | `GoldFVG_SessionBot.mq5` | MetaTrader 5 Expert Advisor | **Fully automatic XAUUSD trading** (also MGC if your MT5 broker offers CME futures) |
+| `GoldFVGSessionBot.cs` | NinjaTrader 8 strategy (C# / NinjaScript) | **Fully automatic MGC trading** through your NinjaTrader futures broker, with the same customisable drawings as the TradingView version |
 
 ## Strategy rules
 
@@ -95,6 +96,19 @@ SL/TP, and `update_sl` to a stop modification.
 
 The EA rebuilds its state after a restart from its open orders and trade history,
 identified by its magic number, so it won't take extra trades if MT5 restarts mid-session.
+
+## NinjaTrader 8 (MGC, fully automatic)
+
+1. In NinjaTrader 8, open **New → NinjaScript Editor**, right-click **Strategies → New Strategy**,
+   name it `GoldFVGSessionBot`, replace everything in it with `GoldFVGSessionBot.cs`, and press **F5** to compile.
+2. Open a **5 Minute MGC** chart (front month, e.g. `MGC 02-27`). Right-click → **Strategies** →
+   add **GoldFVGSessionBot**, choose your account, and tick **Enabled**.
+3. Session times are entered in **New York time**. The strategy converts them from the time zone
+   in NinjaTrader's General options itself.
+4. Position size comes from Risk $ 150 ÷ (15 points × $10) = **1 contract**.
+5. The stop loss and target are sent with the entry, so the broker holds them. In live trading the
+   trailing stop and the "TP before fill" check run on every tick. In backtests they run at each bar close.
+6. Every drawing has its own settings, in groups **4–9** of the strategy settings.
 
 ## Notes and assumptions you can change
 
