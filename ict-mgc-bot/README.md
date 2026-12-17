@@ -5,7 +5,7 @@ It works long and short, and takes **at most 2 trades a day: one in the Asia ses
 
 | File | Platform | Purpose |
 |---|---|---|
-| `ninjatrader/IctMgcSessionBot.cs` | NinjaTrader 8 | Full automation for prop accounts (Apex, Topstep and others on Rithmic, Tradovate or CQG). Draws everything. **Drag the entry, stop or target line and the live order moves with it.** |
+| `ninjatrader/IctMgcSessionBot.cs` | NinjaTrader 8 | Full automation for prop accounts (Apex, Topstep and others on Rithmic, Tradovate or CQG). Draws everything. **Drag the entry or stop line (or the target line in fixed-target mode) and the live order moves with it.** |
 | `tradingview/ict_mgc_session_bot.pine` | TradingView (Pine v6) | Same rules for visual backtesting, plus JSON webhook alerts for bridges like TradersPost, PickMyTrade or CrossTrade. |
 
 > **Risk warning.** This is a tool, not a promise of profit. Run it on Sim or Playback for at least 2 to 4 weeks before
@@ -22,9 +22,14 @@ It works long and short, and takes **at most 2 trades a day: one in the Asia ses
 | 3. Reversal / MSS | 15m | A candle **closes above** the last 15m swing high | A candle **closes below** the last 15m swing low |
 | 4. Entry | 15m | Limit buy at the **bullish FVG** from the displacement. If there is no FVG, at the **bullish breaker** | Limit sell at the **bearish FVG**, else the **bearish breaker** |
 | 5. Stop loss | — | **15 points** or the **session low**, whichever is the smaller loss | **15 points** or the **session high**, whichever is the smaller loss |
-| 6. Target | — | **+15 points** | **−15 points** |
+| 6. Exit (target) | **15m** | A 15m candle **closes below the EMA 14** | A 15m candle **closes above the EMA 14** |
 
-On MGC 1 point = $10 per contract, so the maximum stop is **$150** and the target is **$150** per contract.
+On MGC 1 point = $10 per contract, so the maximum stop is **$150** per contract. The profit is open: the trade runs until price crosses the EMA 14.
+
+**EMA exit details:** the EMA 14 is drawn in orange on the 15m chart. The entry is a pullback into an FVG or breaker, so when the
+order fills, price is often still on the wrong side of the EMA. The exit therefore **arms** only after a 15m candle closes on
+the profit side (above the EMA for a buy, below it for a sell), and the trade closes on the first close back across it. Until it
+arms, the stop loss protects the trade. Exits use candle **closes**, not wicks. To go back to a fixed target, set *Exit mode* to *FixedPoints*.
 When the session low or high is closer than 15 points, the stop goes there and the risk is smaller.
 
 ### Trade limits
@@ -51,7 +56,7 @@ When the session low or high is closer than 15 points, the stop goes there and t
   - **FVG of 3 points or more**: the limit goes at the **midpoint** (50%, "consequent encroachment"). You can switch this to the edge.
   - **Breaker**: the edge (first touch).
   The 3-point threshold and each level can be changed in the settings.
-- **Unfilled orders** are cancelled after 6 bars (90 minutes), if the target is reached first, or when the session ends.
+- **Unfilled orders** are cancelled after 6 bars (90 minutes) or when the session ends. In *FixedPoints* mode they are also cancelled if the target is reached first.
 
 ---
 
@@ -62,16 +67,16 @@ When the session low or high is closer than 15 points, the stop goes there and t
 - A magenta dashed line at the **swept liquidity**, with a triangle on the sweep candle
 - A grey **MSS** line from the broken swing to the break candle
 - A blue (bullish) or orange (bearish) **FVG or Breaker** box
-- **Entry, stop and target lines** (blue entry, red stop, green target), no boxes. Labels show the prices, $ risk and $ reward, plus the reason for the stop
-- Result labels (+$150 / −$xx) and grey "x reason" notes when a setup is cancelled
+- **Entry and stop lines** (blue entry, red stop), no boxes, plus the orange **EMA 14** exit line with an "Exit: close below/above EMA 14" label. Labels show the prices, $ risk and the reason for the stop. In *FixedPoints* mode a green target line is drawn
+- Result labels (+$xx / −$xx), and an "EMA exit" label where the EMA exit fired, and grey "x reason" notes when a setup is cancelled
 - A **dashboard**: 1H bias, session, trades today (x/2), day P&L and current state
 
 ### Changing things
 1. **Every rule is a setting.** Sessions, stop points, target points, buffer, swing strength, FVG size, entry model,
    entry level, expiry, colors and on/off switches for drawings. In NinjaTrader, right-click the chart → Strategies → edit.
    In TradingView, open the strategy's ⚙ Settings.
-2. **Drag the lines (NinjaTrader, real time).** While an order or position is live, the bot shows three dashed lines:
-   **ENTRY**, **STOP** and **TARGET**. Drag any of them and the bot amends the order within about 200 ms. If a drop is
+2. **Drag the lines (NinjaTrader, real time).** While an order or position is live, the bot shows dashed lines for
+   **ENTRY** and **STOP** (plus **TARGET** in FixedPoints mode). Drag any of them and the bot amends the order within about 200 ms. If a drop is
    invalid, for example a stop above the price on a long, the line snaps back. Turn this off with *Drag lines to modify orders*.
 
 ---
@@ -131,7 +136,9 @@ When the session low or high is closer than 15 points, the stop goes there and t
 | | Close open trade at session end | off |
 | Risk | Contracts | 1 |
 | | Max stop (points) | 15 |
-| | Target (points) | 15 |
+| | Exit mode | EmaCross (EMA 14 on 15m) |
+| | Exit EMA period | 14 |
+| | Target (points, FixedPoints mode) | 15 |
 | | Stop buffer beyond session H/L | 0 ticks |
 | | Min stop (points) | 0 (off) |
 | | Max trades per day / per session | 2 / 1 |
@@ -147,7 +154,7 @@ When the session low or high is closer than 15 points, the stop goes there and t
 | | Entry level for breaker | Edge |
 | | Min FVG size | 0.5 points |
 | | Cancel unfilled after | 6 bars (90 min) |
-| | Cancel if target hit before fill | on |
+| | Cancel if target hit before fill | on (FixedPoints mode only) |
 
 ## Notes and limitations
 - ICT concepts are partly discretionary. This code is one precise, testable version of them. Change the
