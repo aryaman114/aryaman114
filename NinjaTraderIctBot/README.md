@@ -48,9 +48,14 @@ In India time (IST), Asia is 05:30–09:30 and NY is 17:30–21:30 in winter. In
 
 ## Install
 
-1. Download `dist/IctSessionSweep_NT8.zip`.
-2. In NinjaTrader 8, go to **Tools → Import → NinjaScript Add-On…** and choose the zip.
-3. If the import fails, copy the two files from `Strategies/` into `Documents\NinjaTrader 8\bin\Custom\Strategies\`. Then open **New → NinjaScript Editor** and press **F5** to compile.
+**Easiest: one file.**
+1. Download **`dist/IctSessionSweep.cs`**. It's the complete bot in a single file.
+2. Copy it into `Documents\NinjaTrader 8\bin\Custom\Strategies\`.
+3. Open **New → NinjaScript Editor** and press **F5** to compile.
+
+**Or import:** go to **Tools → Import → NinjaScript Add-On…** and choose `dist/IctSessionSweep_NT8.zip`, which contains the same single file.
+
+Use only one copy. Don't also put the two files from `Strategies/` in that folder, or NinjaTrader reports duplicate classes.
 
 ## Use it
 
@@ -125,4 +130,5 @@ Before going live, backtest it:
 |---|---|
 | `Strategies/IctSessionSweep.cs` | The NinjaTrader strategy: settings, orders, drawings, status panel, drag-to-modify |
 | `Strategies/IctSessionSweepEngine.cs` | The setup logic (bias, liquidity, sweep, MSS, FVG/breaker, stop/target). It has no NinjaTrader code, so it can be tested on its own. |
-| `dist/IctSessionSweep_NT8.zip` | The two files packaged for **Tools → Import** |
+| `dist/IctSessionSweep.cs` | **The complete bot in one file**: both files above combined. This is the one to install. |
+| `dist/IctSessionSweep_NT8.zip` | The single file packaged for **Tools → Import** |
