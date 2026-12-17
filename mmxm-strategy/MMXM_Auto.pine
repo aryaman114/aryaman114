@@ -1,0 +1,504 @@
+//@version=6
+// =====================================================================================
+//  ICT Market Maker Model (MMXM) – automated Buy Model (MMBM) & Sell Model (MMSM)
+//
+//  Phase 1  Original Consolidation   : tight range (height <= k x ATR) that price breaks out of
+//  Phase 2  Engineering Liquidity    : curve away from the range in >= N stages (new swing extremes),
+//                                      left-side FVGs are recorded (they become right-side targets)
+//  Phase 3  Smart Money Reversal     : at a HTF PD array (FVG / Order Block) price sweeps the last
+//                                      curve swing, then a Market Structure Shift (displacement close
+//                                      through the last opposing swing) confirms the reversal
+//  Phase 4  Distribution leg         : enter (market or limit in the MSS FVG), stop beyond the SMR
+//                                      extreme, TP1 at the first left-side FVG, final target = the
+//                                      Original Consolidation (the engineered liquidity)
+//
+//  Timeframe alignment (auto mode): chart TF is the MMXM TF, HTF PD array is taken from
+//      5m -> 1H   15m -> 4H   1H -> D   4H -> W   D -> M
+//
+//  Non-repainting: pivots are confirmed, HTF data uses the previous closed HTF bar,
+//  signals are evaluated on bar close.
+// =====================================================================================
+strategy("ICT MMXM Auto – Market Maker Buy & Sell Model", shorttitle = "MMXM Auto",
+     overlay = true, initial_capital = 10000,
+     default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 0,
+     process_orders_on_close = false, calc_on_every_tick = false,
+     max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
+
+// ───────────────────────────── Inputs ─────────────────────────────
+G_MOD = "Models"
+enableBuy  = input.bool(true, "Enable Buy Model (MMBM)",  group = G_MOD)
+enableSell = input.bool(true, "Enable Sell Model (MMSM)", group = G_MOD)
+
+G_HTF = "Phase 3 – HTF Key Level (PD Array)"
+htfMode    = input.string("Auto", "HTF timeframe", options = ["Auto", "Manual"], group = G_HTF,
+     tooltip = "Auto follows the alignment table: 5m→1H, 15m→4H, 1H→D, 4H→W, D→M")
+htfManual  = input.timeframe("240", "Manual HTF", group = G_HTF)
+pdType     = input.string("FVG + Order Block", "PD array type", options = ["FVG", "Order Block", "FVG + Order Block"], group = G_HTF)
+requireHTF = input.bool(true, "Require SMR at HTF PD array", group = G_HTF)
+zoneTolAtr = input.float(0.25, "Zone tolerance (x ATR)", minval = 0, step = 0.05, group = G_HTF)
+showHTF    = input.bool(true, "Show HTF PD arrays", group = G_HTF)
+
+G_OC = "Phase 1 – Original Consolidation"
+atrLen      = input.int(14, "ATR length", minval = 1, group = G_OC)
+consLen     = input.int(15, "Consolidation bars", minval = 3, group = G_OC)
+consAtrMult = input.float(2.5, "Max range height (x ATR)", minval = 0.1, step = 0.1, group = G_OC)
+breakAtr    = input.float(0.1, "Breakout buffer (x ATR)", minval = 0, step = 0.05, group = G_OC)
+ocMaxAge    = input.int(10, "Breakout must happen within N bars of range", minval = 1, group = G_OC)
+
+G_CRV = "Phase 2 – Engineering Liquidity (Curve)"
+pivLen       = input.int(3, "Swing pivot strength (bars each side)", minval = 1, group = G_CRV)
+minStages    = input.int(2, "Min curve stages (new swing extremes)", minval = 1, group = G_CRV)
+maxCurveBars = input.int(200, "Max curve length (bars)", minval = 10, group = G_CRV)
+
+G_SMR = "Phase 3 – Smart Money Reversal / MSS"
+needDisp   = input.bool(true, "Require displacement candle for MSS", group = G_SMR)
+dispAtr    = input.float(0.8, "Displacement body (x ATR)", minval = 0, step = 0.1, group = G_SMR)
+needFvg    = input.bool(false, "Require FVG in the reversal leg", group = G_SMR)
+mssMaxBars = input.int(30, "Max bars from sweep to MSS", minval = 1, group = G_SMR)
+
+G_ENT = "Phase 4 – Entry & Exits"
+entryMode   = input.string("Limit @ MSS FVG", "Entry", options = ["Market on MSS close", "Limit @ MSS FVG"], group = G_ENT)
+fvgLevel    = input.string("CE (50%)", "FVG entry level", options = ["Edge", "CE (50%)"], group = G_ENT)
+limitExpiry = input.int(20, "Cancel unfilled limit after N bars", minval = 1, group = G_ENT)
+slBufAtr    = input.float(0.1, "Stop buffer beyond SMR extreme (x ATR)", minval = 0, step = 0.05, group = G_ENT)
+tgtMode     = input.string("Original consolidation", "Final target", options = ["Original consolidation", "Fixed R"], group = G_ENT)
+fixedR      = input.float(3.0, "Fixed R target", minval = 0.5, step = 0.5, group = G_ENT)
+minRR       = input.float(2.0, "Min reward:risk to final target", minval = 0, step = 0.25, group = G_ENT)
+tp1Pct      = input.int(50, "TP1 size % (0 = off)", minval = 0, maxval = 99, group = G_ENT)
+tp1MinR     = input.float(1.0, "TP1 must be at least N R away", minval = 0, step = 0.25, group = G_ENT)
+tp1FallR    = input.float(1.5, "TP1 fallback (R) if no left-side FVG", minval = 0.25, step = 0.25, group = G_ENT)
+moveBE      = input.bool(true, "Move stop to breakeven after TP1", group = G_ENT)
+
+G_SZ = "Position Sizing"
+sizeMode = input.string("Risk % of equity", "Sizing", options = ["Risk % of equity", "Fixed quantity"], group = G_SZ)
+riskPct  = input.float(1.0, "Risk per trade %", minval = 0.01, step = 0.25, group = G_SZ)
+fixedQty = input.float(1.0, "Fixed quantity", minval = 0, group = G_SZ)
+qtyStep  = input.float(0.001, "Quantity step (lot rounding)", minval = 0.0000001, group = G_SZ)
+
+G_SES = "Session Filter"
+useSess = input.bool(false, "Only take entries inside session", group = G_SES)
+sessStr = input.session("0700-1100", "Session", group = G_SES)
+sessTz  = input.string("America/New_York", "Session timezone", group = G_SES)
+
+G_VIS = "Visuals"
+showDash = input.bool(true, "Show dashboard", group = G_VIS)
+
+// ───────────────────────────── HTF PD arrays ─────────────────────────────
+autoHTF() =>
+    int s = timeframe.in_seconds()
+    s >= 604800 ? "12M" : s >= 86400 ? "1M" : s >= 14400 ? "1W" : s >= 3600 ? "1D" : s >= 900 ? "240" : s >= 300 ? "60" : "15"
+
+string htf = htfMode == "Manual" ? htfManual : autoHTF()
+
+// Most recent un-invalidated bullish / bearish PD array on the HTF.
+// Returns values of the previous (closed) HTF bar -> non-repainting with lookahead_on.
+htfZones(simple string pdt) =>
+    var float bTop = na
+    var float bBot = na
+    var float sTop = na
+    var float sBot = na
+    bool useFvg = pdt != "Order Block"
+    bool useOb  = pdt != "FVG"
+    if useFvg and low > high[2]                       // bullish FVG
+        bTop := low
+        bBot := high[2]
+    if useFvg and high < low[2]                       // bearish FVG
+        sTop := low[2]
+        sBot := high
+    if useOb and close[1] < open[1] and close > high[1]   // bullish OB: last down candle before displacement up
+        bTop := high[1]
+        bBot := low[1]
+    if useOb and close[1] > open[1] and close < low[1]    // bearish OB: last up candle before displacement down
+        sTop := high[1]
+        sBot := low[1]
+    if not na(bBot) and close < bBot                  // closed through -> invalid
+        bTop := na
+        bBot := na
+    if not na(sTop) and close > sTop
+        sTop := na
+        sBot := na
+    [bTop[1], bBot[1], sTop[1], sBot[1]]
+
+[hBullTop, hBullBot, hBearTop, hBearBot] = request.security(syminfo.tickerid, htf, htfZones(pdType), lookahead = barmerge.lookahead_on)
+
+// ───────────────────────────── Chart-TF building blocks ─────────────────────────────
+float atr = ta.atr(atrLen)
+float tol = zoneTolAtr * atr
+
+float ph = ta.pivothigh(high, pivLen, pivLen)
+float pl = ta.pivotlow(low, pivLen, pivLen)
+var float lastPH    = na
+var int   lastPHBar = na
+var float lastPL    = na
+var int   lastPLBar = na
+if not na(ph)
+    lastPH    := ph
+    lastPHBar := bar_index - pivLen
+if not na(pl)
+    lastPL    := pl
+    lastPLBar := bar_index - pivLen
+
+float consHi = ta.highest(high, consLen)
+float consLo = ta.lowest(low, consLen)
+bool  isCons = (consHi - consLo) <= consAtrMult * atr
+
+bool bullFvg = low > high[2]
+bool bearFvg = high < low[2]
+
+bool bullZoneOk = not na(hBullTop) and low <= hBullTop + tol and high >= hBullBot - tol
+bool bearZoneOk = not na(hBearTop) and high >= hBearBot - tol and low <= hBearTop + tol
+
+bool inSess = not useSess or not na(time(timeframe.period, sessStr, sessTz))
+
+// ───────────────────────────── State ─────────────────────────────
+// mState: 0 idle | 1 curve (left side) | 2 SMR (swept, waiting MSS) | 3 order placed / in trade
+// mDir  : 1 = Buy Model (MMBM)  -1 = Sell Model (MMSM)
+var int   mState = 0
+var int   mDir   = 0
+
+var float ocHigh  = na
+var float ocLow   = na
+var int   ocStart = na
+var int   ocEnd   = na
+
+var int   curveStart = na
+var int   stages     = 0
+var float stageExt   = na
+
+var float smrExt    = na
+var int   smrBar    = na
+var float smrZone   = na
+var float mssLvl    = na
+var int   mssLvlBar = na
+var float dFvgTop   = na
+var float dFvgBot   = na
+
+var int   placeBar      = na
+var int   closedAtPlace = 0
+var float maxPos        = 0.0
+var bool  beDone        = false
+var float tEntry = na
+var float tSL    = na
+var float tTP1   = na
+var float tTP2   = na
+
+// Left-side FVGs of the curve (targets / inversion levels for the right side)
+var array<float> lsTop = array.new<float>()
+var array<float> lsBot = array.new<float>()
+var array<box>   lsBox = array.new<box>()
+
+pushFvg(float t, float b, color c) =>
+    array.push(lsTop, t)
+    array.push(lsBot, b)
+    array.push(lsBox, box.new(bar_index - 2, t, bar_index, b, border_color = color.new(c, 50), bgcolor = color.new(c, 80)))
+    if array.size(lsTop) > 20
+        array.shift(lsTop)
+        array.shift(lsBot)
+        array.shift(lsBox)
+
+fnum(float x) =>
+    na(x) ? "null" : str.tostring(x, format.mintick)
+
+jsonMsg(string evt, string side, float px, float sl, float tp1, float tp2, float qty) =>
+    '{"strategy":"MMXM","event":"' + evt + '","side":"' + side + '","symbol":"' + syminfo.ticker +
+     '","tf":"' + timeframe.period + '","price":' + fnum(px) + ',"sl":' + fnum(sl) +
+     ',"tp1":' + fnum(tp1) + ',"tp2":' + fnum(tp2) + ',"qty":' + str.tostring(qty) + '}'
+
+calcQty(float riskPerUnit) =>
+    float q = sizeMode == "Risk % of equity" ? strategy.equity * riskPct / 100.0 / (riskPerUnit * syminfo.pointvalue) : fixedQty
+    math.floor(q / qtyStep) * qtyStep
+
+bool doReset = false
+
+// ───────────────────────────── Phase 1: Original Consolidation → breakout ─────────────────────────────
+if mState == 0
+    bool ocFresh = not na(ocHigh) and bar_index - ocEnd <= ocMaxAge
+    if ocFresh and enableBuy and close < ocLow - breakAtr * atr
+        mState     := 1
+        mDir       := 1
+        curveStart := bar_index
+    else if ocFresh and enableSell and close > ocHigh + breakAtr * atr
+        mState     := 1
+        mDir       := -1
+        curveStart := bar_index
+    if mState == 1
+        stages   := 0
+        stageExt := na
+        array.clear(lsTop)
+        array.clear(lsBot)
+        array.clear(lsBox)
+        box.new(ocStart, ocHigh, ocEnd, ocLow, border_color = color.gray, bgcolor = color.new(color.gray, 75),
+             text = "Original Consolidation", text_size = size.small, text_color = color.white, text_valign = text.align_top)
+    else if isCons
+        ocHigh  := consHi
+        ocLow   := consLo
+        ocEnd   := bar_index
+        ocStart := bar_index - consLen + 1
+
+// ───────────────────────────── BUY MODEL (MMBM) ─────────────────────────────
+else if mState == 1 and mDir == 1
+    // Phase 2: sell-side curve – record left-side bearish FVGs, count lower swing lows
+    if bearFvg
+        pushFvg(low[2], high, color.red)
+    if not na(pl) and bar_index - pivLen >= curveStart
+        if na(stageExt) or pl < stageExt
+            stages   += 1
+            stageExt := pl
+    // Phase 3: sweep of the last curve low at the HTF key level
+    bool atKey = bullZoneOk or bullZoneOk[1] or bullZoneOk[2]
+    bool sweep = stages >= minStages and not na(lastPL) and lastPLBar >= curveStart and low < lastPL and (not requireHTF or atKey)
+    if sweep
+        mState  := 2
+        smrExt  := low
+        smrBar  := bar_index
+        smrZone := hBullBot
+        bool okPH = not na(lastPH) and lastPHBar >= curveStart
+        mssLvl    := okPH ? lastPH : ocLow
+        mssLvlBar := okPH ? lastPHBar : ocEnd
+        dFvgTop   := na
+        dFvgBot   := na
+        label.new(bar_index, low, "SMR\nsweep", style = label.style_label_up, color = color.new(color.teal, 10),
+             textcolor = color.white, size = size.small)
+    else if close > ocHigh or bar_index - curveStart > maxCurveBars
+        doReset := true
+
+else if mState == 2 and mDir == 1
+    if low < smrExt
+        smrExt := low
+        if not na(lastPH) and lastPHBar > smrBar
+            mssLvl    := lastPH
+            mssLvlBar := lastPHBar
+        smrBar  := bar_index
+        dFvgTop := na
+        dFvgBot := na
+    if bullFvg and bar_index - 2 >= smrBar
+        dFvgTop := low
+        dFvgBot := high[2]
+    bool disp = not needDisp or (close - open) >= dispAtr * atr
+    bool mss  = close > mssLvl and disp and (not needFvg or not na(dFvgTop))
+    if mss
+        line.new(mssLvlBar, mssLvl, bar_index, mssLvl, color = color.teal, style = line.style_dashed, width = 2)
+        label.new(bar_index, mssLvl, "MSS ▲", style = label.style_label_lower_left, color = color(na), textcolor = color.teal, size = size.small)
+        // Phase 4: entry / risk
+        float stopPx   = smrExt - slBufAtr * atr
+        bool  useLimit = entryMode == "Limit @ MSS FVG" and not na(dFvgTop)
+        float entryPx  = useLimit ? (fvgLevel == "CE (50%)" ? (dFvgTop + dFvgBot) / 2 : dFvgTop) : close
+        float riskPx   = entryPx - stopPx
+        float tp2      = tgtMode == "Original consolidation" ? ocHigh : entryPx + fixedR * riskPx
+        float tp1      = na
+        if tp1Pct > 0 and riskPx > 0
+            if array.size(lsBot) > 0
+                for i = 0 to array.size(lsBot) - 1
+                    float b = array.get(lsBot, i)
+                    if b - entryPx >= tp1MinR * riskPx and b < tp2 and (na(tp1) or b < tp1)
+                        tp1 := b
+            if na(tp1) and entryPx + tp1FallR * riskPx < tp2
+                tp1 := entryPx + tp1FallR * riskPx
+        float rr  = riskPx > 0 ? (tp2 - entryPx) / riskPx : 0.0
+        float qty = riskPx > 0 ? calcQty(riskPx) : 0.0
+        if riskPx > 0 and rr >= minRR and inSess and qty > 0
+            string msg = jsonMsg("entry", "buy", entryPx, stopPx, tp1, tp2, qty)
+            strategy.entry("MMBM", strategy.long, qty = qty, limit = useLimit ? entryPx : na, comment = "MMBM", alert_message = msg)
+            if not na(tp1)
+                strategy.exit("MMBM TP1", "MMBM", qty_percent = tp1Pct, limit = tp1, stop = stopPx, comment = "TP1/SL",
+                     alert_message = jsonMsg("exit", "sell", tp1, stopPx, tp1, tp2, qty))
+            strategy.exit("MMBM TP2", "MMBM", limit = tp2, stop = stopPx, comment = "TP2/SL",
+                 alert_message = jsonMsg("exit", "sell", tp2, stopPx, tp1, tp2, qty))
+            alert(jsonMsg("setup", "buy", entryPx, stopPx, tp1, tp2, qty), alert.freq_once_per_bar_close)
+            mState        := 3
+            placeBar      := bar_index
+            closedAtPlace := strategy.closedtrades
+            maxPos        := 0.0
+            beDone        := false
+            tEntry        := entryPx
+            tSL           := stopPx
+            tTP1          := tp1
+            tTP2          := tp2
+            line.new(bar_index, entryPx, bar_index + 15, entryPx, color = color.blue, width = 2)
+            line.new(bar_index, stopPx, bar_index + 15, stopPx, color = color.red, width = 2)
+            line.new(bar_index, tp2, bar_index + 15, tp2, color = color.green, width = 2)
+            if not na(tp1)
+                line.new(bar_index, tp1, bar_index + 15, tp1, color = color.green, style = line.style_dotted)
+        else
+            label.new(bar_index, high, "skip RR " + str.tostring(rr, "#.##"), style = label.style_label_down,
+                 color = color.new(color.gray, 30), textcolor = color.white, size = size.tiny)
+            doReset := true
+    else if (not na(smrZone) and close < smrZone - tol) or bar_index - smrBar > mssMaxBars
+        doReset := true
+
+// ───────────────────────────── SELL MODEL (MMSM) ─────────────────────────────
+else if mState == 1 and mDir == -1
+    // Phase 2: buy-side curve – record left-side bullish FVGs, count higher swing highs
+    if bullFvg
+        pushFvg(low, high[2], color.blue)
+    if not na(ph) and bar_index - pivLen >= curveStart
+        if na(stageExt) or ph > stageExt
+            stages   += 1
+            stageExt := ph
+    // Phase 3: sweep of the last curve high at the HTF key level
+    bool atKey = bearZoneOk or bearZoneOk[1] or bearZoneOk[2]
+    bool sweep = stages >= minStages and not na(lastPH) and lastPHBar >= curveStart and high > lastPH and (not requireHTF or atKey)
+    if sweep
+        mState  := 2
+        smrExt  := high
+        smrBar  := bar_index
+        smrZone := hBearTop
+        bool okPL = not na(lastPL) and lastPLBar >= curveStart
+        mssLvl    := okPL ? lastPL : ocHigh
+        mssLvlBar := okPL ? lastPLBar : ocEnd
+        dFvgTop   := na
+        dFvgBot   := na
+        label.new(bar_index, high, "SMR\nsweep", style = label.style_label_down, color = color.new(color.maroon, 10),
+             textcolor = color.white, size = size.small)
+    else if close < ocLow or bar_index - curveStart > maxCurveBars
+        doReset := true
+
+else if mState == 2 and mDir == -1
+    if high > smrExt
+        smrExt := high
+        if not na(lastPL) and lastPLBar > smrBar
+            mssLvl    := lastPL
+            mssLvlBar := lastPLBar
+        smrBar  := bar_index
+        dFvgTop := na
+        dFvgBot := na
+    if bearFvg and bar_index - 2 >= smrBar
+        dFvgTop := low[2]
+        dFvgBot := high
+    bool disp = not needDisp or (open - close) >= dispAtr * atr
+    bool mss  = close < mssLvl and disp and (not needFvg or not na(dFvgTop))
+    if mss
+        line.new(mssLvlBar, mssLvl, bar_index, mssLvl, color = color.maroon, style = line.style_dashed, width = 2)
+        label.new(bar_index, mssLvl, "MSS ▼", style = label.style_label_upper_left, color = color(na), textcolor = color.maroon, size = size.small)
+        // Phase 4: entry / risk
+        float stopPx   = smrExt + slBufAtr * atr
+        bool  useLimit = entryMode == "Limit @ MSS FVG" and not na(dFvgTop)
+        float entryPx  = useLimit ? (fvgLevel == "CE (50%)" ? (dFvgTop + dFvgBot) / 2 : dFvgBot) : close
+        float riskPx   = stopPx - entryPx
+        float tp2      = tgtMode == "Original consolidation" ? ocLow : entryPx - fixedR * riskPx
+        float tp1      = na
+        if tp1Pct > 0 and riskPx > 0
+            if array.size(lsTop) > 0
+                for i = 0 to array.size(lsTop) - 1
+                    float t = array.get(lsTop, i)
+                    if entryPx - t >= tp1MinR * riskPx and t > tp2 and (na(tp1) or t > tp1)
+                        tp1 := t
+            if na(tp1) and entryPx - tp1FallR * riskPx > tp2
+                tp1 := entryPx - tp1FallR * riskPx
+        float rr  = riskPx > 0 ? (entryPx - tp2) / riskPx : 0.0
+        float qty = riskPx > 0 ? calcQty(riskPx) : 0.0
+        if riskPx > 0 and rr >= minRR and inSess and qty > 0
+            string msg = jsonMsg("entry", "sell", entryPx, stopPx, tp1, tp2, qty)
+            strategy.entry("MMSM", strategy.short, qty = qty, limit = useLimit ? entryPx : na, comment = "MMSM", alert_message = msg)
+            if not na(tp1)
+                strategy.exit("MMSM TP1", "MMSM", qty_percent = tp1Pct, limit = tp1, stop = stopPx, comment = "TP1/SL",
+                     alert_message = jsonMsg("exit", "buy", tp1, stopPx, tp1, tp2, qty))
+            strategy.exit("MMSM TP2", "MMSM", limit = tp2, stop = stopPx, comment = "TP2/SL",
+                 alert_message = jsonMsg("exit", "buy", tp2, stopPx, tp1, tp2, qty))
+            alert(jsonMsg("setup", "sell", entryPx, stopPx, tp1, tp2, qty), alert.freq_once_per_bar_close)
+            mState        := 3
+            placeBar      := bar_index
+            closedAtPlace := strategy.closedtrades
+            maxPos        := 0.0
+            beDone        := false
+            tEntry        := entryPx
+            tSL           := stopPx
+            tTP1          := tp1
+            tTP2          := tp2
+            line.new(bar_index, entryPx, bar_index + 15, entryPx, color = color.blue, width = 2)
+            line.new(bar_index, stopPx, bar_index + 15, stopPx, color = color.red, width = 2)
+            line.new(bar_index, tp2, bar_index + 15, tp2, color = color.green, width = 2)
+            if not na(tp1)
+                line.new(bar_index, tp1, bar_index + 15, tp1, color = color.green, style = line.style_dotted)
+        else
+            label.new(bar_index, low, "skip RR " + str.tostring(rr, "#.##"), style = label.style_label_up,
+                 color = color.new(color.gray, 30), textcolor = color.white, size = size.tiny)
+            doReset := true
+    else if (not na(smrZone) and close > smrZone + tol) or bar_index - smrBar > mssMaxBars
+        doReset := true
+
+// ───────────────────────────── Order / trade management ─────────────────────────────
+else if mState == 3
+    maxPos := math.max(maxPos, math.abs(strategy.position_size))
+    if bar_index > placeBar
+        if strategy.position_size == 0
+            if maxPos > 0 or strategy.closedtrades > closedAtPlace
+                doReset := true                                   // trade finished
+            else
+                float runLvl  = na(tTP1) ? tTP2 : tTP1
+                bool  ranAway = mDir == 1 ? high >= runLvl : low <= runLvl
+                if bar_index - placeBar > limitExpiry or ranAway
+                    strategy.cancel_all()                         // limit never filled
+                    doReset := true
+        else if moveBE and not beDone and not na(tTP1) and math.abs(strategy.position_size) < maxPos
+            // TP1 filled -> stop to breakeven on the runner
+            float be = strategy.position_avg_price
+            if mDir == 1
+                strategy.exit("MMBM TP2", "MMBM", limit = tTP2, stop = be, comment = "TP2/BE",
+                     alert_message = jsonMsg("move_sl", "buy", be, be, tTP1, tTP2, math.abs(strategy.position_size)))
+            else
+                strategy.exit("MMSM TP2", "MMSM", limit = tTP2, stop = be, comment = "TP2/BE",
+                     alert_message = jsonMsg("move_sl", "sell", be, be, tTP1, tTP2, math.abs(strategy.position_size)))
+            alert(jsonMsg("move_sl", mDir == 1 ? "buy" : "sell", be, be, tTP1, tTP2, math.abs(strategy.position_size)), alert.freq_once_per_bar_close)
+            beDone := true
+
+// keep left-side FVG boxes extending while a model is active
+if mState != 0 and not doReset and array.size(lsBox) > 0
+    for i = 0 to array.size(lsBox) - 1
+        box.set_right(array.get(lsBox, i), bar_index)
+
+if doReset
+    mState     := 0
+    mDir       := 0
+    curveStart := na
+    stages     := 0
+    stageExt   := na
+    smrExt     := na
+    smrBar     := na
+    smrZone    := na
+    mssLvl     := na
+    mssLvlBar  := na
+    dFvgTop    := na
+    dFvgBot    := na
+    placeBar   := na
+    maxPos     := 0.0
+    beDone     := false
+    tEntry     := na
+    tSL        := na
+    tTP1       := na
+    tTP2       := na
+    ocHigh     := na                                            // a fresh consolidation is required
+    ocLow      := na
+    ocStart    := na
+    ocEnd      := na
+    array.clear(lsTop)
+    array.clear(lsBot)
+    array.clear(lsBox)
+
+// ───────────────────────────── Plots / dashboard ─────────────────────────────
+pBT = plot(showHTF ? hBullTop : na, "HTF bullish PD array top", color = color.new(color.teal, 40), style = plot.style_linebr)
+pBB = plot(showHTF ? hBullBot : na, "HTF bullish PD array bottom", color = color.new(color.teal, 40), style = plot.style_linebr)
+fill(pBT, pBB, color = color.new(color.teal, 88), title = "HTF bullish PD array")
+pST = plot(showHTF ? hBearTop : na, "HTF bearish PD array top", color = color.new(color.maroon, 40), style = plot.style_linebr)
+pSB = plot(showHTF ? hBearBot : na, "HTF bearish PD array bottom", color = color.new(color.maroon, 40), style = plot.style_linebr)
+fill(pST, pSB, color = color.new(color.maroon, 88), title = "HTF bearish PD array")
+plot(mState >= 2 ? mssLvl : na, "MSS level", color = color.new(color.orange, 0), style = plot.style_linebr)
+
+var table dash = table.new(position.top_right, 2, 6, bgcolor = color.new(color.black, 25), border_width = 1)
+if showDash and barstate.islast
+    string stName = mState == 0 ? "1 · Waiting for Original Consolidation breakout" :
+         mState == 1 ? "2 · Curve: engineering liquidity" :
+         mState == 2 ? "3 · SMR: swept, waiting for MSS" : "4 · Order placed / in trade"
+    string model = mDir == 1 ? "Buy Model (MMBM)" : mDir == -1 ? "Sell Model (MMSM)" : "—"
+    table.cell(dash, 0, 0, "MMXM", text_color = color.white, text_size = size.small)
+    table.cell(dash, 1, 0, "HTF " + htf, text_color = color.white, text_size = size.small)
+    table.cell(dash, 0, 1, "Phase", text_color = color.silver, text_size = size.small)
+    table.cell(dash, 1, 1, stName, text_color = color.white, text_size = size.small)
+    table.cell(dash, 0, 2, "Model", text_color = color.silver, text_size = size.small)
+    table.cell(dash, 1, 2, model, text_color = mDir == 1 ? color.teal : mDir == -1 ? color.red : color.white, text_size = size.small)
+    table.cell(dash, 0, 3, "Stages", text_color = color.silver, text_size = size.small)
+    table.cell(dash, 1, 3, str.tostring(stages) + " / " + str.tostring(minStages), text_color = color.white, text_size = size.small)
+    table.cell(dash, 0, 4, "OC range", text_color = color.silver, text_size = size.small)
+    table.cell(dash, 1, 4, fnum(ocLow) + " – " + fnum(ocHigh), text_color = color.white, text_size = size.small)
+    table.cell(dash, 0, 5, "Entry / SL / TP", text_color = color.silver, text_size = size.small)
+    table.cell(dash, 1, 5, fnum(tEntry) + " / " + fnum(tSL) + " / " + fnum(tTP2), text_color = color.white, text_size = size.small)
