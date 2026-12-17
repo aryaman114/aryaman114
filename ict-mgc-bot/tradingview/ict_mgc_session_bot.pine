@@ -97,9 +97,9 @@ type Setup
     int    oBar
     int    ctAtOrder = 0
     box    zBox
-    box    tpBox
-    box    slBox
     line   eLine
+    line   sLine
+    line   tLine
     label  eLbl
     label  sLbl
     label  tLbl
@@ -235,9 +235,9 @@ resetSetup(Setup st, string why) =>
         strategy.cancel(st.dir == 1 ? "LX" : "SX")
         if alertsOn
             alert(cancelJson(), alert.freq_all)
-        st.tpBox.delete()
-        st.slBox.delete()
         st.eLine.delete()
+        st.sLine.delete()
+        st.tLine.delete()
         st.eLbl.delete()
         st.sLbl.delete()
         st.tLbl.delete()
@@ -464,9 +464,9 @@ if doPlace
             color zc = bull ? bullCol : bearCol
             float pv = syminfo.pointvalue * qty
             S.zBox := box.new(S.zBar, S.zTop, bar_index, S.zBot, border_color = zc, bgcolor = color.new(zc, 75), text = pNm, text_color = zc, text_size = size.small, text_halign = text.align_left)
-            S.tpBox := box.new(bar_index, S.entry, bar_index + 1, S.target, border_color = color.new(tgtCol, 60), bgcolor = color.new(tgtCol, 85))
-            S.slBox := box.new(bar_index, S.entry, bar_index + 1, S.stop, border_color = color.new(stopCol, 60), bgcolor = color.new(stopCol, 85))
             S.eLine := line.new(bar_index, S.entry, bar_index + 1, S.entry, color = entryCol, width = 2)
+            S.sLine := line.new(bar_index, S.stop, bar_index + 1, S.stop, color = stopCol, width = 2)
+            S.tLine := line.new(bar_index, S.target, bar_index + 1, S.target, color = tgtCol, width = 2)
             S.eLbl := label.new(bar_index + 1, S.entry, (bull ? "BUY " : "SELL ") + fmt(S.entry), style = label.style_label_left, color = color.new(entryCol, 20), textcolor = color.white, size = size.small)
             S.sLbl := label.new(bar_index + 1, S.stop, "SL " + fmt(S.stop) + "  -$" + str.tostring(math.abs(S.entry - S.stop) * pv, "#") + " (" + S.stopNote + ")", style = label.style_label_left, color = color.new(stopCol, 20), textcolor = color.white, size = size.small)
             S.tLbl := label.new(bar_index + 1, S.target, "TP " + fmt(S.target) + "  +$" + str.tostring(math.abs(S.target - S.entry) * pv, "#"), style = label.style_label_left, color = color.new(tgtCol, 20), textcolor = color.white, size = size.small)
@@ -484,9 +484,9 @@ if S.state == 2 and bar_index > S.oBar
 // Extend the active drawings to the current bar
 if showDraw and (S.state == 2 or S.state == 3)
     S.zBox.set_right(bar_index)
-    S.tpBox.set_right(bar_index + 1)
-    S.slBox.set_right(bar_index + 1)
     S.eLine.set_x2(bar_index + 1)
+    S.sLine.set_x2(bar_index + 1)
+    S.tLine.set_x2(bar_index + 1)
     S.eLbl.set_x(bar_index + 1)
     S.sLbl.set_x(bar_index + 1)
     S.tLbl.set_x(bar_index + 1)

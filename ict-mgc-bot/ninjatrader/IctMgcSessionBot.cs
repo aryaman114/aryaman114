@@ -793,8 +793,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 if (wasPending)
                 {
-                    RemoveDrawObject(tag + "rrTp");
-                    RemoveDrawObject(tag + "rrSl");
+                    RemoveDrawObject(tag + "sLn");
+                    RemoveDrawObject(tag + "tLn");
                     RemoveDrawObject(tag + "eLn");
                     RemoveDrawObject(tag + "eLbl");
                     RemoveDrawObject(tag + "sLbl");
@@ -998,9 +998,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             Draw.Rectangle(this, tag + "zone", false, CurrentBar - zoneStartBar, zoneTop, 0, zoneBottom, zb, zb, 25);
             DrawLabel(tag + "zoneLbl", zoneName, CurrentBar - zoneStartBar, bull ? zoneBottom : zoneTop, bull ? -12 : 12, zb);
 
-            Draw.Rectangle(this, tag + "rrTp", false, start, entryPrice, 0, targetPrice, TargetBrush, TargetBrush, 12);
-            Draw.Rectangle(this, tag + "rrSl", false, start, entryPrice, 0, stopPrice, StopBrush, StopBrush, 12);
+            // Entry, stop and target as lines (no risk/reward boxes)
             Draw.Line(this, tag + "eLn", false, start, entryPrice, 0, entryPrice, EntryBrush, DashStyleHelper.Solid, 2);
+            Draw.Line(this, tag + "sLn", false, start, stopPrice, 0, stopPrice, StopBrush, DashStyleHelper.Solid, 2);
+            Draw.Line(this, tag + "tLn", false, start, targetPrice, 0, targetPrice, TargetBrush, DashStyleHelper.Solid, 2);
 
             DrawLabel(tag + "eLbl", (bull ? "BUY " : "SELL ") + entryPrice.ToString("0.0") + "  [" + zoneName + "]",
                 0, entryPrice, 0, EntryBrush);

@@ -66,7 +66,7 @@ When the session low or high is closer than 15 points, the stop goes there and t
 - A magenta dashed line at the **swept liquidity**, with a triangle on the sweep candle
 - A grey **MSS** line from the broken swing to the break candle
 - A blue (bullish) or orange (bearish) **FVG or Breaker** box
-- **Entry, stop and target**, with green and red risk/reward boxes and labels that show prices, $ risk and $ reward, plus the reason for the stop
+- **Entry, stop and target lines** (blue entry, red stop, green target), no boxes. Labels show the prices, $ risk and $ reward, plus the reason for the stop
 - Result labels (+$150 / −$xx) and grey "x reason" notes when a setup is cancelled
 - A **dashboard**: 1H bias, session, trades today (x/2), day P&L and current state
 
