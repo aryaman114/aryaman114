@@ -17,7 +17,9 @@ Two versions of the same strategy:
      and there is a **bearish order block** (last red candle) right before the displacement.
      The bot places a **BUY LIMIT** at the FVG midpoint.
    - **Bearish FVG**: the mirror image, with a **SELL LIMIT** at the FVG midpoint.
-   - The bot takes only the **first** valid FVG of the session.
+   - Only the **first** valid FVG (and its order block) of each session is used and marked
+     on the chart. Later FVGs in that session are ignored. *(TradingView script; the MT5 EA
+     still marks every FVG and can re-arm after a cancel.)*
 3. **Stop loss 15 points, take profit 15 points** (1 point = $1 move in gold).
    - MGC: 1 contract × 15 × $10 = **$150**
    - XAUUSD: 0.10 lot (10 oz) × 15 = **$150**
@@ -25,15 +27,17 @@ Two versions of the same strategy:
 4. **Trailing stop**: when the trade is **+10 points** in profit, the stop loss starts trailing
    **5 points** behind price, so +5 is locked in at that moment.
    Set the trailing distance to 10 if you want a plain break-even move at +10.
-5. **Limits**: 1 trade per session and 2 trades per day. The trading day starts at 18:00 NY.
+5. **Limits**: 1 entry per session and 2 trades per day. The trading day starts at 18:00 NY.
 6. **Order housekeeping**:
    - An unfilled limit order is cancelled when the session ends.
    - It is also cancelled if price reaches the TP level before filling.
-     The bot then looks for the next FVG in the same session.
+     No new entry is taken in that session after a cancel.
    - "Close open trade at session end" is off by default.
 7. **Drawings**: a dashed box for each session (blue for Asia, orange for NY), shaded FVG boxes,
    dotted OB boxes, and **Entry / SL / TP lines with price labels**. The SL line moves with
    the trailing stop, and the result (P/L, or "cancelled") is written on the chart when the trade ends.
+   Settings → **Opacity** sets how see-through each drawing is (0 = invisible, 100 = solid):
+   session box, FVG box and OB box (fill and border separately), and the entry/SL/TP lines and labels.
 
 ## TradingView (XAUUSD and MGC)
 

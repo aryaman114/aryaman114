@@ -7,13 +7,15 @@
 //   • After a session starts, find the FIRST Fair Value Gap (3-candle gap)
 //     that is created by a displacement candle with an Order Block
 //     (last opposite-colour candle) right before it.
+//     Only this first FVG + OB is marked; every later FVG in the session
+//     is ignored. One entry (one limit order) per session.
 //       Bullish FVG : low[0]  > high[2]  -> BUY  LIMIT at FVG midpoint
 //       Bearish FVG : high[0] < low[2]   -> SELL LIMIT at FVG midpoint
 //   • Stop loss 15 points, take profit 15 points (1 point = $1 gold move).
 //       MGC  : 1 contract  x 15 pts x $10  = $150
 //       XAUUSD: 10 oz (0.10 lot) x 15 pts   = $150
 //   • Trailing stop activates when trade is +10 points in profit.
-//   • Max 1 trade per session, 2 trades per day.
+//   • Max 1 entry per session, 2 trades per day.
 //   • Draws session boxes, FVG boxes, OB boxes, and Entry / SL / TP lines.
 // ============================================================================
 strategy("Gold Session FVG + OB Bot [XAUUSD / MGC]", shorttitle="Gold FVG Bot", overlay=true, pyramiding=0, initial_capital=10000, max_boxes_count=500, max_lines_count=500, max_labels_count=500)
@@ -56,6 +58,20 @@ bearCol  = input.color(color.rgb(239, 83, 80), "Bear FVG", group=grpV, inline="f
 showOB   = input.bool(true, "Mark order blocks", group=grpV)
 obCol    = input.color(color.rgb(120, 123, 134), "OB colour", group=grpV)
 fvgExt   = input.int(12, "FVG box length (bars)", minval=1, group=grpV)
+
+grpO = "Opacity (0 = invisible, 100 = solid)"
+sessOp   = input.int(7, "Session box fill", minval=0, maxval=100, group=grpO)
+sessBrOp = input.int(100, "Session box border", minval=0, maxval=100, group=grpO)
+fvgOp    = input.int(20, "FVG box fill", minval=0, maxval=100, group=grpO)
+fvgBrOp  = input.int(100, "FVG box border", minval=0, maxval=100, group=grpO)
+obOp     = input.int(15, "OB box fill", minval=0, maxval=100, group=grpO)
+obBrOp   = input.int(100, "OB box border", minval=0, maxval=100, group=grpO)
+lineOp   = input.int(100, "Entry / SL / TP lines", minval=0, maxval=100, group=grpO)
+lblOp    = input.int(100, "Entry / SL / TP labels", minval=0, maxval=100, group=grpO)
+
+// opacity (0..100) -> Pine transparency (100..0)
+f_op(color c, int op) =>
+    color.new(c, 100 - op)
 entryCol = input.color(color.rgb(41, 98, 255), "Entry line", group=grpV, inline="lc")
 slCol    = input.color(color.red, "SL line", group=grpV, inline="lc")
 tpCol    = input.color(color.green, "TP line", group=grpV, inline="lc")
@@ -102,6 +118,7 @@ if tdKey != lastTd
 var int   sessStartBar  = -1
 var box   sessBox       = na
 var bool  sessTraded    = false
+var bool  sessSetupDone = false  // first FVG of this session already found
 var int   pendDir       = 0      //  1 = buy limit pending, -1 = sell limit pending
 var int   posDir        = 0      //  1 = long open, -1 = short open
 var float pEntry        = na
@@ -194,13 +211,14 @@ if sessEnded
 
 // ───────────────────────── 4. Session start / session box ─────────────────────────
 if sessStarted
-    sessStartBar := bar_index
-    sessTraded   := false
+    sessStartBar  := bar_index
+    sessTraded    := false
+    sessSetupDone := false
     if pendDir == 0 and posDir == 0
         status := curSess + " session – scanning for FVG"
     if showSess
         color sc = curSess == "ASIA" ? asiaCol : nyCol
-        sessBox := box.new(bar_index, high, bar_index, low, border_color=sc, border_width=1, border_style=line.style_dashed, bgcolor=color.new(sc, 93), text=curSess + " SESSION", text_color=sc, text_size=size.small, text_halign=text.align_left, text_valign=text.align_top)
+        sessBox := box.new(bar_index, high, bar_index, low, border_color=f_op(sc, sessBrOp), border_width=1, border_style=line.style_dashed, bgcolor=f_op(sc, sessOp), text=curSess + " SESSION", text_color=sc, text_size=size.small, text_halign=text.align_left, text_valign=text.align_top)
 else if curSess != "" and showSess and not na(sessBox)
     box.set_top(sessBox, math.max(box.get_top(sessBox), high))
     box.set_bottom(sessBox, math.min(box.get_bottom(sessBox), low))
@@ -222,7 +240,7 @@ if pendDir != 0 and cancelTpFirst
         label.set_x(lbT, bar_index)
         label.set_text(lbE, "CANCELLED (TP hit before fill)")
         pendDir := 0
-        status := "Order cancelled – scanning for next FVG"
+        status := "Order cancelled – no more entries this session"
 
 // ───────────────────────── 6. FVG + Order Block detection ─────────────────────────
 bool inWin   = curSess != "" and sessStartBar >= 0 and bar_index - 2 >= sessStartBar
@@ -230,22 +248,27 @@ bool bullGap = low > high[2] and (low - high[2]) >= minFvg and close[1] > open[1
 bool bearGap = high < low[2] and (low[2] - high) >= minFvg and close[1] < open[1]
 int  obBull  = f_findOB(true)
 int  obBear  = f_findOB(false)
-bool bullSetup = inWin and bullGap and (not needOB or obBull > 0)
-bool bearSetup = inWin and bearGap and (not needOB or obBear > 0)
+bool bullOk  = dirMode != "Short only"
+bool bearOk  = dirMode != "Long only"
+// only the FIRST valid FVG + OB of each session is used (and drawn)
+bool bullSetup = inWin and not sessSetupDone and bullOk and bullGap and (not needOB or obBull > 0)
+bool bearSetup = inWin and not sessSetupDone and bearOk and bearGap and (not needOB or obBear > 0)
 
 if bullSetup or bearSetup
+    sessSetupDone := true
     int   d   = bullSetup ? 1 : -1
     float top = d == 1 ? low : low[2]
     float bot = d == 1 ? high[2] : high
     int   ob  = d == 1 ? obBull : obBear
     color fc  = d == 1 ? bullCol : bearCol
     if showFvg
-        box.new(bar_index - 2, top, bar_index + fvgExt, bot, border_color=fc, bgcolor=color.new(fc, 80), text=d == 1 ? "Bull FVG" : "Bear FVG", text_color=fc, text_size=size.tiny, text_halign=text.align_right, text_valign=text.align_center)
+        box.new(bar_index - 2, top, bar_index + fvgExt, bot, border_color=f_op(fc, fvgBrOp), bgcolor=f_op(fc, fvgOp), text=d == 1 ? "Bull FVG" : "Bear FVG", text_color=fc, text_size=size.tiny, text_halign=text.align_right, text_valign=text.align_center)
     if showOB and ob > 0
-        box.new(bar_index - ob, high[ob], bar_index, low[ob], border_color=obCol, border_style=line.style_dotted, bgcolor=color.new(obCol, 85), text="OB", text_color=obCol, text_size=size.tiny, text_halign=text.align_left, text_valign=text.align_bottom)
+        box.new(bar_index - ob, high[ob], bar_index, low[ob], border_color=f_op(obCol, obBrOp), border_style=line.style_dotted, bgcolor=f_op(obCol, obOp), text="OB", text_color=obCol, text_size=size.tiny, text_halign=text.align_left, text_valign=text.align_bottom)
 
-    bool dirOk    = d == 1 ? dirMode != "Short only" : dirMode != "Long only"
-    bool canTrade = dirOk and pendDir == 0 and posDir == 0 and strategy.position_size == 0 and not sessTraded and tradesToday < maxPerDay
+    bool canTrade = pendDir == 0 and posDir == 0 and strategy.position_size == 0 and not sessTraded and tradesToday < maxPerDay
+    if not canTrade
+        status := "First FVG marked – no entry (trade still open or daily limit)"
     if canTrade
         pEntry := math.round_to_mintick((top + bot) / 2)
         pSL    := d == 1 ? pEntry - slPts : pEntry + slPts
@@ -263,12 +286,12 @@ if bullSetup or bearSetup
         closedAtPlace := strategy.closedtrades
         status        := (d == 1 ? "BUY" : "SELL") + " LIMIT pending @ " + str.tostring(pEntry, format.mintick)
         int x2 = bar_index + 5
-        lnE := line.new(bar_index, pEntry, x2, pEntry, color=entryCol, width=2, style=line.style_dashed)
-        lnS := line.new(bar_index, pSL, x2, pSL, color=slCol, width=2)
-        lnT := line.new(bar_index, pTP, x2, pTP, color=tpCol, width=2)
-        lbE := label.new(x2, pEntry, (d == 1 ? "BUY LIMIT " : "SELL LIMIT ") + str.tostring(pEntry, format.mintick), style=label.style_label_left, color=entryCol, textcolor=color.white, size=size.small)
-        lbS := label.new(x2, pSL, "SL " + str.tostring(pSL, format.mintick), style=label.style_label_left, color=slCol, textcolor=color.white, size=size.small)
-        lbT := label.new(x2, pTP, "TP " + str.tostring(pTP, format.mintick), style=label.style_label_left, color=tpCol, textcolor=color.white, size=size.small)
+        lnE := line.new(bar_index, pEntry, x2, pEntry, color=f_op(entryCol, lineOp), width=2, style=line.style_dashed)
+        lnS := line.new(bar_index, pSL, x2, pSL, color=f_op(slCol, lineOp), width=2)
+        lnT := line.new(bar_index, pTP, x2, pTP, color=f_op(tpCol, lineOp), width=2)
+        lbE := label.new(x2, pEntry, (d == 1 ? "BUY LIMIT " : "SELL LIMIT ") + str.tostring(pEntry, format.mintick), style=label.style_label_left, color=f_op(entryCol, lblOp), textcolor=f_op(color.white, lblOp), size=size.small)
+        lbS := label.new(x2, pSL, "SL " + str.tostring(pSL, format.mintick), style=label.style_label_left, color=f_op(slCol, lblOp), textcolor=f_op(color.white, lblOp), size=size.small)
+        lbT := label.new(x2, pTP, "TP " + str.tostring(pTP, format.mintick), style=label.style_label_left, color=f_op(tpCol, lblOp), textcolor=f_op(color.white, lblOp), size=size.small)
 
 // ───────────────────────── 7. Keep active lines extended / trailing SL line ─────────────────────────
 if pendDir != 0 or posDir != 0
