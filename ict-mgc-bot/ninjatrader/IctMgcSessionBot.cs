@@ -58,7 +58,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     {
         #region Private types and fields
 
-        private enum SetupState { Idle, Swept, Pending, InTrade }
+        private enum SetupState { Idle, Swept, MssWaitFvg, Pending, InTrade }
         private enum SessionKind { None, Asia, NewYork }
 
         private class SwingPoint
@@ -112,6 +112,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private int    sweptLevelBar;
         private int    legStartBar;             // swing that started the leg into the sweep
         private int    mssSwingBar;
+        private int    mssBar;
         private double mssLevel;
         private string zoneName = string.Empty;
         private double zoneTop;
@@ -195,6 +196,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // 4. Entry
                 EntryModel             = IctEntryModel.FvgThenBreaker;
                 SmallFvgPoints         = 3;
+                FvgWaitBars            = 2;
                 EntryLevel             = IctEntryLevel.Midpoint;
                 BreakerEntryLevel      = IctEntryLevel.Edge;
                 MinFvgPoints           = 0.5;
@@ -270,6 +272,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                     TryDetectSweep();
                 if (state == SetupState.Swept)
                     ProcessSwept();
+                if (state == SetupState.MssWaitFvg)
+                    ProcessMssWaitFvg();
                 if (state == SetupState.Pending)
                     ProcessPending();
             }
@@ -443,7 +447,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void EndSession()
         {
-            if (state == SetupState.Swept || state == SetupState.Pending)
+            if (state == SetupState.Swept || state == SetupState.MssWaitFvg || state == SetupState.Pending)
                 ResetSetup("Session over");
             if (CloseAtSessionEnd && Position.MarketPosition != MarketPosition.Flat)
                 ExitPosition("Session end");
@@ -465,7 +469,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
             if (Position.MarketPosition != MarketPosition.Flat)
                 ExitPosition("Prop flatten");
-            if (state == SetupState.Swept || state == SetupState.Pending)
+            if (state == SetupState.Swept || state == SetupState.MssWaitFvg || state == SetupState.Pending)
                 ResetSetup("Flatten time");
         }
 
@@ -570,7 +574,24 @@ namespace NinjaTrader.NinjaScript.Strategies
                     DrawLabel(tag + "mssLbl", "MSS", (CurrentBar - mssSwingBar) / 2, mssLevel, bull ? 12 : -12, MssBrush);
                 }
 
-                if (FindEntryZone())
+                mssBar = CurrentBar;
+
+                // MSS + FVG: if the gap already exists, enter on it
+                if (EntryModel != IctEntryModel.BreakerOnly && FindFvg())
+                {
+                    PlaceEntry();
+                    return;
+                }
+
+                // The FVG made by the MSS candle only shows once the next candle closes,
+                // so wait a few bars for it before falling back to the breaker.
+                if (EntryModel != IctEntryModel.BreakerOnly && FvgWaitBars > 0)
+                {
+                    state = SetupState.MssWaitFvg;
+                    return;
+                }
+
+                if (EntryModel != IctEntryModel.FvgOnly && FindBreaker())
                     PlaceEntry();
                 else
                     ResetSetup("MSS, no FVG or breaker");
@@ -581,54 +602,85 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ResetSetup("No MSS in time");
         }
 
-        private bool FindEntryZone()
+        // After the MSS: wait for the displacement FVG, then enter on it
+        private void ProcessMssWaitFvg()
         {
             bool bull = direction == 1;
 
-            // Fair value gap in the displacement leg (the middle candle at or after the sweep)
-            if (EntryModel != IctEntryModel.BreakerOnly)
+            if (htfBias != direction)
             {
-                int maxI = CurrentBar - sweepBar - 1;
-                for (int i = 0; i <= maxI && i + 2 <= CurrentBar; i++)
-                {
-                    double top    = bull ? Low[i]      : Low[i + 2];
-                    double bottom = bull ? High[i + 2] : High[i];
-                    if (top - bottom <= 0 || top - bottom < MinFvgPoints)
-                        continue;
-
-                    // Small FVG (under the threshold): enter on the first touch of the gap.
-                    // Larger FVG: use the "Entry level for larger FVG" setting (midpoint by default).
-                    bool small = top - bottom < SmallFvgPoints;
-                    IctEntryLevel level = small ? IctEntryLevel.Edge : EntryLevel;
-                    double entry = EntryFromZone(top, bottom, level);
-                    if (!EntryStillValid(entry, i))
-                        continue;
-
-                    SetZone(level == IctEntryLevel.Edge ? "FVG touch" : "FVG CE", top, bottom, CurrentBar - (i + 2), entry);
-                    return true;
-                }
+                ResetSetup("Bias changed");
+                return;
+            }
+            // Price ran back past the sweep extreme: the MSS failed
+            if (bull ? Low[0] < sweepExtreme : High[0] > sweepExtreme)
+            {
+                ResetSetup("MSS failed");
+                return;
             }
 
-            // Breaker block: the last up-close (long) or down-close (short) candle at the
-            // swing that price ran from into the sweep; the MSS has just broken through it.
-            if (EntryModel != IctEntryModel.FvgOnly)
+            if (FindFvg())
             {
-                for (int idx = legStartBar; idx >= 0 && idx >= legStartBar - 5; idx--)
-                {
-                    int b = CurrentBar - idx;
-                    if (b > CurrentBar)
-                        break;
-                    bool candle = bull ? Close[b] > Open[b] : Close[b] < Open[b];
-                    if (!candle)
-                        continue;
+                PlaceEntry();
+                return;
+            }
 
-                    double entry = EntryFromZone(High[b], Low[b], BreakerEntryLevel);
-                    if (!EntryStillValid(entry, 0))
-                        break;
+            if (CurrentBar - mssBar >= FvgWaitBars)
+            {
+                if (EntryModel != IctEntryModel.FvgOnly && FindBreaker())
+                    PlaceEntry();
+                else
+                    ResetSetup("MSS, no FVG");
+            }
+        }
 
-                    SetZone("Breaker", High[b], Low[b], idx, entry);
-                    return true;
-                }
+        // Fair value gap in the displacement leg: the middle candle is at or after the sweep,
+        // which includes the MSS candle itself and the candles right after it.
+        private bool FindFvg()
+        {
+            bool bull = direction == 1;
+            int maxI = CurrentBar - sweepBar - 1;
+            for (int i = 0; i <= maxI && i + 2 <= CurrentBar; i++)
+            {
+                double top    = bull ? Low[i]      : Low[i + 2];
+                double bottom = bull ? High[i + 2] : High[i];
+                if (top - bottom <= 0 || top - bottom < MinFvgPoints)
+                    continue;
+
+                // Small FVG (under the threshold): enter on the first touch of the gap.
+                // Larger FVG: use the "Entry level for larger FVG" setting (midpoint by default).
+                bool small = top - bottom < SmallFvgPoints;
+                IctEntryLevel level = small ? IctEntryLevel.Edge : EntryLevel;
+                double entry = EntryFromZone(top, bottom, level);
+                if (!EntryStillValid(entry, i))
+                    continue;
+
+                SetZone(level == IctEntryLevel.Edge ? "FVG touch" : "FVG CE", top, bottom, CurrentBar - (i + 2), entry);
+                return true;
+            }
+            return false;
+        }
+
+        // Breaker block: the last up-close (long) or down-close (short) candle at the
+        // swing that price ran from into the sweep; the MSS has broken through it.
+        private bool FindBreaker()
+        {
+            bool bull = direction == 1;
+            for (int idx = legStartBar; idx >= 0 && idx >= legStartBar - 5; idx--)
+            {
+                int b = CurrentBar - idx;
+                if (b > CurrentBar)
+                    break;
+                bool candle = bull ? Close[b] > Open[b] : Close[b] < Open[b];
+                if (!candle)
+                    continue;
+
+                double entry = EntryFromZone(High[b], Low[b], BreakerEntryLevel);
+                if (!EntryStillValid(entry, 0))
+                    break;
+
+                SetZone("Breaker", High[b], Low[b], idx, entry);
+                return true;
             }
             return false;
         }
@@ -982,6 +1034,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             string sess = currentSession == SessionKind.Asia ? "Asia" : currentSession == SessionKind.NewYork ? "New York" : "out of session";
             string st = state == SetupState.Idle ? (dayLocked ? "Locked for the day" : "Waiting for a sweep")
                       : state == SetupState.Swept ? "Swept, waiting for MSS"
+                      : state == SetupState.MssWaitFvg ? "MSS done, waiting for FVG"
                       : state == SetupState.Pending ? "Limit working (" + zoneName + ")"
                       : "In trade";
             string text = "ICT MGC Session Bot"
@@ -1139,11 +1192,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Min FVG size (points)", GroupName = "4. Entry", Order = 5)]
         public double MinFvgPoints { get; set; }
 
+        [Range(0, 20)]
+        [Display(Name = "Bars to wait for FVG after MSS", Description = "The FVG made by the MSS candle appears when the next candle closes", GroupName = "4. Entry", Order = 6)]
+        public int FvgWaitBars { get; set; }
+
         [Range(1, 200)]
-        [Display(Name = "Cancel unfilled entry after (bars)", GroupName = "4. Entry", Order = 6)]
+        [Display(Name = "Cancel unfilled entry after (bars)", GroupName = "4. Entry", Order = 7)]
         public int EntryExpiryBars { get; set; }
 
-        [Display(Name = "Cancel if target hit before fill", GroupName = "4. Entry", Order = 7)]
+        [Display(Name = "Cancel if target hit before fill", GroupName = "4. Entry", Order = 8)]
         public bool CancelIfTargetHitFirst { get; set; }
 
         // ---------- 5. Chart ----------
