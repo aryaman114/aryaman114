@@ -18,6 +18,10 @@
 //   • Trailing stop activates when trade is +10 points in profit.
 //   • Limit order is cancelled if price reaches the TP level before filling.
 //   • Max 1 entry per session, 2 trades per day.
+//   • Trade mode "Reverse": where the normal setup buys, it SELLS, and where
+//     it sells, it BUYS, at the same FVG midpoint price (stop order:
+//     Bull FVG -> SELL STOP, Bear FVG -> BUY STOP). SL/TP rules are the same,
+//     applied to the new direction.
 //   • Draws session boxes, FVG box, OB box, Entry / SL / TP lines + labels.
 //     Every drawing can be customised in Settings (show/hide, colour,
 //     opacity, line style, width, text, text size, text position, length).
@@ -45,14 +49,16 @@ riskUsd       = input.float(150.0, "Risk per trade ($)", minval=1, group=grpR)
 fixedQty      = input.float(1.0, "Fixed qty (contracts / units)", minval=0.001, group=grpR)
 qtyStep       = input.float(1.0, "Qty step", minval=0.001, group=grpR, tooltip="MGC = 1 contract. OANDA XAUUSD = 1 unit (1 oz).")
 maxPerDay     = input.int(2, "Max trades per day", minval=1, group=grpR)
-cancelTpFirst = input.bool(true, "Cancel limit if price hits TP level before fill", group=grpR)
+cancelTpFirst = input.bool(true, "Cancel pending order if price runs TP distance away before fill", group=grpR)
 closeAtEnd    = input.bool(false, "Close open trade at session end", group=grpR)
 
 grpF = "FVG / Order block"
 minFvg  = input.float(0.5, "Minimum FVG size (points)", minval=0, group=grpF)
 obLook  = input.int(3, "Order block lookback (candles)", minval=1, maxval=10, group=grpF)
 needOB  = input.bool(true, "Require order block", group=grpF)
-dirMode = input.string("Both", "Direction", options=["Both", "Long only", "Short only"], group=grpF)
+dirMode = input.string("Both", "Direction (of the trade)", options=["Both", "Long only", "Short only"], group=grpF)
+tradeMode = input.string("Normal", "Trade mode", options=["Normal", "Reverse"], group=grpF, tooltip="Normal: Bull FVG -> BUY LIMIT, Bear FVG -> SELL LIMIT at the FVG midpoint. Reverse: Bull FVG -> SELL STOP, Bear FVG -> BUY STOP at the same midpoint price.")
+isRev   = tradeMode == "Reverse"
 
 // ═══════════════════════════ Inputs: drawings ═══════════════════════════
 // Opacity everywhere: 0 = invisible, 100 = solid
@@ -128,6 +134,8 @@ lblTxtCol = input.color(color.white, "Text colour", group=grpLB, inline="l2")
 lblTxtOp  = input.int(100, "Text opacity", minval=0, maxval=100, group=grpLB, inline="l2")
 buyTxt    = input.string("BUY LIMIT", "Buy entry text", group=grpLB)
 sellTxt   = input.string("SELL LIMIT", "Sell entry text", group=grpLB)
+buyStTxt  = input.string("BUY STOP", "Buy entry text (reverse)", group=grpLB)
+sellStTxt = input.string("SELL STOP", "Sell entry text (reverse)", group=grpLB)
 fillTxt   = input.string("ENTRY (filled)", "Filled text", group=grpLB)
 slTxt     = input.string("SL", "SL text", group=grpLB, inline="l3")
 trailTxt  = input.string("TRAIL SL", "Trailing", group=grpLB, inline="l3")
@@ -210,7 +218,8 @@ var string slTag        = ""     // " (sess low)" / " (sess high)" when SL is th
 var box   sessBox       = na
 var bool  sessTraded    = false
 var bool  sessSetupDone = false  // first FVG of this session already found
-var int   pendDir       = 0      //  1 = buy limit pending, -1 = sell limit pending
+var int   pendDir       = 0      //  1 = buy order pending, -1 = sell order pending
+var int   pFvgDir       = 0      //  direction of the FVG that created the pending order
 var int   posDir        = 0      //  1 = long open, -1 = short open
 var float pEntry        = na
 var float pSL           = na
@@ -334,12 +343,12 @@ if not sessStarted and curSess != "" and showSess and not na(sessBox)
 
 // ───────────────────────── 5. Pending order: cancel if TP level reached first ─────────────────────────
 if pendDir != 0 and cancelTpFirst
-    bool ranAway = pendDir == 1 ? high >= pTP : low <= pTP
+    bool ranAway = pFvgDir == 1 ? high >= pEntry + tpPts : low <= pEntry - tpPts
     if ranAway
         strategy.cancel(pendDir == 1 ? "Long" : "Short")
         strategy.cancel(pendDir == 1 ? "XL" : "XS")
         alert(f_json("cancel", pendDir, pQty, pEntry, pSL, pTP), alert.freq_once_per_bar_close)
-        f_endTrade("CANCELLED (TP hit before fill)", true)
+        f_endTrade(isRev ? "CANCELLED (ran 15 pts away before fill)" : "CANCELLED (TP hit before fill)", true)
         pendDir := 0
         status := "Order cancelled – no more entries this session"
 
@@ -349,8 +358,9 @@ bool bullGap = low > high[2] and (low - high[2]) >= minFvg and close[1] > open[1
 bool bearGap = high < low[2] and (low[2] - high) >= minFvg and close[1] < open[1]
 int  obBull  = f_findOB(true)
 int  obBear  = f_findOB(false)
-bool bullOk  = dirMode != "Short only"
-bool bearOk  = dirMode != "Long only"
+// bull FVG trades long in Normal mode, short in Reverse mode (and vice versa)
+bool bullOk  = isRev ? dirMode != "Long only" : dirMode != "Short only"
+bool bearOk  = isRev ? dirMode != "Short only" : dirMode != "Long only"
 // only the FIRST valid FVG + OB of each session is used (and drawn)
 bool bullSetup = inWin and not sessSetupDone and bullOk and bullGap and (not needOB or obBull > 0)
 bool bearSetup = inWin and not sessSetupDone and bearOk and bearGap and (not needOB or obBear > 0)
@@ -373,26 +383,32 @@ if bullSetup or bearSetup
     if not canTrade
         status := "First FVG marked – no entry (trade still open or daily limit)"
     if canTrade
+        int td = isRev ? -d : d          // trade direction
         pEntry := math.round_to_mintick((top + bot) / 2)
-        float fixSL  = d == 1 ? pEntry - slPts : pEntry + slPts
-        float sessSL = math.round_to_mintick(d == 1 ? sLo - slBuf : sHi + slBuf)
-        bool  useSess = slMode != "Fixed points only" and (d == 1 ? sessSL > fixSL and sessSL < pEntry : sessSL < fixSL and sessSL > pEntry)
+        float fixSL  = td == 1 ? pEntry - slPts : pEntry + slPts
+        float sessSL = math.round_to_mintick(td == 1 ? sLo - slBuf : sHi + slBuf)
+        bool  useSess = slMode != "Fixed points only" and (td == 1 ? sessSL > fixSL and sessSL < pEntry : sessSL < fixSL and sessSL > pEntry)
         pSL    := useSess ? sessSL : fixSL
-        slTag  := useSess ? (d == 1 ? " (sess low)" : " (sess high)") : ""
-        pTP    := d == 1 ? pEntry + tpPts : pEntry - tpPts
+        slTag  := useSess ? (td == 1 ? " (sess low)" : " (sess high)") : ""
+        pTP    := td == 1 ? pEntry + tpPts : pEntry - tpPts
         pQty   := f_qty()
-        if d == 1
-            strategy.entry("Long", strategy.long, qty=pQty, limit=pEntry, comment="FVG Long", alert_message=f_json("entry_filled", 1, pQty, pEntry, pSL, pTP))
+        // Normal: limit order at the midpoint. Reverse: stop order at the midpoint.
+        float lim = isRev ? na : pEntry
+        float stp = isRev ? pEntry : na
+        if td == 1
+            strategy.entry("Long", strategy.long, qty=pQty, limit=lim, stop=stp, comment=isRev ? "Rev FVG Long" : "FVG Long", alert_message=f_json("entry_filled", 1, pQty, pEntry, pSL, pTP))
             strategy.exit("XL", "Long", stop=pSL, limit=pTP, comment_profit="TP", comment_loss="SL", alert_message=f_json("exit", -1, pQty, pEntry, pSL, pTP))
         else
-            strategy.entry("Short", strategy.short, qty=pQty, limit=pEntry, comment="FVG Short", alert_message=f_json("entry_filled", -1, pQty, pEntry, pSL, pTP))
+            strategy.entry("Short", strategy.short, qty=pQty, limit=lim, stop=stp, comment=isRev ? "Rev FVG Short" : "FVG Short", alert_message=f_json("entry_filled", -1, pQty, pEntry, pSL, pTP))
             strategy.exit("XS", "Short", stop=pSL, limit=pTP, comment_profit="TP", comment_loss="SL", alert_message=f_json("exit", 1, pQty, pEntry, pSL, pTP))
-        alert(f_json(d == 1 ? "buy_limit" : "sell_limit", d, pQty, pEntry, pSL, pTP), alert.freq_once_per_bar_close)
-        pendDir       := d
+        string ordType = isRev ? "_stop" : "_limit"
+        alert(f_json((td == 1 ? "buy" : "sell") + ordType, td, pQty, pEntry, pSL, pTP), alert.freq_once_per_bar_close)
+        pendDir       := td
+        pFvgDir       := d
         curSL         := pSL
         closedAtPlace := strategy.closedtrades
         tradeFvgBx    := fb
-        status        := (d == 1 ? "BUY" : "SELL") + " LIMIT pending @ " + str.tostring(pEntry, format.mintick)
+        status        := (td == 1 ? "BUY" : "SELL") + (isRev ? " STOP" : " LIMIT") + " pending @ " + str.tostring(pEntry, format.mintick)
         int x2 = bar_index + lineExt
         lnE := na
         lnS := na
@@ -405,7 +421,7 @@ if bullSetup or bearSetup
             lnS := line.new(bar_index, pSL, x2, pSL, color=f_op(slCol, lineOp), width=slW, style=f_style(slSty))
             lnT := line.new(bar_index, pTP, x2, pTP, color=f_op(tpCol, lineOp), width=tpW, style=f_style(tpSty))
         if showLbl
-            lbE := label.new(x2, pEntry, f_lbl(d == 1 ? buyTxt : sellTxt, pEntry), style=label.style_label_left, color=f_op(entryCol, lblOp), textcolor=f_op(lblTxtCol, lblTxtOp), size=f_size(lblSz))
+            lbE := label.new(x2, pEntry, f_lbl(td == 1 ? (isRev ? buyStTxt : buyTxt) : (isRev ? sellStTxt : sellTxt), pEntry), style=label.style_label_left, color=f_op(entryCol, lblOp), textcolor=f_op(lblTxtCol, lblTxtOp), size=f_size(lblSz))
             lbS := label.new(x2, pSL, f_lbl(slTxt + slTag, pSL), style=label.style_label_left, color=f_op(slCol, lblOp), textcolor=f_op(lblTxtCol, lblTxtOp), size=f_size(lblSz))
             lbT := label.new(x2, pTP, f_lbl(tpTxt, pTP), style=label.style_label_left, color=f_op(tpCol, lblOp), textcolor=f_op(lblTxtCol, lblTxtOp), size=f_size(lblSz))
 
@@ -429,7 +445,7 @@ prevSess := curSess
 var table info = table.new(f_tpos(infoPos), 2, 6, bgcolor=f_op(infoBg, infoBgOp), border_width=1, border_color=infoBrCol)
 if showInfo and barstate.islast
     string isz = f_size(infoSz)
-    table.cell(info, 0, 0, "Gold FVG Bot", text_color=infoHdrCol, text_size=isz)
+    table.cell(info, 0, 0, isRev ? "Gold FVG Bot (REVERSE)" : "Gold FVG Bot", text_color=infoHdrCol, text_size=isz)
     table.cell(info, 1, 0, syminfo.ticker, text_color=infoHdrCol, text_size=isz)
     table.cell(info, 0, 1, "Session", text_color=infoTxtCol, text_size=isz)
     table.cell(info, 1, 1, curSess == "" ? "—" : curSess, text_color=infoTxtCol, text_size=isz)

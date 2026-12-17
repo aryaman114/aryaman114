@@ -16,6 +16,9 @@
 //   • Limit order cancelled if price reaches TP level before fill,
 //     and at session end.
 //   • 1 entry per session, max 2 trades per day (day starts 18:00 NY).
+//   • Trade mode "Reverse": where the normal setup buys it SELLS and where it
+//     sells it BUYS, at the same FVG midpoint (stop order: Bull FVG -> SELL
+//     STOP, Bear FVG -> BUY STOP). SL/TP rules applied to the new direction.
 //   • Draws session boxes, FVG box, OB box, Entry / SL / TP lines + labels
 //     and an info panel. Every drawing is customisable in the settings.
 //
@@ -44,6 +47,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     public enum GfvgDirection { Both, LongOnly, ShortOnly }
     public enum GfvgSizing { RiskMoney, FixedQuantity }
     public enum GfvgSlMode { CloserOfSessionHighLowAndFixed, FixedPointsOnly }
+    public enum GfvgTradeMode { Normal, Reverse }
 
     public class GoldFVGSessionBot : Strategy
     {
@@ -63,6 +67,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         // trade state
         private Order  entryOrder;
         private int    pendDir, posDir;          // 1 long, -1 short, 0 none
+        private int    pFvgDir;                  // direction of the FVG behind the pending order
         private int    placeBar = -1, tradeStartBar = -1;
         private double pEntry, pSL, pTP, curSL, bestPx;
         private bool   justFilled;
@@ -112,7 +117,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MaxTradesPerDay = 2; CancelIfTpFirst = true; CloseAtSessionEnd = false;
 
                 // setup
-                MinFvg = 0.5; ObLookback = 3; RequireOb = true; TradeDirection = GfvgDirection.Both;
+                MinFvg = 0.5; ObLookback = 3; RequireOb = true; TradeDirection = GfvgDirection.Both; TradeMode = GfvgTradeMode.Normal;
 
                 // session boxes
                 ShowSess = true; AsiaBrush = Brushes.DodgerBlue; NyBrush = Brushes.Orange;
@@ -143,7 +148,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // labels
                 ShowLabels = true; ShowPrice = true; LabelTextSize = 10; LabelBgOp = 100;
                 LabelTextBrush = Brushes.White; LabelTextOp = 100;
-                BuyText = "BUY LIMIT"; SellText = "SELL LIMIT"; FilledText = "ENTRY (filled)";
+                BuyText = "BUY LIMIT"; SellText = "SELL LIMIT"; BuyStopText = "BUY STOP"; SellStopText = "SELL STOP"; FilledText = "ENTRY (filled)";
                 SlText = "SL"; TrailText = "TRAIL SL"; TpText = "TP"; ClosedText = "CLOSED  P/L";
 
                 // info panel
@@ -351,7 +356,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (!ShowInfo) return;
             bool tfOk = BarsPeriod.BarsPeriodType == BarsPeriodType.Minute && BarsPeriod.Value == 5;
-            string txt = "Gold FVG Bot  " + Instrument.FullName
+            string txt = (TradeMode == GfvgTradeMode.Reverse ? "Gold FVG Bot (REVERSE)  " : "Gold FVG Bot  ") + Instrument.FullName
                        + "\nSession: " + (sessName == "" ? "-" : sessName)
                        + "\nTrades today: " + tradesToday + " / " + MaxTradesPerDay
                        + "\nQty / trade: " + CalcQty()
@@ -445,10 +450,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             // 3. pending order: TP level reached before fill
             if (pendDir != 0 && CancelIfTpFirst && CurrentBar > placeBar &&
-                ((pendDir == 1 && High[0] >= pTP) || (pendDir == -1 && Low[0] <= pTP)))
+                ((pFvgDir == 1 && High[0] >= pEntry + TpPoints) || (pFvgDir == -1 && Low[0] <= pEntry - TpPoints)))
             {
                 CancelPending();
-                EndTrade("CANCELLED (TP hit before fill)", true);
+                EndTrade(TradeMode == GfvgTradeMode.Reverse ? "CANCELLED (ran away before fill)" : "CANCELLED (TP hit before fill)", true);
                 status = "Order cancelled - no more entries this session";
             }
 
@@ -479,8 +484,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 bool bullGap = Low[0] > High[2] && Low[0] - High[2] >= MinFvg && Close[1] > Open[1];
                 bool bearGap = High[0] < Low[2] && Low[2] - High[0] >= MinFvg && Close[1] < Open[1];
                 int obB = FindOb(true), obS = FindOb(false);
-                bool bullSetup = bullGap && TradeDirection != GfvgDirection.ShortOnly && (!RequireOb || obB > 0);
-                bool bearSetup = bearGap && TradeDirection != GfvgDirection.LongOnly  && (!RequireOb || obS > 0);
+                bool rev = TradeMode == GfvgTradeMode.Reverse;
+                // bull FVG trades long in Normal mode, short in Reverse mode (and vice versa)
+                bool bullOk = rev ? TradeDirection != GfvgDirection.LongOnly  : TradeDirection != GfvgDirection.ShortOnly;
+                bool bearOk = rev ? TradeDirection != GfvgDirection.ShortOnly : TradeDirection != GfvgDirection.LongOnly;
+                bool bullSetup = bullGap && bullOk && (!RequireOb || obB > 0);
+                bool bearSetup = bearGap && bearOk && (!RequireOb || obS > 0);
 
                 if (bullSetup || bearSetup)
                 {
@@ -502,34 +511,38 @@ namespace NinjaTrader.NinjaScript.Strategies
                         status = "First FVG marked - no entry (trade open or daily limit)";
                     else
                     {
+                        int td = rev ? -d : d;           // trade direction
                         pEntry = Rt((fvgTop + fvgBot) / 2.0);
                         // SL = session low (buy) / session high (sell) or fixed points, whichever is closer to entry
-                        double fixSL  = Rt(d == 1 ? pEntry - SlPoints : pEntry + SlPoints);
-                        double sessSL = Rt(d == 1 ? sessLo - SlBuffer : sessHi + SlBuffer);
+                        double fixSL  = Rt(td == 1 ? pEntry - SlPoints : pEntry + SlPoints);
+                        double sessSL = Rt(td == 1 ? sessLo - SlBuffer : sessHi + SlBuffer);
                         bool useSess  = SlMode == GfvgSlMode.CloserOfSessionHighLowAndFixed &&
-                                        (d == 1 ? (sessSL > fixSL && sessSL < pEntry) : (sessSL < fixSL && sessSL > pEntry));
+                                        (td == 1 ? (sessSL > fixSL && sessSL < pEntry) : (sessSL < fixSL && sessSL > pEntry));
                         pSL    = useSess ? sessSL : fixSL;
-                        slTag  = useSess ? (d == 1 ? " (sess low)" : " (sess high)") : "";
-                        pTP    = Rt(d == 1 ? pEntry + TpPoints : pEntry - TpPoints);
+                        slTag  = useSess ? (td == 1 ? " (sess low)" : " (sess high)") : "";
+                        pTP    = Rt(td == 1 ? pEntry + TpPoints : pEntry - TpPoints);
                         curSL  = pSL;
                         int qty = CalcQty();
-                        pendDir = d;
+                        pendDir = td;
+                        pFvgDir = d;
                         placeBar = CurrentBar;
                         tradeStartBar = CurrentBar;
                         fvgOfTrade = true;
-                        entryLbl = Lbl(d == 1 ? BuyText : SellText, pEntry);
-                        status = (d == 1 ? "BUY" : "SELL") + " LIMIT pending @ " + Instrument.MasterInstrument.FormatPrice(pEntry);
-                        if (d == 1)
+                        entryLbl = Lbl(td == 1 ? (rev ? BuyStopText : BuyText) : (rev ? SellStopText : SellText), pEntry);
+                        status = (td == 1 ? "BUY" : "SELL") + (rev ? " STOP" : " LIMIT") + " pending @ " + Instrument.MasterInstrument.FormatPrice(pEntry);
+                        if (td == 1)
                         {
                             SetStopLoss(LongName, CalculationMode.Price, pSL, false);
                             SetProfitTarget(LongName, CalculationMode.Price, pTP);
-                            entryOrder = EnterLongLimit(0, true, qty, pEntry, LongName);
+                            entryOrder = rev ? EnterLongStopMarket(0, true, qty, pEntry, LongName)
+                                             : EnterLongLimit(0, true, qty, pEntry, LongName);
                         }
                         else
                         {
                             SetStopLoss(ShortName, CalculationMode.Price, pSL, false);
                             SetProfitTarget(ShortName, CalculationMode.Price, pTP);
-                            entryOrder = EnterShortLimit(0, true, qty, pEntry, ShortName);
+                            entryOrder = rev ? EnterShortStopMarket(0, true, qty, pEntry, ShortName)
+                                             : EnterShortLimit(0, true, qty, pEntry, ShortName);
                         }
                     }
                 }
@@ -568,10 +581,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (posDir != 0)
                 UpdateTrail(px);
             if (pendDir != 0 && CancelIfTpFirst &&
-                ((pendDir == 1 && px >= pTP) || (pendDir == -1 && px <= pTP)))
+                ((pFvgDir == 1 && px >= pEntry + TpPoints) || (pFvgDir == -1 && px <= pEntry - TpPoints)))
             {
                 CancelPending();
-                endPending = true; endCancelled = true; endText = "CANCELLED (TP hit before fill)";
+                endPending = true; endCancelled = true; endText = TradeMode == GfvgTradeMode.Reverse ? "CANCELLED (ran away before fill)" : "CANCELLED (TP hit before fill)";
                 status = "Order cancelled - no more entries this session";
             }
         }
@@ -696,7 +709,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int MaxTradesPerDay { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Cancel limit if TP level hit before fill", Order = 10, GroupName = "2. Risk & trade management")]
+        [Display(Name = "Cancel pending order if price runs TP distance away before fill", Order = 10, GroupName = "2. Risk & trade management")]
         public bool CancelIfTpFirst { get; set; }
 
         [NinjaScriptProperty]
@@ -721,6 +734,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Direction", Order = 4, GroupName = "3. FVG / Order block")]
         public GfvgDirection TradeDirection { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Trade mode", Description = "Normal: Bull FVG -> BUY LIMIT, Bear FVG -> SELL LIMIT at the FVG midpoint. Reverse: Bull FVG -> SELL STOP, Bear FVG -> BUY STOP at the same price.", Order = 5, GroupName = "3. FVG / Order block")]
+        public GfvgTradeMode TradeMode { get; set; }
 
         // ───── 4. Session boxes
         [Display(Name = "Show session boxes", Order = 1, GroupName = "4. Drawing - Session boxes")]
@@ -970,6 +987,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [Display(Name = "Sell entry text", Order = 8, GroupName = "8. Drawing - Entry / SL / TP labels")]
         public string SellText { get; set; }
+
+        [Display(Name = "Buy entry text (reverse)", Order = 8, GroupName = "8. Drawing - Entry / SL / TP labels")]
+        public string BuyStopText { get; set; }
+
+        [Display(Name = "Sell entry text (reverse)", Order = 8, GroupName = "8. Drawing - Entry / SL / TP labels")]
+        public string SellStopText { get; set; }
 
         [Display(Name = "Filled text", Order = 9, GroupName = "8. Drawing - Entry / SL / TP labels")]
         public string FilledText { get; set; }

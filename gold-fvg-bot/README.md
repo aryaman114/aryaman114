@@ -29,6 +29,11 @@ Two versions of the same strategy:
    - XAUUSD: 0.10 lot (10 oz) × 15 = **$150**
    - Lot size is worked out automatically from **Risk $ = 150** on the 15-point maximum stop (you can switch to a fixed size).
      A closer session high/low stop keeps the same size, so that trade risks less than $150.
+   - **Reverse mode** (setting "Trade mode" = Reverse): every signal is flipped. Where the normal
+     strategy would BUY it SELLS, and where it would SELL it BUYS, at the same FVG midpoint price.
+     Because price is on the other side, the order is a **stop** order: Bull FVG → **SELL STOP**,
+     Bear FVG → **BUY STOP**. The stop-loss/target rules are the same, applied to the new direction.
+     *(TradingView and NinjaTrader.)*
 4. **Trailing stop**: when the trade is **+10 points** in profit, the stop loss starts trailing
    **5 points** behind price, so +5 is locked in at that moment.
    Set the trailing distance to 10 if you want a plain break-even move at +10.
