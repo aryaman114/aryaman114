@@ -36,8 +36,16 @@ Two versions of the same strategy:
 7. **Drawings**: a dashed box for each session (blue for Asia, orange for NY), shaded FVG boxes,
    dotted OB boxes, and **Entry / SL / TP lines with price labels**. The SL line moves with
    the trailing stop, and the result (P/L, or "cancelled") is written on the chart when the trade ends.
-   Settings → **Opacity** sets how see-through each drawing is (0 = invisible, 100 = solid):
-   session box, FVG box and OB box (fill and border separately), and the entry/SL/TP lines and labels.
+   **Every drawing can be customised** in the TradingView settings (⚙️). Opacity is 0 = invisible, 100 = solid.
+
+   | Settings group | What you can change |
+   |---|---|
+   | Drawing ▸ Session boxes | show/hide, Asia & NY colour, fill & border opacity, border style & width, text on/off, Asia/NY text, text size, text opacity, text position |
+   | Drawing ▸ FVG box | show/hide, bull & bear colour, fill & border opacity, border style & width, text on/off, bull/bear text, text size, text opacity, text position, box length, stretch box until the trade ends |
+   | Drawing ▸ Order block box | show/hide, bullish & bearish OB colour, fill & border opacity, border style & width, text on/off, bull/bear text, text size, text opacity, text position, box length |
+   | Drawing ▸ Entry / SL / TP lines | show/hide, colour, style & width for each line, line opacity, how far lines extend right, keep or delete lines of cancelled orders |
+   | Drawing ▸ Entry / SL / TP labels | show/hide, price on/off, label size, background opacity, text colour & opacity, every label text (buy, sell, filled, SL, trailing SL, TP, closed) |
+   | Info panel | show/hide, position, text size, background colour & opacity, title/text/border colours |
 
 ## TradingView (XAUUSD and MGC)
 

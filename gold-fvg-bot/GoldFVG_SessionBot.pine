@@ -15,12 +15,15 @@
 //       MGC  : 1 contract  x 15 pts x $10  = $150
 //       XAUUSD: 10 oz (0.10 lot) x 15 pts   = $150
 //   • Trailing stop activates when trade is +10 points in profit.
+//   • Limit order is cancelled if price reaches the TP level before filling.
 //   • Max 1 entry per session, 2 trades per day.
-//   • Draws session boxes, FVG boxes, OB boxes, and Entry / SL / TP lines.
+//   • Draws session boxes, FVG box, OB box, Entry / SL / TP lines + labels.
+//     Every drawing can be customised in Settings (show/hide, colour,
+//     opacity, line style, width, text, text size, text position, length).
 // ============================================================================
 strategy("Gold Session FVG + OB Bot [XAUUSD / MGC]", shorttitle="Gold FVG Bot", overlay=true, pyramiding=0, initial_capital=10000, max_boxes_count=500, max_lines_count=500, max_labels_count=500)
 
-// ───────────────────────────── Inputs ─────────────────────────────
+// ═══════════════════════════ Inputs: strategy ═══════════════════════════
 grpS = "Sessions"
 tzIn     = input.string("America/New_York", "Session timezone", group=grpS)
 asiaOn   = input.bool(true, "Asia session", group=grpS, inline="a")
@@ -48,36 +51,118 @@ obLook  = input.int(3, "Order block lookback (candles)", minval=1, maxval=10, gr
 needOB  = input.bool(true, "Require order block", group=grpF)
 dirMode = input.string("Both", "Direction", options=["Both", "Long only", "Short only"], group=grpF)
 
-grpV = "Drawing"
-showSess = input.bool(true, "Draw session boxes", group=grpV)
-asiaCol  = input.color(color.rgb(33, 150, 243), "Asia colour", group=grpV, inline="sc")
-nyCol    = input.color(color.rgb(255, 152, 0), "NY colour", group=grpV, inline="sc")
-showFvg  = input.bool(true, "Mark FVGs", group=grpV)
-bullCol  = input.color(color.rgb(38, 166, 154), "Bull FVG", group=grpV, inline="fc")
-bearCol  = input.color(color.rgb(239, 83, 80), "Bear FVG", group=grpV, inline="fc")
-showOB   = input.bool(true, "Mark order blocks", group=grpV)
-obCol    = input.color(color.rgb(120, 123, 134), "OB colour", group=grpV)
-fvgExt   = input.int(12, "FVG box length (bars)", minval=1, group=grpV)
+// ═══════════════════════════ Inputs: drawings ═══════════════════════════
+// Opacity everywhere: 0 = invisible, 100 = solid
+grpSB = "Drawing ▸ Session boxes"
+showSess   = input.bool(true, "Show session boxes", group=grpSB)
+asiaCol    = input.color(color.rgb(33, 150, 243), "Asia colour", group=grpSB, inline="sb1")
+nyCol      = input.color(color.rgb(255, 152, 0), "NY colour", group=grpSB, inline="sb1")
+sessOp     = input.int(7, "Fill opacity", minval=0, maxval=100, group=grpSB, inline="sb2")
+sessBrOp   = input.int(100, "Border opacity", minval=0, maxval=100, group=grpSB, inline="sb2")
+sessBrSty  = input.string("Dashed", "Border style", options=["Solid", "Dashed", "Dotted"], group=grpSB, inline="sb3")
+sessBrW    = input.int(1, "Width", minval=1, maxval=5, group=grpSB, inline="sb3")
+sessTxtOn  = input.bool(true, "Show text", group=grpSB, inline="sb4")
+asiaTxt    = input.string("ASIA SESSION", "Asia", group=grpSB, inline="sb4")
+nyTxt      = input.string("NY SESSION", "NY", group=grpSB, inline="sb4")
+sessTxtSz  = input.string("Small", "Text size", options=["Auto", "Tiny", "Small", "Normal", "Large", "Huge"], group=grpSB, inline="sb5")
+sessTxtOp  = input.int(100, "Text opacity", minval=0, maxval=100, group=grpSB, inline="sb5")
+sessTxtPos = input.string("Top left", "Text position", options=["Top left", "Top center", "Top right", "Middle left", "Middle center", "Middle right", "Bottom left", "Bottom center", "Bottom right"], group=grpSB)
 
-grpO = "Opacity (0 = invisible, 100 = solid)"
-sessOp   = input.int(7, "Session box fill", minval=0, maxval=100, group=grpO)
-sessBrOp = input.int(100, "Session box border", minval=0, maxval=100, group=grpO)
-fvgOp    = input.int(20, "FVG box fill", minval=0, maxval=100, group=grpO)
-fvgBrOp  = input.int(100, "FVG box border", minval=0, maxval=100, group=grpO)
-obOp     = input.int(15, "OB box fill", minval=0, maxval=100, group=grpO)
-obBrOp   = input.int(100, "OB box border", minval=0, maxval=100, group=grpO)
-lineOp   = input.int(100, "Entry / SL / TP lines", minval=0, maxval=100, group=grpO)
-lblOp    = input.int(100, "Entry / SL / TP labels", minval=0, maxval=100, group=grpO)
+grpFB = "Drawing ▸ FVG box"
+showFvg     = input.bool(true, "Show FVG box", group=grpFB)
+bullCol     = input.color(color.rgb(38, 166, 154), "Bull FVG colour", group=grpFB, inline="fb1")
+bearCol     = input.color(color.rgb(239, 83, 80), "Bear FVG colour", group=grpFB, inline="fb1")
+fvgOp       = input.int(20, "Fill opacity", minval=0, maxval=100, group=grpFB, inline="fb2")
+fvgBrOp     = input.int(100, "Border opacity", minval=0, maxval=100, group=grpFB, inline="fb2")
+fvgBrSty    = input.string("Solid", "Border style", options=["Solid", "Dashed", "Dotted"], group=grpFB, inline="fb3")
+fvgBrW      = input.int(1, "Width", minval=1, maxval=5, group=grpFB, inline="fb3")
+fvgTxtOn    = input.bool(true, "Show text", group=grpFB, inline="fb4")
+bullFvgTxt  = input.string("Bull FVG", "Bull", group=grpFB, inline="fb4")
+bearFvgTxt  = input.string("Bear FVG", "Bear", group=grpFB, inline="fb4")
+fvgTxtSz    = input.string("Tiny", "Text size", options=["Auto", "Tiny", "Small", "Normal", "Large", "Huge"], group=grpFB, inline="fb5")
+fvgTxtOp    = input.int(100, "Text opacity", minval=0, maxval=100, group=grpFB, inline="fb5")
+fvgTxtPos   = input.string("Middle right", "Text position", options=["Top left", "Top center", "Top right", "Middle left", "Middle center", "Middle right", "Bottom left", "Bottom center", "Bottom right"], group=grpFB)
+fvgExt      = input.int(12, "Box length (bars after FVG)", minval=0, maxval=400, group=grpFB)
+fvgExtTrade = input.bool(false, "Stretch FVG box until the trade ends", group=grpFB)
 
-// opacity (0..100) -> Pine transparency (100..0)
+grpOB = "Drawing ▸ Order block box"
+showOB    = input.bool(true, "Show OB box", group=grpOB)
+bullObCol = input.color(color.rgb(120, 123, 134), "Bullish OB colour", group=grpOB, inline="ob1")
+bearObCol = input.color(color.rgb(120, 123, 134), "Bearish OB colour", group=grpOB, inline="ob1")
+obOp      = input.int(15, "Fill opacity", minval=0, maxval=100, group=grpOB, inline="ob2")
+obBrOp    = input.int(100, "Border opacity", minval=0, maxval=100, group=grpOB, inline="ob2")
+obBrSty   = input.string("Dotted", "Border style", options=["Solid", "Dashed", "Dotted"], group=grpOB, inline="ob3")
+obBrW     = input.int(1, "Width", minval=1, maxval=5, group=grpOB, inline="ob3")
+obTxtOn   = input.bool(true, "Show text", group=grpOB, inline="ob4")
+bullObTxt = input.string("Bull OB", "Bull", group=grpOB, inline="ob4")
+bearObTxt = input.string("Bear OB", "Bear", group=grpOB, inline="ob4")
+obTxtSz   = input.string("Tiny", "Text size", options=["Auto", "Tiny", "Small", "Normal", "Large", "Huge"], group=grpOB, inline="ob5")
+obTxtOp   = input.int(100, "Text opacity", minval=0, maxval=100, group=grpOB, inline="ob5")
+obTxtPos  = input.string("Bottom left", "Text position", options=["Top left", "Top center", "Top right", "Middle left", "Middle center", "Middle right", "Bottom left", "Bottom center", "Bottom right"], group=grpOB)
+obExt     = input.int(0, "Box length (bars after FVG)", minval=0, maxval=400, group=grpOB)
+
+grpTL = "Drawing ▸ Entry / SL / TP lines"
+showLines = input.bool(true, "Show lines", group=grpTL)
+entryCol  = input.color(color.rgb(41, 98, 255), "Entry", group=grpTL, inline="e")
+entrySty  = input.string("Dashed", "", options=["Solid", "Dashed", "Dotted"], group=grpTL, inline="e")
+entryW    = input.int(2, "", minval=1, maxval=5, group=grpTL, inline="e")
+slCol     = input.color(color.red, "SL      ", group=grpTL, inline="s")
+slSty     = input.string("Solid", "", options=["Solid", "Dashed", "Dotted"], group=grpTL, inline="s")
+slW       = input.int(2, "", minval=1, maxval=5, group=grpTL, inline="s")
+tpCol     = input.color(color.green, "TP      ", group=grpTL, inline="t")
+tpSty     = input.string("Solid", "", options=["Solid", "Dashed", "Dotted"], group=grpTL, inline="t")
+tpW       = input.int(2, "", minval=1, maxval=5, group=grpTL, inline="t")
+lineOp    = input.int(100, "Line opacity", minval=0, maxval=100, group=grpTL)
+lineExt   = input.int(5, "Extend lines right (bars)", minval=0, maxval=400, group=grpTL)
+keepCxl   = input.bool(true, "Keep lines of cancelled orders (dotted)", group=grpTL)
+
+grpLB = "Drawing ▸ Entry / SL / TP labels"
+showLbl   = input.bool(true, "Show labels", group=grpLB)
+showPx    = input.bool(true, "Show price in labels", group=grpLB)
+lblSz     = input.string("Small", "Label size", options=["Auto", "Tiny", "Small", "Normal", "Large", "Huge"], group=grpLB, inline="l1")
+lblOp     = input.int(100, "Background opacity", minval=0, maxval=100, group=grpLB, inline="l1")
+lblTxtCol = input.color(color.white, "Text colour", group=grpLB, inline="l2")
+lblTxtOp  = input.int(100, "Text opacity", minval=0, maxval=100, group=grpLB, inline="l2")
+buyTxt    = input.string("BUY LIMIT", "Buy entry text", group=grpLB)
+sellTxt   = input.string("SELL LIMIT", "Sell entry text", group=grpLB)
+fillTxt   = input.string("ENTRY (filled)", "Filled text", group=grpLB)
+slTxt     = input.string("SL", "SL text", group=grpLB, inline="l3")
+trailTxt  = input.string("TRAIL SL", "Trailing", group=grpLB, inline="l3")
+tpTxt     = input.string("TP", "TP text", group=grpLB)
+closeTxt  = input.string("CLOSED  P/L", "Closed text", group=grpLB)
+
+grpIP = "Info panel"
+showInfo   = input.bool(true, "Show info panel", group=grpIP)
+infoPos    = input.string("Top right", "Position", options=["Top left", "Top center", "Top right", "Middle left", "Middle center", "Middle right", "Bottom left", "Bottom center", "Bottom right"], group=grpIP)
+infoSz     = input.string("Small", "Text size", options=["Auto", "Tiny", "Small", "Normal", "Large", "Huge"], group=grpIP)
+infoBg     = input.color(color.black, "Background", group=grpIP, inline="i1")
+infoBgOp   = input.int(80, "Opacity", minval=0, maxval=100, group=grpIP, inline="i1")
+infoHdrCol = input.color(color.yellow, "Title colour", group=grpIP, inline="i2")
+infoTxtCol = input.color(color.white, "Text colour", group=grpIP, inline="i2")
+infoBrCol  = input.color(color.gray, "Border colour", group=grpIP)
+
+// ═══════════════════════════ Helpers ═══════════════════════════
 f_op(color c, int op) =>
     color.new(c, 100 - op)
-entryCol = input.color(color.rgb(41, 98, 255), "Entry line", group=grpV, inline="lc")
-slCol    = input.color(color.red, "SL line", group=grpV, inline="lc")
-tpCol    = input.color(color.green, "TP line", group=grpV, inline="lc")
-showInfo = input.bool(true, "Show info panel", group=grpV)
 
-// ───────────────────────────── Helpers ─────────────────────────────
+f_style(string s) =>
+    s == "Solid" ? line.style_solid : s == "Dotted" ? line.style_dotted : line.style_dashed
+
+f_size(string s) =>
+    s == "Tiny" ? size.tiny : s == "Small" ? size.small : s == "Normal" ? size.normal : s == "Large" ? size.large : s == "Huge" ? size.huge : size.auto
+
+f_halign(string s) =>
+    str.contains(s, "left") ? text.align_left : str.contains(s, "right") ? text.align_right : text.align_center
+
+f_valign(string s) =>
+    str.startswith(s, "Top") ? text.align_top : str.startswith(s, "Bottom") ? text.align_bottom : text.align_center
+
+f_tpos(string s) =>
+    s == "Top left" ? position.top_left : s == "Top center" ? position.top_center : s == "Top right" ? position.top_right : s == "Middle left" ? position.middle_left : s == "Middle center" ? position.middle_center : s == "Middle right" ? position.middle_right : s == "Bottom left" ? position.bottom_left : s == "Bottom center" ? position.bottom_center : position.bottom_right
+
+f_lbl(string t, float px) =>
+    showPx ? t + " " + str.tostring(px, format.mintick) : t
+
 f_qty() =>
     float q = sizeMode == "Risk $" ? riskUsd / (slPts * syminfo.pointvalue) : fixedQty
     q := math.floor(q / qtyStep + 1e-9) * qtyStep
@@ -98,7 +183,7 @@ f_findOB(bool isBull) =>
             break
     idx
 
-// ───────────────────────────── Session state ─────────────────────────────
+// ═══════════════════════════ Session state ═══════════════════════════
 bool inAsia = asiaOn and not na(time(timeframe.period, asiaSess, tzIn))
 bool inNY   = nyOn and not na(time(timeframe.period, nySess, tzIn))
 string curSess = inAsia ? "ASIA" : inNY ? "NY" : ""
@@ -129,12 +214,36 @@ var float bestPx        = na
 var float pQty          = na
 var int   closedAtPlace = 0
 var string status       = "Waiting for session"
+var box   tradeFvgBx    = na
 var line  lnE = na
 var line  lnS = na
 var line  lnT = na
 var label lbE = na
 var label lbS = na
 var label lbT = na
+
+// Stop extending the trade drawings (trade closed or order cancelled)
+f_endTrade(string txt, bool cancelled) =>
+    if cancelled and not keepCxl
+        line.delete(lnE)
+        line.delete(lnS)
+        line.delete(lnT)
+        label.delete(lbE)
+        label.delete(lbS)
+        label.delete(lbT)
+    else
+        line.set_x2(lnE, bar_index)
+        line.set_x2(lnS, bar_index)
+        line.set_x2(lnT, bar_index)
+        if cancelled
+            line.set_style(lnE, line.style_dotted)
+        label.set_x(lbE, bar_index)
+        label.set_x(lbS, bar_index)
+        label.set_x(lbT, bar_index)
+        label.set_text(lbE, txt)
+    if fvgExtTrade and not na(tradeFvgBx)
+        box.set_right(tradeFvgBx, bar_index)
+    true
 
 // ───────────────────────── 1. Detect limit-order fill ─────────────────────────
 bool justFilled = false
@@ -148,20 +257,14 @@ if pendDir != 0 and (strategy.position_size != 0 or strategy.closedtrades > clos
     float ep0 = strategy.position_size != 0 ? strategy.position_avg_price : pEntry
     bestPx := posDir == 1 ? math.max(ep0, close) : math.min(ep0, close)
     status := posDir == 1 ? "LONG open" : "SHORT open"
-    label.set_text(lbE, "ENTRY (filled) " + str.tostring(pEntry, format.mintick))
+    label.set_text(lbE, f_lbl(fillTxt, pEntry))
 
 // ───────────────────────── 2. Manage open position ─────────────────────────
 if posDir != 0
     if strategy.position_size == 0
         // trade finished (TP / SL / trail / session close)
         float pnl = strategy.closedtrades.profit(strategy.closedtrades - 1)
-        line.set_x2(lnE, bar_index)
-        line.set_x2(lnS, bar_index)
-        line.set_x2(lnT, bar_index)
-        label.set_x(lbE, bar_index)
-        label.set_x(lbS, bar_index)
-        label.set_x(lbT, bar_index)
-        label.set_text(lbE, "CLOSED  P/L " + str.tostring(pnl, "#.##") + " $")
+        f_endTrade(closeTxt + " " + str.tostring(pnl, "#.##") + " $", false)
         status := "Trade closed (" + str.tostring(pnl, "#.##") + " $)"
         posDir := 0
     else
@@ -196,14 +299,7 @@ if sessEnded
         strategy.cancel("XL")
         strategy.cancel("XS")
         alert(f_json("cancel", pendDir, pQty, pEntry, pSL, pTP), alert.freq_once_per_bar_close)
-        line.set_x2(lnE, bar_index)
-        line.set_x2(lnS, bar_index)
-        line.set_x2(lnT, bar_index)
-        line.set_style(lnE, line.style_dotted)
-        label.set_x(lbE, bar_index)
-        label.set_x(lbS, bar_index)
-        label.set_x(lbT, bar_index)
-        label.set_text(lbE, "CANCELLED (session end)")
+        f_endTrade("CANCELLED (session end)", true)
         pendDir := 0
         status := "Order cancelled – session ended"
     if closeAtEnd and posDir != 0
@@ -217,8 +313,9 @@ if sessStarted
     if pendDir == 0 and posDir == 0
         status := curSess + " session – scanning for FVG"
     if showSess
-        color sc = curSess == "ASIA" ? asiaCol : nyCol
-        sessBox := box.new(bar_index, high, bar_index, low, border_color=f_op(sc, sessBrOp), border_width=1, border_style=line.style_dashed, bgcolor=f_op(sc, sessOp), text=curSess + " SESSION", text_color=sc, text_size=size.small, text_halign=text.align_left, text_valign=text.align_top)
+        color  sc  = curSess == "ASIA" ? asiaCol : nyCol
+        string stx = sessTxtOn ? (curSess == "ASIA" ? asiaTxt : nyTxt) : ""
+        sessBox := box.new(bar_index, high, bar_index, low, border_color=f_op(sc, sessBrOp), border_width=sessBrW, border_style=f_style(sessBrSty), bgcolor=f_op(sc, sessOp), text=stx, text_color=f_op(sc, sessTxtOp), text_size=f_size(sessTxtSz), text_halign=f_halign(sessTxtPos), text_valign=f_valign(sessTxtPos))
 else if curSess != "" and showSess and not na(sessBox)
     box.set_top(sessBox, math.max(box.get_top(sessBox), high))
     box.set_bottom(sessBox, math.min(box.get_bottom(sessBox), low))
@@ -231,14 +328,7 @@ if pendDir != 0 and cancelTpFirst
         strategy.cancel(pendDir == 1 ? "Long" : "Short")
         strategy.cancel(pendDir == 1 ? "XL" : "XS")
         alert(f_json("cancel", pendDir, pQty, pEntry, pSL, pTP), alert.freq_once_per_bar_close)
-        line.set_x2(lnE, bar_index)
-        line.set_x2(lnS, bar_index)
-        line.set_x2(lnT, bar_index)
-        line.set_style(lnE, line.style_dotted)
-        label.set_x(lbE, bar_index)
-        label.set_x(lbS, bar_index)
-        label.set_x(lbT, bar_index)
-        label.set_text(lbE, "CANCELLED (TP hit before fill)")
+        f_endTrade("CANCELLED (TP hit before fill)", true)
         pendDir := 0
         status := "Order cancelled – no more entries this session"
 
@@ -260,11 +350,13 @@ if bullSetup or bearSetup
     float top = d == 1 ? low : low[2]
     float bot = d == 1 ? high[2] : high
     int   ob  = d == 1 ? obBull : obBear
-    color fc  = d == 1 ? bullCol : bearCol
+    box   fb  = na
     if showFvg
-        box.new(bar_index - 2, top, bar_index + fvgExt, bot, border_color=f_op(fc, fvgBrOp), bgcolor=f_op(fc, fvgOp), text=d == 1 ? "Bull FVG" : "Bear FVG", text_color=fc, text_size=size.tiny, text_halign=text.align_right, text_valign=text.align_center)
+        color fc = d == 1 ? bullCol : bearCol
+        fb := box.new(bar_index - 2, top, bar_index + fvgExt, bot, border_color=f_op(fc, fvgBrOp), border_width=fvgBrW, border_style=f_style(fvgBrSty), bgcolor=f_op(fc, fvgOp), text=fvgTxtOn ? (d == 1 ? bullFvgTxt : bearFvgTxt) : "", text_color=f_op(fc, fvgTxtOp), text_size=f_size(fvgTxtSz), text_halign=f_halign(fvgTxtPos), text_valign=f_valign(fvgTxtPos))
     if showOB and ob > 0
-        box.new(bar_index - ob, high[ob], bar_index, low[ob], border_color=f_op(obCol, obBrOp), border_style=line.style_dotted, bgcolor=f_op(obCol, obOp), text="OB", text_color=obCol, text_size=size.tiny, text_halign=text.align_left, text_valign=text.align_bottom)
+        color oc = d == 1 ? bullObCol : bearObCol
+        box.new(bar_index - ob, high[ob], bar_index + obExt, low[ob], border_color=f_op(oc, obBrOp), border_width=obBrW, border_style=f_style(obBrSty), bgcolor=f_op(oc, obOp), text=obTxtOn ? (d == 1 ? bullObTxt : bearObTxt) : "", text_color=f_op(oc, obTxtOp), text_size=f_size(obTxtSz), text_halign=f_halign(obTxtPos), text_valign=f_valign(obTxtPos))
 
     bool canTrade = pendDir == 0 and posDir == 0 and strategy.position_size == 0 and not sessTraded and tradesToday < maxPerDay
     if not canTrade
@@ -284,18 +376,27 @@ if bullSetup or bearSetup
         pendDir       := d
         curSL         := pSL
         closedAtPlace := strategy.closedtrades
+        tradeFvgBx    := fb
         status        := (d == 1 ? "BUY" : "SELL") + " LIMIT pending @ " + str.tostring(pEntry, format.mintick)
-        int x2 = bar_index + 5
-        lnE := line.new(bar_index, pEntry, x2, pEntry, color=f_op(entryCol, lineOp), width=2, style=line.style_dashed)
-        lnS := line.new(bar_index, pSL, x2, pSL, color=f_op(slCol, lineOp), width=2)
-        lnT := line.new(bar_index, pTP, x2, pTP, color=f_op(tpCol, lineOp), width=2)
-        lbE := label.new(x2, pEntry, (d == 1 ? "BUY LIMIT " : "SELL LIMIT ") + str.tostring(pEntry, format.mintick), style=label.style_label_left, color=f_op(entryCol, lblOp), textcolor=f_op(color.white, lblOp), size=size.small)
-        lbS := label.new(x2, pSL, "SL " + str.tostring(pSL, format.mintick), style=label.style_label_left, color=f_op(slCol, lblOp), textcolor=f_op(color.white, lblOp), size=size.small)
-        lbT := label.new(x2, pTP, "TP " + str.tostring(pTP, format.mintick), style=label.style_label_left, color=f_op(tpCol, lblOp), textcolor=f_op(color.white, lblOp), size=size.small)
+        int x2 = bar_index + lineExt
+        lnE := na
+        lnS := na
+        lnT := na
+        lbE := na
+        lbS := na
+        lbT := na
+        if showLines
+            lnE := line.new(bar_index, pEntry, x2, pEntry, color=f_op(entryCol, lineOp), width=entryW, style=f_style(entrySty))
+            lnS := line.new(bar_index, pSL, x2, pSL, color=f_op(slCol, lineOp), width=slW, style=f_style(slSty))
+            lnT := line.new(bar_index, pTP, x2, pTP, color=f_op(tpCol, lineOp), width=tpW, style=f_style(tpSty))
+        if showLbl
+            lbE := label.new(x2, pEntry, f_lbl(d == 1 ? buyTxt : sellTxt, pEntry), style=label.style_label_left, color=f_op(entryCol, lblOp), textcolor=f_op(lblTxtCol, lblTxtOp), size=f_size(lblSz))
+            lbS := label.new(x2, pSL, f_lbl(slTxt, pSL), style=label.style_label_left, color=f_op(slCol, lblOp), textcolor=f_op(lblTxtCol, lblTxtOp), size=f_size(lblSz))
+            lbT := label.new(x2, pTP, f_lbl(tpTxt, pTP), style=label.style_label_left, color=f_op(tpCol, lblOp), textcolor=f_op(lblTxtCol, lblTxtOp), size=f_size(lblSz))
 
-// ───────────────────────── 7. Keep active lines extended / trailing SL line ─────────────────────────
+// ───────────────────────── 7. Keep active drawings extended / trailing SL line ─────────────────────────
 if pendDir != 0 or posDir != 0
-    int xr = bar_index + 5
+    int xr = bar_index + lineExt
     line.set_x2(lnE, xr)
     line.set_x2(lnT, xr)
     line.set_xy1(lnS, line.get_x1(lnS), curSL)
@@ -303,22 +404,25 @@ if pendDir != 0 or posDir != 0
     label.set_x(lbE, xr)
     label.set_x(lbT, xr)
     label.set_xy(lbS, xr, curSL)
-    label.set_text(lbS, (curSL != pSL ? "TRAIL SL " : "SL ") + str.tostring(curSL, format.mintick))
+    label.set_text(lbS, f_lbl(curSL != pSL ? trailTxt : slTxt, curSL))
+    if fvgExtTrade and not na(tradeFvgBx)
+        box.set_right(tradeFvgBx, xr)
 
 prevSess := curSess
 
 // ───────────────────────── Info panel ─────────────────────────
-var table info = table.new(position.top_right, 2, 6, bgcolor=color.new(color.black, 20), border_width=1, border_color=color.gray)
+var table info = table.new(f_tpos(infoPos), 2, 6, bgcolor=f_op(infoBg, infoBgOp), border_width=1, border_color=infoBrCol)
 if showInfo and barstate.islast
-    table.cell(info, 0, 0, "Gold FVG Bot", text_color=color.yellow, text_size=size.small)
-    table.cell(info, 1, 0, syminfo.ticker, text_color=color.yellow, text_size=size.small)
-    table.cell(info, 0, 1, "Session", text_color=color.white, text_size=size.small)
-    table.cell(info, 1, 1, curSess == "" ? "—" : curSess, text_color=color.white, text_size=size.small)
-    table.cell(info, 0, 2, "Trades today", text_color=color.white, text_size=size.small)
-    table.cell(info, 1, 2, str.tostring(tradesToday) + " / " + str.tostring(maxPerDay), text_color=color.white, text_size=size.small)
-    table.cell(info, 0, 3, "Qty / trade", text_color=color.white, text_size=size.small)
-    table.cell(info, 1, 3, str.tostring(f_qty()), text_color=color.white, text_size=size.small)
-    table.cell(info, 0, 4, "Status", text_color=color.white, text_size=size.small)
-    table.cell(info, 1, 4, status, text_color=color.white, text_size=size.small)
-    table.cell(info, 0, 5, "Timeframe", text_color=color.white, text_size=size.small)
-    table.cell(info, 1, 5, timeframe.period == "5" ? "5m ✔" : "Use 5m chart!", text_color=timeframe.period == "5" ? color.lime : color.red, text_size=size.small)
+    string isz = f_size(infoSz)
+    table.cell(info, 0, 0, "Gold FVG Bot", text_color=infoHdrCol, text_size=isz)
+    table.cell(info, 1, 0, syminfo.ticker, text_color=infoHdrCol, text_size=isz)
+    table.cell(info, 0, 1, "Session", text_color=infoTxtCol, text_size=isz)
+    table.cell(info, 1, 1, curSess == "" ? "—" : curSess, text_color=infoTxtCol, text_size=isz)
+    table.cell(info, 0, 2, "Trades today", text_color=infoTxtCol, text_size=isz)
+    table.cell(info, 1, 2, str.tostring(tradesToday) + " / " + str.tostring(maxPerDay), text_color=infoTxtCol, text_size=isz)
+    table.cell(info, 0, 3, "Qty / trade", text_color=infoTxtCol, text_size=isz)
+    table.cell(info, 1, 3, str.tostring(f_qty()), text_color=infoTxtCol, text_size=isz)
+    table.cell(info, 0, 4, "Status", text_color=infoTxtCol, text_size=isz)
+    table.cell(info, 1, 4, status, text_color=infoTxtCol, text_size=isz)
+    table.cell(info, 0, 5, "Timeframe", text_color=infoTxtCol, text_size=isz)
+    table.cell(info, 1, 5, timeframe.period == "5" ? "5m ✔" : "Use 5m chart!", text_color=timeframe.period == "5" ? color.lime : color.red, text_size=isz)
