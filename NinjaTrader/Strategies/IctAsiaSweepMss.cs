@@ -159,6 +159,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private const string LongSignal  = "ICT Long";
         private const string ShortSignal = "ICT Short";
+        private const string PartialSuffix = " Partial";   // partial-profit leg, e.g. "ICT Long Partial"
 
         private TimeZoneInfo platformZone;
         private TimeZoneInfo sessionZone;
@@ -198,7 +199,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private int    objectId;          // unique id for drawing tags
         private int    setupId;
-        private string stopSource = "";   // shown on the SL label: OB low/high, session low/high ...
+        private string stopSource = "";
+        private double riskPts;            // initial risk (entry -> stop) in points
+        private double partialPrice;       // TP1 price of the partial leg
+        private int    partialQty;         // contracts on the partial leg (0 = no partial)
+        private bool   beDone;             // stop already moved to breakeven   // shown on the SL label: OB low/high, session low/high ...
 
         // All strategy logic runs on series L: 0 = chart bars, 1 = added 5/15-minute series.
         private int L;
@@ -226,7 +231,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 Calculate                       = Calculate.OnBarClose;
                 EntriesPerDirection             = 1;
-                EntryHandling                   = EntryHandling.AllEntries;
+                EntryHandling                   = EntryHandling.UniqueEntries;   // runner + partial leg
                 IsExitOnSessionCloseStrategy    = true;
                 ExitOnSessionCloseSeconds       = 30;
                 IsFillLimitOnTouch              = false;
@@ -294,13 +299,21 @@ namespace NinjaTrader.NinjaScript.Strategies
                 CancelOutsideKillzone = true;
 
                 // 5. Risk / targets
-                OrderQuantity     = 1;
+                OrderQuantity     = 2;
                 StopBufferTicks   = 0;
                 MaxRiskPoints     = 15;
                 TargetMode        = IctTargetMode.NextExternalLiquidity;
                 RewardRisk        = 2.0;
                 MinRewardRisk     = 1.5;
                 FallbackToRR      = true;
+
+                // 5b. Trade management
+                UseBreakeven          = true;
+                BreakevenAtR          = 1.0;
+                BreakevenOffsetTicks  = 0;
+                UsePartialProfit      = true;
+                PartialPercent        = 50;
+                PartialAtR            = 1.0;
 
                 // 6. Display - toggles
                 ShowDrawings      = true;
@@ -405,6 +418,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             UpdateLiquidity();
             UpdateFvgs();
             RunSetup(nowMin);
+            ManageTrade();
             UpdateTradeLines();
             HandleTimeExit(nowMin);
         }
@@ -1278,14 +1292,70 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void SubmitEntry()
         {
-            string signal = dir < 0 ? ShortSignal : LongSignal;
+            string signal  = dir < 0 ? ShortSignal : LongSignal;
+            string partial = signal + PartialSuffix;
+
+            // initial risk and the partial-profit leg (TP1)
+            riskPts      = Math.Abs(entryPrice - stopPrice);
+            beDone       = false;
+            partialPrice = Instrument.MasterInstrument.RoundToTickSize(
+                dir > 0 ? entryPrice + PartialAtR * riskPts : entryPrice - PartialAtR * riskPts);
+            partialQty   = 0;
+            bool tp1BeforeTarget = dir > 0 ? partialPrice < targetPrice : partialPrice > targetPrice;
+            if (UsePartialProfit && OrderQuantity >= 2 && tp1BeforeTarget)
+                partialQty = Math.Max(1, Math.Min(OrderQuantity - 1,
+                    (int)Math.Round(OrderQuantity * PartialPercent / 100.0)));
+            int runnerQty = OrderQuantity - partialQty;
+
             SetStopLoss(signal, CalculationMode.Price, stopPrice, false);
             SetProfitTarget(signal, CalculationMode.Price, targetPrice);
+            if (dir < 0) EnterShortLimit(L, false, runnerQty, entryPrice, signal);
+            else         EnterLongLimit(L, false, runnerQty, entryPrice, signal);
 
-            if (dir < 0)
-                EnterShortLimit(L, false, OrderQuantity, entryPrice, signal);
-            else
-                EnterLongLimit(L, false, OrderQuantity, entryPrice, signal);
+            if (partialQty > 0)
+            {
+                SetStopLoss(partial, CalculationMode.Price, stopPrice, false);
+                SetProfitTarget(partial, CalculationMode.Price, partialPrice);
+                if (dir < 0) EnterShortLimit(L, false, partialQty, entryPrice, partial);
+                else         EnterLongLimit(L, false, partialQty, entryPrice, partial);
+            }
+        }
+
+        /// <summary>Move the stop of every open leg to breakeven once price has run BreakevenAtR x risk.</summary>
+        private void ManageTrade()
+        {
+            if (!UseBreakeven || beDone || state != SetupState.InTrade || Position.MarketPosition == MarketPosition.Flat)
+                return;
+
+            double trigger = dir > 0 ? entryPrice + BreakevenAtR * riskPts : entryPrice - BreakevenAtR * riskPts;
+            bool reached   = dir > 0 ? Hs[0] >= trigger : Ls[0] <= trigger;
+            if (!reached)
+                return;
+
+            double be = Instrument.MasterInstrument.RoundToTickSize(
+                dir > 0 ? entryPrice + BreakevenOffsetTicks * TickSize : entryPrice - BreakevenOffsetTicks * TickSize);
+            bool validSide = dir > 0 ? be < Cs[0] : be > Cs[0];
+            if (!validSide)
+                return;   // bar closed back through entry: keep the original stop, try again next bar
+
+            string signal = dir < 0 ? ShortSignal : LongSignal;
+            SetStopLoss(signal, CalculationMode.Price, be, false);
+            SetStopLoss(signal + PartialSuffix, CalculationMode.Price, be, false);
+
+            stopPrice  = be;
+            stopSource = "breakeven";
+            beDone     = true;
+            Note("Stop moved to breakeven " + Fmt(be) + " (" + BreakevenAtR.ToString("0.##") + "R reached)");
+
+            if (ShowDrawings && ShowSetup && ShowLabels)
+                DrawLabel("SETUP_" + setupId + "_BE", "BE @ " + BreakevenAtR.ToString("0.##") + "R", 0,
+                    dir > 0 ? Hs[0] : Ls[0], LabelFontSize, EntryBrush, dir > 0, 14);
+        }
+
+        private static bool IsEntrySignal(string n)
+        {
+            return n == LongSignal || n == ShortSignal
+                || n == LongSignal + PartialSuffix || n == ShortSignal + PartialSuffix;
         }
 
         /// <summary>Abandon the current setup; the un-resubmitted limit order cancels itself.</summary>
@@ -1310,7 +1380,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (execution.Order == null)
                 return;
             string n = execution.Order.Name;
-            if ((n == LongSignal || n == ShortSignal) && state == SetupState.PendingEntry
+            if (IsEntrySignal(n) && state == SetupState.PendingEntry
                 && (execution.Order.OrderState == OrderState.Filled || execution.Order.OrderState == OrderState.PartFilled))
             {
                 state = SetupState.InTrade;
@@ -1342,9 +1412,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
 
             if (Position.MarketPosition == MarketPosition.Long)
-                ExitLong("Time exit", LongSignal);
+                ExitLong("Time exit");    // flattens runner and partial legs
             else
-                ExitShort("Time exit", ShortSignal);
+                ExitShort("Time exit");
         }
 
         #endregion
@@ -1397,8 +1467,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             Unlock(Draw.Line(this, p + "ENTRY", false, Tm(ago), entryPrice, Tm(0), entryPrice, EntryBrush, DashStyleHelper.Solid, 2));
             Unlock(Draw.Line(this, p + "SL", false, Tm(ago), stopPrice, Tm(0), stopPrice, StopBrush, DashStyleHelper.Dash, 2));
             Unlock(Draw.Line(this, p + "TP", false, Tm(ago), targetPrice, Tm(0), targetPrice, TargetBrush, DashStyleHelper.Dash, 2));
+            if (partialQty > 0)
+                Unlock(Draw.Line(this, p + "TP1", false, Tm(ago), partialPrice, Tm(0), partialPrice, TargetBrush, DashStyleHelper.Dot, 1));
             if (ShowLabels)
             {
+                if (partialQty > 0)
+                    DrawLabel(p + "TP1L", string.Format("TP1 {0} ({1} ct @ {2:0.##}R)", Fmt(partialPrice), partialQty, PartialAtR),
+                        0, partialPrice, LabelFontSize - 1, TargetBrush);
                 DrawLabel(p + "ENTRYL", "Entry " + Fmt(entryPrice), 0, entryPrice, LabelFontSize, EntryBrush);
                 DrawLabel(p + "SLL", "SL " + Fmt(stopPrice) + " (" + stopSource + ")", 0, stopPrice, LabelFontSize, StopBrush);
                 DrawLabel(p + "TPL", "TP " + Fmt(targetPrice), 0, targetPrice, LabelFontSize, TargetBrush);
@@ -1687,6 +1762,34 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Fall back to RR target", Order = 7, GroupName = "5. Risk")]
         public bool FallbackToRR { get; set; }
+
+        // ---------- 5b. Trade management ----------
+        [NinjaScriptProperty]
+        [Display(Name = "Move stop to breakeven", Order = 1, GroupName = "5b. Trade management")]
+        public bool UseBreakeven { get; set; }
+
+        [NinjaScriptProperty][Range(0.1, 20)]
+        [Display(Name = "Breakeven at (R)", Order = 2, GroupName = "5b. Trade management",
+            Description = "When price has moved this many R in favour, the stop of all open contracts moves to entry.")]
+        public double BreakevenAtR { get; set; }
+
+        [NinjaScriptProperty][Range(0, 100)]
+        [Display(Name = "Breakeven offset (ticks)", Order = 3, GroupName = "5b. Trade management",
+            Description = "Ticks beyond entry for the breakeven stop (e.g. 1-2 to cover commission). 0 = exactly at entry.")]
+        public int BreakevenOffsetTicks { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Take partial profit", Order = 4, GroupName = "5b. Trade management",
+            Description = "Needs Quantity of 2 or more contracts.")]
+        public bool UsePartialProfit { get; set; }
+
+        [NinjaScriptProperty][Range(1, 99)]
+        [Display(Name = "Partial size (% of contracts)", Order = 5, GroupName = "5b. Trade management")]
+        public int PartialPercent { get; set; }
+
+        [NinjaScriptProperty][Range(0.1, 20)]
+        [Display(Name = "Partial target (R)", Order = 6, GroupName = "5b. Trade management")]
+        public double PartialAtR { get; set; }
 
         // ---------- 6. Display: what to draw ----------
         [Display(Name = "Draw on chart", Order = 1, GroupName = "6. Display")]

@@ -67,6 +67,22 @@ All the logic runs on 5-minute or 15-minute bars: sessions, liquidity, sweep, MS
 * `OppositeAsiaSide`: the other side of the Asia range (or of the post-London range).
 * `RiskReward`: a fixed multiple of the risk (2R).
 
+### Breakeven and partial profit (setting group "5b")
+
+| Setting | Default | What it does |
+|---|---|---|
+| Quantity (contracts) | **2** | Partial profit needs at least 2 contracts |
+| Take partial profit | on | Splits the position into a **partial leg** and a **runner** |
+| Partial size | 50% | 2 contracts → 1 partial + 1 runner |
+| Partial target | **1R** | TP1 = entry ± 1 × risk |
+| Move stop to breakeven | on | |
+| Breakeven at | **1R** | When price has moved 1R in your favour, the stop of every open contract moves to entry |
+| Breakeven offset | 0 ticks | Add 1–2 ticks to cover commission |
+
+Example (short, entry 21,441, stop 21,454 = 13 pts): TP1 1 contract at 21,428 (1R) → stop moves to 21,441 (BE) → the runner rides to TP2 = the next untouched session low (Asia low 21,410). Worst case after 1R is a flat runner.
+
+The breakeven check runs at each entry-timeframe bar close (5-min or 15-min). The chart shows the TP1 line and a "BE @ 1R" label. If the partial target would be at or beyond the final target, the whole position runs to the final target.
+
 Other exits: the trade is closed at the **time exit** (12:00 NY) and at the exchange session close. 
 
 ## Install

@@ -131,7 +131,7 @@ M.hline(33,38,21429,MSS,None,2.4); M.text(33,21429,"MSS (body close)",MSS,12,anc
 # entry / sl / tp
 M.hline(38,54,21441,ENTRY,None,2.2,"ENTRY 21,441 (FVG)",lpos="end",above=True,bold=True)
 M.hline(38,54,21454,SL,"6,3",2.2,None)
-M.hline(38,54,21410,TP,"6,3",2.2,"TP 21,410 = Asia L  (+31 pts · 2.4R)",lpos="start",above=True,lx=M.XL(44)+2,bold=True)
+M.hline(38,54,21410,TP,"6,3",2.2,"TP2 runner 21,410 = Asia L  (+31 pts · 2.4R)",lpos="start",above=False,lx=M.XL(39)+2,bold=True)
 M.dot(41,21441,ENTRY,5); M.text(41,21441,"fill",ENTRY,11,dy=-8)
 M.callout(38,21423,"MSS candle closes\nbelow STL → shift",MSS,-34,62)
 M.callout(47,21442,"Fast FVG = entry zone",BEARF,24,44)
@@ -139,6 +139,7 @@ M.text(47,21446,"OTE 62–79%",OTE,11,anchor="end",dy=-4,bold=True)
 M.text(53,21406,"TP hit",TP,12,dy=22,bold=True)
 M.callout(54,21454,"SL 21,454 = OB high\nrisk 13 pts  ≤ 15 max ✔",SL,30,-34)
 M.callout(70,21421,"12:00 time exit",MUTED,-10,-60)
+M.hline(38,54,21428,TP,"2,3",1.4,"TP1 50% @ 1R = 21,428 → stop to BE",lpos="end",above=False,bold=True)
 M.candles()
 M.frame("MODEL 1 — Asia range sweep → MSS (body close) → FVG + OB  /  OTE entry",
         "Example short · 5-min or 15-min entry timeframe · all times New York · stop = order block high (OTE entry: session high) · max stop 15 pts")
@@ -216,7 +217,7 @@ cards=[
  ("2 · LIQUIDITY MARKED",ERLH,["!ERL = session highs / lows","  rays until swept → \"$ swept\"","!IRL = unfilled FVGs","  + Asia 50% equilibrium","!STL = short-term swing H/L","  (STH / STL dotted lines)","Old levels retire automatically",""]),
  ("3 · ENTRY CHECKLIST",SWEEP,["!1. Asia closes → range set","!2. ONE side swept (BSL / SSL)","!3. MSS = BODY close through","     last STL / STH","!4. Fast FVG + order block","!5. Limit on retrace into FVG","     or OTE 62–79% (70.5%)","Killzone: London / NY"]),
  ("4 · STOP LOSS",SL,["!FVG / OB entry → OB low/high","!OTE entry → session low/high","!IRL model → OB of the FVG","!Max stop 15 points","  wider → trade SKIPPED","Buffer: 0 ticks (adjustable)","SL label shows its source",""]),
- ("5 · TARGET & MANAGEMENT",TP,["!TP = next untouched ERL","  (session H/L) ≥ 1.5R","  none → fixed 2R","Alt: opposite Asia side / RR","Cancel if: new extreme, TP first,","  expiry, left killzone","Max 2 trades per day","All drawings editable on chart"]),
+ ("5 · TARGET & MANAGEMENT",TP,["!TP1 = 50% of contracts at 1R","!At 1R → stop to BREAKEVEN","!Runner TP = next untouched ERL","  (session H/L) ≥ 1.5R, else 2R","Alt: opposite Asia side / RR","Cancel: new extreme, TP first,","  expiry, left killzone","Max 2 trades/day · editable"]),
 ]
 cardsvg=[card(40+k*(cw+gap),cy,cw,220,*c) for k,c in enumerate(cards)]
 
