@@ -203,6 +203,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double riskPts;            // initial risk (entry -> stop) in points
         private double partialPrice;       // TP1 price of the partial leg
         private int    partialQty;         // contracts on the partial leg (0 = no partial)
+        private int    runnerQty;          // contracts on the runner leg
         private bool   beDone;             // stop already moved to breakeven   // shown on the SL label: OB low/high, session low/high ...
 
         // All strategy logic runs on series L: 0 = chart bars, 1 = added 5/15-minute series.
@@ -385,7 +386,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 londonClose = MakeSession("London Close", LondonCloseStart, LondonCloseEnd, LondonCloseBrush);
                 sessions    = new List<SessionTracker> { asia, london, newYork, londonClose };
 
-                platformZone = Core.Globals.GeneralOptions.TimeZoneInfo;
+                try   { platformZone = NinjaTrader.Core.Globals.GeneralOptions.TimeZoneInfo; }
+                catch { platformZone = TimeZoneInfo.Local; }
+                if (platformZone == null)
+                    platformZone = TimeZoneInfo.Local;
                 try
                 {
                     sessionZone = TimeZoneInfo.FindSystemTimeZoneById(SessionTimeZoneId);
@@ -599,7 +603,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Unlock(Draw.Ray(this, tag + "_Lo", false, Tm(1), rangeLow, Tm(0), rangeLow, LondonRuleBrush, DashStyleHelper.Dash, 2));
                 if (ShowLabels)
                 {
-                    DrawLabel(tag + "_T", "London inside Asia → wait for sweep", 1, rangeHigh, LabelFontSize, LondonRuleBrush, true, 22);
+                    DrawLabel(tag + "_T", "London inside Asia -> wait for sweep", 1, rangeHigh, LabelFontSize, LondonRuleBrush, true, 22);
                     DrawLabel(tag + "_TH", "Post-London sweep H", 0, rangeHigh, LabelFontSize - 1, LondonRuleBrush);
                     DrawLabel(tag + "_TL", "Post-London sweep L", 0, rangeLow, LabelFontSize - 1, LondonRuleBrush, false);
                 }
@@ -656,7 +660,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     DrawLabel(p + "FIRSTFVGL", "1st Asia FVG (untapped)", CB - first.FirstBar,
                         dir > 0 ? first.Bottom : first.Top, LabelFontSize - 1, AsiaIrlBrush, dir < 0);
-                    DrawLabel(p + "IRLFVGL", "Asia last IRL → London entry", 0,
+                    DrawLabel(p + "IRLFVGL", "Asia last IRL -> London entry", 0,
                         dir > 0 ? irlFvg.Bottom : irlFvg.Top, LabelFontSize, AsiaIrlBrush, dir < 0);
                 }
             }
@@ -759,7 +763,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Unlock(Draw.Ray(this, lvl.Tag, false, Tm(startAgo), price, Tm(0), price, LevelBrush(lvl),
                     isExternal ? ErlDash : StlDash, isExternal ? ErlWidth : StlWidth));
                 if (ShowLabels)
-                    DrawLabel(lvl.Tag + "_L", isExternal ? label + " · ERL" : label, startAgo, price,
+                    DrawLabel(lvl.Tag + "_L", isExternal ? label + " - ERL" : label, startAgo, price,
                         isExternal ? LabelFontSize : LabelFontSize - 2, LevelBrush(lvl), isHigh);
             }
 
@@ -1305,7 +1309,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (UsePartialProfit && OrderQuantity >= 2 && tp1BeforeTarget)
                 partialQty = Math.Max(1, Math.Min(OrderQuantity - 1,
                     (int)Math.Round(OrderQuantity * PartialPercent / 100.0)));
-            int runnerQty = OrderQuantity - partialQty;
+            runnerQty = OrderQuantity - partialQty;
 
             SetStopLoss(signal, CalculationMode.Price, stopPrice, false);
             SetProfitTarget(signal, CalculationMode.Price, targetPrice);
@@ -1411,10 +1415,19 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (InWindow(nowMin, asia.EndMin, ToMinutes(TimeExit)))
                 return;
 
+            // exit every leg on the logic series (multi-series strategies need the BarsInProgress overload)
             if (Position.MarketPosition == MarketPosition.Long)
-                ExitLong("Time exit");    // flattens runner and partial legs
+            {
+                ExitLong(L, runnerQty, "Time exit", LongSignal);
+                if (partialQty > 0)
+                    ExitLong(L, partialQty, "Time exit", LongSignal + PartialSuffix);
+            }
             else
-                ExitShort("Time exit");
+            {
+                ExitShort(L, runnerQty, "Time exit", ShortSignal);
+                if (partialQty > 0)
+                    ExitShort(L, partialQty, "Time exit", ShortSignal + PartialSuffix);
+            }
         }
 
         #endregion
