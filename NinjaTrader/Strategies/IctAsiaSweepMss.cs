@@ -63,8 +63,24 @@ namespace NinjaTrader.NinjaScript.Strategies
     public enum IctTargetMode
     {
         RiskReward,             // fixed R multiple
-        OppositeAsiaSide,       // the other side of the Asia range
+        OppositeAsiaSide,       // the other side of the active sweep range (Asia, or the post-London range)
         NextExternalLiquidity   // nearest unswept session high/low in the trade direction
+    }
+
+    /// <summary>What to do when London closes inside the Asia range.</summary>
+    public enum IctLondonRule
+    {
+        Off,                    // plain model: trade the first Asia sweep in any enabled killzone
+        LondonRangeInsideAsia,  // London high/low stayed inside Asia -> wait for a sweep AFTER London ends
+        LondonCloseInsideAsia   // London's last close is back inside Asia -> wait for a sweep AFTER London ends
+    }
+
+    /// <summary>Which range must be swept after London when the London rule triggers.</summary>
+    public enum IctSweepRange
+    {
+        OvernightRange,  // high/low from Asia open to London end (Asia + London combined)
+        AsiaRange,       // Asia high/low
+        LondonRange      // London high/low
     }
 
     public class IctAsiaSweepMss : Strategy
@@ -148,6 +164,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         private bool   asiaReady;
         private double asiaHigh, asiaLow;
         private int    asiaEndBar;
+        private int    asiaStartBar;
+        private double rangeHigh, rangeLow;   // the range whose sweep starts a setup
+        private bool   postLondonArmed;       // London closed inside Asia -> waiting for a post-London sweep
         private int    tradesToday;
 
         private int    dir;               // -1 = short setup (buy-side swept), +1 = long setup (sell-side swept)
@@ -225,6 +244,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MinAsiaRangeTicks   = 0;
                 MaxAsiaRangeTicks   = 0;
 
+                // 3b. London inside Asia rule
+                LondonRule                = IctLondonRule.LondonRangeInsideAsia;
+                SweepRangeAfterLondon     = IctSweepRange.OvernightRange;
+                SkipDayIfLondonNotInside  = false;
+
                 // 4. Entry
                 EntryMode             = IctEntryMode.FvgProximal;
                 OteLevel              = 0.705;
@@ -232,7 +256,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 CancelOutsideKillzone = true;
 
                 // 5. Risk / targets
-                OrderQuantity          = 1;
+                OrderQuantity     = 1;
                 StopBufferTicks   = 2;
                 MaxRiskTicks      = 0;
                 TargetMode        = IctTargetMode.NextExternalLiquidity;
@@ -251,6 +275,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowStl           = true;
                 ShowSetup         = true;
                 ShowOte           = true;
+                ShowLondonRule    = true;
                 MaxActiveErl      = 8;
                 MaxActiveStl      = 6;
                 MaxActiveFvgs     = 8;
@@ -285,6 +310,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 StopBrush         = Brushes.Red;
                 TargetBrush       = Brushes.LimeGreen;
                 TextBrush         = Brushes.Silver;
+                LondonRuleBrush   = Brushes.Cyan;
             }
             else if (State == State.DataLoaded)
             {
@@ -390,6 +416,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             tradesToday         = 0;
             asiaReady           = false;
+            asiaStartBar        = CurrentBar;
+            postLondonArmed     = false;
             lastUsedMssSwingBar = -1;
             if (state != SetupState.InTrade)
                 state = SetupState.WaitingForAsia;
@@ -401,11 +429,15 @@ namespace NinjaTrader.NinjaScript.Strategies
             AddLevel(s.High, true,  true, s.HighBar, s.Name + " H");
             AddLevel(s.Low,  false, true, s.LowBar,  s.Name + " L");
 
+            if (s == london)
+                ApplyLondonRule(s);
             if (s != asia)
                 return;
 
             asiaHigh   = s.High;
             asiaLow    = s.Low;
+            rangeHigh  = s.High;
+            rangeLow   = s.Low;
             asiaReady  = true;
             asiaEndBar = CurrentBar - 1;
 
@@ -427,6 +459,81 @@ namespace NinjaTrader.NinjaScript.Strategies
                     EqBrush, DashStyleHelper.DashDot, 1));
                 if (ShowLabels)
                     DrawLabel("ASIAEQL_" + s.Key, "Asia EQ (IRL)", CurrentBar - s.StartBar, eq, LabelFontSize, EqBrush);
+            }
+        }
+
+        /// <summary>
+        /// London closed inside the Asia range: no valid London setup, so re-arm and wait for a
+        /// fresh liquidity sweep after London ends, then MSS -> FVG/OB/OTE entry as usual.
+        /// </summary>
+        private void ApplyLondonRule(SessionTracker s)
+        {
+            if (LondonRule == IctLondonRule.Off || !asiaReady)
+                return;
+
+            double londonLastClose = Close[1];   // current bar is the first bar after London
+            bool rangeInside = s.High <= asiaHigh && s.Low >= asiaLow;
+            bool closeInside = londonLastClose <= asiaHigh && londonLastClose >= asiaLow;
+            bool met = LondonRule == IctLondonRule.LondonRangeInsideAsia ? rangeInside : closeInside;
+
+            if (!met)
+            {
+                Note("London did not close inside Asia (" + LondonRule + ").");
+                if (SkipDayIfLondonNotInside && state != SetupState.InTrade)
+                {
+                    if (state == SetupState.PendingEntry || state == SetupState.WaitingForFvg)
+                        AbandonSetup("London not inside Asia - day skipped");
+                    state = SetupState.Done;
+                }
+                return;
+            }
+
+            if (state == SetupState.InTrade || state == SetupState.Done)
+                return;   // keep a running London trade, respect the daily limit / Asia filter
+
+            switch (SweepRangeAfterLondon)
+            {
+                case IctSweepRange.AsiaRange:
+                    rangeHigh = asiaHigh;
+                    rangeLow  = asiaLow;
+                    break;
+                case IctSweepRange.LondonRange:
+                    rangeHigh = s.High;
+                    rangeLow  = s.Low;
+                    break;
+                default:
+                    rangeHigh = double.MinValue;
+                    rangeLow  = double.MaxValue;
+                    for (int i = asiaStartBar; i < CurrentBar; i++)
+                    {
+                        rangeHigh = Math.Max(rangeHigh, High.GetValueAt(i));
+                        rangeLow  = Math.Min(rangeLow,  Low.GetValueAt(i));
+                    }
+                    break;
+            }
+
+            if (state == SetupState.PendingEntry || state == SetupState.WaitingForFvg)
+                AbandonSetup("London closed inside Asia - re-arming");
+            state           = SetupState.WaitingForSweep;
+            postLondonArmed = true;
+
+            Note(string.Format("London closed inside Asia - waiting for a sweep of {0} after London: H {1}  L {2}",
+                SweepRangeAfterLondon, Fmt(rangeHigh), Fmt(rangeLow)));
+
+            if (ShowDrawings && ShowLondonRule)
+            {
+                int startBar = SweepRangeAfterLondon == IctSweepRange.LondonRange ? s.StartBar : asiaStartBar;
+                string tag = "LRULE_" + s.Key;
+                Unlock(Draw.Rectangle(this, tag, false, CurrentBar - startBar, rangeHigh, 1, rangeLow,
+                    LondonRuleBrush, LondonRuleBrush, 5));
+                Unlock(Draw.Ray(this, tag + "_H", false, 1, rangeHigh, 0, rangeHigh, LondonRuleBrush, DashStyleHelper.Dash, 2));
+                Unlock(Draw.Ray(this, tag + "_Lo", false, 1, rangeLow, 0, rangeLow, LondonRuleBrush, DashStyleHelper.Dash, 2));
+                if (ShowLabels)
+                {
+                    DrawLabel(tag + "_T", "London inside Asia → wait for sweep", 1, rangeHigh, LabelFontSize, LondonRuleBrush, true, 22);
+                    DrawLabel(tag + "_TH", "Post-London sweep H", 0, rangeHigh, LabelFontSize - 1, LondonRuleBrush);
+                    DrawLabel(tag + "_TL", "Post-London sweep L", 0, rangeLow, LabelFontSize - 1, LondonRuleBrush, false);
+                }
             }
         }
 
@@ -615,8 +722,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             bool inKillzone = InEnabledKillzone(nowMin);
             double tick     = TickSize;
-            bool takeHigh   = High[0] >= asiaHigh + SweepMinTicks * tick;
-            bool takeLow    = Low[0]  <= asiaLow  - SweepMinTicks * tick;
+            bool takeHigh   = High[0] >= rangeHigh + SweepMinTicks * tick;
+            bool takeLow    = Low[0]  <= rangeLow  - SweepMinTicks * tick;
 
             // ---- 1. one-sided sweep of the Asia range -------------------------------------
             if (state == SetupState.WaitingForSweep)
@@ -700,7 +807,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             setupFvg   = null;
             obBar      = -1;
 
-            string what = dir < 0 ? "Asia High swept (BSL)" : "Asia Low swept (SSL)";
+            string rangeName = postLondonArmed ? "Post-London range" : "Asia";
+            string what = rangeName + (dir < 0 ? " high swept (BSL)" : " low swept (SSL)");
             Note(what);
 
             if (ShowDrawings && ShowSetup)
@@ -875,7 +983,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (TargetMode == IctTargetMode.OppositeAsiaSide)
             {
-                double t = dir < 0 ? asiaLow : asiaHigh;
+                double t = dir < 0 ? rangeLow : rangeHigh;
                 if ((dir < 0 ? entry - t : t - entry) >= minDist)
                     target = t;
             }
@@ -1210,6 +1318,21 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Max Asia range (ticks, 0 = off)", Order = 11, GroupName = "3. Setup")]
         public int MaxAsiaRangeTicks { get; set; }
 
+        // ---------- 3b. London inside Asia rule ----------
+        [NinjaScriptProperty]
+        [Display(Name = "London inside Asia rule", Order = 1, GroupName = "3b. London inside Asia",
+            Description = "When London closes inside the Asia range, ignore London and wait for a liquidity sweep after London ends, then MSS -> entry.")]
+        public IctLondonRule LondonRule { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Range to sweep after London", Order = 2, GroupName = "3b. London inside Asia")]
+        public IctSweepRange SweepRangeAfterLondon { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Skip day if London NOT inside Asia", Order = 3, GroupName = "3b. London inside Asia",
+            Description = "True = only trade days where London closed inside Asia.")]
+        public bool SkipDayIfLondonNotInside { get; set; }
+
         // ---------- 4. Entry ----------
         [NinjaScriptProperty]
         [Display(Name = "Entry mode", Order = 1, GroupName = "4. Entry")]
@@ -1288,23 +1411,26 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Show OTE zone", Order = 10, GroupName = "6. Display")]
         public bool ShowOte { get; set; }
 
+        [Display(Name = "Show London-inside-Asia range", Order = 11, GroupName = "6. Display")]
+        public bool ShowLondonRule { get; set; }
+
         [Range(1, 100)]
-        [Display(Name = "Max active ERL levels", Order = 11, GroupName = "6. Display")]
+        [Display(Name = "Max active ERL levels", Order = 12, GroupName = "6. Display")]
         public int MaxActiveErl { get; set; }
 
         [Range(1, 100)]
-        [Display(Name = "Max active STL levels", Order = 12, GroupName = "6. Display")]
+        [Display(Name = "Max active STL levels", Order = 13, GroupName = "6. Display")]
         public int MaxActiveStl { get; set; }
 
         [Range(1, 100)]
-        [Display(Name = "Max extending FVGs", Order = 13, GroupName = "6. Display")]
+        [Display(Name = "Max extending FVGs", Order = 14, GroupName = "6. Display")]
         public int MaxActiveFvgs { get; set; }
 
         [Range(6, 30)]
-        [Display(Name = "Label font size", Order = 14, GroupName = "6. Display")]
+        [Display(Name = "Label font size", Order = 15, GroupName = "6. Display")]
         public int LabelFontSize { get; set; }
 
-        [Display(Name = "Print log to Output window", Order = 15, GroupName = "6. Display")]
+        [Display(Name = "Print log to Output window", Order = 16, GroupName = "6. Display")]
         public bool PrintLog { get; set; }
 
         // ---------- 7. Display: colours & styles ----------
@@ -1402,6 +1528,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [XmlIgnore][Display(Name = "Target line colour", Order = 26, GroupName = "7. Colours & styles")]
         public Brush TargetBrush { get; set; }
         [Browsable(false)] public string TargetBrushSerialize { get { return Serialize.BrushToString(TargetBrush); } set { TargetBrush = Serialize.StringToBrush(value); } }
+
+        [XmlIgnore][Display(Name = "London-inside-Asia range colour", Order = 28, GroupName = "7. Colours & styles")]
+        public Brush LondonRuleBrush { get; set; }
+        [Browsable(false)] public string LondonRuleBrushSerialize { get { return Serialize.BrushToString(LondonRuleBrush); } set { LondonRuleBrush = Serialize.StringToBrush(value); } }
 
         [XmlIgnore][Display(Name = "Note text colour", Order = 27, GroupName = "7. Colours & styles")]
         public Brush TextBrush { get; set; }

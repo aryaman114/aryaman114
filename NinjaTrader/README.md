@@ -17,6 +17,18 @@ File: [`Strategies/IctAsiaSweepMss.cs`](Strategies/IctAsiaSweepMss.cs)
 | 9. Entry | Places a limit order for the retracement into the FVG, the FVG 50%, or the OB open, or at the **OTE** (62–79% of the MSS leg, default 70.5%) |
 | 10. Risk | Stop goes beyond the sweep extreme plus a buffer. The target is the next unswept session high/low, the opposite Asia side, or a fixed R multiple |
 
+### London inside Asia rule (setting group "3b")
+
+When London **closes inside the Asia range**, London is treated as having no setup. The strategy then waits for a **new liquidity sweep after London ends** (New York / London Close), then looks for the MSS → FVG/OB or OTE entry as usual.
+
+| Setting | Choices | Default |
+|---|---|---|
+| London inside Asia rule | `Off` · `LondonRangeInsideAsia` (London high **and** low stayed inside Asia) · `LondonCloseInsideAsia` (London may have poked out, but its 05:00 close is back inside Asia) | `LondonRangeInsideAsia` |
+| Range to sweep after London | `OvernightRange` (Asia open → London end high/low) · `AsiaRange` · `LondonRange` | `OvernightRange` |
+| Skip day if London NOT inside Asia | true = only trade days where the rule triggers | false |
+
+When the rule triggers, any London setup that hasn't filled is cancelled; a London trade already running is left alone. The range is drawn in cyan with the label "London inside Asia → wait for sweep".
+
 A setup is cancelled if price makes a new sweep extreme, reaches the target before the fill, the order expires, or price leaves the enabled killzone. Open trades are closed at the time exit (default 12:00 NY).
 
 ## Install
