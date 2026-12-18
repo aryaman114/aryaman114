@@ -52,6 +52,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     /// <summary>Where the limit entry order is placed after the MSS.</summary>
     public enum IctEntryMode
     {
+        Auto,                       // DEFAULT: take whichever setup has formed (FVG + OB, else OTE) - nearest level first
         FvgProximal,                // first edge of the FVG that price touches on the retracement
         FvgConsequentEncroachment,  // 50% of the FVG
         OrderBlockOpen,             // open of the order block candle
@@ -200,6 +201,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private int    objectId;          // unique id for drawing tags
         private int    setupId;
         private string stopSource = "";
+        private string entryKind  = "";   // which setup the order was placed on: FVG, OB, OTE, Asia IRL
         private double riskPts;            // initial risk (entry -> stop) in points
         private double partialPrice;       // TP1 price of the partial leg
         private int    partialQty;         // contracts on the partial leg (0 = no partial)
@@ -294,7 +296,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AsiaIrlCancelIfTappedBeforeLondon  = true;
 
                 // 4. Entry
-                EntryMode             = IctEntryMode.FvgProximal;
+                EntryMode             = IctEntryMode.Auto;
                 OteLevel              = 0.705;
                 MaxBarsPending        = 20;
                 CancelOutsideKillzone = true;
@@ -719,6 +721,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             double target = ChooseTarget(entry, risk);
             if (double.IsNaN(target)) { AbandonSetup("no target meeting minimum R"); return; }
 
+            entryKind   = "Asia IRL";
             extreme     = patternExtreme;     // a break of this before the fill invalidates the idea
             extremeBar  = stopFvg.FirstBar;
             mssBar      = irlFvg.FirstBar;    // trade lines start at the IRL FVG
@@ -1024,6 +1027,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     if (CB - pendingBar >= MaxBarsPending) { AbandonSetup("entry expired"); return; }
                     if (CancelOutsideKillzone && !inKillzone)      { AbandonSetup("left killzone"); return; }
+                    if (EntryMode == IctEntryMode.Auto)
+                        ReviewAutoEntry();
                 }
 
                 SubmitEntry();  // managed limit orders must be re-submitted every bar to stay alive
@@ -1092,16 +1097,19 @@ namespace NinjaTrader.NinjaScript.Strategies
                     DrawLabel(tag + "_L", "MSS", (CB - mssSwingBar) / 2, mssLevel, LabelFontSize, MssBrush, dir > 0);
             }
 
+            bool oteAllowed = EntryMode == IctEntryMode.Auto || EntryMode == IctEntryMode.Ote
+                           || EntryMode == IctEntryMode.FirstTouchFvgOrOte;
+
             obBar = FindOrderBlock();
-            if (obBar < 0 && RequireOrderBlock)
+            if (obBar < 0 && RequireOrderBlock && !oteAllowed)
             {
                 AbandonSetup("no order block found");
                 return;
             }
 
             setupFvg = FindSetupFvg();
-            if (setupFvg != null || !RequireFvg)
-                BuildOrder();
+            if (setupFvg != null || !RequireFvg || oteAllowed)
+                BuildOrder();     // Auto: OTE now; switches to FVG if one forms and is reached first
             else
                 state = SetupState.WaitingForFvg;
         }
@@ -1135,82 +1143,150 @@ namespace NinjaTrader.NinjaScript.Strategies
             return null;
         }
 
-        private void BuildOrder()
+        private class EntryPlan
         {
-            // MSS leg for the OTE: sweep extreme -> furthest point of the displacement
+            public string Kind;        // FVG, FVG 50%, OB, OTE
+            public double Entry, Stop, Target, Risk;
+            public string StopSource;
+        }
+
+        /// <summary>OTE level and zone of the MSS leg (sweep extreme -> furthest point of the displacement).</summary>
+        private void OteLevels(out double ote, out double ote62, out double ote79)
+        {
             double legEnd = extreme;
             for (int i = extremeBar; i <= CB; i++)
                 legEnd = dir < 0 ? Math.Min(legEnd, Ls.GetValueAt(i)) : Math.Max(legEnd, Hs.GetValueAt(i));
-            double legRange = Math.Abs(extreme - legEnd);
-            double ote     = dir < 0 ? legEnd + legRange * OteLevel : legEnd - legRange * OteLevel;
-            double ote62   = dir < 0 ? legEnd + legRange * 0.62     : legEnd - legRange * 0.62;
-            double ote79   = dir < 0 ? legEnd + legRange * 0.79     : legEnd - legRange * 0.79;
+            double r = Math.Abs(extreme - legEnd);
+            ote   = dir < 0 ? legEnd + r * OteLevel : legEnd - r * OteLevel;
+            ote62 = dir < 0 ? legEnd + r * 0.62     : legEnd - r * 0.62;
+            ote79 = dir < 0 ? legEnd + r * 0.79     : legEnd - r * 0.79;
+        }
 
-            double fvgProx = double.NaN, fvgCe = double.NaN, obOpen = double.NaN;
-            if (setupFvg != null)
-            {
-                fvgProx = dir < 0 ? setupFvg.Bottom : setupFvg.Top;
-                fvgCe   = (setupFvg.Top + setupFvg.Bottom) / 2.0;
-            }
-            if (obBar >= 0)
-                obOpen = Os.GetValueAt(obBar);
+        private EntryPlan MakePlan(string kind, double entry, double stopBase, string stopSource)
+        {
+            var p = new EntryPlan { Kind = kind, StopSource = stopSource };
+            p.Entry  = Instrument.MasterInstrument.RoundToTickSize(entry);
+            p.Stop   = Instrument.MasterInstrument.RoundToTickSize(
+                dir < 0 ? stopBase + StopBufferTicks * TickSize : stopBase - StopBufferTicks * TickSize);
+            p.Risk   = dir < 0 ? p.Stop - p.Entry : p.Entry - p.Stop;
+            p.Target = p.Risk > 0 ? ChooseTarget(p.Entry, p.Risk) : double.NaN;
+            return p;
+        }
 
-            double entry;
+        /// <summary>The setups that have actually formed, in the order the entry mode prefers them.</summary>
+        private List<EntryPlan> FormedPlans(double ote)
+        {
+            bool   hasOb  = obBar >= 0;
+            double obStop = hasOb ? (dir < 0 ? Hs.GetValueAt(obBar) : Ls.GetValueAt(obBar)) : extreme;
+            string obSrc  = hasOb ? (dir < 0 ? "OB high" : "OB low") : "sweep extreme";
+            bool fvgFormed = setupFvg != null && (hasOb || !RequireOrderBlock);   // "FVG with OB"
+
+            EntryPlan fvg = fvgFormed ? MakePlan("FVG", dir < 0 ? setupFvg.Bottom : setupFvg.Top, obStop, obSrc) : null;
+            EntryPlan ce  = fvgFormed ? MakePlan("FVG 50%", (setupFvg.Top + setupFvg.Bottom) / 2.0, obStop, obSrc) : null;
+            EntryPlan ob  = hasOb ? MakePlan("OB", Os.GetValueAt(obBar), obStop, obSrc) : null;
+            EntryPlan ot  = MakePlan("OTE", ote, CurrentSessionExtreme(), dir < 0 ? "session high" : "session low");
+
+            var plans = new List<EntryPlan>();
             switch (EntryMode)
             {
-                case IctEntryMode.FvgProximal:               entry = Pick(fvgProx, ote); break;
-                case IctEntryMode.FvgConsequentEncroachment: entry = Pick(fvgCe, ote); break;
-                case IctEntryMode.OrderBlockOpen:            entry = Pick(obOpen, Pick(fvgProx, ote)); break;
-                case IctEntryMode.Ote:                       entry = ote; break;
-                default:
-                    entry = double.IsNaN(fvgProx) ? ote
-                          : (dir < 0 ? Math.Min(fvgProx, ote) : Math.Max(fvgProx, ote)); // nearest to price = touched first
-                    break;
+                case IctEntryMode.FvgProximal:               plans.Add(fvg); plans.Add(ot); break;
+                case IctEntryMode.FvgConsequentEncroachment: plans.Add(ce);  plans.Add(ot); break;
+                case IctEntryMode.OrderBlockOpen:            plans.Add(ob);  plans.Add(fvg); plans.Add(ot); break;
+                case IctEntryMode.Ote:                       plans.Add(ot); break;
+                default:                                     plans.Add(fvg); plans.Add(ot); break;   // Auto / FirstTouch
             }
-            bool oteEntry = entry == ote;
+            plans.RemoveAll(x => x == null);
+            return plans;
+        }
 
-            // Stop: OTE entry -> current session low/high; FVG / OB entry -> order block low/high.
-            double stopBase;
-            if (oteEntry)
+        /// <summary>Why a plan cannot be traded, or null when it is valid.</summary>
+        private string PlanProblem(EntryPlan p)
+        {
+            bool away = dir < 0 ? p.Entry > Cs[0] : p.Entry < Cs[0];
+            if (!away)          return "price already through entry";
+            if (p.Risk <= 0)    return "stop not beyond entry (" + p.StopSource + ")";
+            if (MaxRiskPoints > 0 && p.Risk > MaxRiskPoints + 1e-9)
+                return string.Format("stop {0:0.##} pts > {1:0.##} max", p.Risk, MaxRiskPoints);
+            if (double.IsNaN(p.Target)) return "no target meeting minimum R";
+            return null;
+        }
+
+        /// <summary>
+        /// Auto / FirstTouch: the valid setup whose level price reaches first (nearest to price).
+        /// Fixed modes: the first valid setup in preference order (falls back to the next one).
+        /// </summary>
+        private EntryPlan SelectPlan(List<EntryPlan> plans, out string reason)
+        {
+            bool nearest = EntryMode == IctEntryMode.Auto || EntryMode == IctEntryMode.FirstTouchFvgOrOte;
+            EntryPlan best = null;
+            reason = null;
+            foreach (EntryPlan p in plans)
             {
-                stopBase   = CurrentSessionExtreme();
-                stopSource = dir < 0 ? "session high" : "session low";
+                string why = PlanProblem(p);
+                if (why != null)
+                {
+                    if (reason == null) reason = p.Kind + ": " + why;
+                    continue;
+                }
+                if (!nearest)
+                    return p;
+                if (best == null || (dir < 0 ? p.Entry < best.Entry : p.Entry > best.Entry))
+                    best = p;
             }
-            else if (obBar >= 0)
-            {
-                stopBase   = dir < 0 ? Hs.GetValueAt(obBar) : Ls.GetValueAt(obBar);
-                stopSource = dir < 0 ? "OB high" : "OB low";
-            }
-            else
-            {
-                stopBase   = extreme;   // only when "Require order block" is off and none was found
-                stopSource = "sweep extreme";
-            }
+            if (best == null && reason == null)
+                reason = "no setup formed";
+            return best;
+        }
 
-            entry = Instrument.MasterInstrument.RoundToTickSize(entry);
-            double stop = Instrument.MasterInstrument.RoundToTickSize(
-                dir < 0 ? stopBase + StopBufferTicks * TickSize : stopBase - StopBufferTicks * TickSize);
-            double risk = dir < 0 ? stop - entry : entry - stop;
+        private void ApplyPlan(EntryPlan p)
+        {
+            entryPrice  = p.Entry;
+            stopPrice   = p.Stop;
+            targetPrice = Instrument.MasterInstrument.RoundToTickSize(p.Target);
+            stopSource  = p.StopSource;
+            entryKind   = p.Kind;
+        }
 
-            bool entryAwayFromPrice = dir < 0 ? entry > Cs[0] : entry < Cs[0];
-            if (!entryAwayFromPrice) { AbandonSetup("price already through entry level"); return; }
-            if (!RiskAllowed(risk)) return;
+        private void BuildOrder()
+        {
+            double ote, ote62, ote79;
+            OteLevels(out ote, out ote62, out ote79);
 
-            double target = ChooseTarget(entry, risk);
-            if (double.IsNaN(target)) { AbandonSetup("no target meeting minimum R"); return; }
+            string why;
+            EntryPlan plan = SelectPlan(FormedPlans(ote), out why);
+            if (plan == null) { AbandonSetup(why); return; }
 
-            entryPrice  = entry;
-            stopPrice   = stop;
-            targetPrice = Instrument.MasterInstrument.RoundToTickSize(target);
-            pendingBar  = CB;
-            state       = SetupState.PendingEntry;
+            ApplyPlan(plan);
+            pendingBar = CB;
+            state      = SetupState.PendingEntry;
 
-            Note(string.Format("{0} limit {1}  SL {2} ({6}, {7:0.##} pts)  TP {3}  ({4:0.0}R, mode {5})",
+            Note(string.Format("{0} limit {1} on {5}  SL {2} ({6}, {7:0.##} pts)  TP {3}  ({4:0.0}R)",
                 dir < 0 ? "SELL" : "BUY", Fmt(entryPrice), Fmt(stopPrice), Fmt(targetPrice),
-                Math.Abs(targetPrice - entryPrice) / risk, EntryMode, stopSource, risk));
+                Math.Abs(targetPrice - entryPrice) / plan.Risk, entryKind, stopSource, plan.Risk));
 
             DrawSetupZones(ote62, ote79);
             SubmitEntry();
+        }
+
+        /// <summary>Auto mode, order working on the OTE: if an FVG (with OB) forms and is reached first, move the order there.</summary>
+        private void ReviewAutoEntry()
+        {
+            Fvg f = FindSetupFvg();
+            if (f == null || f == setupFvg)
+                return;
+            setupFvg = f;
+
+            double ote, ote62, ote79;
+            OteLevels(out ote, out ote62, out ote79);
+            string why;
+            EntryPlan plan = SelectPlan(FormedPlans(ote), out why);
+            if (plan == null || plan.Kind == entryKind)
+                return;
+
+            ApplyPlan(plan);
+            Note(string.Format("New {0} setup formed - order moved to {1}  SL {2} ({3})  TP {4}",
+                entryKind, Fmt(entryPrice), Fmt(stopPrice), stopSource, Fmt(targetPrice)));
+            DrawSetupZones(ote62, ote79);
         }
 
         /// <summary>Stop distance must be positive and no more than the max (15 points by default).</summary>
@@ -1253,11 +1329,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (dir < 0 && c > o) return i;   // last up-close candle before the drop
             }
             return -1;
-        }
-
-        private double Pick(double preferred, double fallback)
-        {
-            return double.IsNaN(preferred) ? fallback : preferred;
         }
 
         private double ChooseTarget(double entry, double risk)
@@ -1487,7 +1558,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (partialQty > 0)
                     DrawLabel(p + "TP1L", string.Format("TP1 {0} ({1} ct @ {2:0.##}R)", Fmt(partialPrice), partialQty, PartialAtR),
                         0, partialPrice, LabelFontSize - 1, TargetBrush);
-                DrawLabel(p + "ENTRYL", "Entry " + Fmt(entryPrice), 0, entryPrice, LabelFontSize, EntryBrush);
+                DrawLabel(p + "ENTRYL", "Entry " + Fmt(entryPrice) + " (" + entryKind + ")", 0, entryPrice, LabelFontSize, EntryBrush);
                 DrawLabel(p + "SLL", "SL " + Fmt(stopPrice) + " (" + stopSource + ")", 0, stopPrice, LabelFontSize, StopBrush);
                 DrawLabel(p + "TPL", "TP " + Fmt(targetPrice), 0, targetPrice, LabelFontSize, TargetBrush);
             }
@@ -1741,7 +1812,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ---------- 4. Entry ----------
         [NinjaScriptProperty]
-        [Display(Name = "Entry mode", Order = 1, GroupName = "4. Entry")]
+        [Display(Name = "Entry mode", Order = 1, GroupName = "4. Entry",
+            Description = "Auto (default) = take whichever setup forms: FVG + OB if it forms, otherwise OTE; the level price reaches first is used. Other values force one entry type.")]
         public IctEntryMode EntryMode { get; set; }
 
         [NinjaScriptProperty][Range(0.5, 0.9)]

@@ -42,6 +42,18 @@ If **Asia moves away without ever tapping its first FVG**, the strategy waits fo
 * If the first Asia FVG was tapped during Asia, or price reaches the IRL before London opens, the model stays off and the day falls back to the sweep model.
 * On the chart: pink outline = first Asia FVG (untapped), pink filled box = "Asia last IRL → London entry".
 
+### Automatic entry (default)
+
+You don't have to pick an entry type. After the MSS, the strategy checks which setups have formed:
+
+1. **FVG + order block formed** → limit at the FVG, stop at the OB high/low.
+2. **No FVG (yet)** → limit at the OTE (70.5%), stop at the session high/low.
+3. **Both valid** → the level price reaches first on the retracement.
+4. If an order is resting on the OTE and an FVG with an OB forms afterwards, the order moves to the FVG when price would reach it first.
+5. If one setup breaks a rule (stop over 15 points, no target at least 1.5R away), the other one is used. If both break a rule, there is no trade.
+
+The entry label on the chart shows which setup was taken, e.g. `Entry 21,441 (FVG)` or `Entry 21,439.5 (OTE)`.
+
 A setup is cancelled if price makes a new sweep extreme, reaches the target before the fill, the order expires, or price leaves the enabled killzone. Open trades are closed at the time exit (default 12:00 NY).
 
 ## Entry timeframe
@@ -110,7 +122,7 @@ Other exits: the trade is closed at the **time exit** (12:00 NY) and at the exch
 | Trade windows | Time exit | 1200 | Flatten time and no-new-trade time |
 | Setup | Swing strength | 2 | Size of the short-term swings used for STL and MSS |
 | Setup | Require OB / Require FVG | true / true | Set Require FVG = false to allow pure OTE entries |
-| Entry | Entry mode | FvgProximal | `FvgProximal`, `FvgConsequentEncroachment`, `OrderBlockOpen`, `Ote`, `FirstTouchFvgOrOte` |
+| Entry | Entry mode | **Auto** | Takes whichever setup forms: FVG + OB if it forms, otherwise OTE. If both are valid, the level price reaches first is used. Other values (`FvgProximal`, `FvgConsequentEncroachment`, `OrderBlockOpen`, `Ote`, `FirstTouchFvgOrOte`) force one entry type |
 | Entry | OTE level | 0.705 | |
 | Risk | Target mode | NextExternalLiquidity | Falls back to the R multiple if no liquidity pool is at least `Min RR` away |
 | Trade windows | Max trades per day | 2 | Shared by both models, e.g. a London Asia-IRL trade plus a New York sweep trade |
