@@ -76,6 +76,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         FifteenMinute     // 15-minute bars
     }
 
+    /// <summary>Which FVGs are drawn on the chart (the setup logic always uses every FVG).</summary>
+    public enum IctFvgDisplay
+    {
+        SwingZones,  // DEFAULT: latest swing high + swing low, each with ONE FVG and ONE OB (+ the setup FVG/OB)
+        SetupOnly,   // only the FVG (+ OB) that a trade setup is built on
+        Major,       // setup FVGs + large displacement FVGs
+        None         // no FVG boxes
+    }
+
     /// <summary>What to do when London closes inside the Asia range.</summary>
     public enum IctLondonRule
     {
@@ -134,6 +143,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             public string Label;
         }
 
+        // swing zones: one FVG + one OB for the latest swing high and the latest swing low
+        private int zoneHighSwingBar = -1, zoneLowSwingBar = -1;
+        private int zoneHighOb = -1, zoneLowOb = -1;
+        private Fvg zoneHighFvg, zoneLowFvg;
+
         private class SwingPoint
         {
             public int Bar;
@@ -152,6 +166,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool Touched;     // price has traded back into the gap at least once
             public bool Extending;   // box is still being extended to the right
             public bool IsMajor;     // displacement FVG (or a setup FVG): the only ones drawn
+            public bool IsSetup;     // FVG a trade setup was built on (never removed)
             public int ObBar = -1;   // order block that launched the displacement
             public DateTime EndSess; // session-time at which the zone stops extending (end of day)
             public string Tag;
@@ -329,8 +344,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowSessions      = true;
                 ShowErl           = true;
                 ShowIrlFvgs       = true;
+                FvgDisplay        = IctFvgDisplay.SwingZones;
+                ZoneSearchBars    = 10;
                 ShowMajorOb       = true;
-                MajorBodyAtr      = 1.5;
+                MajorBodyAtr      = 2.0;
                 MajorGapAtr       = 0.3;
                 ExtendZonesUntil  = 1700;
                 StopZoneWhenFilled = false;
@@ -340,7 +357,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowOte           = true;
                 ShowLondonRule    = true;
                 MaxActiveErl      = 8;
-                MaxActiveStl      = 6;
+                MaxActiveStl      = 1;
                 MaxActiveFvgs     = 10;
                 LabelFontSize     = 10;
                 PrintLog          = true;
@@ -780,11 +797,20 @@ namespace NinjaTrader.NinjaScript.Strategies
                         isExternal ? LabelFontSize : LabelFontSize - 2, LevelBrush(lvl), isHigh);
             }
 
-            // keep the chart readable: stop extending the oldest levels
-            int max = isExternal ? MaxActiveErl : MaxActiveStl;
-            List<LiquidityLevel> active = levels.Where(l => l.IsExternal == isExternal && !l.Swept).ToList();
-            for (int i = 0; i < active.Count - max; i++)
-                RetireLevel(active[i], false);
+            // keep the chart readable
+            if (isExternal)
+            {
+                List<LiquidityLevel> active = levels.Where(l => l.IsExternal && !l.Swept).ToList();
+                for (int i = 0; i < active.Count - MaxActiveErl; i++)
+                    RetireLevel(active[i], false);      // stop extending the oldest ERL
+            }
+            else
+            {
+                // swing highs/lows: only the latest N per side stay on the chart
+                List<LiquidityLevel> side = levels.Where(l => !l.IsExternal && l.IsHigh == isHigh && l.Tag != null).ToList();
+                for (int i = 0; i < side.Count - MaxActiveStl; i++)
+                    RemoveLevelDrawing(side[i]);
+            }
 
             if (levels.Count > 300)
                 levels.RemoveAll(l => l.Swept);
@@ -800,6 +826,16 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (taken)
                     RetireLevel(lvl, true);
             }
+        }
+
+        private void RemoveLevelDrawing(LiquidityLevel lvl)
+        {
+            lvl.Swept = true;
+            RemoveDrawObject(lvl.Tag);
+            RemoveDrawObject(lvl.Tag + "_L");
+            RemoveDrawObject(lvl.Tag + "_X");
+            RemoveDrawObject(lvl.Tag + "_S");
+            lvl.Tag = null;   // no longer on the chart
         }
 
         /// <summary>Converts the ray into a finite line ending on this bar.</summary>
@@ -842,11 +878,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 swings.Add(new SwingPoint { Bar = bar, Price = h, IsHigh = true });
                 AddLevel(h, true, false, bar, "STH");
+                StartSwingZone(true, bar);
             }
             if (isLow)
             {
                 swings.Add(new SwingPoint { Bar = bar, Price = l, IsHigh = false });
                 AddLevel(l, false, false, bar, "STL");
+                StartSwingZone(false, bar);
             }
             if (swings.Count > 500)
                 swings.RemoveRange(0, 100);
@@ -885,8 +923,81 @@ namespace NinjaTrader.NinjaScript.Strategies
             // Major FVG = created by a displacement candle: big body and a meaningful gap vs ATR(14)
             double atr  = AverageTrueRange(CB - 2, 14);
             double body = Math.Abs(Cs[1] - Os[1]);
-            if (atr > 0 && body >= MajorBodyAtr * atr && (top - bottom) >= MajorGapAtr * atr)
+            if (FvgDisplay == IctFvgDisplay.Major && atr > 0
+                && body >= MajorBodyAtr * atr && (top - bottom) >= MajorGapAtr * atr)
                 MakeMajor(f, FindOrderBlockFor(f));
+
+            if (FvgDisplay == IctFvgDisplay.SwingZones)
+            {
+                TryAttachSwingZone(true);
+                TryAttachSwingZone(false);
+            }
+        }
+
+        /// <summary>A new swing high/low: its zone = the swing's order block + the first FVG of the move away.</summary>
+        private void StartSwingZone(bool isHigh, int swingBar)
+        {
+            if (FvgDisplay != IctFvgDisplay.SwingZones)
+                return;
+
+            // OB at the swing: last up-close candle at/before a swing high, last down-close candle at/before a swing low
+            int ob = -1;
+            for (int i = swingBar; i >= Math.Max(0, swingBar - ObLookbackBars); i--)
+            {
+                double o = Os.GetValueAt(i), c = Cs.GetValueAt(i);
+                if (isHigh ? c > o : c < o) { ob = i; break; }
+            }
+
+            if (isHigh) { zoneHighSwingBar = swingBar; zoneHighOb = ob; }
+            else        { zoneLowSwingBar  = swingBar; zoneLowOb  = ob; }
+            TryAttachSwingZone(isHigh);   // the FVG may already have formed while the swing was being confirmed
+        }
+
+        /// <summary>Attach the first FVG after the swing; it replaces the previous zone on that side.</summary>
+        private void TryAttachSwingZone(bool isHigh)
+        {
+            int swingBar = isHigh ? zoneHighSwingBar : zoneLowSwingBar;
+            if (swingBar < 0)
+                return;
+
+            Fvg found = null;
+            foreach (Fvg f in fvgs)
+            {
+                if (f.FirstBar < swingBar || f.FirstBar > swingBar + ZoneSearchBars)
+                    continue;
+                if (f.IsBull == isHigh)
+                    continue;   // swing high -> bearish FVG, swing low -> bullish FVG
+                found = f;      // fvgs are in time order: first match = first FVG of the move
+                break;
+            }
+
+            if (found == null)
+            {
+                if (CB - swingBar > ZoneSearchBars + SwingStrength)
+                {
+                    // no displacement from this swing: keep the previous zone
+                    if (isHigh) zoneHighSwingBar = -1; else zoneLowSwingBar = -1;
+                }
+                return;
+            }
+
+            Fvg old = isHigh ? zoneHighFvg : zoneLowFvg;
+            if (old != null && old != found && !old.IsSetup)
+                RemoveZone(old);
+
+            int ob = isHigh ? zoneHighOb : zoneLowOb;
+            if (isHigh) { zoneHighFvg = found; zoneHighSwingBar = -1; }
+            else        { zoneLowFvg  = found; zoneLowSwingBar  = -1; }
+            MakeMajor(found, ob >= 0 ? ob : FindOrderBlockFor(found));
+        }
+
+        private void RemoveZone(Fvg f)
+        {
+            f.IsMajor   = false;
+            f.Extending = false;
+            RemoveDrawObject(f.Tag);
+            RemoveDrawObject(f.Tag + "_OB");
+            RemoveDrawObject(f.Tag + "_OBL");
         }
 
         /// <summary>Flag an FVG (and its order block) as a major zone that extends to the end of the day.</summary>
@@ -980,7 +1091,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         /// <summary>Major FVG box and its order block, from where they formed to the current bar.</summary>
         private void DrawFvg(Fvg f)
         {
-            if (!ShowDrawings || !f.IsMajor)
+            if (!ShowDrawings || !f.IsMajor || FvgDisplay == IctFvgDisplay.None)
                 return;
             if (ShowIrlFvgs)
             {
@@ -1601,6 +1712,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (setupFvg != null)
             {
                 // the setup FVG and its OB are always major zones (extend to the end of the day)
+                setupFvg.IsSetup = true;
                 MakeMajor(setupFvg, obBar >= 0 ? obBar : setupFvg.ObBar);
                 Brush b = setupFvg.IsBull ? BullFvgBrush : BearFvgBrush;
                 if (ShowLabels)
@@ -1997,6 +2109,15 @@ namespace NinjaTrader.NinjaScript.Strategies
             Description = "Only displacement FVGs and setup FVGs are drawn; they extend to the end of the day.")]
         public bool ShowIrlFvgs { get; set; }
 
+        [Display(Name = "FVGs to draw", Order = 19, GroupName = "6. Display",
+            Description = "SwingZones (default) = latest swing high and swing low, each with one FVG and one OB, plus the trade setup's FVG/OB. SetupOnly = only the trade setup. Major = big displacement FVGs. None = no FVG boxes.")]
+        public IctFvgDisplay FvgDisplay { get; set; }
+
+        [Range(1, 50)]
+        [Display(Name = "Swing zone: bars to find the FVG", Order = 25, GroupName = "6. Display",
+            Description = "The FVG must start within this many bars after the swing high/low.")]
+        public int ZoneSearchBars { get; set; }
+
         [Display(Name = "Show major order blocks", Order = 20, GroupName = "6. Display")]
         public bool ShowMajorOb { get; set; }
 
@@ -2038,7 +2159,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int MaxActiveErl { get; set; }
 
         [Range(1, 100)]
-        [Display(Name = "Max active STL levels", Order = 13, GroupName = "6. Display")]
+        [Display(Name = "Swing highs/lows to show (per side)", Order = 13, GroupName = "6. Display")]
         public int MaxActiveStl { get; set; }
 
         [Range(1, 100)]

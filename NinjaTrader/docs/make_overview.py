@@ -214,7 +214,7 @@ def card(x,y,w,h,title,col,lines):
 cy=1230; cw=280; gap=12
 cards=[
  ("1 · TIMEFRAME & SESSIONS",LON,["!Entry TF: 5-min (or 15-min)","Chart can be any timeframe","Times = New York (auto DST)","Asia 20:00–00:00 (the range)","London 02:00–05:00","New York 07:00–10:00","London Close 10:00–11:59","Time exit 12:00 · 2 trades/day"]),
- ("2 · LIQUIDITY MARKED",ERLH,["!ERL = session highs / lows","  rays until swept → \"$ swept\"","!IRL = MAJOR FVGs + their OB only","  (displacement), extended to","  end of day (17:00)","  + Asia 50% equilibrium","!STL = short-term swing H/L","  (STH / STL dotted lines)"]),
+ ("2 · LIQUIDITY MARKED",ERLH,["!ERL = session highs / lows","  rays until swept → \"$ swept\"","!Latest swing HIGH + swing LOW only","!ONE FVG + ONE OB per swing","  extended to end of day (17:00)","+ the trade setup's FVG + OB","+ Asia 50% equilibrium","Older swings/zones are removed"]),
  ("3 · ENTRY CHECKLIST",SWEEP,["!1. Asia closes → range set","!2. ONE side swept (BSL / SSL)","!3. MSS = BODY close through","     last STL / STH","!4. Fast FVG + order block","!5. Limit on retrace into FVG","     or OTE 62–79% (70.5%)","Killzone: London / NY"]),
  ("4 · STOP LOSS",SL,["!FVG / OB entry → OB low/high","!OTE entry → session low/high","!IRL model → OB of the FVG","!Max stop 15 points","  wider → trade SKIPPED","Buffer: 0 ticks (adjustable)","SL label shows its source",""]),
  ("5 · TARGET & MANAGEMENT",TP,["!TP1 = 50% of contracts at 1R","!At 1R → stop to BREAKEVEN","!Runner TP = next untouched ERL","  (session H/L) ≥ 1.5R, else 2R","Alt: opposite Asia side / RR","Cancel: new extreme, TP first,","  expiry, left killzone","Max 2 trades/day · editable"]),

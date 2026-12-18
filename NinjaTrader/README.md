@@ -10,8 +10,8 @@ File: [`Strategies/IctAsiaSweepMss.cs`](Strategies/IctAsiaSweepMss.cs)
 |---|---|
 | 1. Sessions | Draws a box for each session, in New York time: **Asia 20:00–00:00**, **London 02:00–05:00**, **New York 07:00–10:00**, **London Close 10:00–11:59** |
 | 2. ERL | Each session's high and low becomes **external range liquidity**. It is drawn as a ray until price trades through it, then shown as "$ … swept" |
-| 3. IRL | **Internal range liquidity**: only **major FVGs** (made by a displacement candle with a body of at least 1.5 × ATR and a gap of at least 0.3 × ATR) and the FVG of every setup, each with its **order block**. They extend to the **end of the day** (17:00 NY), plus the Asia 50% equilibrium line. Small FVGs are still used by the logic but are not drawn |
-| 4. STL | **Short-term liquidity**: short-term swing highs and lows (STH/STL, fractal with N bars on each side). Drawn as dotted rays until swept |
+| 3. FVG / OB zones | Only the **latest swing high and latest swing low** are marked. Each gets **one FVG** (the first gap of the move away from the swing) and **one OB** (the swing's order block), extended to the **end of the day** (17:00 NY). The trade setup's own FVG + OB is also drawn. When a newer swing forms its FVG, the old zone on that side is removed. Setting `FVGs to draw` = `SetupOnly` / `Major` / `None` changes this. The logic still uses every FVG |
+| 4. STL | **Short-term liquidity**: only the latest swing high (STH) and swing low (STL) are shown as dotted rays. Older ones are removed from the chart |
 | 5. Asia range | When Asia closes, its high and low become the trading range for the day |
 | 6. Sweep | Waits for **one** side of the Asia range to be taken. Asia high taken means a short setup (BSL sweep). Asia low taken means a long setup (SSL sweep) |
 | 7. MSS | A **candle body close** through the last short-term swing that formed before the sweep extreme |
