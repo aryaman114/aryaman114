@@ -42,6 +42,26 @@ If **Asia moves away without ever tapping its first FVG**, the strategy waits fo
 
 A setup is cancelled if price makes a new sweep extreme, reaches the target before the fill, the order expires, or price leaves the enabled killzone. Open trades are closed at the time exit (default 12:00 NY).
 
+## Entry timeframe
+
+Setting **0. Timeframe → Entry timeframe** = `FiveMinute` (default), `FifteenMinute` or `ChartTimeframe`.
+
+All the logic runs on 5-minute or 15-minute bars: sessions, liquidity, sweep, MSS, FVG/OB/OTE and orders. This works whatever timeframe the chart is. For example, you can watch a 1-minute chart while the strategy reads 5-minute bars. Every drawing is placed by time, so it lines up on any chart. If the chart already is the chosen timeframe, no extra data series is added.
+
+## Stop loss and target
+
+| | Stop loss | Target |
+|---|---|---|
+| **Sweep model** (Asia sweep → MSS → FVG/OB/OTE) | Beyond the **sweep extreme**: the highest high after the buy-side sweep (shorts) or the lowest low after the sell-side sweep (longs), plus `Stop buffer` (2 ticks) | Set by `Target mode` (below) |
+| **Asia IRL model** (London taps Asia's last FVG) | Beyond the entry FVG's 3-candle pattern low (longs) / high (shorts) + 2 ticks. Optionally beyond the first Asia FVG instead | Set by `Target mode` (below) |
+
+`Target mode`:
+* `NextExternalLiquidity` (default): the nearest **untouched session high/low** (Asia/London/NY/London Close, today or earlier) in the trade direction that is at least `Min reward:risk` (1.5R) away. If there is none, it uses `Reward:risk` (2R).
+* `OppositeAsiaSide`: the other side of the Asia range (or of the post-London range).
+* `RiskReward`: a fixed multiple of the risk (2R).
+
+Other exits: the trade is closed at the **time exit** (12:00 NY) and at the exchange session close. `Max risk (ticks)` skips setups whose stop would be too wide. This is worth setting on 15-minute bars, where stops are bigger.
+
 ## Install
 
 1. Copy `IctAsiaSweepMss.cs` into `Documents\NinjaTrader 8\bin\Custom\Strategies\`.

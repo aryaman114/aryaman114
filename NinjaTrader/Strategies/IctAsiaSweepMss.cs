@@ -67,6 +67,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         NextExternalLiquidity   // nearest unswept session high/low in the trade direction
     }
 
+    /// <summary>Bars used for sessions, liquidity, sweep, MSS, FVG/OB/OTE and order handling.</summary>
+    public enum IctEntryTimeframe
+    {
+        ChartTimeframe,   // whatever the chart is
+        FiveMinute,       // 5-minute bars (chart can be 1-min, 3-min, ...)
+        FifteenMinute     // 15-minute bars
+    }
+
     /// <summary>What to do when London closes inside the Asia range.</summary>
     public enum IctLondonRule
     {
@@ -191,6 +199,21 @@ namespace NinjaTrader.NinjaScript.Strategies
         private int    objectId;          // unique id for drawing tags
         private int    setupId;
 
+        // All strategy logic runs on series L: 0 = chart bars, 1 = added 5/15-minute series.
+        private int L;
+        private int CB                   { get { return CurrentBars[L]; } }
+        private ISeries<double> Hs       { get { return Highs[L]; } }
+        private ISeries<double> Ls       { get { return Lows[L]; } }
+        private ISeries<double> Os       { get { return Opens[L]; } }
+        private ISeries<double> Cs       { get { return Closes[L]; } }
+        private ISeries<DateTime> Ts     { get { return Times[L]; } }
+
+        /// <summary>Time of a logic-series bar, so drawings land correctly on any chart timeframe.</summary>
+        private DateTime Tm(int barsAgo)
+        {
+            return Ts[Math.Max(0, Math.Min(barsAgo, CB))];
+        }
+
         #endregion
 
         protected override void OnStateChange()
@@ -216,6 +239,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 StopTargetHandling              = StopTargetHandling.PerEntryExecution;
                 BarsRequiredToTrade             = 20;
                 IsInstantiatedOnEachOptimizationIteration = true;
+
+                // 0. Timeframe
+                EntryTimeframe    = IctEntryTimeframe.FiveMinute;
 
                 // 1. Sessions (HHmm, session time zone, end time exclusive)
                 SessionTimeZoneId = "Eastern Standard Time";
@@ -324,8 +350,21 @@ namespace NinjaTrader.NinjaScript.Strategies
                 LondonRuleBrush   = Brushes.Cyan;
                 AsiaIrlBrush      = Brushes.HotPink;
             }
+            else if (State == State.Configure)
+            {
+                if (EntryTimeframe != IctEntryTimeframe.ChartTimeframe)
+                    AddDataSeries(BarsPeriodType.Minute, EntryMinutes());
+            }
             else if (State == State.DataLoaded)
             {
+                L = 0;
+                if (EntryTimeframe != IctEntryTimeframe.ChartTimeframe)
+                {
+                    bool chartIsSame = BarsPeriods[0].BarsPeriodType == BarsPeriodType.Minute
+                                    && BarsPeriods[0].Value == EntryMinutes();
+                    L = chartIsSame ? 0 : 1;
+                }
+
                 asia        = MakeSession("Asia",         AsiaStart,        AsiaEnd,        AsiaBrush);
                 london      = MakeSession("London",       LondonStart,      LondonEnd,      LondonBrush);
                 newYork     = MakeSession("New York",     NewYorkStart,     NewYorkEnd,     NewYorkBrush);
@@ -349,14 +388,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         protected override void OnBarUpdate()
         {
-            if (BarsInProgress != 0)
+            if (BarsInProgress != L || CurrentBars[0] < 0)
                 return;
-            if (CurrentBar < Math.Max(BarsRequiredToTrade, SwingStrength * 2 + 3))
+            if (CB < Math.Max(BarsRequiredToTrade, SwingStrength * 2 + 3))
                 return;
 
             // Bar time stamps are the bar CLOSE time; step back 1 second so a bar that
             // closes at exactly 00:00 belongs to the session that ended at 00:00.
-            DateTime sessTime = ToSessionTime(Time[0].AddSeconds(-1));
+            DateTime sessTime = ToSessionTime(Ts[0].AddSeconds(-1));
             int nowMin = sessTime.Hour * 60 + sessTime.Minute;
 
             UpdateSessions(sessTime, nowMin);
@@ -393,19 +432,19 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (inside && !s.Active)
                 {
                     s.Active   = true;
-                    s.High     = High[0];
-                    s.Low      = Low[0];
-                    s.HighBar  = CurrentBar;
-                    s.LowBar   = CurrentBar;
-                    s.StartBar = CurrentBar;
+                    s.High     = Hs[0];
+                    s.Low      = Ls[0];
+                    s.HighBar  = CB;
+                    s.LowBar   = CB;
+                    s.StartBar = CB;
                     s.Key      = s.Name.Replace(" ", "") + "_" + sessTime.ToString("yyyyMMddHHmm");
                     if (s == asia)
                         OnAsiaStart();
                 }
                 else if (inside)
                 {
-                    if (High[0] > s.High) { s.High = High[0]; s.HighBar = CurrentBar; }
-                    if (Low[0]  < s.Low)  { s.Low  = Low[0];  s.LowBar  = CurrentBar; }
+                    if (Hs[0] > s.High) { s.High = Hs[0]; s.HighBar = CB; }
+                    if (Ls[0]  < s.Low)  { s.Low  = Ls[0];  s.LowBar  = CB; }
                 }
                 else if (s.Active)
                 {
@@ -415,8 +454,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 if (s.Active && ShowDrawings && ShowSessions)
                 {
-                    int startAgo = CurrentBar - s.StartBar;
-                    Unlock(Draw.Rectangle(this, "SESS_" + s.Key, false, startAgo, s.High, 0, s.Low,
+                    int startAgo = CB - s.StartBar;
+                    Unlock(Draw.Rectangle(this, "SESS_" + s.Key, false, Tm(startAgo), s.High, Tm(0), s.Low,
                         s.Brush, s.Brush, SessionOpacity));
                     if (ShowLabels)
                         DrawLabel("SESSL_" + s.Key, s.Name, startAgo, s.High, LabelFontSize + 4, s.Brush);
@@ -428,7 +467,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             tradesToday         = 0;
             asiaReady           = false;
-            asiaStartBar        = CurrentBar;
+            asiaStartBar        = CB;
             postLondonArmed     = false;
             irlSetup            = false;
             lastUsedMssSwingBar = -1;
@@ -452,7 +491,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             rangeHigh  = s.High;
             rangeLow   = s.Low;
             asiaReady  = true;
-            asiaEndBar = CurrentBar - 1;
+            asiaEndBar = CB - 1;
 
             double rangeTicks = (asiaHigh - asiaLow) / TickSize;
             bool rangeOk = (MinAsiaRangeTicks <= 0 || rangeTicks >= MinAsiaRangeTicks)
@@ -470,10 +509,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (ShowDrawings && ShowAsiaEq)
             {
                 double eq = (asiaHigh + asiaLow) / 2.0;
-                Unlock(Draw.Line(this, "ASIAEQ_" + s.Key, false, CurrentBar - s.StartBar, eq, 0, eq,
+                Unlock(Draw.Line(this, "ASIAEQ_" + s.Key, false, Tm(CB - s.StartBar), eq, Tm(0), eq,
                     EqBrush, DashStyleHelper.DashDot, 1));
                 if (ShowLabels)
-                    DrawLabel("ASIAEQL_" + s.Key, "Asia EQ (IRL)", CurrentBar - s.StartBar, eq, LabelFontSize, EqBrush);
+                    DrawLabel("ASIAEQL_" + s.Key, "Asia EQ (IRL)", CB - s.StartBar, eq, LabelFontSize, EqBrush);
             }
         }
 
@@ -486,7 +525,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (LondonRule == IctLondonRule.Off || !asiaReady)
                 return;
 
-            double londonLastClose = Close[1];   // current bar is the first bar after London
+            double londonLastClose = Cs[1];   // current bar is the first bar after London
             bool rangeInside = s.High <= asiaHigh && s.Low >= asiaLow;
             bool closeInside = londonLastClose <= asiaHigh && londonLastClose >= asiaLow;
             bool met = LondonRule == IctLondonRule.LondonRangeInsideAsia ? rangeInside : closeInside;
@@ -519,10 +558,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 default:
                     rangeHigh = double.MinValue;
                     rangeLow  = double.MaxValue;
-                    for (int i = asiaStartBar; i < CurrentBar; i++)
+                    for (int i = asiaStartBar; i < CB; i++)
                     {
-                        rangeHigh = Math.Max(rangeHigh, High.GetValueAt(i));
-                        rangeLow  = Math.Min(rangeLow,  Low.GetValueAt(i));
+                        rangeHigh = Math.Max(rangeHigh, Hs.GetValueAt(i));
+                        rangeLow  = Math.Min(rangeLow,  Ls.GetValueAt(i));
                     }
                     break;
             }
@@ -539,10 +578,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 int startBar = SweepRangeAfterLondon == IctSweepRange.LondonRange ? s.StartBar : asiaStartBar;
                 string tag = "LRULE_" + s.Key;
-                Unlock(Draw.Rectangle(this, tag, false, CurrentBar - startBar, rangeHigh, 1, rangeLow,
+                Unlock(Draw.Rectangle(this, tag, false, Tm(CB - startBar), rangeHigh, Tm(1), rangeLow,
                     LondonRuleBrush, LondonRuleBrush, 5));
-                Unlock(Draw.Ray(this, tag + "_H", false, 1, rangeHigh, 0, rangeHigh, LondonRuleBrush, DashStyleHelper.Dash, 2));
-                Unlock(Draw.Ray(this, tag + "_Lo", false, 1, rangeLow, 0, rangeLow, LondonRuleBrush, DashStyleHelper.Dash, 2));
+                Unlock(Draw.Ray(this, tag + "_H", false, Tm(1), rangeHigh, Tm(0), rangeHigh, LondonRuleBrush, DashStyleHelper.Dash, 2));
+                Unlock(Draw.Ray(this, tag + "_Lo", false, Tm(1), rangeLow, Tm(0), rangeLow, LondonRuleBrush, DashStyleHelper.Dash, 2));
                 if (ShowLabels)
                 {
                     DrawLabel(tag + "_T", "London inside Asia → wait for sweep", 1, rangeHigh, LabelFontSize, LondonRuleBrush, true, 22);
@@ -562,7 +601,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             Fvg first = null, last = null;
             foreach (Fvg f in fvgs)
             {
-                if (f.FirstBar < s.StartBar || f.Bar >= CurrentBar)
+                if (f.FirstBar < s.StartBar || f.Bar >= CB)
                     continue;   // only FVGs printed inside this Asia session
                 if (first == null)
                     first = f;
@@ -594,13 +633,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (ShowDrawings && ShowSetup)
             {
                 string p = "SETUP_" + setupId + "_";
-                Unlock(Draw.Rectangle(this, p + "FIRSTFVG", false, CurrentBar - first.FirstBar, first.Top, 0, first.Bottom,
+                Unlock(Draw.Rectangle(this, p + "FIRSTFVG", false, Tm(CB - first.FirstBar), first.Top, Tm(0), first.Bottom,
                     AsiaIrlBrush, Brushes.Transparent, 0));
-                Unlock(Draw.Rectangle(this, p + "IRLFVG", false, CurrentBar - irlFvg.FirstBar, irlFvg.Top, 0, irlFvg.Bottom,
+                Unlock(Draw.Rectangle(this, p + "IRLFVG", false, Tm(CB - irlFvg.FirstBar), irlFvg.Top, Tm(0), irlFvg.Bottom,
                     AsiaIrlBrush, AsiaIrlBrush, Math.Min(100, FvgOpacity + 20)));
                 if (ShowLabels)
                 {
-                    DrawLabel(p + "FIRSTFVGL", "1st Asia FVG (untapped)", CurrentBar - first.FirstBar,
+                    DrawLabel(p + "FIRSTFVGL", "1st Asia FVG (untapped)", CB - first.FirstBar,
                         dir > 0 ? first.Bottom : first.Top, LabelFontSize - 1, AsiaIrlBrush, dir < 0);
                     DrawLabel(p + "IRLFVGL", "Asia last IRL → London entry", 0,
                         dir > 0 ? irlFvg.Bottom : irlFvg.Top, LabelFontSize, AsiaIrlBrush, dir < 0);
@@ -623,15 +662,15 @@ namespace NinjaTrader.NinjaScript.Strategies
             Fvg stopFvg = AsiaIrlStopBeyondFirstFvg ? irlFirstFvg : irlFvg;
             double patternExtreme = dir > 0 ? double.MaxValue : double.MinValue;
             for (int i = stopFvg.FirstBar; i <= stopFvg.Bar; i++)
-                patternExtreme = dir > 0 ? Math.Min(patternExtreme, Low.GetValueAt(i))
-                                         : Math.Max(patternExtreme, High.GetValueAt(i));
+                patternExtreme = dir > 0 ? Math.Min(patternExtreme, Ls.GetValueAt(i))
+                                         : Math.Max(patternExtreme, Hs.GetValueAt(i));
 
             double entry = Instrument.MasterInstrument.RoundToTickSize(IrlEntryLevel());
             double stop  = Instrument.MasterInstrument.RoundToTickSize(
                 dir > 0 ? patternExtreme - StopBufferTicks * TickSize : patternExtreme + StopBufferTicks * TickSize);
             double risk  = dir > 0 ? entry - stop : stop - entry;
 
-            bool entryAwayFromPrice = dir > 0 ? entry < Close[0] : entry > Close[0];
+            bool entryAwayFromPrice = dir > 0 ? entry < Cs[0] : entry > Cs[0];
             if (!entryAwayFromPrice) { AbandonSetup("price already inside Asia IRL at London open"); return; }
             if (risk <= 0)           { AbandonSetup("invalid risk"); return; }
             if (MaxRiskTicks > 0 && risk / TickSize > MaxRiskTicks)
@@ -649,7 +688,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             entryPrice  = entry;
             stopPrice   = stop;
             targetPrice = Instrument.MasterInstrument.RoundToTickSize(target);
-            pendingBar  = CurrentBar;
+            pendingBar  = CB;
             state       = SetupState.PendingEntry;
 
             Note(string.Format("Asia IRL {0} limit {1}  SL {2}  TP {3}  ({4:0.0}R) - live during London",
@@ -660,7 +699,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private int SessionMinuteOfBarClose()
         {
-            DateTime t = ToSessionTime(Time[0]);
+            DateTime t = ToSessionTime(Ts[0]);
             return t.Hour * 60 + t.Minute;
         }
 
@@ -683,8 +722,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (ShowDrawings && (isExternal ? ShowErl : ShowStl))
             {
-                int startAgo = Math.Max(1, CurrentBar - startBar);
-                Unlock(Draw.Ray(this, lvl.Tag, false, startAgo, price, 0, price, LevelBrush(lvl),
+                int startAgo = Math.Max(1, CB - startBar);
+                Unlock(Draw.Ray(this, lvl.Tag, false, Tm(startAgo), price, Tm(0), price, LevelBrush(lvl),
                     isExternal ? ErlDash : StlDash, isExternal ? ErlWidth : StlWidth));
                 if (ShowLabels)
                     DrawLabel(lvl.Tag + "_L", isExternal ? label + " · ERL" : label, startAgo, price,
@@ -705,9 +744,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             foreach (LiquidityLevel lvl in levels)
             {
-                if (lvl.Swept || lvl.StartBar >= CurrentBar)
+                if (lvl.Swept || lvl.StartBar >= CB)
                     continue;
-                bool taken = lvl.IsHigh ? High[0] > lvl.Price : Low[0] < lvl.Price;
+                bool taken = lvl.IsHigh ? Hs[0] > lvl.Price : Ls[0] < lvl.Price;
                 if (taken)
                     RetireLevel(lvl, true);
             }
@@ -721,8 +760,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
 
             RemoveDrawObject(lvl.Tag);
-            int startAgo = Math.Max(1, CurrentBar - lvl.StartBar);
-            Unlock(Draw.Line(this, lvl.Tag + "_X", false, startAgo, lvl.Price, 0, lvl.Price, LevelBrush(lvl),
+            int startAgo = Math.Max(1, CB - lvl.StartBar);
+            Unlock(Draw.Line(this, lvl.Tag + "_X", false, Tm(startAgo), lvl.Price, Tm(0), lvl.Price, LevelBrush(lvl),
                 swept ? SweptDash : (lvl.IsExternal ? ErlDash : StlDash), lvl.IsExternal ? ErlWidth : StlWidth));
             if (swept && ShowLabels)
                 DrawLabel(lvl.Tag + "_S", lvl.IsExternal ? "$ " + lvl.Label + " swept" : "x",
@@ -739,16 +778,16 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void DetectSwing()
         {
             int n = SwingStrength;
-            double h = High[n], l = Low[n];
+            double h = Hs[n], l = Ls[n];
             bool isHigh = true, isLow = true;
 
             for (int i = 1; i <= n; i++)
             {
-                if (!(h > High[n + i]) || !(h >= High[n - i])) isHigh = false;
-                if (!(l < Low[n + i])  || !(l <= Low[n - i]))  isLow  = false;
+                if (!(h > Hs[n + i]) || !(h >= Hs[n - i])) isHigh = false;
+                if (!(l < Ls[n + i])  || !(l <= Ls[n - i]))  isLow  = false;
             }
 
-            int bar = CurrentBar - n;
+            int bar = CB - n;
             if (isHigh)
             {
                 swings.Add(new SwingPoint { Bar = bar, Price = h, IsHigh = true });
@@ -771,10 +810,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             double minGap = MinFvgTicks * TickSize;
 
-            if (Low[0] - High[2] >= minGap && Low[0] > High[2])
-                AddFvg(true, Low[0], High[2]);
-            else if (Low[2] - High[0] >= minGap && Low[2] > High[0])
-                AddFvg(false, Low[2], High[0]);
+            if (Ls[0] - Hs[2] >= minGap && Ls[0] > Hs[2])
+                AddFvg(true, Ls[0], Hs[2]);
+            else if (Ls[2] - Hs[0] >= minGap && Ls[2] > Hs[0])
+                AddFvg(false, Ls[2], Hs[0]);
 
             if (fvgs.Count > 400)
                 fvgs.RemoveRange(0, 100);
@@ -784,8 +823,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             var f = new Fvg
             {
-                FirstBar  = CurrentBar - 2,
-                Bar       = CurrentBar,
+                FirstBar  = CB - 2,
+                Bar       = CB,
                 Top       = top,
                 Bottom    = bottom,
                 IsBull    = isBull,
@@ -804,13 +843,13 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             foreach (Fvg f in fvgs)
             {
-                if (f.Mitigated || f.Bar >= CurrentBar)
+                if (f.Mitigated || f.Bar >= CB)
                     continue;
 
-                if (!f.Touched && (f.IsBull ? Low[0] <= f.Top : High[0] >= f.Bottom))
+                if (!f.Touched && (f.IsBull ? Ls[0] <= f.Top : Hs[0] >= f.Bottom))
                     f.Touched = true;
 
-                bool filled = f.IsBull ? Low[0] <= f.Bottom : High[0] >= f.Top;
+                bool filled = f.IsBull ? Ls[0] <= f.Bottom : Hs[0] >= f.Top;
                 if (filled)
                 {
                     f.Mitigated = true;
@@ -829,7 +868,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (!ShowDrawings || !ShowIrlFvgs)
                 return;
             Brush b = f.IsBull ? BullFvgBrush : BearFvgBrush;
-            Unlock(Draw.Rectangle(this, f.Tag, false, CurrentBar - f.FirstBar, f.Top, 0, f.Bottom, b, b, FvgOpacity));
+            Unlock(Draw.Rectangle(this, f.Tag, false, Tm(CB - f.FirstBar), f.Top, Tm(0), f.Bottom, b, b, FvgOpacity));
         }
 
         #endregion
@@ -856,7 +895,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 bool thisBarPreLondon = InWindow(nowMin, asia.EndMin, london.StartMin);
                 bool nextBarInLondon  = InWindow(SessionMinuteOfBarClose(), london.StartMin, london.EndMin);
                 double lvl  = IrlEntryLevel();
-                bool tapped = dir > 0 ? Low[0] <= lvl : High[0] >= lvl;
+                bool tapped = dir > 0 ? Ls[0] <= lvl : Hs[0] >= lvl;
 
                 if (thisBarPreLondon && tapped && AsiaIrlCancelIfTappedBeforeLondon)
                     AbandonSetup("Asia IRL tapped before London");
@@ -869,8 +908,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             bool inKillzone = InEnabledKillzone(nowMin);
             double tick     = TickSize;
-            bool takeHigh   = High[0] >= rangeHigh + SweepMinTicks * tick;
-            bool takeLow    = Low[0]  <= rangeLow  - SweepMinTicks * tick;
+            bool takeHigh   = Hs[0] >= rangeHigh + SweepMinTicks * tick;
+            bool takeLow    = Ls[0]  <= rangeLow  - SweepMinTicks * tick;
 
             // ---- 1. one-sided sweep of the Asia range -------------------------------------
             if (state == SetupState.WaitingForSweep)
@@ -893,11 +932,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
 
             // ---- 2. track the sweep extreme ----------------------------------------------
-            bool newExtreme = dir < 0 ? High[0] > extreme : Low[0] < extreme;
+            bool newExtreme = dir < 0 ? Hs[0] > extreme : Ls[0] < extreme;
             if (newExtreme)
             {
-                extreme    = dir < 0 ? High[0] : Low[0];
-                extremeBar = CurrentBar;
+                extreme    = dir < 0 ? Hs[0] : Ls[0];
+                extremeBar = CB;
                 if (state == SetupState.PendingEntry || state == SetupState.WaitingForFvg)
                     AbandonSetup("new sweep extreme - setup invalid");
             }
@@ -908,7 +947,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 SwingPoint refSwing = FindMssReference();
                 if (refSwing != null && refSwing.Bar != lastUsedMssSwingBar)
                 {
-                    bool bodyClose = dir < 0 ? Close[0] < refSwing.Price : Close[0] > refSwing.Price;
+                    bool bodyClose = dir < 0 ? Cs[0] < refSwing.Price : Cs[0] > refSwing.Price;
                     if (bodyClose)
                     {
                         lastUsedMssSwingBar = refSwing.Bar;
@@ -928,7 +967,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 setupFvg = FindSetupFvg();
                 if (setupFvg != null)
                     BuildOrder();
-                else if (CurrentBar - mssBar >= FvgWaitBars)
+                else if (CB - mssBar >= FvgWaitBars)
                     AbandonSetup("no FVG after MSS");
                 return;
             }
@@ -936,7 +975,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // ---- 5. limit order working --------------------------------------------------
             if (state == SetupState.PendingEntry)
             {
-                bool targetFirst = dir < 0 ? Low[0] <= targetPrice : High[0] >= targetPrice;
+                bool targetFirst = dir < 0 ? Ls[0] <= targetPrice : Hs[0] >= targetPrice;
                 if (targetFirst)                                   { AbandonSetup("target reached before fill"); return; }
                 if (irlSetup)
                 {
@@ -946,7 +985,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
                 else
                 {
-                    if (CurrentBar - pendingBar >= MaxBarsPending) { AbandonSetup("entry expired"); return; }
+                    if (CB - pendingBar >= MaxBarsPending) { AbandonSetup("entry expired"); return; }
                     if (CancelOutsideKillzone && !inKillzone)      { AbandonSetup("left killzone"); return; }
                 }
 
@@ -957,8 +996,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void BeginSweep(int direction)
         {
             dir        = direction;
-            extreme    = dir < 0 ? High[0] : Low[0];
-            extremeBar = CurrentBar;
+            extreme    = dir < 0 ? Hs[0] : Ls[0];
+            extremeBar = CB;
             state      = SetupState.Swept;
             setupFvg   = null;
             obBar      = -1;
@@ -971,12 +1010,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 string tag = "SWEEP_" + (++objectId);
                 if (dir < 0)
-                    Unlock(Draw.ArrowDown(this, tag, false, 0, High[0] + 2 * TickSize, SweepBrush));
+                    Unlock(Draw.ArrowDown(this, tag, false, Tm(0), Hs[0] + 2 * TickSize, SweepBrush));
                 else
-                    Unlock(Draw.ArrowUp(this, tag, false, 0, Low[0] - 2 * TickSize, SweepBrush));
+                    Unlock(Draw.ArrowUp(this, tag, false, Tm(0), Ls[0] - 2 * TickSize, SweepBrush));
                 if (ShowLabels)
                     DrawLabel(tag + "_L", dir < 0 ? "BSL sweep" : "SSL sweep", 0,
-                        dir < 0 ? High[0] : Low[0], LabelFontSize, SweepBrush, dir < 0, 25);
+                        dir < 0 ? Hs[0] : Ls[0], LabelFontSize, SweepBrush, dir < 0, 25);
             }
         }
 
@@ -1000,7 +1039,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void OnMss(SwingPoint refSwing)
         {
             setupId++;
-            mssBar      = CurrentBar;
+            mssBar      = CB;
             mssLevel    = refSwing.Price;
             mssSwingBar = refSwing.Bar;
             setupFvg    = null;
@@ -1010,10 +1049,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (ShowDrawings && ShowSetup)
             {
                 string tag = "MSS_" + setupId;
-                Unlock(Draw.Line(this, tag, false, CurrentBar - mssSwingBar, mssLevel, 0, mssLevel,
+                Unlock(Draw.Line(this, tag, false, Tm(CB - mssSwingBar), mssLevel, Tm(0), mssLevel,
                     MssBrush, DashStyleHelper.Solid, 2));
                 if (ShowLabels)
-                    DrawLabel(tag + "_L", "MSS", (CurrentBar - mssSwingBar) / 2, mssLevel, LabelFontSize, MssBrush, dir > 0);
+                    DrawLabel(tag + "_L", "MSS", (CB - mssSwingBar) / 2, mssLevel, LabelFontSize, MssBrush, dir > 0);
             }
 
             obBar = FindOrderBlock();
@@ -1036,7 +1075,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             int stop = Math.Max(0, extremeBar - ObLookbackBars);
             for (int i = extremeBar; i >= stop; i--)
             {
-                double o = Open.GetValueAt(i), c = Close.GetValueAt(i);
+                double o = Os.GetValueAt(i), c = Cs.GetValueAt(i);
                 if (dir < 0 && c > o) return i;   // last up-close candle before the drop
                 if (dir > 0 && c < o) return i;   // last down-close candle before the rally
             }
@@ -1063,8 +1102,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             // MSS leg for the OTE: sweep extreme -> furthest point of the displacement
             double legEnd = extreme;
-            for (int i = extremeBar; i <= CurrentBar; i++)
-                legEnd = dir < 0 ? Math.Min(legEnd, Low.GetValueAt(i)) : Math.Max(legEnd, High.GetValueAt(i));
+            for (int i = extremeBar; i <= CB; i++)
+                legEnd = dir < 0 ? Math.Min(legEnd, Ls.GetValueAt(i)) : Math.Max(legEnd, Hs.GetValueAt(i));
             double legRange = Math.Abs(extreme - legEnd);
             double ote     = dir < 0 ? legEnd + legRange * OteLevel : legEnd - legRange * OteLevel;
             double ote62   = dir < 0 ? legEnd + legRange * 0.62     : legEnd - legRange * 0.62;
@@ -1077,7 +1116,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 fvgCe   = (setupFvg.Top + setupFvg.Bottom) / 2.0;
             }
             if (obBar >= 0)
-                obOpen = Open.GetValueAt(obBar);
+                obOpen = Os.GetValueAt(obBar);
 
             double entry;
             switch (EntryMode)
@@ -1097,7 +1136,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 dir < 0 ? extreme + StopBufferTicks * TickSize : extreme - StopBufferTicks * TickSize);
             double risk = dir < 0 ? stop - entry : entry - stop;
 
-            bool entryAwayFromPrice = dir < 0 ? entry > Close[0] : entry < Close[0];
+            bool entryAwayFromPrice = dir < 0 ? entry > Cs[0] : entry < Cs[0];
             if (!entryAwayFromPrice) { AbandonSetup("price already through entry level"); return; }
             if (risk <= 0)           { AbandonSetup("invalid risk"); return; }
             if (MaxRiskTicks > 0 && risk / TickSize > MaxRiskTicks)
@@ -1112,7 +1151,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             entryPrice  = entry;
             stopPrice   = stop;
             targetPrice = Instrument.MasterInstrument.RoundToTickSize(target);
-            pendingBar  = CurrentBar;
+            pendingBar  = CB;
             state       = SetupState.PendingEntry;
 
             Note(string.Format("{0} limit {1}  SL {2}  TP {3}  ({4:0.0}R, mode {5})",
@@ -1169,9 +1208,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             SetProfitTarget(signal, CalculationMode.Price, targetPrice);
 
             if (dir < 0)
-                EnterShortLimit(0, false, OrderQuantity, entryPrice, signal);
+                EnterShortLimit(L, false, OrderQuantity, entryPrice, signal);
             else
-                EnterLongLimit(0, false, OrderQuantity, entryPrice, signal);
+                EnterLongLimit(L, false, OrderQuantity, entryPrice, signal);
         }
 
         /// <summary>Abandon the current setup; the un-resubmitted limit order cancels itself.</summary>
@@ -1179,7 +1218,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             Note("Setup cancelled: " + reason);
             if (ShowDrawings && ShowSetup && ShowLabels)
-                DrawLabel("CXL_" + (++objectId), "x " + reason, 0, dir < 0 ? High[0] : Low[0],
+                DrawLabel("CXL_" + (++objectId), "x " + reason, 0, dir < 0 ? Hs[0] : Ls[0],
                     LabelFontSize - 2, TextBrush, dir < 0, 15);
             // an abandoned Asia IRL idea hands the day over to the sweep model
             state    = irlSetup ? SetupState.WaitingForSweep : SetupState.Swept;
@@ -1246,27 +1285,27 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (setupFvg != null)
             {
                 Brush b = setupFvg.IsBull ? BullFvgBrush : BearFvgBrush;
-                Unlock(Draw.Rectangle(this, p + "FVG", false, CurrentBar - setupFvg.FirstBar, setupFvg.Top, 0,
+                Unlock(Draw.Rectangle(this, p + "FVG", false, Tm(CB - setupFvg.FirstBar), setupFvg.Top, Tm(0),
                     setupFvg.Bottom, b, b, Math.Min(100, FvgOpacity + 20)));
                 if (ShowLabels)
-                    DrawLabel(p + "FVGL", "Entry FVG", CurrentBar - setupFvg.FirstBar, setupFvg.Top, LabelFontSize, b);
+                    DrawLabel(p + "FVGL", "Entry FVG", CB - setupFvg.FirstBar, setupFvg.Top, LabelFontSize, b);
             }
 
             if (obBar >= 0)
             {
-                Unlock(Draw.Rectangle(this, p + "OB", false, CurrentBar - obBar, High.GetValueAt(obBar), 0,
-                    Low.GetValueAt(obBar), ObBrush, ObBrush, ObOpacity));
+                Unlock(Draw.Rectangle(this, p + "OB", false, Tm(CB - obBar), Hs.GetValueAt(obBar), Tm(0),
+                    Ls.GetValueAt(obBar), ObBrush, ObBrush, ObOpacity));
                 if (ShowLabels)
-                    DrawLabel(p + "OBL", dir < 0 ? "Bearish OB" : "Bullish OB", CurrentBar - obBar,
-                        dir < 0 ? High.GetValueAt(obBar) : Low.GetValueAt(obBar), LabelFontSize, ObBrush, dir < 0);
+                    DrawLabel(p + "OBL", dir < 0 ? "Bearish OB" : "Bullish OB", CB - obBar,
+                        dir < 0 ? Hs.GetValueAt(obBar) : Ls.GetValueAt(obBar), LabelFontSize, ObBrush, dir < 0);
             }
 
             if (ShowOte)
             {
-                Unlock(Draw.Rectangle(this, p + "OTE", false, CurrentBar - extremeBar, ote62, 0, ote79,
+                Unlock(Draw.Rectangle(this, p + "OTE", false, Tm(CB - extremeBar), ote62, Tm(0), ote79,
                     OteBrush, OteBrush, OteOpacity));
                 if (ShowLabels)
-                    DrawLabel(p + "OTEL", "OTE 62-79%", CurrentBar - extremeBar, ote79, LabelFontSize - 1, OteBrush, dir < 0);
+                    DrawLabel(p + "OTEL", "OTE 62-79%", CB - extremeBar, ote79, LabelFontSize - 1, OteBrush, dir < 0);
             }
         }
 
@@ -1279,10 +1318,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
 
             string p = "SETUP_" + setupId + "_";
-            int ago = Math.Max(1, CurrentBar - mssBar);
-            Unlock(Draw.Line(this, p + "ENTRY", false, ago, entryPrice, 0, entryPrice, EntryBrush, DashStyleHelper.Solid, 2));
-            Unlock(Draw.Line(this, p + "SL", false, ago, stopPrice, 0, stopPrice, StopBrush, DashStyleHelper.Dash, 2));
-            Unlock(Draw.Line(this, p + "TP", false, ago, targetPrice, 0, targetPrice, TargetBrush, DashStyleHelper.Dash, 2));
+            int ago = Math.Max(1, CB - mssBar);
+            Unlock(Draw.Line(this, p + "ENTRY", false, Tm(ago), entryPrice, Tm(0), entryPrice, EntryBrush, DashStyleHelper.Solid, 2));
+            Unlock(Draw.Line(this, p + "SL", false, Tm(ago), stopPrice, Tm(0), stopPrice, StopBrush, DashStyleHelper.Dash, 2));
+            Unlock(Draw.Line(this, p + "TP", false, Tm(ago), targetPrice, Tm(0), targetPrice, TargetBrush, DashStyleHelper.Dash, 2));
             if (ShowLabels)
             {
                 DrawLabel(p + "ENTRYL", "Entry " + Fmt(entryPrice), 0, entryPrice, LabelFontSize, EntryBrush);
@@ -1297,8 +1336,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (!ShowDrawings || !ShowLabels)
                 return;
-            barsAgo = Math.Max(0, Math.Min(barsAgo, CurrentBar));
-            Unlock(Draw.Text(this, tag, false, text, barsAgo, y, above ? pixelOffset : -pixelOffset, brush,
+            barsAgo = Math.Max(0, Math.Min(barsAgo, CB));
+            Unlock(Draw.Text(this, tag, false, text, Tm(barsAgo), y, above ? pixelOffset : -pixelOffset, brush,
                 new SimpleFont("Arial", Math.Max(6, fontSize)), TextAlignment.Center,
                 Brushes.Transparent, Brushes.Transparent, 0));
         }
@@ -1354,15 +1393,28 @@ namespace NinjaTrader.NinjaScript.Strategies
             return Instrument.MasterInstrument.FormatPrice(price);
         }
 
+        private int EntryMinutes()
+        {
+            return EntryTimeframe == IctEntryTimeframe.FifteenMinute ? 15 : 5;
+        }
+
         private void Note(string msg)
         {
+            if (CurrentBars == null || CurrentBars.Length <= L || CB < 0)
+                return;
             if (PrintLog)
-                Print(Time[0].ToString("yyyy-MM-dd HH:mm") + "  " + Name + "  " + msg);
+                Print(Ts[0].ToString("yyyy-MM-dd HH:mm") + "  " + Name + "  " + msg);
         }
 
         #endregion
 
         #region Properties
+
+        // ---------- 0. Timeframe ----------
+        [NinjaScriptProperty]
+        [Display(Name = "Entry timeframe", Order = 1, GroupName = "0. Timeframe",
+            Description = "Bars used for sweep, MSS, FVG, OB, OTE and orders. 5 or 15 minute work on any chart (e.g. a 1-minute chart).")]
+        public IctEntryTimeframe EntryTimeframe { get; set; }
 
         // ---------- 1. Sessions ----------
         [NinjaScriptProperty]
