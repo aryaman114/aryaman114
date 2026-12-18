@@ -234,7 +234,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TradeLondonClose  = false;
                 UseTimeExit       = true;
                 TimeExit          = 1200;
-                MaxTradesPerDay   = 1;
+                MaxTradesPerDay   = 2;
 
                 // 3. Setup
                 SwingStrength       = 2;

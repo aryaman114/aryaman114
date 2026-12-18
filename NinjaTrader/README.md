@@ -70,7 +70,7 @@ A setup is cancelled if price makes a new sweep extreme, reaches the target befo
 | Entry | Entry mode | FvgProximal | `FvgProximal`, `FvgConsequentEncroachment`, `OrderBlockOpen`, `Ote`, `FirstTouchFvgOrOte` |
 | Entry | OTE level | 0.705 | |
 | Risk | Target mode | NextExternalLiquidity | Falls back to the R multiple if no liquidity pool is at least `Min RR` away |
-| Risk | Max trades per day | 1 | |
+| Trade windows | Max trades per day | 2 | Shared by both models, e.g. a London Asia-IRL trade plus a New York sweep trade |
 
 The NinjaScript Output window logs every sweep, MSS, order, fill and cancel reason.
 
