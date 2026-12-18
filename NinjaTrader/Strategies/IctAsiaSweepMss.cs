@@ -213,7 +213,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private ISeries<double> Ls       { get { return Lows[L]; } }
         private ISeries<double> Os       { get { return Opens[L]; } }
         private ISeries<double> Cs       { get { return Closes[L]; } }
-        private ISeries<DateTime> Ts     { get { return Times[L]; } }
+        private TimeSeries Ts            { get { return Times[L]; } }
 
         /// <summary>Time of a logic-series bar, so drawings land correctly on any chart timeframe.</summary>
         private DateTime Tm(int barsAgo)
@@ -599,8 +599,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 string tag = "LRULE_" + s.Key;
                 Unlock(Draw.Rectangle(this, tag, false, Tm(CB - startBar), rangeHigh, Tm(1), rangeLow,
                     LondonRuleBrush, LondonRuleBrush, 5));
-                Unlock(Draw.Ray(this, tag + "_H", false, Tm(1), rangeHigh, Tm(0), rangeHigh, LondonRuleBrush, DashStyleHelper.Dash, 2));
-                Unlock(Draw.Ray(this, tag + "_Lo", false, Tm(1), rangeLow, Tm(0), rangeLow, LondonRuleBrush, DashStyleHelper.Dash, 2));
+                DrawRay(tag + "_H",  Tm(1), Tm(0), rangeHigh, LondonRuleBrush, DashStyleHelper.Dash, 2);
+                DrawRay(tag + "_Lo", Tm(1), Tm(0), rangeLow,  LondonRuleBrush, DashStyleHelper.Dash, 2);
                 if (ShowLabels)
                 {
                     DrawLabel(tag + "_T", "London inside Asia -> wait for sweep", 1, rangeHigh, LabelFontSize, LondonRuleBrush, true, 22);
@@ -760,8 +760,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (ShowDrawings && (isExternal ? ShowErl : ShowStl))
             {
                 int startAgo = Math.Max(1, CB - startBar);
-                Unlock(Draw.Ray(this, lvl.Tag, false, Tm(startAgo), price, Tm(0), price, LevelBrush(lvl),
-                    isExternal ? ErlDash : StlDash, isExternal ? ErlWidth : StlWidth));
+                DrawRay(lvl.Tag, Tm(startAgo), Tm(0), price, LevelBrush(lvl),
+                    isExternal ? ErlDash : StlDash, isExternal ? ErlWidth : StlWidth);
                 if (ShowLabels)
                     DrawLabel(lvl.Tag + "_L", isExternal ? label + " - ERL" : label, startAgo, price,
                         isExternal ? LabelFontSize : LabelFontSize - 2, LevelBrush(lvl), isHigh);
@@ -1503,6 +1503,17 @@ namespace NinjaTrader.NinjaScript.Strategies
             Unlock(Draw.Text(this, tag, false, text, Tm(barsAgo), y, above ? pixelOffset : -pixelOffset, brush,
                 new SimpleFont("Arial", Math.Max(6, fontSize)), TextAlignment.Center,
                 Brushes.Transparent, Brushes.Transparent, 0));
+        }
+
+        /// <summary>Horizontal ray (extends right until removed), styled after creation.</summary>
+        private void DrawRay(string tag, DateTime startTime, DateTime endTime, double y, Brush brush,
+            DashStyleHelper dash, int width)
+        {
+            NinjaTrader.NinjaScript.DrawingTools.Ray ray = Draw.Ray(this, tag, startTime, y, endTime, y, brush);
+            if (ray == null)
+                return;
+            ray.Stroke = new Stroke(brush, dash, width);
+            Unlock(ray);
         }
 
         /// <summary>Strategy drawings are locked by default - unlock so they can be edited by hand.</summary>
