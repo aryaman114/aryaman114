@@ -10,7 +10,7 @@ File: [`Strategies/IctAsiaSweepMss.cs`](Strategies/IctAsiaSweepMss.cs)
 |---|---|
 | 1. Sessions | Draws a box for each session, in New York time: **Asia 20:00–00:00**, **London 02:00–05:00**, **New York 07:00–10:00**, **London Close 10:00–11:59** |
 | 2. ERL | Each session's high and low becomes **external range liquidity**. It is drawn as a ray until price trades through it, then shown as "$ … swept" |
-| 3. IRL | **Internal range liquidity**: unfilled fair value gaps (boxes that extend right until they fill), plus the Asia 50% equilibrium line |
+| 3. IRL | **Internal range liquidity**: only **major FVGs** (made by a displacement candle with a body of at least 1.5 × ATR and a gap of at least 0.3 × ATR) and the FVG of every setup, each with its **order block**. They extend to the **end of the day** (17:00 NY), plus the Asia 50% equilibrium line. Small FVGs are still used by the logic but are not drawn |
 | 4. STL | **Short-term liquidity**: short-term swing highs and lows (STH/STL, fractal with N bars on each side). Drawn as dotted rays until swept |
 | 5. Asia range | When Asia closes, its high and low become the trading range for the day |
 | 6. Sweep | Waits for **one** side of the Asia range to be taken. Asia high taken means a short setup (BSL sweep). Asia low taken means a long setup (SSL sweep) |

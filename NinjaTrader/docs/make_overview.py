@@ -108,7 +108,7 @@ M.times([(0,"18:00"),(8,"20:00"),(16,"22:00"),(24,"00:00"),(32,"02:00"),(40,"04:
 # session boxes
 M.box(8,23,21450,21410,ASIA,0.10); M.box(32,43,21454,21416,LON,0.06,dash="4,3"); M.box(52,63,21420,21406,NY,0.06,dash="4,3"); M.box(64,71,21424,21417,LC,0.06,dash="4,3")
 # IRL fvgs (faint) in Asia
-M.box(10,17,21436,21432,BULLF,0.30); M.text(9,21434,"IRL: bullish FVG → filled",BULLF,11,anchor="end",dy=4,bold=True)
+M.box(10,17,21436,21432,BULLF,0.30); M.text(9,21434,"IRL: major FVG",BULLF,11,anchor="end",dy=4,bold=True)
 # Asia EQ
 M.hline(8,31,21430,EQ,"6,4",1.2,"Asia EQ 50% (IRL)",lpos="start",above=False,lx=M.XL(24)+2)
 # ERL
@@ -214,7 +214,7 @@ def card(x,y,w,h,title,col,lines):
 cy=1230; cw=280; gap=12
 cards=[
  ("1 · TIMEFRAME & SESSIONS",LON,["!Entry TF: 5-min (or 15-min)","Chart can be any timeframe","Times = New York (auto DST)","Asia 20:00–00:00 (the range)","London 02:00–05:00","New York 07:00–10:00","London Close 10:00–11:59","Time exit 12:00 · 2 trades/day"]),
- ("2 · LIQUIDITY MARKED",ERLH,["!ERL = session highs / lows","  rays until swept → \"$ swept\"","!IRL = unfilled FVGs","  + Asia 50% equilibrium","!STL = short-term swing H/L","  (STH / STL dotted lines)","Old levels retire automatically",""]),
+ ("2 · LIQUIDITY MARKED",ERLH,["!ERL = session highs / lows","  rays until swept → \"$ swept\"","!IRL = MAJOR FVGs + their OB only","  (displacement), extended to","  end of day (17:00)","  + Asia 50% equilibrium","!STL = short-term swing H/L","  (STH / STL dotted lines)"]),
  ("3 · ENTRY CHECKLIST",SWEEP,["!1. Asia closes → range set","!2. ONE side swept (BSL / SSL)","!3. MSS = BODY close through","     last STL / STH","!4. Fast FVG + order block","!5. Limit on retrace into FVG","     or OTE 62–79% (70.5%)","Killzone: London / NY"]),
  ("4 · STOP LOSS",SL,["!FVG / OB entry → OB low/high","!OTE entry → session low/high","!IRL model → OB of the FVG","!Max stop 15 points","  wider → trade SKIPPED","Buffer: 0 ticks (adjustable)","SL label shows its source",""]),
  ("5 · TARGET & MANAGEMENT",TP,["!TP1 = 50% of contracts at 1R","!At 1R → stop to BREAKEVEN","!Runner TP = next untouched ERL","  (session H/L) ≥ 1.5R, else 2R","Alt: opposite Asia side / RR","Cancel: new extreme, TP first,","  expiry, left killzone","Max 2 trades/day · editable"]),

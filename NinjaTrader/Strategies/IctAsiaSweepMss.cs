@@ -150,7 +150,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool IsBull;
             public bool Mitigated;
             public bool Touched;     // price has traded back into the gap at least once
-            public bool Extending;
+            public bool Extending;   // box is still being extended to the right
+            public bool IsMajor;     // displacement FVG (or a setup FVG): the only ones drawn
+            public int ObBar = -1;   // order block that launched the displacement
+            public DateTime EndSess; // session-time at which the zone stops extending (end of day)
             public string Tag;
         }
 
@@ -200,6 +203,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private int    objectId;          // unique id for drawing tags
         private int    setupId;
+        private DateTime curSessTime;     // session-time of the bar being processed
         private string stopSource = "";
         private string entryKind  = "";   // which setup the order was placed on: FVG, OB, OTE, Asia IRL
         private double riskPts;            // initial risk (entry -> stop) in points
@@ -325,6 +329,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowSessions      = true;
                 ShowErl           = true;
                 ShowIrlFvgs       = true;
+                ShowMajorOb       = true;
+                MajorBodyAtr      = 1.5;
+                MajorGapAtr       = 0.3;
+                ExtendZonesUntil  = 1700;
+                StopZoneWhenFilled = false;
                 ShowAsiaEq        = true;
                 ShowStl           = true;
                 ShowSetup         = true;
@@ -332,7 +341,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowLondonRule    = true;
                 MaxActiveErl      = 8;
                 MaxActiveStl      = 6;
-                MaxActiveFvgs     = 8;
+                MaxActiveFvgs     = 10;
                 LabelFontSize     = 10;
                 PrintLog          = true;
 
@@ -416,6 +425,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // Bar time stamps are the bar CLOSE time; step back 1 second so a bar that
             // closes at exactly 00:00 belongs to the session that ended at 00:00.
             DateTime sessTime = ToSessionTime(Ts[0].AddSeconds(-1));
+            curSessTime = sessTime;
             int nowMin = sessTime.Hour * 60 + sessTime.Minute;
 
             UpdateSessions(sessTime, nowMin);
@@ -868,47 +878,124 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Top       = top,
                 Bottom    = bottom,
                 IsBull    = isBull,
-                Extending = true,
                 Tag       = "FVG_" + (++objectId)
             };
             fvgs.Add(f);
+
+            // Major FVG = created by a displacement candle: big body and a meaningful gap vs ATR(14)
+            double atr  = AverageTrueRange(CB - 2, 14);
+            double body = Math.Abs(Cs[1] - Os[1]);
+            if (atr > 0 && body >= MajorBodyAtr * atr && (top - bottom) >= MajorGapAtr * atr)
+                MakeMajor(f, FindOrderBlockFor(f));
+        }
+
+        /// <summary>Flag an FVG (and its order block) as a major zone that extends to the end of the day.</summary>
+        private void MakeMajor(Fvg f, int ob)
+        {
+            if (!f.IsMajor)
+            {
+                f.IsMajor = true;
+                f.EndSess = NextSessionTime(curSessTime, ExtendZonesUntil);
+            }
+            if (ob >= 0)
+                f.ObBar = ob;
+            if (curSessTime >= f.EndSess)
+                return;
+            f.Extending = true;
             DrawFvg(f);
 
             List<Fvg> extending = fvgs.Where(x => x.Extending).ToList();
             for (int i = 0; i < extending.Count - MaxActiveFvgs; i++)
-                extending[i].Extending = false;
+                extending[i].Extending = false;   // keep the chart readable
+        }
+
+        /// <summary>Last opposite-coloured candle at/before the first candle of the FVG.</summary>
+        private int FindOrderBlockFor(Fvg f)
+        {
+            int stop = Math.Max(0, f.FirstBar - ObLookbackBars);
+            for (int i = f.FirstBar; i >= stop; i--)
+            {
+                double o = Os.GetValueAt(i), c = Cs.GetValueAt(i);
+                if (f.IsBull && c < o)  return i;
+                if (!f.IsBull && c > o) return i;
+            }
+            return -1;
+        }
+
+        private double AverageTrueRange(int endBar, int period)
+        {
+            if (endBar < period + 1)
+                return 0;
+            double sum = 0;
+            for (int i = endBar - period + 1; i <= endBar; i++)
+            {
+                double h = Hs.GetValueAt(i), l = Ls.GetValueAt(i), pc = Cs.GetValueAt(i - 1);
+                sum += Math.Max(h - l, Math.Max(Math.Abs(h - pc), Math.Abs(l - pc)));
+            }
+            return sum / period;
+        }
+
+        /// <summary>Next occurrence of HHmm (session time zone) after t.</summary>
+        private static DateTime NextSessionTime(DateTime t, int hhmm)
+        {
+            DateTime end = t.Date.AddMinutes(ToMinutes(hhmm));
+            if (end <= t)
+                end = end.AddDays(1);
+            return end;
         }
 
         private void UpdateFvgs()
         {
             foreach (Fvg f in fvgs)
             {
-                if (f.Mitigated || f.Bar >= CB)
+                if (f.Bar >= CB)
                     continue;
 
-                if (!f.Touched && (f.IsBull ? Ls[0] <= f.Top : Hs[0] >= f.Bottom))
-                    f.Touched = true;
+                if (!f.Mitigated)
+                {
+                    if (!f.Touched && (f.IsBull ? Ls[0] <= f.Top : Hs[0] >= f.Bottom))
+                        f.Touched = true;
 
-                bool filled = f.IsBull ? Ls[0] <= f.Bottom : Hs[0] >= f.Top;
-                if (filled)
-                {
-                    f.Mitigated = true;
-                    if (f.Extending) DrawFvg(f);   // final width
-                    f.Extending = false;
+                    bool filled = f.IsBull ? Ls[0] <= f.Bottom : Hs[0] >= f.Top;
+                    if (filled)
+                    {
+                        f.Mitigated = true;
+                        if (f.Extending && StopZoneWhenFilled)
+                        {
+                            DrawFvg(f);            // final width
+                            f.Extending = false;
+                        }
+                    }
                 }
-                else if (f.Extending)
-                {
+
+                if (!f.Extending)
+                    continue;
+                if (curSessTime >= f.EndSess)
+                    f.Extending = false;           // end of day: leave the zone where it is
+                else
                     DrawFvg(f);
-                }
             }
         }
 
+        /// <summary>Major FVG box and its order block, from where they formed to the current bar.</summary>
         private void DrawFvg(Fvg f)
         {
-            if (!ShowDrawings || !ShowIrlFvgs)
+            if (!ShowDrawings || !f.IsMajor)
                 return;
-            Brush b = f.IsBull ? BullFvgBrush : BearFvgBrush;
-            Unlock(Draw.Rectangle(this, f.Tag, false, Tm(CB - f.FirstBar), f.Top, Tm(0), f.Bottom, b, b, FvgOpacity));
+            if (ShowIrlFvgs)
+            {
+                Brush b = f.IsBull ? BullFvgBrush : BearFvgBrush;
+                Unlock(Draw.Rectangle(this, f.Tag, false, Tm(CB - f.FirstBar), f.Top, Tm(0), f.Bottom, b, b, FvgOpacity));
+            }
+            if (ShowMajorOb && f.ObBar >= 0)
+            {
+                double obHigh = Hs.GetValueAt(f.ObBar), obLow = Ls.GetValueAt(f.ObBar);
+                Unlock(Draw.Rectangle(this, f.Tag + "_OB", false, Tm(CB - f.ObBar), obHigh, Tm(0), obLow,
+                    ObBrush, ObBrush, ObOpacity));
+                if (ShowLabels)
+                    DrawLabel(f.Tag + "_OBL", "OB", CB - f.ObBar, f.IsBull ? obLow : obHigh,
+                        LabelFontSize - 2, ObBrush, !f.IsBull, 8);
+            }
         }
 
         #endregion
@@ -1513,14 +1600,16 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (setupFvg != null)
             {
+                // the setup FVG and its OB are always major zones (extend to the end of the day)
+                MakeMajor(setupFvg, obBar >= 0 ? obBar : setupFvg.ObBar);
                 Brush b = setupFvg.IsBull ? BullFvgBrush : BearFvgBrush;
-                Unlock(Draw.Rectangle(this, p + "FVG", false, Tm(CB - setupFvg.FirstBar), setupFvg.Top, Tm(0),
-                    setupFvg.Bottom, b, b, Math.Min(100, FvgOpacity + 20)));
                 if (ShowLabels)
                     DrawLabel(p + "FVGL", "Entry FVG", CB - setupFvg.FirstBar, setupFvg.Top, LabelFontSize, b);
+                if (ShowLabels && obBar >= 0)
+                    DrawLabel(p + "OBL", dir < 0 ? "Bearish OB" : "Bullish OB", CB - obBar,
+                        dir < 0 ? Hs.GetValueAt(obBar) : Ls.GetValueAt(obBar), LabelFontSize, ObBrush, dir < 0);
             }
-
-            if (obBar >= 0)
+            else if (obBar >= 0)
             {
                 Unlock(Draw.Rectangle(this, p + "OB", false, Tm(CB - obBar), Hs.GetValueAt(obBar), Tm(0),
                     Ls.GetValueAt(obBar), ObBrush, ObBrush, ObOpacity));
@@ -1904,8 +1993,30 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Show ERL (session highs/lows)", Order = 5, GroupName = "6. Display")]
         public bool ShowErl { get; set; }
 
-        [Display(Name = "Show IRL (fair value gaps)", Order = 6, GroupName = "6. Display")]
+        [Display(Name = "Show major FVGs (IRL)", Order = 6, GroupName = "6. Display",
+            Description = "Only displacement FVGs and setup FVGs are drawn; they extend to the end of the day.")]
         public bool ShowIrlFvgs { get; set; }
+
+        [Display(Name = "Show major order blocks", Order = 20, GroupName = "6. Display")]
+        public bool ShowMajorOb { get; set; }
+
+        [Range(0.1, 10)]
+        [Display(Name = "Major FVG: displacement body (x ATR)", Order = 21, GroupName = "6. Display",
+            Description = "The middle candle's body must be at least this many ATR(14) for the FVG to count as major.")]
+        public double MajorBodyAtr { get; set; }
+
+        [Range(0, 10)]
+        [Display(Name = "Major FVG: min gap (x ATR)", Order = 22, GroupName = "6. Display")]
+        public double MajorGapAtr { get; set; }
+
+        [Range(0, 2359)]
+        [Display(Name = "Extend zones until (HHmm)", Order = 23, GroupName = "6. Display",
+            Description = "Major FVG / OB boxes extend right until this time of the trading day (session time zone).")]
+        public int ExtendZonesUntil { get; set; }
+
+        [Display(Name = "Stop zone when filled", Order = 24, GroupName = "6. Display",
+            Description = "False = keep extending to the end of the day even after price fills the FVG.")]
+        public bool StopZoneWhenFilled { get; set; }
 
         [Display(Name = "Show Asia equilibrium", Order = 7, GroupName = "6. Display")]
         public bool ShowAsiaEq { get; set; }
@@ -1931,7 +2042,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int MaxActiveStl { get; set; }
 
         [Range(1, 100)]
-        [Display(Name = "Max extending FVGs", Order = 14, GroupName = "6. Display")]
+        [Display(Name = "Max major zones on chart", Order = 14, GroupName = "6. Display")]
         public int MaxActiveFvgs { get; set; }
 
         [Range(6, 30)]
