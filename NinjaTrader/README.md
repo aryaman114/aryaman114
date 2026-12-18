@@ -2,6 +2,8 @@
 
 File: [`Strategies/IctAsiaSweepMss.cs`](Strategies/IctAsiaSweepMss.cs)
 
+![Strategy overview](docs/strategy-overview.png)
+
 ## What it does
 
 | Step | Rule |
