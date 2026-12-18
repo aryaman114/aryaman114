@@ -50,17 +50,22 @@ All the logic runs on 5-minute or 15-minute bars: sessions, liquidity, sweep, MS
 
 ## Stop loss and target
 
-| | Stop loss | Target |
-|---|---|---|
-| **Sweep model** (Asia sweep → MSS → FVG/OB/OTE) | Beyond the **sweep extreme**: the highest high after the buy-side sweep (shorts) or the lowest low after the sell-side sweep (longs), plus `Stop buffer` (2 ticks) | Set by `Target mode` (below) |
-| **Asia IRL model** (London taps Asia's last FVG) | Beyond the entry FVG's 3-candle pattern low (longs) / high (shorts) + 2 ticks. Optionally beyond the first Asia FVG instead | Set by `Target mode` (below) |
+| Entry type | Stop loss |
+|---|---|
+| FVG / FVG 50% / OB entry (sweep model) | **Order block low** (longs) / **order block high** (shorts) |
+| OTE entry (sweep model) | **Session low** (longs) / **session high** (shorts) of the session in progress (London, NY or London Close). Between sessions, the low/high since Asia close |
+| Asia IRL model | **Order block low/high** of the entry FVG (optionally of the first Asia FVG) |
+
+* **Max stop = 15 points** (`Max stop (points)`). If the stop is more than 15 points from the entry, the trade is **skipped** and the chart shows "stop X pts > 15 max - trade skipped". Set it to 0 to turn the limit off.
+* `Stop buffer` (default 0 ticks) adds extra ticks beyond the OB or session level.
+* The SL line on the chart says where the stop came from, e.g. `SL 21450.25 (OB high)`.
 
 `Target mode`:
 * `NextExternalLiquidity` (default): the nearest **untouched session high/low** (Asia/London/NY/London Close, today or earlier) in the trade direction that is at least `Min reward:risk` (1.5R) away. If there is none, it uses `Reward:risk` (2R).
 * `OppositeAsiaSide`: the other side of the Asia range (or of the post-London range).
 * `RiskReward`: a fixed multiple of the risk (2R).
 
-Other exits: the trade is closed at the **time exit** (12:00 NY) and at the exchange session close. `Max risk (ticks)` skips setups whose stop would be too wide. This is worth setting on 15-minute bars, where stops are bigger.
+Other exits: the trade is closed at the **time exit** (12:00 NY) and at the exchange session close. 
 
 ## Install
 

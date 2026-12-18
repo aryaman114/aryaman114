@@ -198,6 +198,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private int    objectId;          // unique id for drawing tags
         private int    setupId;
+        private string stopSource = "";   // shown on the SL label: OB low/high, session low/high ...
 
         // All strategy logic runs on series L: 0 = chart bars, 1 = added 5/15-minute series.
         private int L;
@@ -294,8 +295,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 // 5. Risk / targets
                 OrderQuantity     = 1;
-                StopBufferTicks   = 2;
-                MaxRiskTicks      = 0;
+                StopBufferTicks   = 0;
+                MaxRiskPoints     = 15;
                 TargetMode        = IctTargetMode.NextExternalLiquidity;
                 RewardRisk        = 2.0;
                 MinRewardRisk     = 1.5;
@@ -658,12 +659,25 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (tradesToday >= MaxTradesPerDay) { AbandonSetup("trade limit reached"); return; }
 
-            // stop beyond the 3-candle pattern of the entry FVG (or of the first Asia FVG)
+            // stop at the order block of the entry FVG (or of the first Asia FVG):
+            // longs -> OB low, shorts -> OB high
             Fvg stopFvg = AsiaIrlStopBeyondFirstFvg ? irlFirstFvg : irlFvg;
-            double patternExtreme = dir > 0 ? double.MaxValue : double.MinValue;
-            for (int i = stopFvg.FirstBar; i <= stopFvg.Bar; i++)
-                patternExtreme = dir > 0 ? Math.Min(patternExtreme, Ls.GetValueAt(i))
-                                         : Math.Max(patternExtreme, Hs.GetValueAt(i));
+            int irlObBar = FindOrderBlockBefore(stopFvg.FirstBar);
+            double patternExtreme;
+            if (irlObBar >= 0)
+            {
+                patternExtreme = dir > 0 ? Ls.GetValueAt(irlObBar) : Hs.GetValueAt(irlObBar);
+                stopSource     = dir > 0 ? "OB low" : "OB high";
+            }
+            else
+            {
+                // no opposite candle found: use the FVG's 3-candle extreme
+                patternExtreme = dir > 0 ? double.MaxValue : double.MinValue;
+                for (int i = stopFvg.FirstBar; i <= stopFvg.Bar; i++)
+                    patternExtreme = dir > 0 ? Math.Min(patternExtreme, Ls.GetValueAt(i))
+                                             : Math.Max(patternExtreme, Hs.GetValueAt(i));
+                stopSource = dir > 0 ? "FVG low" : "FVG high";
+            }
 
             double entry = Instrument.MasterInstrument.RoundToTickSize(IrlEntryLevel());
             double stop  = Instrument.MasterInstrument.RoundToTickSize(
@@ -672,11 +686,16 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             bool entryAwayFromPrice = dir > 0 ? entry < Cs[0] : entry > Cs[0];
             if (!entryAwayFromPrice) { AbandonSetup("price already inside Asia IRL at London open"); return; }
-            if (risk <= 0)           { AbandonSetup("invalid risk"); return; }
-            if (MaxRiskTicks > 0 && risk / TickSize > MaxRiskTicks)
+            if (!RiskAllowed(risk)) return;
+
+            if (irlObBar >= 0 && ShowDrawings && ShowSetup)
             {
-                AbandonSetup("risk " + (risk / TickSize).ToString("0") + " ticks > max");
-                return;
+                string p = "SETUP_" + setupId + "_";
+                Unlock(Draw.Rectangle(this, p + "IRLOB", false, Tm(CB - irlObBar), Hs.GetValueAt(irlObBar), Tm(0),
+                    Ls.GetValueAt(irlObBar), ObBrush, ObBrush, ObOpacity));
+                if (ShowLabels)
+                    DrawLabel(p + "IRLOBL", dir > 0 ? "Bullish OB" : "Bearish OB", CB - irlObBar,
+                        dir > 0 ? Ls.GetValueAt(irlObBar) : Hs.GetValueAt(irlObBar), LabelFontSize, ObBrush, dir < 0);
             }
 
             double target = ChooseTarget(entry, risk);
@@ -691,9 +710,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             pendingBar  = CB;
             state       = SetupState.PendingEntry;
 
-            Note(string.Format("Asia IRL {0} limit {1}  SL {2}  TP {3}  ({4:0.0}R) - live during London",
+            Note(string.Format("Asia IRL {0} limit {1}  SL {2} ({5}, {6:0.##} pts)  TP {3}  ({4:0.0}R) - live during London",
                 dir < 0 ? "SELL" : "BUY", Fmt(entryPrice), Fmt(stopPrice), Fmt(targetPrice),
-                Math.Abs(targetPrice - entryPrice) / risk));
+                Math.Abs(targetPrice - entryPrice) / risk, stopSource, risk));
             SubmitEntry();
         }
 
@@ -1130,20 +1149,34 @@ namespace NinjaTrader.NinjaScript.Strategies
                           : (dir < 0 ? Math.Min(fvgProx, ote) : Math.Max(fvgProx, ote)); // nearest to price = touched first
                     break;
             }
+            bool oteEntry = entry == ote;
+
+            // Stop: OTE entry -> current session low/high; FVG / OB entry -> order block low/high.
+            double stopBase;
+            if (oteEntry)
+            {
+                stopBase   = CurrentSessionExtreme();
+                stopSource = dir < 0 ? "session high" : "session low";
+            }
+            else if (obBar >= 0)
+            {
+                stopBase   = dir < 0 ? Hs.GetValueAt(obBar) : Ls.GetValueAt(obBar);
+                stopSource = dir < 0 ? "OB high" : "OB low";
+            }
+            else
+            {
+                stopBase   = extreme;   // only when "Require order block" is off and none was found
+                stopSource = "sweep extreme";
+            }
 
             entry = Instrument.MasterInstrument.RoundToTickSize(entry);
             double stop = Instrument.MasterInstrument.RoundToTickSize(
-                dir < 0 ? extreme + StopBufferTicks * TickSize : extreme - StopBufferTicks * TickSize);
+                dir < 0 ? stopBase + StopBufferTicks * TickSize : stopBase - StopBufferTicks * TickSize);
             double risk = dir < 0 ? stop - entry : entry - stop;
 
             bool entryAwayFromPrice = dir < 0 ? entry > Cs[0] : entry < Cs[0];
             if (!entryAwayFromPrice) { AbandonSetup("price already through entry level"); return; }
-            if (risk <= 0)           { AbandonSetup("invalid risk"); return; }
-            if (MaxRiskTicks > 0 && risk / TickSize > MaxRiskTicks)
-            {
-                AbandonSetup("risk " + (risk / TickSize).ToString("0") + " ticks > max");
-                return;
-            }
+            if (!RiskAllowed(risk)) return;
 
             double target = ChooseTarget(entry, risk);
             if (double.IsNaN(target)) { AbandonSetup("no target meeting minimum R"); return; }
@@ -1154,12 +1187,54 @@ namespace NinjaTrader.NinjaScript.Strategies
             pendingBar  = CB;
             state       = SetupState.PendingEntry;
 
-            Note(string.Format("{0} limit {1}  SL {2}  TP {3}  ({4:0.0}R, mode {5})",
+            Note(string.Format("{0} limit {1}  SL {2} ({6}, {7:0.##} pts)  TP {3}  ({4:0.0}R, mode {5})",
                 dir < 0 ? "SELL" : "BUY", Fmt(entryPrice), Fmt(stopPrice), Fmt(targetPrice),
-                Math.Abs(targetPrice - entryPrice) / risk, EntryMode));
+                Math.Abs(targetPrice - entryPrice) / risk, EntryMode, stopSource, risk));
 
             DrawSetupZones(ote62, ote79);
             SubmitEntry();
+        }
+
+        /// <summary>Stop distance must be positive and no more than the max (15 points by default).</summary>
+        private bool RiskAllowed(double risk)
+        {
+            if (risk <= 0)
+            {
+                AbandonSetup("stop is not beyond entry (" + stopSource + ")");
+                return false;
+            }
+            if (MaxRiskPoints > 0 && risk > MaxRiskPoints + 1e-9)
+            {
+                AbandonSetup(string.Format("stop {0:0.##} pts > {1:0.##} max - trade skipped", risk, MaxRiskPoints));
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>High (shorts) / low (longs) of the session in progress, or since Asia close if between sessions.</summary>
+        private double CurrentSessionExtreme()
+        {
+            foreach (SessionTracker s in sessions)
+                if (s.Active && s != asia)
+                    return dir < 0 ? s.High : s.Low;
+
+            double v = dir < 0 ? double.MinValue : double.MaxValue;
+            for (int i = Math.Max(0, asiaEndBar + 1); i <= CB; i++)
+                v = dir < 0 ? Math.Max(v, Hs.GetValueAt(i)) : Math.Min(v, Ls.GetValueAt(i));
+            return v;
+        }
+
+        /// <summary>Last opposite-coloured candle at/before a bar (the order block of an FVG).</summary>
+        private int FindOrderBlockBefore(int fromBar)
+        {
+            int stop = Math.Max(0, fromBar - ObLookbackBars);
+            for (int i = fromBar; i >= stop; i--)
+            {
+                double o = Os.GetValueAt(i), c = Cs.GetValueAt(i);
+                if (dir > 0 && c < o) return i;   // last down-close candle before the rally
+                if (dir < 0 && c > o) return i;   // last up-close candle before the drop
+            }
+            return -1;
         }
 
         private double Pick(double preferred, double fallback)
@@ -1325,7 +1400,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (ShowLabels)
             {
                 DrawLabel(p + "ENTRYL", "Entry " + Fmt(entryPrice), 0, entryPrice, LabelFontSize, EntryBrush);
-                DrawLabel(p + "SLL", "SL " + Fmt(stopPrice), 0, stopPrice, LabelFontSize, StopBrush);
+                DrawLabel(p + "SLL", "SL " + Fmt(stopPrice) + " (" + stopSource + ")", 0, stopPrice, LabelFontSize, StopBrush);
                 DrawLabel(p + "TPL", "TP " + Fmt(targetPrice), 0, targetPrice, LabelFontSize, TargetBrush);
             }
         }
@@ -1556,8 +1631,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool AsiaIrlEntryAtCE { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Stop beyond first Asia FVG", Order = 3, GroupName = "3c. Asia IRL model",
-            Description = "False = stop beyond the entry FVG's 3-candle pattern (tighter).")]
+        [Display(Name = "Stop at first Asia FVG's order block", Order = 3, GroupName = "3c. Asia IRL model",
+            Description = "False = stop at the order block of the entry FVG (tighter).")]
         public bool AsiaIrlStopBeyondFirstFvg { get; set; }
 
         [NinjaScriptProperty]
@@ -1588,12 +1663,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int OrderQuantity { get; set; }
 
         [NinjaScriptProperty][Range(0, 1000)]
-        [Display(Name = "Stop buffer beyond sweep (ticks)", Order = 2, GroupName = "5. Risk")]
+        [Display(Name = "Stop buffer beyond OB / session (ticks)", Order = 2, GroupName = "5. Risk",
+            Description = "Extra ticks beyond the order block low/high or session low/high. 0 = exactly at the level.")]
         public int StopBufferTicks { get; set; }
 
-        [NinjaScriptProperty][Range(0, int.MaxValue)]
-        [Display(Name = "Max risk (ticks, 0 = off)", Order = 3, GroupName = "5. Risk")]
-        public int MaxRiskTicks { get; set; }
+        [NinjaScriptProperty][Range(0, double.MaxValue)]
+        [Display(Name = "Max stop (points, 0 = off)", Order = 3, GroupName = "5. Risk",
+            Description = "Setups whose stop is wider than this many points (price units) are skipped.")]
+        public double MaxRiskPoints { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "Target mode", Order = 4, GroupName = "5. Risk")]
