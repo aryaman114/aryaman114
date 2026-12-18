@@ -91,6 +91,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             WaitingForAsia,   // Asia session not finished yet
             WaitingForSweep,  // Asia range known, waiting for one side to be taken
+            IrlArmed,         // Asia IRL model: waiting for London to tap Asia's last FVG
             Swept,            // one side swept, waiting for MSS
             WaitingForFvg,    // MSS printed, waiting for the displacement FVG
             PendingEntry,     // limit order working
@@ -139,6 +140,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public double Bottom;
             public bool IsBull;
             public bool Mitigated;
+            public bool Touched;     // price has traded back into the gap at least once
             public bool Extending;
             public string Tag;
         }
@@ -167,6 +169,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         private int    asiaStartBar;
         private double rangeHigh, rangeLow;   // the range whose sweep starts a setup
         private bool   postLondonArmed;       // London closed inside Asia -> waiting for a post-London sweep
+        private bool   irlSetup;              // current setup comes from the Asia IRL model
+        private Fvg    irlFirstFvg;           // first FVG printed in Asia (left untapped)
+        private Fvg    irlFvg;                // Asia's last internal range liquidity (entry FVG)
         private int    tradesToday;
 
         private int    dir;               // -1 = short setup (buy-side swept), +1 = long setup (sell-side swept)
@@ -249,6 +254,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 SweepRangeAfterLondon     = IctSweepRange.OvernightRange;
                 SkipDayIfLondonNotInside  = false;
 
+                // 3c. Asia IRL model
+                EnableAsiaIrlModel                 = true;
+                AsiaIrlEntryAtCE                   = false;
+                AsiaIrlStopBeyondFirstFvg          = false;
+                AsiaIrlCancelIfTappedBeforeLondon  = true;
+
                 // 4. Entry
                 EntryMode             = IctEntryMode.FvgProximal;
                 OteLevel              = 0.705;
@@ -311,6 +322,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TargetBrush       = Brushes.LimeGreen;
                 TextBrush         = Brushes.Silver;
                 LondonRuleBrush   = Brushes.Cyan;
+                AsiaIrlBrush      = Brushes.HotPink;
             }
             else if (State == State.DataLoaded)
             {
@@ -418,6 +430,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             asiaReady           = false;
             asiaStartBar        = CurrentBar;
             postLondonArmed     = false;
+            irlSetup            = false;
             lastUsedMssSwingBar = -1;
             if (state != SetupState.InTrade)
                 state = SetupState.WaitingForAsia;
@@ -450,6 +463,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (!rangeOk)
                 Note("Asia range " + rangeTicks.ToString("0") + " ticks outside filter - no trade today.");
+            else if (EnableAsiaIrlModel && state == SetupState.WaitingForSweep)
+                ArmAsiaIrl(s);
 
             // Asia equilibrium (50%) = internal range liquidity reference.
             if (ShowDrawings && ShowAsiaEq)
@@ -535,6 +550,118 @@ namespace NinjaTrader.NinjaScript.Strategies
                     DrawLabel(tag + "_TL", "Post-London sweep L", 0, rangeLow, LabelFontSize - 1, LondonRuleBrush, false);
                 }
             }
+        }
+
+        /// <summary>
+        /// Asia IRL model: Asia displaced away from its FIRST FVG without ever tapping it.
+        /// Then wait for London to retrace into Asia's LAST internal range liquidity (the most
+        /// recent untapped FVG of that move) and enter there, targeting external liquidity.
+        /// </summary>
+        private void ArmAsiaIrl(SessionTracker s)
+        {
+            Fvg first = null, last = null;
+            foreach (Fvg f in fvgs)
+            {
+                if (f.FirstBar < s.StartBar || f.Bar >= CurrentBar)
+                    continue;   // only FVGs printed inside this Asia session
+                if (first == null)
+                    first = f;
+                else if (f.IsBull == first.IsBull && !f.Touched)
+                    last = f;
+            }
+
+            if (first == null)
+            {
+                Note("Asia IRL model: no FVG in Asia.");
+                return;
+            }
+            if (first.Touched)
+            {
+                Note("Asia IRL model: first Asia FVG was tapped during Asia - model off today.");
+                return;
+            }
+
+            irlFirstFvg = first;
+            irlFvg      = last ?? first;
+            dir         = first.IsBull ? 1 : -1;
+            irlSetup    = true;
+            state       = SetupState.IrlArmed;
+            setupId++;
+
+            Note(string.Format("Asia IRL model armed ({0}): first Asia FVG untapped, waiting for London to tap {1} - {2}",
+                dir > 0 ? "long" : "short", Fmt(irlFvg.Bottom), Fmt(irlFvg.Top)));
+
+            if (ShowDrawings && ShowSetup)
+            {
+                string p = "SETUP_" + setupId + "_";
+                Unlock(Draw.Rectangle(this, p + "FIRSTFVG", false, CurrentBar - first.FirstBar, first.Top, 0, first.Bottom,
+                    AsiaIrlBrush, Brushes.Transparent, 0));
+                Unlock(Draw.Rectangle(this, p + "IRLFVG", false, CurrentBar - irlFvg.FirstBar, irlFvg.Top, 0, irlFvg.Bottom,
+                    AsiaIrlBrush, AsiaIrlBrush, Math.Min(100, FvgOpacity + 20)));
+                if (ShowLabels)
+                {
+                    DrawLabel(p + "FIRSTFVGL", "1st Asia FVG (untapped)", CurrentBar - first.FirstBar,
+                        dir > 0 ? first.Bottom : first.Top, LabelFontSize - 1, AsiaIrlBrush, dir < 0);
+                    DrawLabel(p + "IRLFVGL", "Asia last IRL → London entry", 0,
+                        dir > 0 ? irlFvg.Bottom : irlFvg.Top, LabelFontSize, AsiaIrlBrush, dir < 0);
+                }
+            }
+        }
+
+        private double IrlEntryLevel()
+        {
+            if (AsiaIrlEntryAtCE)
+                return (irlFvg.Top + irlFvg.Bottom) / 2.0;
+            return dir > 0 ? irlFvg.Top : irlFvg.Bottom;   // proximal edge
+        }
+
+        private void BuildIrlOrder()
+        {
+            if (tradesToday >= MaxTradesPerDay) { AbandonSetup("trade limit reached"); return; }
+
+            // stop beyond the 3-candle pattern of the entry FVG (or of the first Asia FVG)
+            Fvg stopFvg = AsiaIrlStopBeyondFirstFvg ? irlFirstFvg : irlFvg;
+            double patternExtreme = dir > 0 ? double.MaxValue : double.MinValue;
+            for (int i = stopFvg.FirstBar; i <= stopFvg.Bar; i++)
+                patternExtreme = dir > 0 ? Math.Min(patternExtreme, Low.GetValueAt(i))
+                                         : Math.Max(patternExtreme, High.GetValueAt(i));
+
+            double entry = Instrument.MasterInstrument.RoundToTickSize(IrlEntryLevel());
+            double stop  = Instrument.MasterInstrument.RoundToTickSize(
+                dir > 0 ? patternExtreme - StopBufferTicks * TickSize : patternExtreme + StopBufferTicks * TickSize);
+            double risk  = dir > 0 ? entry - stop : stop - entry;
+
+            bool entryAwayFromPrice = dir > 0 ? entry < Close[0] : entry > Close[0];
+            if (!entryAwayFromPrice) { AbandonSetup("price already inside Asia IRL at London open"); return; }
+            if (risk <= 0)           { AbandonSetup("invalid risk"); return; }
+            if (MaxRiskTicks > 0 && risk / TickSize > MaxRiskTicks)
+            {
+                AbandonSetup("risk " + (risk / TickSize).ToString("0") + " ticks > max");
+                return;
+            }
+
+            double target = ChooseTarget(entry, risk);
+            if (double.IsNaN(target)) { AbandonSetup("no target meeting minimum R"); return; }
+
+            extreme     = patternExtreme;     // a break of this before the fill invalidates the idea
+            extremeBar  = stopFvg.FirstBar;
+            mssBar      = irlFvg.FirstBar;    // trade lines start at the IRL FVG
+            entryPrice  = entry;
+            stopPrice   = stop;
+            targetPrice = Instrument.MasterInstrument.RoundToTickSize(target);
+            pendingBar  = CurrentBar;
+            state       = SetupState.PendingEntry;
+
+            Note(string.Format("Asia IRL {0} limit {1}  SL {2}  TP {3}  ({4:0.0}R) - live during London",
+                dir < 0 ? "SELL" : "BUY", Fmt(entryPrice), Fmt(stopPrice), Fmt(targetPrice),
+                Math.Abs(targetPrice - entryPrice) / risk));
+            SubmitEntry();
+        }
+
+        private int SessionMinuteOfBarClose()
+        {
+            DateTime t = ToSessionTime(Time[0]);
+            return t.Hour * 60 + t.Minute;
         }
 
         #endregion
@@ -680,6 +807,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (f.Mitigated || f.Bar >= CurrentBar)
                     continue;
 
+                if (!f.Touched && (f.IsBull ? Low[0] <= f.Top : High[0] >= f.Bottom))
+                    f.Touched = true;
+
                 bool filled = f.IsBull ? Low[0] <= f.Bottom : High[0] >= f.Top;
                 if (filled)
                 {
@@ -717,6 +847,23 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (state == SetupState.PendingEntry || state == SetupState.WaitingForFvg)
                     AbandonSetup("trading day over");
                 state = SetupState.Done;
+                return;
+            }
+
+            // ---- 0. Asia IRL model: wait for London to tap Asia's last FVG ----------------
+            if (state == SetupState.IrlArmed)
+            {
+                bool thisBarPreLondon = InWindow(nowMin, asia.EndMin, london.StartMin);
+                bool nextBarInLondon  = InWindow(SessionMinuteOfBarClose(), london.StartMin, london.EndMin);
+                double lvl  = IrlEntryLevel();
+                bool tapped = dir > 0 ? Low[0] <= lvl : High[0] >= lvl;
+
+                if (thisBarPreLondon && tapped && AsiaIrlCancelIfTappedBeforeLondon)
+                    AbandonSetup("Asia IRL tapped before London");
+                else if (nextBarInLondon)
+                    BuildIrlOrder();      // order is live from the first London bar
+                else if (!thisBarPreLondon)
+                    AbandonSetup("London over - Asia IRL not reached");
                 return;
             }
 
@@ -791,8 +938,17 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 bool targetFirst = dir < 0 ? Low[0] <= targetPrice : High[0] >= targetPrice;
                 if (targetFirst)                                   { AbandonSetup("target reached before fill"); return; }
-                if (CurrentBar - pendingBar >= MaxBarsPending)     { AbandonSetup("entry expired"); return; }
-                if (CancelOutsideKillzone && !inKillzone)          { AbandonSetup("left killzone"); return; }
+                if (irlSetup)
+                {
+                    // Asia IRL entry is only valid while London is open
+                    if (!InWindow(SessionMinuteOfBarClose(), london.StartMin, london.EndMin))
+                    { AbandonSetup("London ended - Asia IRL not tapped"); return; }
+                }
+                else
+                {
+                    if (CurrentBar - pendingBar >= MaxBarsPending) { AbandonSetup("entry expired"); return; }
+                    if (CancelOutsideKillzone && !inKillzone)      { AbandonSetup("left killzone"); return; }
+                }
 
                 SubmitEntry();  // managed limit orders must be re-submitted every bar to stay alive
             }
@@ -1025,7 +1181,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (ShowDrawings && ShowSetup && ShowLabels)
                 DrawLabel("CXL_" + (++objectId), "x " + reason, 0, dir < 0 ? High[0] : Low[0],
                     LabelFontSize - 2, TextBrush, dir < 0, 15);
-            state = SetupState.Swept;
+            // an abandoned Asia IRL idea hands the day over to the sweep model
+            state    = irlSetup ? SetupState.WaitingForSweep : SetupState.Swept;
+            irlSetup = false;
         }
 
         #endregion
@@ -1058,7 +1216,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             else if (tradesToday >= MaxTradesPerDay)
                 state = SetupState.Done;
             else
-                state = SetupState.Swept;
+                state = irlSetup ? SetupState.WaitingForSweep : SetupState.Swept;
+            irlSetup = false;
         }
 
         private void HandleTimeExit(int nowMin)
@@ -1333,6 +1492,27 @@ namespace NinjaTrader.NinjaScript.Strategies
             Description = "True = only trade days where London closed inside Asia.")]
         public bool SkipDayIfLondonNotInside { get; set; }
 
+        // ---------- 3c. Asia IRL model ----------
+        [NinjaScriptProperty]
+        [Display(Name = "Enable Asia IRL model", Order = 1, GroupName = "3c. Asia IRL model",
+            Description = "If Asia moves away without tapping its first FVG, wait for London to tap Asia's last FVG (internal range liquidity) and enter there.")]
+        public bool EnableAsiaIrlModel { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Entry at FVG 50% (CE)", Order = 2, GroupName = "3c. Asia IRL model",
+            Description = "False = enter at the first edge of the FVG that London touches.")]
+        public bool AsiaIrlEntryAtCE { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Stop beyond first Asia FVG", Order = 3, GroupName = "3c. Asia IRL model",
+            Description = "False = stop beyond the entry FVG's 3-candle pattern (tighter).")]
+        public bool AsiaIrlStopBeyondFirstFvg { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Cancel if tapped before London", Order = 4, GroupName = "3c. Asia IRL model",
+            Description = "If price reaches the Asia IRL between Asia close and London open, drop the idea.")]
+        public bool AsiaIrlCancelIfTappedBeforeLondon { get; set; }
+
         // ---------- 4. Entry ----------
         [NinjaScriptProperty]
         [Display(Name = "Entry mode", Order = 1, GroupName = "4. Entry")]
@@ -1532,6 +1712,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [XmlIgnore][Display(Name = "London-inside-Asia range colour", Order = 28, GroupName = "7. Colours & styles")]
         public Brush LondonRuleBrush { get; set; }
         [Browsable(false)] public string LondonRuleBrushSerialize { get { return Serialize.BrushToString(LondonRuleBrush); } set { LondonRuleBrush = Serialize.StringToBrush(value); } }
+
+        [XmlIgnore][Display(Name = "Asia IRL model colour", Order = 29, GroupName = "7. Colours & styles")]
+        public Brush AsiaIrlBrush { get; set; }
+        [Browsable(false)] public string AsiaIrlBrushSerialize { get { return Serialize.BrushToString(AsiaIrlBrush); } set { AsiaIrlBrush = Serialize.StringToBrush(value); } }
 
         [XmlIgnore][Display(Name = "Note text colour", Order = 27, GroupName = "7. Colours & styles")]
         public Brush TextBrush { get; set; }

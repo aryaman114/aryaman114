@@ -29,6 +29,17 @@ When London **closes inside the Asia range**, London is treated as having no set
 
 When the rule triggers, any London setup that hasn't filled is cancelled; a London trade already running is left alone. The range is drawn in cyan with the label "London inside Asia → wait for sweep".
 
+### Asia IRL model (setting group "3c")
+
+If **Asia moves away without ever tapping its first FVG**, the strategy waits for **London to retrace into Asia's last internal range liquidity**: the most recent untapped FVG of that Asia move. It enters there in the direction of the Asia move (IRL → ERL).
+
+* Direction = direction of the first Asia FVG: a bullish FVG gives a long, a bearish FVG gives a short.
+* The limit order is placed at the close of the last pre-London bar and is live **only while London is open**. It is cancelled if London ends without a fill.
+* Entry = the first edge of the FVG that price touches, or its 50% (CE) if "Entry at FVG 50%" is on.
+* Stop = beyond the entry FVG's 3-candle pattern, or beyond the first Asia FVG. Target = the same Target mode as the sweep model (next session high/low, opposite side of Asia, or a fixed R).
+* If the first Asia FVG was tapped during Asia, or price reaches the IRL before London opens, the model stays off and the day falls back to the sweep model.
+* On the chart: pink outline = first Asia FVG (untapped), pink filled box = "Asia last IRL → London entry".
+
 A setup is cancelled if price makes a new sweep extreme, reaches the target before the fill, the order expires, or price leaves the enabled killzone. Open trades are closed at the time exit (default 12:00 NY).
 
 ## Install
