@@ -4,9 +4,11 @@ A NinjaTrader 8 port of TorioTrades' TradingView indicator *The Indicator for CR
 
 File: [`TheIndicatorForCRT.cs`](TheIndicatorForCRT.cs)
 
-![Preview of the indicator on a 15-minute chart](preview.png)
+| Light background | Dark background |
+|---|---|
+| ![Preview on a light chart](preview.png) | ![Preview on a dark chart](preview-dark.png) |
 
-*Preview drawn from the indicator's own output on synthetic test data with default settings (times in UTC−5). The blue labels are explanations added to the picture, not part of the indicator.*
+*Previews drawn from the indicator's own output on synthetic test data with default settings (times in UTC−5). The blue labels are explanations added to the picture, not part of the indicator.*
 
 ## What it draws
 
@@ -20,6 +22,8 @@ File: [`TheIndicatorForCRT.cs`](TheIndicatorForCRT.cs)
 | SD ASIA (20:00–00:00) | on | The range high + n × range and the range low − n × range (2 SD by default). |
 | SD CBDR (16:00–20:00) | off | Same projections. On Fridays they extend 52 hours. |
 | Notes | on, top centre | Free text. |
+
+**Light and dark charts:** *Color theme* (in *01. Settings*) defaults to **Auto**, which follows the chart background. On a dark background, the original's dark-grey defaults (`#2A2E39`: daily open, day labels, notes, SD lines, session shading) are drawn in light grey `#D1D4DC`, and the maroon "tested bearish" colour becomes pink `#E91E63`. Colours you pick yourself are never changed. Choose **Light** or **Dark** to force one.
 
 All session times use the **session time zone**. Like the original it defaults to a fixed **UTC−5**. You can switch it to New York (adjusts for daylight saving), Chicago, London or UTC in *01. Settings*.
 
@@ -35,7 +39,6 @@ All session times use the **session time zone**. Like the original it defaults t
 
 - Sessions, the daily open, SD ranges and the day labels only appear on intraday charts of **60 minutes or less**, as in the original. FVGs show on any chart that is not above the FVG timeframe.
 - FVGs are built from the chart's own bars. They need enough history: load at least **10 days** for daily gaps and **60 days** for weekly gaps (Data Series → *Days to load*).
-- Several default colours are `#2A2E39`, the dark grey the original used. It reads well on light backgrounds. On a dark chart background, change the *Daily open line*, *Day of week color*, *SD line* and *Notes color*.
 
 ## Differences from the Pine Script
 

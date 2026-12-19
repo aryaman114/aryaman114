@@ -73,6 +73,13 @@ public enum CRTPosition
 	BottomRight
 }
 
+public enum CRTColorTheme
+{
+	Auto,
+	Light,
+	Dark
+}
+
 public enum CRTSdDirection
 {
 	Both,
@@ -213,6 +220,12 @@ namespace NinjaTrader.NinjaScript.Indicators
 		private bool			curInCbdr;
 		private bool			curInAsia;
 
+		private bool			darkMode;		// resolved on every render from the colour theme / chart background
+
+		// On a dark background these original defaults are drawn in a light counterpart instead.
+		private static readonly Brush DarkInkBrush		= MakeBrush(209, 212, 220);	// #2A2E39 -> #D1D4DC
+		private static readonly Brush DarkMaroonBrush	= MakeBrush(233, 30, 99);	// #880E4F -> #E91E63
+
 		private DateTime		lastSessionDate;
 		private DateTime		lastDayLabelDate;
 
@@ -238,6 +251,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 				ShowSessionHighlighting		= true;
 				TimeZoneMode				= CRTTimeZoneMode.FixedUtcOffset;
 				UtcOffsetHours				= -5;
+				ColorTheme					= CRTColorTheme.Auto;
 
 				// 02. FVG settings
 				ChangeColorOnTouch			= true;
@@ -906,6 +920,8 @@ namespace NinjaTrader.NinjaScript.Indicators
 						return;
 
 					RenderTarget.AntialiasMode = SharpDX.Direct2D1.AntialiasMode.Aliased;
+					darkMode = ColorTheme == CRTColorTheme.Dark
+						|| (ColorTheme == CRTColorTheme.Auto && chartControl.Properties != null && IsDark(chartControl.Properties.ChartBackground));
 
 					NinjaTrader.Data.Bars bars	= ChartBars.Bars;
 					int lastIndex				= bars.Count - 1;
@@ -942,13 +958,13 @@ namespace NinjaTrader.NinjaScript.Indicators
 					// Daily open vertical lines
 					if (ShowDailyOpen && DailyOpenStroke != null)
 					{
-						DailyOpenStroke.RenderTarget = RenderTarget;
+						SharpDX.Direct2D1.Brush lineBrush = StrokeBrush(DailyOpenStroke, brushes);
 						foreach (DateTime t in dailyOpenLines)
 						{
 							float x = TimeToX(chartControl, bars, t, barDistance);
-							if (x < left || x > right)
+							if (x < left || x > right || lineBrush == null)
 								continue;
-							RenderTarget.DrawLine(new SharpDX.Vector2(x, top), new SharpDX.Vector2(x, bottom), DailyOpenStroke.BrushDX, DailyOpenStroke.Width, DailyOpenStroke.StrokeStyle);
+							RenderTarget.DrawLine(new SharpDX.Vector2(x, top), new SharpDX.Vector2(x, bottom), lineBrush, DailyOpenStroke.Width, DailyOpenStroke.StrokeStyle);
 						}
 					}
 
@@ -958,10 +974,10 @@ namespace NinjaTrader.NinjaScript.Indicators
 						float x1	= TimeToX(chartControl, bars, trueDayOpen.Start, barDistance);
 						float x2	= TimeToX(chartControl, bars, lastClose.AddMinutes(TrueDayTerminusMinutes), barDistance);
 						float y		= chartScale.GetYByValue(trueDayOpen.Price);
-						if (x2 > left && x1 < right)
+						SharpDX.Direct2D1.Brush lineBrush = StrokeBrush(TrueDayOpenStroke, brushes);
+						if (x2 > left && x1 < right && lineBrush != null)
 						{
-							TrueDayOpenStroke.RenderTarget = RenderTarget;
-							RenderTarget.DrawLine(new SharpDX.Vector2(x1, y), new SharpDX.Vector2(x2, y), TrueDayOpenStroke.BrushDX, TrueDayOpenStroke.Width, TrueDayOpenStroke.StrokeStyle);
+							RenderTarget.DrawLine(new SharpDX.Vector2(x1, y), new SharpDX.Vector2(x2, y), lineBrush, TrueDayOpenStroke.Width, TrueDayOpenStroke.StrokeStyle);
 						}
 					}
 
@@ -1058,19 +1074,21 @@ namespace NinjaTrader.NinjaScript.Indicators
 			if (!ShowSdLines || SdLineStroke == null || !(isCbdr ? CbdrShowSd : AsiaShowSd))
 				return;
 
-			SdLineStroke.RenderTarget = RenderTarget;
+			SharpDX.Direct2D1.Brush lineBrush = StrokeBrush(SdLineStroke, brushes);
+			if (lineBrush == null)
+				return;
 			double diff = r.Hi - r.Lo;
 			for (int i = 1; i <= Math.Max(1, Math.Min(4, SdCount)); i++)
 			{
 				if (SdDirection != CRTSdDirection.DownsideOnly)
 				{
 					float y = chartScale.GetYByValue(r.Hi + diff * i);
-					RenderTarget.DrawLine(new SharpDX.Vector2(x1, y), new SharpDX.Vector2(x2, y), SdLineStroke.BrushDX, SdLineStroke.Width, SdLineStroke.StrokeStyle);
+					RenderTarget.DrawLine(new SharpDX.Vector2(x1, y), new SharpDX.Vector2(x2, y), lineBrush, SdLineStroke.Width, SdLineStroke.StrokeStyle);
 				}
 				if (SdDirection != CRTSdDirection.UpsideOnly)
 				{
 					float y = chartScale.GetYByValue(r.Lo - diff * i);
-					RenderTarget.DrawLine(new SharpDX.Vector2(x1, y), new SharpDX.Vector2(x2, y), SdLineStroke.BrushDX, SdLineStroke.Width, SdLineStroke.StrokeStyle);
+					RenderTarget.DrawLine(new SharpDX.Vector2(x1, y), new SharpDX.Vector2(x2, y), lineBrush, SdLineStroke.Width, SdLineStroke.StrokeStyle);
 				}
 			}
 		}
@@ -1117,6 +1135,7 @@ namespace NinjaTrader.NinjaScript.Indicators
 			if (brush == null || opacityPercent <= 0)
 				return null;
 
+			brush = ForBackground(brush);
 			string key = brush.ToString() + "|" + opacityPercent;
 			SharpDX.Direct2D1.Brush dx;
 			if (!cache.TryGetValue(key, out dx))
@@ -1126,6 +1145,38 @@ namespace NinjaTrader.NinjaScript.Indicators
 				cache[key]	= dx;
 			}
 			return dx;
+		}
+
+		// Line colour for a stroke: the stroke's own brush, unless the theme swaps its colour.
+		private SharpDX.Direct2D1.Brush StrokeBrush(Stroke stroke, Dictionary<string, SharpDX.Direct2D1.Brush> cache)
+		{
+			stroke.RenderTarget = RenderTarget;
+			if (ForBackground(stroke.Brush) == stroke.Brush)
+				return stroke.BrushDX;
+			float opacity = stroke.BrushDX != null ? stroke.BrushDX.Opacity : 1f;
+			return DxBrush(cache, stroke.Brush, (int)Math.Round(opacity * 100));
+		}
+
+		private Brush ForBackground(Brush brush)
+		{
+			SolidColorBrush solid = brush as SolidColorBrush;
+			if (!darkMode || solid == null)
+				return brush;
+			Color c = solid.Color;
+			if (c.R == 42 && c.G == 46 && c.B == 57)
+				return DarkInkBrush;
+			if (c.R == 136 && c.G == 14 && c.B == 79)
+				return DarkMaroonBrush;
+			return brush;
+		}
+
+		private static bool IsDark(Brush background)
+		{
+			SolidColorBrush solid = background as SolidColorBrush;
+			if (solid == null)
+				return false;
+			Color c = solid.Color;
+			return (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0 < 0.5;
 		}
 
 		// Maps a time to an x coordinate. A bar covers the time from its open to its close, so a time
@@ -1194,6 +1245,9 @@ namespace NinjaTrader.NinjaScript.Indicators
 		[Range(-14, 14)]
 		[Display(Name = "Fixed UTC offset (hours)", Description = "Used when the session time zone is FixedUtcOffset", Order = 5, GroupName = GroupSettings)]
 		public double UtcOffsetHours { get; set; }
+
+		[Display(Name = "Color theme", Description = "Auto follows the chart background. On a dark background the original dark-grey (#2A2E39) and maroon defaults are drawn in light colours; colours you choose yourself are kept.", Order = 6, GroupName = GroupSettings)]
+		public CRTColorTheme ColorTheme { get; set; }
 
 		// 02. FVG settings
 		[Display(Name = "Change box color with price touch", Order = 1, GroupName = GroupFvg)]
