@@ -1,23 +1,23 @@
-# MGC New York Opening Range Breakout (NinjaTrader 8 bot)
+# MGC Opening Range Breakout: New York + Asia (NinjaTrader 8 bot)
 
-An intraday bot for **Micro Gold futures (MGC)** on **prop-firm accounts**. It marks the four sessions of a session indicator (Asia, London, New York, London Close), then trades **only in the New York session (07:00–10:00 New York time)**. It takes **both buy and sell setups**: a breakout of the 08:20–08:50 opening range, filtered by VWAP.
+An intraday bot for **Micro Gold futures (MGC)** on **prop-firm accounts**. It marks the four sessions of a session indicator (Asia, London, New York, London Close) and trades **two entry modules with the same rules**: the **New York** session (07:00–10:00 New York time) and the **Asia** session (20:00–00:00 New York time). Both take **buy and sell setups**: a breakout of the session's opening range, filtered by VWAP. Each module can be switched off.
 
 | Item | Rule |
 |---|---|
 | Instrument | MGC (Micro Gold): tick $0.10 = $1.00. **1 point ($1 of gold price) = $10 per contract** |
 | Chart | 5-minute, **ETH / 24-hour** trading hours |
-| Trading window | **New York session 07:00–10:00 New York time**, Tuesday to Friday (**no Mondays**) |
-| Setup | First 5-min close outside the **08:20–08:50 opening range**, on the correct side of VWAP |
+| Trading windows | **New York 07:00–10:00** and **Asia 20:00–00:00** (New York time). **No trades on Monday's trading day** (Sunday 18:00 – Monday 17:00) |
+| Setup | First 5-min close outside the opening range (**NY 08:20–08:50**, **Asia 20:00–20:30**), on the correct side of VWAP |
 | Stop | Opening-range midpoint. The day is skipped if the stop is more than 12 points away |
 | Targets | **Half off at +10 points, the rest at +15 points**; the runner's stop moves to breakeven after +10 |
 | Size | $200 risk per trade, in whole contracts (max 10) |
-| Limits | 1 trade a day. Anything still open is closed at **10:00** |
+| Limits | At most 1 New York + 1 Asia trade per trading day, one position at a time. Closed at the session end (**10:00** New York, **00:00** Asia) |
 
 Files:
 
 - `ninjatrader/MGCOpeningRangeBreakout.cs`: the NinjaTrader 8 bot (also draws the session indicator)
-- `tools/backtest_orb.py`: backtests the same rules on NinjaTrader 1-minute exports
-- `tools/draw_trades.py`: draws every trade on a chart (`images/v3_entries.png`)
+- `tools/backtest_orb.py`: backtests the New York module on NinjaTrader 1-minute exports
+- `tools/draw_trades.py`: draws every New York trade on a chart (`images/v3_entries.png`)
 
 > Educational material, not financial advice. Futures are leveraged and most traders lose money.
 > 15 trading days of data is **not** enough to prove an edge. Read the results section before trading it.
@@ -33,14 +33,22 @@ The bot draws each session as a labelled box with its start and end time, for ex
 | **Asia** | 20:00 – 00:00 | 06:30 – 10:30 | 05:30 – 09:30 |
 | **London** | 02:00 – 05:00 | 12:30 – 15:30 | 11:30 – 14:30 |
 | **New York** (trading) | **07:00 – 10:00** | **17:30 – 20:30** | **16:30 – 19:30** |
-| Opening range (inside New York) | 08:20 – 08:50 | 18:50 – 19:20 | 17:50 – 18:20 |
+| New York opening range | 08:20 – 08:50 | 18:50 – 19:20 | 17:50 – 18:20 |
+| Asia opening range | 20:00 – 20:30 | 06:30 – 07:00 | 05:30 – 06:00 |
 | **London Close** | 10:00 – 12:00 | 20:30 – 22:30 | 19:30 – 21:30 |
 
 \*US daylight saving runs from mid-March to early November. The bot works in New York time, so it adjusts automatically.
 
-The bot places orders **only during the New York session**. Asia, London and London Close are drawn for reference only.
+The bot places orders **only in the New York and Asia sessions**. London and London Close are drawn for reference only.
 
-## 2. The two setups
+## 2. The setups (the same in New York and Asia)
+
+| Module | Opening range | Entries | Flat at | Why that time |
+|---|---|---|---|---|
+| **New York** | 08:20 – 08:50 | 08:50 – 10:00 | 10:00 | COMEX gold open (08:20) and US data (08:30) |
+| **Asia** | 20:00 – 20:30 | 20:30 – 00:00 | 00:00 | Shanghai gold open (09:00 Beijing) |
+
+The New York rules below apply to Asia in the same way, using the Asia range and window. Asia has its own max stop and target settings (defaults 12, 10 and 15 points).
 
 **Opening range:** the high and low of **08:20–08:50**, around the COMEX gold open. The midpoint is halfway between them.
 
@@ -76,7 +84,32 @@ The bot places orders **only during the New York session**. Asia, London and Lon
 
 ## 4. Results on real data
 
-**Data:** MGC 02-26, 1-minute bars, **2–22 Jan 2026**, 15 New York sessions.
+**Data:** MGC 02-26, 1-minute bars, **2–22 Jan 2026**, 15 trading days.
+
+**Both modules together (default):**
+
+| Module | Trades | Wins | Losses | Net |
+|---|---|---|---|---|
+| New York | 6 | 4 | 2 | +$307.50 |
+| Asia | 8 | 4 | 4 | +$241.00 |
+| **Total** | **14** | **8** | **6** | **+$548.50** (profit factor 1.63, worst drop −$354) |
+
+Pace is about **$770 a month** at $200 risk. It's still a tiny sample from a strong rally: buys made +$818 on 10 trades, and sells lost −$270 on 4 trades.
+
+**Asia trades** (New York time; Monday evening sessions belong to Tuesday's trading day):
+
+| Session (evening of) | Setup | Contracts | Exit | Result |
+|---|---|---|---|---|
+| Thu 01 Jan | BUY | 2 | T1 + T2 | +$240 |
+| Mon 05 Jan | BUY | 1 | T1 | +$97 |
+| Wed 07 Jan | SELL | 2 | T1 + 00:00 exit | +$207 |
+| Thu 08 Jan | BUY | 2 | 00:00 exit | −$56 |
+| Mon 12 Jan | SELL | 1 | stop | −$113 |
+| Tue 13 Jan | BUY | 2 | T1 + 00:00 exit | +$192 |
+| Thu 15 Jan | SELL | 2 | stop | −$179 |
+| Mon 19 Jan | BUY | 2 | stop | −$147 |
+
+**New York module on its own** (the original bot):
 
 **Fill model:**
 - Entry at the next 5-min open plus 1 tick.
@@ -124,13 +157,13 @@ The NinjaScript bot was run through this data and matches the Python backtester 
 2. In NinjaTrader, open the **NinjaScript Editor** and press **F5** to compile.
 3. Open a chart of the **MGC front month**, **5 Minute**, with an **ETH / 24-hour** trading-hours template.
 4. Add the strategy **MGCOpeningRangeBreakout**. Check these settings:
-   - **Sessions:** Asia, London, New York (07:00–10:00) and London Close. The opening range is 08:20–08:50.
-   - **Entry:** VWAP filter on, max stop 12 points.
-   - **Targets:** 10 and 15 points.
-   - **Risk:** $200 per trade, max 10 contracts, *No trades on Monday* on.
+   - **Sessions:** Asia (20:00–00:00), London, New York (07:00–10:00) and London Close.
+   - **New York module:** on, range 08:20–08:50, max stop 12 points, targets 10 and 15 points.
+   - **Asia module:** on, range 20:00–20:30, max stop 12 points, targets 10 and 15 points.
+   - **Risk and filters:** VWAP filter on, $200 per trade, max 10 contracts, *No trades on Monday's trading day* on.
 5. Run it on a **Sim** account first. The status panel (top right) shows the session times, the range, VWAP and today's decision. The Output window logs every breakout, including skipped ones and why.
 
-**Prop firms:** $200 risk per trade suits one 100K account. For two 50K accounts copy-traded, use $100 each. With 1 trade a day, the worst day is about −$200. Some firms don't allow fully automated trading on funded accounts; if yours doesn't, use the bot's alerts and place the trades yourself.
+**Prop firms:** $200 risk per trade suits one 100K account. For two 50K accounts copy-traded, use $100 each. With up to 2 trades a day (Asia + New York), the worst day is about −$400. Some firms don't allow fully automated trading on funded accounts; if yours doesn't, use the bot's alerts and place the trades yourself.
 
 ## 6. Test it on more data before risking money
 
