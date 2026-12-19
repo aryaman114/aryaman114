@@ -153,9 +153,10 @@ def main():
                  % (ny_days.min().strftime('%d %b'), ny_days.max().strftime('%d %b %Y')),
                  x=0.01, ha='left', fontsize=16, fontweight='bold', color=TEXT, y=0.995)
     nl = len(trades) - wins
-    sub = ('Real MGC data. %d trades: %d wins, %d loss' + ('' if nl == 1 else 'es') + ', net %s$%.0f at $200 risk.   Blue box = opening range   '
-           'orange = session VWAP   red dashed = stop (range midpoint)   green = targets +10 / +15   '
-           'circle = target hit   X = stopped out.' % (len(trades), wins, nl, '+' if net >= 0 else '-', abs(net)))
+    fmt = ('Real MGC data. %d trades: %d wins, %d ' + ('loss' if nl == 1 else 'losses') + ', net %s$%.0f at $200 risk.   '
+           'Blue box = opening range   orange = session VWAP   red dashed = stop (range midpoint)   '
+           'green = targets +10 / +15   circle = target hit   X = stopped out.')
+    sub = fmt % (len(trades), wins, nl, '+' if net >= 0 else '-', abs(net))
     fig.text(0.01, 1 - 0.55 / (5.6 * rows + 1.3), sub.replace('$', r'\$'), fontsize=9.5, color=TEXT2, ha='left')
     fig.subplots_adjust(left=0.04, right=0.99, top=1 - 1.2 / (5.6 * rows + 1.3), bottom=0.05, wspace=0.13, hspace=0.3)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
