@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC NEW YORK OPENING RANGE BREAKOUT (v3.1)  -  NinjaTrader 8 (NinjaScript)
+//  MGC NEW YORK OPENING RANGE BREAKOUT (v3.2)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -126,7 +126,14 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             else if (State == State.DataLoaded)
             {
-                etZone = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+                try
+                {
+                    etZone = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+                }
+                catch (Exception)
+                {
+                    etZone = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+                }
             }
         }
 
@@ -176,7 +183,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
 
             // ---- New York time of the bar open and close (NinjaTrader stamps bars with their close time)
-            DateTime barCloseEt = TimeZoneInfo.ConvertTime(Time[0], Core.Globals.GeneralOptions.TimeZoneInfo, etZone);
+            DateTime barTime = DateTime.SpecifyKind(Time[0], DateTimeKind.Unspecified);   // avoids a "Kind" conversion error
+            DateTime barCloseEt = TimeZoneInfo.ConvertTime(barTime, Core.Globals.GeneralOptions.TimeZoneInfo, etZone);
             DateTime barOpenEt = BarsPeriod.BarsPeriodType == BarsPeriodType.Minute ? barCloseEt.AddMinutes(-BarsPeriod.Value) : barCloseEt;
             int openHm = Hhmm(barOpenEt), closeHm = Hhmm(barCloseEt);
 
