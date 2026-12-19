@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC SESSION BIAS STRATEGY (v2.1)  -  NinjaTrader 8 (NinjaScript)
+//  MGC SESSION BIAS STRATEGY (v2.2)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Uses the four killzone sessions of a session indicator (New York time):
 //    ASIA          20:00-00:00   marks the Asia high / low (the liquidity)
