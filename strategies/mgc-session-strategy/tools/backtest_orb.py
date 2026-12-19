@@ -13,8 +13,8 @@ Same rules and fill model as the NinjaScript strategy:
   * Opening range 08:20-08:50. First 5-min close at least 0.5 points outside it, on the right side of VWAP
     (08:50 to the New York session end, 10:00) is the day's only signal; skipped if the
     stop (range midpoint) is more than 12 points away, or on Mondays.
-  * Size = floor($200 / (stop distance x $10)), max 10. Half off at +10 points, rest at
-    +15 with breakeven after +10 (targets/size from the signal close, like NinjaTrader).
+  * Size = floor($200 / (stop distance x $10)), max 10. Half off at +15 points, rest at
+    +20 with breakeven after +15 (targets/size from the signal close, like NinjaTrader).
   * Entry at the next bar open + 1 tick; stops checked first inside each 1-minute bar
     (+1 tick slippage); $1 commission per contract round trip; flat at the New York end (10:00).
 """
@@ -23,7 +23,7 @@ import pandas as pd
 
 TICK, PV, FEE = 0.1, 10.0, 1.0
 P = dict(range_start=820, range_end=850, last_entry=1000, flat=1000, max_stop=12.0, min_break=0.5,   # NY 07:00-10:00
-         t1=10.0, t2=15.0, risk=200.0, max_qty=10, vwap_filter=True, skip_monday=True)
+         t1=15.0, t2=20.0, risk=200.0, max_qty=10, vwap_filter=True, skip_monday=True)
 
 
 def load(files, tz):

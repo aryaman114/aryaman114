@@ -4,7 +4,7 @@
     python3 draw_trades.py "MGC 02-26.Last.txt" [more files] [--tz UTC] [--out ../images/v3_entries.png]
 
 Each panel shows the New York session (07:00-10:00) on 5-min candles: the 08:20-08:50
-opening range, the session VWAP, the entry, the stop (range midpoint), targets +10/+15
+opening range, the session VWAP, the entry, the stop (range midpoint), targets T1/T2
 and where each part of the trade exited. Same rules and fills as backtest_orb.py.
 """
 import argparse
@@ -87,7 +87,7 @@ def panel(ax, m5, tr):
     end = len(win) - 0.5
     ax.plot([k_sig, end], [tr['stop']] * 2, color=STOP_C, lw=1.6, ls=(0, (5, 3)), zorder=5)
     ax.text(end, tr['stop'], ' stop %.1f' % tr['stop'], color=TEXT, fontsize=8, va='center')
-    names = ['T1 +10', 'T2 +15'] if len(tr['legs']) == 2 else ['T1 +10']
+    names = ['T1 +%g' % P['t1'], 'T2 +%g' % P['t2']] if len(tr['legs']) == 2 else ['T1 +%g' % P['t1']]
     for tp, nm in zip(tr['tps'], names):
         ax.plot([k_sig, end], [tp] * 2, color=TGT_C, lw=1.6, zorder=5)
         ax.text(end, tp, ' %s  %.1f' % (nm, tp), color=TEXT, fontsize=8, va='center')
@@ -155,7 +155,7 @@ def main():
     nl = len(trades) - wins
     fmt = ('Real MGC data. %d trades: %d wins, %d ' + ('loss' if nl == 1 else 'losses') + ', net %s$%.0f at $200 risk.   '
            'Blue box = opening range   orange = session VWAP   red dashed = stop (range midpoint)   '
-           'green = targets +10 / +15   circle = target hit   X = stopped out.')
+           'green = targets +' + '%g' % P['t1'] + ' / +' + '%g' % P['t2'] + '   circle = target hit   X = stopped out.')
     sub = fmt % (len(trades), wins, nl, '+' if net >= 0 else '-', abs(net))
     fig.text(0.01, 1 - 0.55 / (5.6 * rows + 1.3), sub.replace('$', r'\$'), fontsize=9.5, color=TEXT2, ha='left')
     fig.subplots_adjust(left=0.04, right=0.99, top=1 - 1.2 / (5.6 * rows + 1.3), bottom=0.05, wspace=0.13, hspace=0.3)

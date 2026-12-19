@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA BREAKOUT OR SWEEP/MSS/FVG (v3.8)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA BREAKOUT OR SWEEP/MSS/FVG (v3.9)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -45,8 +45,8 @@
 //  would be wider than the max stop, that module does not trade that day.
 //
 //  STOP:    the opening-range midpoint.
-//  TARGETS: half the contracts at +10 points, the rest at +15 points; the
-//           runner's stop moves to breakeven once +10 is reached.
+//  TARGETS: half the contracts at +15 points, the rest at +20 points; the
+//           runner's stop moves to breakeven once +15 is reached (New York and Asia).
 //           (1 point = $1.00 of gold price = $10 per MGC contract.)
 //  SIZE:    whole contracts from a fixed dollar risk per trade ($200 default).
 //  RULES:   at most 1 Asia + 1 New York trade per trading day, one position at a
@@ -167,7 +167,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "MGC: session indicator + opening range breakout in the New York and Asia sessions, VWAP filter, both directions, 10/15-point targets.";
+                Description = "MGC: session indicator + opening range breakout in the New York and Asia sessions, VWAP filter, both directions, 15/20-point targets.";
                 Name = "MGCOpeningRangeBreakout";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -193,10 +193,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DrawSessions = true;
 
                 UseNYModule = true; RangeStart = 820; RangeEnd = 850;
-                MaxStopPoints = 12; Target1Points = 10; Target2Points = 15;
+                MaxStopPoints = 12; Target1Points = 15; Target2Points = 20;
 
                 UseAsiaModule = true; AsiaRangeStart = 2000; AsiaRangeEnd = 2030;
-                AsiaMaxStopPoints = 12; AsiaTarget1Points = 10; AsiaTarget2Points = 15;
+                AsiaMaxStopPoints = 12; AsiaTarget1Points = 15; AsiaTarget2Points = 20;
                 AsiaEntry = MGCAsiaEntry.Both; AsiaSweepMin = 0.5; SwingStrength = 2; MssMaxBars = 12; MssMinBodyPct = 40;
                 FvgMinPoints = 0.5; FvgEntryPct = 50; FvgWaitBars = 2; FvgMaxBars = 12;
 
