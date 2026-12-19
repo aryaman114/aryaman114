@@ -10,7 +10,7 @@ daily 17:00-18:00 New York break falls; UTC puts it at 22:00-23:00 in winter).
 
 Same rules and fill model as the NinjaScript strategy:
   * 5-min bars built from the 1-min data, New York time; session VWAP from 18:00.
-  * Opening range 08:20-08:50. First 5-min close outside it on the right side of VWAP
+  * Opening range 08:20-08:50. First 5-min close at least 0.5 points outside it, on the right side of VWAP
     (08:50 to the New York session end, 10:00) is the day's only signal; skipped if the
     stop (range midpoint) is more than 12 points away, or on Mondays.
   * Size = floor($200 / (stop distance x $10)), max 10. Half off at +10 points, rest at
@@ -22,7 +22,7 @@ import argparse
 import pandas as pd
 
 TICK, PV, FEE = 0.1, 10.0, 1.0
-P = dict(range_start=820, range_end=850, last_entry=1000, flat=1000, max_stop=12.0,   # entries/exits inside New York 07:00-10:00
+P = dict(range_start=820, range_end=850, last_entry=1000, flat=1000, max_stop=12.0, min_break=0.5,   # NY 07:00-10:00
          t1=10.0, t2=15.0, risk=200.0, max_qty=10, vwap_filter=True, skip_monday=True)
 
 
@@ -55,8 +55,8 @@ def signals(m5):
         hi, lo = rng.h.max(), rng.l.min()
         mid = (hi + lo) / 2
         for i, b in g[(g.hm >= P['range_end']) & (g.hm < P['last_entry'])].iterrows():
-            up = b.c > hi and (not P['vwap_filter'] or b.c > b.vwap)
-            dn = b.c < lo and (not P['vwap_filter'] or b.c < b.vwap)
+            up = b.c > hi + P['min_break'] and (not P['vwap_filter'] or b.c > b.vwap)   # decisive close only
+            dn = b.c < lo - P['min_break'] and (not P['vwap_filter'] or b.c < b.vwap)
             if not (up or dn):
                 continue
             side = 'BUY' if up else 'SELL'

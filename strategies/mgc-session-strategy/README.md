@@ -7,7 +7,7 @@ An intraday bot for **Micro Gold futures (MGC)** on **prop-firm accounts**. It m
 | Instrument | MGC (Micro Gold): tick $0.10 = $1.00. **1 point ($1 of gold price) = $10 per contract** |
 | Chart | 5-minute, **ETH / 24-hour** trading hours |
 | Trading windows | **New York 07:00–10:00** and **Asia 20:00–00:00** (New York time). **No trades on Monday's trading day** (Sunday 18:00 – Monday 17:00) |
-| Setup | First 5-min close outside the opening range (**NY 08:20–08:50**, **Asia 20:00–20:30**), on the correct side of VWAP |
+| Setup | First 5-min close **at least 0.5 points** outside the opening range (**NY 08:20–08:50**, **Asia 20:00–20:30**), on the correct side of VWAP |
 | Stop | Opening-range midpoint. The day is skipped if the stop is more than 12 points away |
 | Targets | **Half off at +10 points, the rest at +15 points**; the runner's stop moves to breakeven after +10 |
 | Size | $200 risk per trade, in whole contracts (max 10) |
@@ -54,13 +54,13 @@ The New York rules below apply to Asia in the same way, using the Asia range and
 
 ### BUY
 
-1. A 5-minute candle **closes above the range high**, between 08:50 and 10:00.
+1. A 5-minute candle **closes at least 0.5 points above the range high**, between 08:50 and 10:00. A weaker close is ignored, and the bot keeps watching.
 2. That close is **above the session VWAP** (VWAP starts at the 18:00 session open).
 3. Buy at the close of that candle.
 
 ### SELL
 
-1. A 5-minute candle **closes below the range low**, between 08:50 and 10:00.
+1. A 5-minute candle **closes at least 0.5 points below the range low**, between 08:50 and 10:00. A weaker close is ignored, and the bot keeps watching.
 2. That close is **below the session VWAP**.
 3. Sell at the close of that candle.
 
@@ -86,70 +86,74 @@ The New York rules below apply to Asia in the same way, using the Asia range and
 
 **Data:** MGC 02-26, 1-minute bars, **2–22 Jan 2026**, 15 trading days.
 
-**Both modules together (default):**
-
-| Module | Trades | Wins | Losses | Net |
-|---|---|---|---|---|
-| New York | 6 | 4 | 2 | +$307.50 |
-| Asia | 8 | 4 | 4 | +$241.00 |
-| **Total** | **14** | **8** | **6** | **+$548.50** (profit factor 1.63, worst drop −$354) |
-
-Pace is about **$770 a month** at $200 risk. It's still a tiny sample from a strong rally: buys made +$818 on 10 trades, and sells lost −$270 on 4 trades.
-
-**Asia trades** (New York time; Monday evening sessions belong to Tuesday's trading day):
-
-| Session (evening of) | Setup | Contracts | Exit | Result |
-|---|---|---|---|---|
-| Thu 01 Jan | BUY | 2 | T1 + T2 | +$240 |
-| Mon 05 Jan | BUY | 1 | T1 | +$97 |
-| Wed 07 Jan | SELL | 2 | T1 + 00:00 exit | +$207 |
-| Thu 08 Jan | BUY | 2 | 00:00 exit | −$56 |
-| Mon 12 Jan | SELL | 1 | stop | −$113 |
-| Tue 13 Jan | BUY | 2 | T1 + 00:00 exit | +$192 |
-| Thu 15 Jan | SELL | 2 | stop | −$179 |
-| Mon 19 Jan | BUY | 2 | stop | −$147 |
-
-**New York module on its own** (the original bot):
-
 **Fill model:**
 - Entry at the next 5-min open plus 1 tick.
 - Stops checked minute by minute, with 1 tick of slippage.
 - $1 commission per contract round trip.
 
-The NinjaScript bot was run through this data and matches the Python backtester trade for trade.
+The NinjaScript bot was run through this data, and its New York module matches `tools/backtest_orb.py` trade for trade.
 
-![Every trade the bot took on the Jan 2026 MGC data: opening range, VWAP, entry, stop, targets and exits](images/v3_entries.png)
+**Default settings (both modules, breakout close at least 0.5 points beyond the range):**
+
+| Module | Trades | Wins | Losses | Net |
+|---|---|---|---|---|
+| New York | 5 | 4 | 1 | +$540 |
+| Asia | 8 | 5 | 3 | +$598 |
+| **Total** | **13** | **9** | **4** | **+$1,138** (profit factor 3.1, worst drop −$352) |
+
+### How the losing trades were reduced (6 → 4)
+
+The losing trades shared one trait: **the breakout candle only just closed outside the range**. Losers closed a median of 0.45 points beyond it; winners closed 1.25 points beyond. So a breakout now has to **close at least 0.5 points beyond the range**. Weaker closes are ignored, and the bot keeps watching for a decisive one.
+
+| Settings tested | Trades | Wins | Losses | Net |
+|---|---|---|---|---|
+| No minimum (v3.4) | 14 | 8 | 6 | +$548.50 |
+| **Close ≥ 0.5 points beyond (default)** | **13** | **9** | **4** | **+$1,138** |
+| Close ≥ 1.0 point beyond | 12 | 8 | 4 | +$865 |
+| Skip Monday-evening Asia too | 11 | 7 | 4 | +$711.50 |
+| 0.5 points + skip Monday-evening Asia | 10 | 7 | 3 | +$906 |
+
+What the 0.5-point rule changed:
+- **Mon 19 Jan, Asia:** a weak breakout (−$147) was ignored, and a later strong one won (+$248).
+- **Wed 21 Jan, New York:** a weak breakout (−$193) was ignored. No later breakout came, so there was no trade.
+- **Thu 08 Jan:** both trades (New York and Asia) entered 5 minutes later and still lost.
+
+*Also skip Monday-evening Asia* is an optional setting. It removes one more loss but also some profit, and it rests on only 3 trades.
+
+### New York trades
+
+![Every New York trade on the Jan 2026 MGC data: opening range, VWAP, entry, stop, targets and exits](images/v3_entries.png)
 
 *Redraw it from any export with `python3 tools/draw_trades.py "MGC 02-26.Last.txt"`.*
 
 | Day | Setup | Contracts | Result |
 |---|---|---|---|
 | Tue 06 Jan | BUY | 2 | +$238 |
-| Thu 08 Jan | SELL | 3 | −$184 |
+| Thu 08 Jan | SELL | 2 | −$145 |
 | Tue 13 Jan | BUY | 1 | +$97 |
 | Fri 16 Jan | BUY | 1 | +$98 |
 | Tue 20 Jan | BUY | 2 | +$252 |
-| Wed 21 Jan | BUY | 2 | −$193 |
-| **Total** | 6 trades, 4 wins | | **+$308** (profit factor 1.8) |
 
-**Days with no trade:**
-- **Mondays:** 3 days.
-- **Stop more than 12 points:** 5 days.
-- **No breakout inside the New York session:** 1 day.
+### Asia trades
 
-**Removed strategies:** these were tested on the same data, lost money, and have been deleted from the project. They're still in the git history.
+New York time. Monday-evening sessions belong to Tuesday's trading day.
 
-| Strategy | Trades | Result |
-|---|---|---|
-| Overnight-range sweep & reclaim / break & retest (v1) | 8 | −$903 |
-| London-bias session strategy (v2.3) | 4 | −$728 |
-| London bias + MSS reversals + London range (v2.2) | 3 | −$543 |
+| Session (evening of) | Setup | Contracts | Exit | Result |
+|---|---|---|---|---|
+| Thu 01 Jan | BUY | 2 | T1 + T2 | +$240 |
+| Mon 05 Jan | BUY | 1 | T1 | +$97 |
+| Wed 07 Jan | SELL | 2 | T1 + 00:00 exit | +$207 |
+| Thu 08 Jan | BUY | 2 | 00:00 exit | −$94 |
+| Mon 12 Jan | SELL | 1 | stop | −$113 |
+| Tue 13 Jan | BUY | 2 | T1 + 00:00 exit | +$192 |
+| Thu 15 Jan | SELL | 2 | stop | −$179 |
+| Mon 19 Jan | BUY | 2 | T1 + T2 | +$248 |
 
 **Read this before trading:**
 
-- **6 trades in 3 weeks proves nothing.** Luck alone can produce a result like this.
-- **January 2026 was a strong rally** (gold +14%). Buys made +$492 on 5 trades; the only sell lost $184. **The sell side is untested.**
-- **The pace is about $430 a month at $200 risk**, which is below an $800–$1,000 goal. Don't raise the risk to close the gap until more months confirm the result.
+- **13 trades in 3 weeks proves nothing.** The 0.5-point rule was chosen after looking at this data, so it will look better here than it will on new months.
+- **January 2026 was a strong rally** (gold +14%). Buys made +$1,368 on 9 trades; sells lost −$230 on 4 trades.
+- **Test on more months** (section 6) before trusting the ~$1,600-a-month pace this sample suggests.
 
 ## 5. Install
 
@@ -160,7 +164,7 @@ The NinjaScript bot was run through this data and matches the Python backtester 
    - **Sessions:** Asia (20:00–00:00), London, New York (07:00–10:00) and London Close.
    - **New York module:** on, range 08:20–08:50, max stop 12 points, targets 10 and 15 points.
    - **Asia module:** on, range 20:00–20:30, max stop 12 points, targets 10 and 15 points.
-   - **Risk and filters:** VWAP filter on, $200 per trade, max 10 contracts, *No trades on Monday's trading day* on.
+   - **Risk and filters:** VWAP filter on, minimum breakout close 0.5 points, $200 per trade, max 10 contracts, *No trades on Monday's trading day* on (*Also skip Monday-evening Asia* off).
 5. Run it on a **Sim** account first. The status panel (top right) shows the session times, the range, VWAP and today's decision. The Output window logs every breakout, including skipped ones and why.
 
 **Prop firms:** $200 risk per trade suits one 100K account. For two 50K accounts copy-traded, use $100 each. With up to 2 trades a day (Asia + New York), the worst day is about −$400. Some firms don't allow fully automated trading on funded accounts; if yours doesn't, use the bot's alerts and place the trades yourself.

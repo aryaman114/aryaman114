@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.4)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.5)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -12,10 +12,12 @@
 //              flat at 10:00.
 //    ASIA:     opening range 20:00 - 20:30 (Shanghai gold open), entries until 00:00,
 //              flat at 00:00.
-//  BUY : the first 5-min candle after the range that CLOSES ABOVE the range high
-//        AND above the session VWAP  ->  buy at the close.
-//  SELL: the first 5-min candle after the range that CLOSES BELOW the range low
-//        AND below the session VWAP   ->  sell at the close.
+//  BUY : the first 5-min candle after the range that CLOSES AT LEAST 0.5 POINTS
+//        ABOVE the range high AND above the session VWAP  ->  buy at the close.
+//  SELL: the first 5-min candle after the range that CLOSES AT LEAST 0.5 POINTS
+//        BELOW the range low AND below the session VWAP   ->  sell at the close.
+//  Weaker closes (a marginal poke through the range) are ignored and the bot keeps
+//  watching: on the Jan 2026 data this cut losing trades from 6 to 4.
 //  Only the first qualifying breakout of each module counts each day. If its stop
 //  would be wider than the max stop, that module does not trade that day.
 //
@@ -136,7 +138,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 UseAsiaModule = true; AsiaRangeStart = 2000; AsiaRangeEnd = 2030;
                 AsiaMaxStopPoints = 12; AsiaTarget1Points = 10; AsiaTarget2Points = 15;
 
-                UseVwapFilter = true;
+                UseVwapFilter = true; MinBreakPoints = 0.5; SkipMondayEvening = false;
                 RiskUSD = 200; MaxQty = 10; SkipMonday = true;
                 DrawRange = true;
 
@@ -259,8 +261,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (rs.Seen || !allowed || double.IsNaN(rs.H))
                 return;
-            bool up = Close[0] > rs.H && (!UseVwapFilter || Close[0] > vwap);
-            bool dn = Close[0] < rs.L && (!UseVwapFilter || Close[0] < vwap);
+            bool up = Close[0] > rs.H + MinBreakPoints && (!UseVwapFilter || Close[0] > vwap);   // weak pokes are ignored:
+            bool dn = Close[0] < rs.L - MinBreakPoints && (!UseVwapFilter || Close[0] < vwap);   // keep watching for a decisive close
             if (!up && !dn)
                 return;
 
@@ -302,7 +304,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             DateTime barOpenEt = BarsPeriod.BarsPeriodType == BarsPeriodType.Minute ? barCloseEt.AddMinutes(-BarsPeriod.Value) : barCloseEt;
             int openHm = Hhmm(barOpenEt), closeHm = Hhmm(barCloseEt);
             DateTime tradeDay = barOpenEt.AddHours(6).Date;                // CME trading day: 18:00 New York to 17:00
-            bool monday = SkipMonday && tradeDay.DayOfWeek == DayOfWeek.Monday;
+            bool monday = (SkipMonday && tradeDay.DayOfWeek == DayOfWeek.Monday)
+                       || (SkipMondayEvening && barOpenEt.DayOfWeek == DayOfWeek.Monday);   // Monday evening Asia (calendar Monday in New York)
 
             // ---- New trading day (18:00 New York on an ETH template)
             if (Bars.IsFirstBarOfSession)
@@ -503,6 +506,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "VWAP filter (buy above, sell below)", Order = 1, GroupName = "4. Risk and filters")]
         public bool UseVwapFilter { get; set; }
+
+        [NinjaScriptProperty][Range(0, double.MaxValue)]
+        [Display(Name = "Min breakout close beyond the range (points)", Order = 5, GroupName = "4. Risk and filters")]
+        public double MinBreakPoints { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Also skip Monday-evening Asia (Monday in New York)", Order = 6, GroupName = "4. Risk and filters")]
+        public bool SkipMondayEvening { get; set; }
 
         [NinjaScriptProperty][Range(10, double.MaxValue)]
         [Display(Name = "Risk per trade ($)", Order = 2, GroupName = "4. Risk and filters")]
