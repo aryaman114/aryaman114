@@ -4,6 +4,18 @@ An automated version of the **TFS Price Action Trading Blueprint** ("The Flipper
 
 **Chart:** run it on a **1-minute** chart. The strategy adds its own **15-minute** series (order flow and PD arrays) and **60-minute** series (PD arrays).
 
+![Example setup](example-setup.png)
+
+*An example long setup with default settings: made-up 1-minute bars run through the strategy code. These are not real NQ prices.*
+
+How to read the chart (the numbers match the box in the top-left corner):
+
+1. **Order flow** turned bullish on a 15-minute CISD (earlier in the session), so the strategy only looks for buys.
+2. Price pulls back into a bullish **M15 FVG** (blue box). That tap of internal range liquidity arms a long setup.
+3. On the 1-minute chart, a bearish FVG is closed through and becomes an **IFVG** (gold box), and a **CISD** prints (violet line: the open of the down run that made the low). That is the **Inversion + CISD** entry model, so a buy limit goes in at the top of the IFVG.
+4. Price comes back and **fills the limit** (gold circle). The **stop** (red) sits 4 ticks below the setup low.
+5. The **target** (green) is the nearest M15 swing high that pays at least 2R, here 4.2R. Price reaches it.
+
 > The PDF explains the building blocks but says the full "Flipper Model breakdown" is only taught in the author's paid group (p.48 and p.66). Where the PDF stops, this strategy uses standard ICT definitions. The table below shows which rules come from the PDF and which are interpretation. Every interpreted rule is a setting you can change.
 
 ## The model
@@ -75,7 +87,7 @@ Test it in the **Strategy Analyzer** first: 1-minute bars, a few months of data,
 | | Stop for the day after a win | on | |
 | SMT | SMT instrument | blank (off) | e.g. `ES 03-27`; tick *inverse* for DXY |
 
-The chart shows a status box (order flow, setup state, trades today, last event). Each trade is drawn with an arrow and its entry, stop and target lines. Turn on **Log to Output window** to see every decision: setups armed, entries skipped and why, orders, and results.
+The chart shows a status box (order flow, setup state, trades today, last event). Each trade is drawn as in the picture above: the zone or level that armed it, the CISD line, the IFVG or breaker box, an arrow on the confirming candle, and entry, stop and target lines that extend while the order or trade is live. Turn on **Log to Output window** to see every decision: setups armed, entries skipped and why, orders, and results.
 
 ## How it was checked
 

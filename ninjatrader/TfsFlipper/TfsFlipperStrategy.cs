@@ -113,7 +113,17 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool IsFvg;            // a failed FVG turns into an IFVG
             public bool Dead;
             public DateTime Created;
+            public DateTime StartTime;    // left edge when drawn
             public DateTime ExpiresDate;  // last trading date it is used (opening gaps); MaxValue otherwise
+        }
+
+        /// <summary>What armed a setup: a tapped PD array or a swept liquidity level.</summary>
+        private class Trigger
+        {
+            public string Text;
+            public bool IsZone;
+            public double Top, Bottom;    // a level has Top == Bottom
+            public DateTime StartTime;
         }
 
         /// <summary>A liquidity pool: an old high (buy-side) or old low (sell-side).</summary>
@@ -219,13 +229,15 @@ namespace NinjaTrader.NinjaScript.Strategies
             public int ArmBar, ExtremeBar, LastTriggerBar;
             public double Extreme;
             public string Reason;
-            public int CisdBar = -1;
+            public Trigger First;
+            public int CisdBar = -1, CisdRunStart = -1;
             public double CisdLevel;
             public int IfvgBar = -1;
             public EntryFvg Ifvg;
             public bool HasBreaker;
             public double BreakerTop, BreakerBottom;
-            public int BreakerBar = -1;
+            public int BreakerIdx = -1;   // the breaker candle
+            public int BreakerBar = -1;   // the bar that closed through it
         }
 
         /// <summary>The order that is working or the position that is open.</summary>
@@ -236,6 +248,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             public int Qty, PlacedBar;
             public string Model, TargetName;
             public bool BeMoved;
+            public string DrawTag;
+            public int DrawStartBar;
         }
 
         private TimeZoneInfo nyTz;
@@ -441,8 +455,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             int entrySignal = entryCisd.Update(CurrentBar, Open[0], High[0], Low[0], Close[0],
                                                LowestLow(0, EntryCisdLookback), HighestHigh(0, EntryCisdLookback));
 
-            List<string> bullTriggers = new List<string>();
-            List<string> bearTriggers = new List<string>();
+            List<Trigger> bullTriggers = new List<Trigger>();
+            List<Trigger> bearTriggers = new List<Trigger>();
             CollectSweeps(bullTriggers, bearTriggers);
             CollectTaps(bullTriggers, bearTriggers);
             PruneZonesAndPools();
@@ -503,6 +517,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         g.Top = top; g.Bottom = bot; g.Dir = 0; g.Source = -1;
                         g.Kind = newWeek ? "NWOG" : "NDOG";
                         g.Created = Time[0];
+                        g.StartTime = Time[0];
                         g.ExpiresDate = newWeek ? td.AddDays(4) : td;
                         zones.Add(g);
                     }
@@ -596,7 +611,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         /// <summary>Old highs / lows taken on this bar. A swept low arms a long, a swept high a short.</summary>
-        private void CollectSweeps(List<string> bull, List<string> bear)
+        private void CollectSweeps(List<Trigger> bull, List<Trigger> bear)
         {
             bool use = SetupTrigger != TfsSetupTrigger.IrlTap;
             foreach (Pool p in pools)
@@ -607,19 +622,19 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     p.Taken = true;
                     if (use && (SweepUseHtfSwings || !p.IsSwing))
-                        bull.Add("swept " + p.Name);
+                        bull.Add(LevelTrigger(p));
                 }
                 else if (p.Side > 0 && High[0] > p.Price)
                 {
                     p.Taken = true;
                     if (use && (SweepUseHtfSwings || !p.IsSwing))
-                        bear.Add("swept " + p.Name);
+                        bear.Add(LevelTrigger(p));
                 }
             }
         }
 
         /// <summary>First touch of a higher-timeframe PD array (internal range liquidity).</summary>
-        private void CollectTaps(List<string> bull, List<string> bear)
+        private void CollectTaps(List<Trigger> bull, List<Trigger> bear)
         {
             if (SetupTrigger == TfsSetupTrigger.LiquiditySweep)
                 return;
@@ -630,10 +645,31 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (z.Source == -1 && curTradingDate > z.ExpiresDate)
                     continue;
                 if (z.Dir >= 0 && Low[0] <= z.Top && Low[1] > z.Top)
-                    bull.Add("tapped " + z.Kind);
+                    bull.Add(ZoneTrigger(z));
                 if (z.Dir <= 0 && High[0] >= z.Bottom && High[1] < z.Bottom)
-                    bear.Add("tapped " + z.Kind);
+                    bear.Add(ZoneTrigger(z));
             }
+        }
+
+        private static Trigger LevelTrigger(Pool p)
+        {
+            Trigger t = new Trigger();
+            t.Text = "swept " + p.Name;
+            t.Top = p.Price;
+            t.Bottom = p.Price;
+            t.StartTime = p.Created;
+            return t;
+        }
+
+        private static Trigger ZoneTrigger(Zone z)
+        {
+            Trigger t = new Trigger();
+            t.Text = "tapped " + z.Kind;
+            t.IsZone = true;
+            t.Top = z.Top;
+            t.Bottom = z.Bottom;
+            t.StartTime = z.StartTime;
+            return t;
         }
 
         private bool ZoneSourceAllowed(Zone z)
@@ -657,6 +693,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void ManageOrderAndPosition(DateTime ny)
         {
             bool inTradeWindow = InWindow(Hhmm(ny), TradeStart, TradeEnd);
+
+            if (ShowDrawings && plan != null)
+                DrawPlanLines();
 
             if (entryOrder != null && plan != null && !Order.IsTerminalState(entryOrder.OrderState))
             {
@@ -732,7 +771,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         /// <summary>Arm, track and confirm a setup; place the order when an entry model confirms.</summary>
-        private void RunSetup(DateTime ny, int entrySignal, List<string> bullTriggers, List<string> bearTriggers)
+        private void RunSetup(DateTime ny, int entrySignal, List<Trigger> bullTriggers, List<Trigger> bearTriggers)
         {
             int hhmm = Hhmm(ny);
             bool setupWindow = InWindow(hhmm, SetupStart, TradeEnd);
@@ -759,10 +798,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
 
             // 1. arm on a tap of IRL or a liquidity sweep in the direction of the order flow
-            List<string> triggers = dir > 0 ? bullTriggers : bearTriggers;
+            List<Trigger> triggers = dir > 0 ? bullTriggers : bearTriggers;
             if (triggers.Count > 0)
             {
-                string why = string.Join(", ", triggers.Distinct().ToArray());
+                string why = string.Join(", ", triggers.Select(t => t.Text).Distinct().ToArray());
                 if (setup == null)
                 {
                     setup = new Setup();
@@ -772,6 +811,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                     setup.LastTriggerBar = CurrentBar;
                     setup.Extreme = dir > 0 ? Low[0] : High[0];
                     setup.Reason = why;
+                    // draw the zone that was tapped (a liquidity sweep only if nothing was tapped)
+                    setup.First = triggers.FirstOrDefault(t => t.IsZone) ?? triggers[0];
                     Note((dir > 0 ? "Long" : "Short") + " setup armed: " + why);
                     if (ShowDrawings)
                         Draw.Dot(this, "tfsArm" + (drawId++), false, 0,
@@ -801,8 +842,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (entrySignal == dir && entryCisd.FiredRunEnd >= setup.ArmBar - ConfluenceBars)
             {
                 setup.CisdBar = CurrentBar;
+                setup.CisdRunStart = entryCisd.FiredRunStart;
                 setup.CisdLevel = entryCisd.FiredLevel;
                 setup.HasBreaker = false;
+                setup.BreakerIdx = -1;
                 setup.BreakerBar = -1;
                 // breaker: the last opposite-close candle before the run that made the extreme
                 int stopAt = Math.Max(0, entryCisd.FiredRunStart - 10);
@@ -812,6 +855,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     if (dir > 0 ? c > o : c < o)
                     {
                         setup.HasBreaker = true;
+                        setup.BreakerIdx = k;
                         setup.BreakerTop = Bars.GetHigh(k);
                         setup.BreakerBottom = Bars.GetLow(k);
                         break;
@@ -869,6 +913,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             s.IfvgBar = -1;
             s.Ifvg = null;
             s.HasBreaker = false;
+            s.BreakerIdx = -1;
             s.BreakerBar = -1;
         }
 
@@ -976,18 +1021,91 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (ShowDrawings)
             {
-                int back = Math.Min(CurrentBar - setup.ArmBar + 2, CurrentBar);
-                string id = (drawId++).ToString();
-                if (d > 0) Draw.ArrowUp(this, "tfsSig" + id, false, 0, Low[0] - 3 * tick, Brushes.LimeGreen);
-                else Draw.ArrowDown(this, "tfsSig" + id, false, 0, High[0] + 3 * tick, Brushes.Red);
-                Draw.Line(this, "tfsEn" + id, false, back, entry, 0, entry, Brushes.Gold, DashStyleHelper.Solid, 2);
-                Draw.Line(this, "tfsSl" + id, false, back, stop, 0, stop, Brushes.Red, DashStyleHelper.Dash, 2);
-                Draw.Line(this, "tfsTp" + id, false, back, target, 0, target, Brushes.LimeGreen, DashStyleHelper.Dash, 2);
-                Draw.Text(this, "tfsTx" + id, model + "  " + rr.ToString("0.0") + "R", back,
-                          d > 0 ? stop - 4 * tick : stop + 4 * tick, Brushes.Gray);
+                plan.DrawTag = (drawId++).ToString();
+                plan.DrawStartBar = Math.Max(0, Math.Min(setup.ArmBar, CurrentBar - 1) - 2);
+                DrawSetup(modelInversion, modelBreaker);
+                DrawPlanLines();
             }
 
             setup = null;
+        }
+
+        /// <summary>Draw what armed the setup, the CISD, the entry zone and the signal arrow.</summary>
+        private void DrawSetup(bool modelInversion, bool modelBreaker)
+        {
+            int d = setup.Dir;
+            double tick = TickSize;
+            string id = plan.DrawTag;
+            Brush side = d > 0 ? Brushes.DodgerBlue : Brushes.Orange;
+
+            Trigger t = setup.First;
+            if (t != null)
+            {
+                int from = BarsAgoOf(t.StartTime, 240);
+                if (t.IsZone)
+                {
+                    Draw.Rectangle(this, "tfsIrl" + id, false, from, t.Top, 0, t.Bottom, side, side, 15);
+                    Draw.Text(this, "tfsIrlTx" + id, t.Text.Replace("tapped ", ""), from, d > 0 ? t.Bottom - 3 * tick : t.Top + 3 * tick, side);
+                }
+                else
+                {
+                    int arm = Math.Min(CurrentBar - setup.ArmBar, CurrentBar);
+                    from = Math.Max(from, arm);
+                    Draw.Line(this, "tfsLiq" + id, false, Math.Min(from + 30, CurrentBar), t.Top, arm, t.Top, side, DashStyleHelper.Dot, 2);
+                    Draw.Text(this, "tfsLiqTx" + id, t.Text, Math.Min(from + 15, CurrentBar), d > 0 ? t.Top - 3 * tick : t.Top + 3 * tick, side);
+                }
+            }
+
+            if (setup.CisdRunStart >= 0 && setup.CisdBar >= 0)
+            {
+                int a = Math.Min(CurrentBar - setup.CisdRunStart, CurrentBar);
+                int b = CurrentBar - setup.CisdBar;
+                Draw.Line(this, "tfsCisd" + id, false, a, setup.CisdLevel, b, setup.CisdLevel, Brushes.Violet, DashStyleHelper.Solid, 2);
+                Draw.Text(this, "tfsCisdTx" + id, "CISD", a, setup.CisdLevel + d * 3 * tick, Brushes.Violet);
+            }
+
+            if (modelInversion && setup.Ifvg != null)
+            {
+                int a = Math.Min(CurrentBar - setup.Ifvg.CreatedBar + 2, CurrentBar);
+                Draw.Rectangle(this, "tfsIfvg" + id, false, a, setup.Ifvg.Top, 0, setup.Ifvg.Bottom, Brushes.Gold, Brushes.Gold, 25);
+                Draw.Text(this, "tfsIfvgTx" + id, "IFVG", a, d > 0 ? setup.Ifvg.Bottom - 3 * tick : setup.Ifvg.Top + 3 * tick, Brushes.Gold);
+            }
+            if (modelBreaker && setup.BreakerIdx >= 0)
+            {
+                int a = Math.Min(CurrentBar - setup.BreakerIdx, CurrentBar);
+                Draw.Rectangle(this, "tfsBrk" + id, false, a, setup.BreakerTop, 0, setup.BreakerBottom, Brushes.Silver, Brushes.Silver, 25);
+                Draw.Text(this, "tfsBrkTx" + id, "Breaker", a, d > 0 ? setup.BreakerBottom - 3 * tick : setup.BreakerTop + 3 * tick, Brushes.Silver);
+            }
+
+            if (d > 0) Draw.ArrowUp(this, "tfsSig" + id, false, 0, Low[0] - 3 * tick, Brushes.LimeGreen);
+            else Draw.ArrowDown(this, "tfsSig" + id, false, 0, High[0] + 3 * tick, Brushes.Red);
+        }
+
+        /// <summary>Entry / stop / target lines; redrawn every bar while the order or trade is live.</summary>
+        private void DrawPlanLines()
+        {
+            if (plan == null || plan.DrawTag == null)
+                return;
+            string id = plan.DrawTag;
+            int a = Math.Min(CurrentBar - plan.DrawStartBar, CurrentBar);
+            double tick = TickSize;
+            double risk = Math.Abs(plan.Entry - plan.Stop);
+            double rr = risk > 0 ? Math.Abs(plan.Target - plan.Entry) / risk : 0;
+            Draw.Line(this, "tfsEn" + id, false, a, plan.Entry, 0, plan.Entry, Brushes.Gold, DashStyleHelper.Solid, 2);
+            Draw.Line(this, "tfsSl" + id, false, a, plan.Stop, 0, plan.Stop, Brushes.Red, DashStyleHelper.Dash, 2);
+            Draw.Line(this, "tfsTp" + id, false, a, plan.Target, 0, plan.Target, Brushes.LimeGreen, DashStyleHelper.Dash, 2);
+            Draw.Text(this, "tfsEnTx" + id, "Entry: " + plan.Model, a, plan.Entry + plan.Dir * 3 * tick, Brushes.Gold);
+            Draw.Text(this, "tfsSlTx" + id, "Stop", a, plan.Stop - plan.Dir * 3 * tick, Brushes.Red);
+            Draw.Text(this, "tfsTpTx" + id, "Target: " + plan.TargetName + " (" + rr.ToString("0.0") + "R)", a,
+                      plan.Target + plan.Dir * 3 * tick, Brushes.LimeGreen);
+        }
+
+        private int BarsAgoOf(DateTime t, int maxBack)
+        {
+            int idx = Bars.GetBar(t);
+            int ago = CurrentBar - idx;
+            if (ago < 0) ago = 0;
+            return Math.Min(Math.Min(ago, maxBack), CurrentBar);
         }
 
         private void Skip(string why)
@@ -1190,20 +1308,20 @@ namespace NinjaTrader.NinjaScript.Strategies
                     continue;
                 z.Dead = true;
                 if (z.IsFvg)
-                    AddZone(z.Top, z.Bottom, -z.Dir, label + " IFVG", s, false);
+                    AddZone(z.Top, z.Bottom, -z.Dir, label + " IFVG", s, false, z.StartTime);
             }
 
             // new FVG (+ the order block that launched it)
             double minGap = MinHtfFvgTicks * TickSize - 1e-9;
             if (Lows[s][0] - Highs[s][2] >= minGap)
             {
-                AddZone(Lows[s][0], Highs[s][2], 1, label + " FVG", s, true);
+                AddZone(Lows[s][0], Highs[s][2], 1, label + " FVG", s, true, Times[s][2]);
                 if (UseOrderBlocks)
                     AddOrderBlock(s, label, 1);
             }
             else if (Lows[s][2] - Highs[s][0] >= minGap)
             {
-                AddZone(Lows[s][2], Highs[s][0], -1, label + " FVG", s, true);
+                AddZone(Lows[s][2], Highs[s][0], -1, label + " FVG", s, true, Times[s][2]);
                 if (UseOrderBlocks)
                     AddOrderBlock(s, label, -1);
             }
@@ -1245,7 +1363,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (last[s] == abs)
                     return;
                 last[s] = abs;
-                AddZone(Highs[s][k], Lows[s][k], dir, label + " OB", s, false);
+                AddZone(Highs[s][k], Lows[s][k], dir, label + " OB", s, false, Times[s][k + 1]);
                 return;
             }
         }
@@ -1305,7 +1423,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             return bias;
         }
 
-        private void AddZone(double top, double bottom, int dir, string kind, int source, bool isFvg)
+        private void AddZone(double top, double bottom, int dir, string kind, int source, bool isFvg, DateTime start)
         {
             Zone z = new Zone();
             z.Top = Math.Max(top, bottom);
@@ -1315,6 +1433,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             z.Source = source;
             z.IsFvg = isFvg;
             z.Created = Time[0];
+            z.StartTime = start;
             z.ExpiresDate = DateTime.MaxValue;
             zones.Add(z);
         }
