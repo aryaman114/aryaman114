@@ -7,7 +7,7 @@ An intraday bot for **Micro Gold futures (MGC)** on **prop-firm accounts**. It m
 | Instrument | MGC (Micro Gold): tick $0.10 = $1.00. **1 point ($1 of gold price) = $10 per contract** |
 | Chart | 5-minute, **ETH / 24-hour** trading hours |
 | Trading window | **New York session 07:00–10:00 New York time**, Tuesday to Friday (**no Mondays**) |
-| Setup | First 5-min close outside the **08:20–08:50 opening range**, on the correct side of VWAP |
+| Setup | First 5-min close outside the **08:20–08:50 opening range**, on the correct side of VWAP (optional: ICT **FVG retrace** entry) |
 | Stop | Opening-range midpoint. The day is skipped if the stop is more than 12 points away |
 | Targets | **Half off at +10 points, the rest at +15 points**; the runner's stop moves to breakeven after +10 |
 | Size | $200 risk per trade, in whole contracts (max 10) |
@@ -57,6 +57,29 @@ The bot places orders **only during the New York session**. Asia, London and Lon
 3. Sell at the close of that candle.
 
 **Only the first qualifying breakout of the day counts.** If its stop (the distance to the range midpoint) is more than **12 points**, there's no trade that day. A very wide range means too much risk for the 10–15 point targets.
+
+### Optional ICT entry: FVG retrace (setting *Entry mode = FvgRetrace*)
+
+Instead of entering on the breakout candle's close, the bot waits for price to come back into the **Fair Value Gap** the breakout left behind.
+
+1. **Same breakout first.** It waits for the same opening-range breakout and VWAP condition.
+2. **Find the FVG** in the breakout direction (3 candles, at least 1 point):
+   - **Bullish FVG:** candle 3's low is above candle 1's high.
+   - **Bearish FVG:** candle 3's high is below candle 1's low.
+   - The gap must form up to 6 candles before the breakout candle, or within 2 candles after it.
+3. **Entry:** a **limit order at the gap's midpoint** (ICT "consequent encroachment").
+4. **Stop:** 1 tick beyond candle 1 of the FVG. The trade is skipped if that's more than 12 points away.
+5. **Same targets:** +10 and +15 points, with the runner moved to breakeven after +10.
+6. **Cancellation:** the order is cancelled if a candle closes through the far side of the gap, after 12 candles, or at 10:00.
+
+**On the Jan 2026 data the FVG entry did worse**, so the default stays *Breakout close*:
+
+| Entry mode | Trades | Wins | Losses | Net |
+|---|---|---|---|---|
+| **Breakout close** (default) | 6 | 4 | 2 | **+$307** |
+| FVG retrace | 3 | 1 | 2 | **−$41** |
+
+On the strongest breakouts (Jan 6, 13 and 16), price never came back to the gap, or no gap formed, or the stop was too wide. The FVG orders did fill on two of the days that reversed (Jan 8 and Jan 21). Test both modes on more months before choosing. `tools/backtest_orb.py` and `tools/draw_trades.py` cover the breakout-close mode; the FVG mode was tested by running the NinjaScript code itself through the same data.
 
 ## 3. Stop, targets and size
 

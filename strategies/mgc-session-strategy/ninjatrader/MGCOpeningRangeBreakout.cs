@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC NEW YORK OPENING RANGE BREAKOUT (v3.2)  -  NinjaTrader 8 (NinjaScript)
+//  MGC NEW YORK OPENING RANGE BREAKOUT (v3.3)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -16,6 +16,19 @@
 //        the range low AND below the session VWAP   ->  sell at the close.
 //  Only the first qualifying breakout of the day counts. If its stop would be
 //  wider than 12 points, there is no trade that day.
+//
+//  ENTRY MODE (setting "Entry mode"):
+//    BreakoutClose (default) - enter at the close of the breakout candle (above).
+//    FvgRetrace (ICT)        - after the breakout, use the Fair Value Gap the move left
+//        behind and wait for price to come back into it:
+//        * bullish FVG: candle 3 low > candle 1 high (gap = c1 high .. c3 low),
+//          bearish FVG: candle 3 high < candle 1 low; gap at least 1 point;
+//          formed by the breakout move (up to 6 candles before the breakout candle,
+//          or within 2 candles after it), in the breakout direction.
+//        * BUY/SELL limit order at the FVG midpoint (consequent encroachment).
+//        * Stop 1 tick beyond candle 1 of the FVG (skip if wider than 12 points).
+//        * Cancelled if a candle closes through the far side of the FVG, after
+//          12 candles, or at the New York end.
 //
 //  STOP:    the opening-range midpoint.
 //  TARGETS: half the contracts at +10 points, the rest at +15 points; the
@@ -56,6 +69,12 @@ using NinjaTrader.NinjaScript.Indicators;
 using NinjaTrader.NinjaScript.DrawingTools;
 #endregion
 
+public enum MGCOrbEntryMode
+{
+    BreakoutClose,
+    FvgRetrace
+}
+
 namespace NinjaTrader.NinjaScript.Strategies
 {
     public class MGCOpeningRangeBreakout : Strategy
@@ -74,6 +93,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double orH = double.NaN, orL = double.NaN;
         private int orStartBar = -1;
         private bool breakoutSeen;              // the day's first qualifying breakout has happened
+
+        // ICT Fair Value Gaps seen today (most recent bullish / bearish) and the FVG entry state
+        private double bullTop = double.NaN, bullBot = double.NaN, bullC1Low = double.NaN;
+        private double bearTop = double.NaN, bearBot = double.NaN, bearC1High = double.NaN;
+        private int bullBar = -1, bearBar = -1;
+        private int brkDir, brkBar = -1;
+        private int fvgState;                   // 0 idle, 1 hunting for the FVG, 2 limit order working, 3 done
+        private double fvgTop, fvgBot, fvgEntry, fvgStop;
+        private int fvgBar, fvgQty, fvgTradesAtStart;
 
         // Session VWAP (from 18:00 New York)
         private double cumPV, cumVol, vwap = double.NaN;
@@ -117,6 +145,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 UseVwapFilter = true; MaxStopPoints = 12;
                 Target1Points = 10; Target2Points = 15;
                 RiskUSD = 200; MaxQty = 10; SkipMonday = true;
+                EntryMode = MGCOrbEntryMode.BreakoutClose;
+                MinFvgPoints = 1.0; FvgEntryPct = 50; FvgLookbackBars = 6; FvgWaitBars = 2; FvgMaxBars = 12;
                 DrawRange = true;
 
                 AddPlot(new Stroke(Brushes.DodgerBlue, 2), PlotStyle.Hash, "RangeHigh");
@@ -150,6 +180,41 @@ namespace NinjaTrader.NinjaScript.Strategies
         private static string Clock(int hhmm)
         {
             return string.Format("{0:00}:{1:00}", hhmm / 100, hhmm % 100);
+        }
+
+        // Places the two-leg bracket: market entries (breakout close) or limit entries (FVG retrace).
+        // Limit entries must be re-submitted on every bar while they should stay working.
+        private string SubmitBracket(int dir, bool limit, double price, double stop, int qty, string tag)
+        {
+            double tp1 = Instrument.MasterInstrument.RoundToTickSize(price + dir * Target1Points);
+            double tp2 = Instrument.MasterInstrument.RoundToTickSize(price + dir * Target2Points);
+            split = qty >= 2 && Target2Points > Target1Points;
+            int q1 = split ? (qty + 1) / 2 : qty, q2 = qty - q1;
+            string a = split ? tag + "-T1" : tag, b = tag + "-T2";
+
+            SetStopLoss(a, CalculationMode.Price, stop, false);
+            SetProfitTarget(a, CalculationMode.Price, tp1);
+            if (split)
+            {
+                SetStopLoss(b, CalculationMode.Price, stop, false);
+                SetProfitTarget(b, CalculationMode.Price, tp2);
+            }
+            if (dir == 1)
+            {
+                if (limit) EnterLongLimit(q1, price, a); else EnterLong(q1, a);
+                if (split) { if (limit) EnterLongLimit(q2, price, b); else EnterLong(q2, b); }
+            }
+            else
+            {
+                if (limit) EnterShortLimit(q1, price, a); else EnterShort(q1, a);
+                if (split) { if (limit) EnterShortLimit(q2, price, b); else EnterShort(q2, b); }
+            }
+            runnerTag = split ? b : a;
+            tRef = price;
+            tT1 = Target1Points;
+            beDone = false;
+            return split ? string.Format("{0} @ T1 {1}, {2} @ T2 {3}, stop {4}", q1, tp1, q2, tp2, stop)
+                         : string.Format("{0} @ T1 {1}, stop {2}", qty, tp1, stop);
         }
 
         // Session indicator: a box over each session, labelled with its name, start and end time
@@ -197,6 +262,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 orStartBar = -1;
                 breakoutSeen = false;
                 dayNote = string.Empty;
+                bullTop = bullBot = bullC1Low = bearTop = bearBot = bearC1High = double.NaN;
+                bullBar = bearBar = brkBar = -1;
+                fvgState = 0;
             }
 
             // ---- Session indicator
@@ -230,6 +298,26 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             double mid = (orH + orL) / 2.0;
 
+            // ---- ICT Fair Value Gaps (3-candle pattern) inside the New York session, from the opening range on
+            if (CurrentBar >= 2 && inNY && openHm >= RangeStart)
+            {
+                if (Low[0] - High[2] >= MinFvgPoints)
+                {
+                    bullTop = Low[0];
+                    bullBot = High[2];
+                    bullC1Low = Low[2];
+                    bullBar = CurrentBar;
+                }
+                if (Low[2] - High[0] >= MinFvgPoints)
+                {
+                    bearTop = Low[2];
+                    bearBot = High[0];
+                    bearC1High = High[2];
+                    bearBar = CurrentBar;
+                }
+            }
+            bool nyEnding = inNY && !InWindow(closeHm, NYStart, NYEnd);
+
             // ---- Breakout: the first 5-min close outside the range, on the right side of VWAP
             if (!breakoutSeen && !double.IsNaN(orH) && inNY && openHm >= RangeEnd)
             {
@@ -239,66 +327,114 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     breakoutSeen = true;
                     int dir = up ? 1 : -1;
-                    double dist = Math.Abs(Close[0] - mid);
-                    int qty = Math.Min(MaxQty, (int)Math.Floor(RiskUSD / (dist * Instrument.MasterInstrument.PointValue)));
+                    brkDir = dir;
+                    brkBar = CurrentBar;
                     string side = up ? "BUY" : "SELL";
 
                     if (SkipMonday && barOpenEt.DayOfWeek == DayOfWeek.Monday)
                         dayNote = side + " breakout skipped: Monday";
-                    else if (dist > MaxStopPoints)
-                        dayNote = string.Format("{0} breakout skipped: stop {1:F1} pts > {2:F1}", side, dist, MaxStopPoints);
-                    else if (qty < 1)
-                        dayNote = side + " breakout skipped: size rounds to 0 contracts";
                     else if (Position.MarketPosition != MarketPosition.Flat)
                         dayNote = side + " breakout skipped: already in a position";
+                    else if (EntryMode == MGCOrbEntryMode.FvgRetrace)
+                    {
+                        fvgState = 1;                       // look for the FVG below (same bar included)
+                        dayNote = side + " breakout: looking for the FVG";
+                    }
                     else
                     {
-                        double stop = Instrument.MasterInstrument.RoundToTickSize(mid);
-                        double tp1 = Instrument.MasterInstrument.RoundToTickSize(Close[0] + dir * Target1Points);
-                        double tp2 = Instrument.MasterInstrument.RoundToTickSize(Close[0] + dir * Target2Points);
-                        string tag = up ? "ORB-L" : "ORB-S";
-                        split = qty >= 2 && Target2Points > Target1Points;
-
-                        if (split)
-                        {
-                            int q1 = (qty + 1) / 2, q2 = qty - q1;
-                            SetStopLoss(tag + "-T1", CalculationMode.Price, stop, false);
-                            SetProfitTarget(tag + "-T1", CalculationMode.Price, tp1);
-                            SetStopLoss(tag + "-T2", CalculationMode.Price, stop, false);
-                            SetProfitTarget(tag + "-T2", CalculationMode.Price, tp2);
-                            if (up)
-                            {
-                                EnterLong(q1, tag + "-T1");
-                                EnterLong(q2, tag + "-T2");
-                            }
-                            else
-                            {
-                                EnterShort(q1, tag + "-T1");
-                                EnterShort(q2, tag + "-T2");
-                            }
-                            runnerTag = tag + "-T2";
-                            dayNote = string.Format("{0} {1}: {2} @ T1 {3}, {4} @ T2 {5}, stop {6}", side, qty, q1, tp1, q2, tp2, stop);
-                        }
+                        double dist = Math.Abs(Close[0] - mid);
+                        int qty = Math.Min(MaxQty, (int)Math.Floor(RiskUSD / (dist * Instrument.MasterInstrument.PointValue)));
+                        if (dist > MaxStopPoints)
+                            dayNote = string.Format("{0} breakout skipped: stop {1:F1} pts > {2:F1}", side, dist, MaxStopPoints);
+                        else if (qty < 1)
+                            dayNote = side + " breakout skipped: size rounds to 0 contracts";
                         else
                         {
-                            SetStopLoss(tag, CalculationMode.Price, stop, false);
-                            SetProfitTarget(tag, CalculationMode.Price, tp1);
-                            if (up)
-                                EnterLong(qty, tag);
-                            else
-                                EnterShort(qty, tag);
-                            runnerTag = tag;
-                            dayNote = string.Format("{0} {1} @ T1 {2}, stop {3}", side, qty, tp1, stop);
+                            double stop = Instrument.MasterInstrument.RoundToTickSize(mid);
+                            dayNote = side + " " + qty + ": " + SubmitBracket(dir, false, Close[0], stop, qty, up ? "ORB-L" : "ORB-S");
+                            string msg = string.Format("MGC ORB {0} | entry ~{1} | range {2}-{3} | VWAP {4:F1} | {5}", side, Close[0], orL, orH, vwap, dayNote);
+                            if (State == State.Realtime)
+                                Alert("MGCORB" + CurrentBar, Priority.High, msg, NinjaTrader.Core.Globals.InstallDir + @"\sounds\Alert1.wav", 10, Brushes.Black, Brushes.Gold);
                         }
-                        tRef = Close[0];
-                        tT1 = Target1Points;
-                        beDone = false;
-
-                        string msg = string.Format("MGC ORB {0} | entry ~{1} | range {2}-{3} | VWAP {4:F1} | {5}", side, Close[0], orL, orH, vwap, dayNote);
-                        if (State == State.Realtime)
-                            Alert("MGCORB" + CurrentBar, Priority.High, msg, NinjaTrader.Core.Globals.InstallDir + @"\sounds\Alert1.wav", 10, Brushes.Black, Brushes.Gold);
                     }
                     Print(barCloseEt.ToString("yyyy-MM-dd HH:mm") + " ET  " + dayNote);
+                }
+            }
+
+            // ---- FVG retrace entry (ICT): pick the breakout's FVG, then work a limit order at its midpoint
+            if (fvgState == 1)
+            {
+                bool haveBull = brkDir == 1 && bullBar >= brkBar - FvgLookbackBars;
+                bool haveBear = brkDir == -1 && bearBar >= brkBar - FvgLookbackBars;
+                string side = brkDir == 1 ? "BUY" : "SELL";
+                if (haveBull || haveBear)
+                {
+                    fvgTop = haveBull ? bullTop : bearTop;
+                    fvgBot = haveBull ? bullBot : bearBot;
+                    fvgBar = haveBull ? bullBar : bearBar;
+                    double edge = brkDir == 1 ? fvgTop : fvgBot;       // the side price reaches first
+                    fvgEntry = Instrument.MasterInstrument.RoundToTickSize(edge - brkDir * (fvgTop - fvgBot) * FvgEntryPct / 100.0);
+                    fvgStop = brkDir == 1 ? bullC1Low - TickSize : bearC1High + TickSize;
+                    double dist = Math.Abs(fvgEntry - fvgStop);
+                    fvgQty = Math.Min(MaxQty, (int)Math.Floor(RiskUSD / (dist * Instrument.MasterInstrument.PointValue)));
+                    if (dist > MaxStopPoints)
+                    {
+                        fvgState = 3;
+                        dayNote = string.Format("{0} FVG skipped: stop {1:F1} pts > {2:F1}", side, dist, MaxStopPoints);
+                    }
+                    else if (fvgQty < 1)
+                    {
+                        fvgState = 3;
+                        dayNote = side + " FVG skipped: size rounds to 0 contracts";
+                    }
+                    else
+                    {
+                        fvgState = 2;
+                        fvgTradesAtStart = SystemPerformance.AllTrades.Count;
+                        dayNote = string.Format("{0} FVG {1}-{2}: limit {3}", side, fvgBot, fvgTop, fvgEntry);
+                        if (State == State.Realtime)
+                            Alert("MGCFVG" + CurrentBar, Priority.High, "MGC " + dayNote, NinjaTrader.Core.Globals.InstallDir + @"\sounds\Alert1.wav", 10, Brushes.Black, Brushes.Gold);
+                        if (DrawRange)
+                            Draw.Rectangle(this, "FVG" + fvgBar, false, CurrentBar - fvgBar + 2, fvgTop, 0, fvgBot,
+                                brkDir == 1 ? Brushes.LimeGreen : Brushes.IndianRed, brkDir == 1 ? Brushes.LimeGreen : Brushes.IndianRed, 25);
+                    }
+                    Print(barCloseEt.ToString("yyyy-MM-dd HH:mm") + " ET  " + dayNote);
+                }
+                else if (CurrentBar >= brkBar + FvgWaitBars || nyEnding)
+                {
+                    fvgState = 3;
+                    dayNote = side + " breakout: no FVG, no trade";
+                    Print(barCloseEt.ToString("yyyy-MM-dd HH:mm") + " ET  " + dayNote);
+                }
+            }
+            if (fvgState == 2)
+            {
+                string side = brkDir == 1 ? "BUY" : "SELL";
+                if (Position.MarketPosition != MarketPosition.Flat || SystemPerformance.AllTrades.Count > fvgTradesAtStart)
+                {
+                    fvgState = 3;                           // filled: the bracket manages (or already closed) the trade
+                    dayNote = side + " FVG limit filled";
+                    Print(barCloseEt.ToString("yyyy-MM-dd HH:mm") + " ET  " + dayNote);
+                }
+                else if (brkDir == 1 ? Close[0] < fvgBot : Close[0] > fvgTop)
+                {
+                    fvgState = 3;
+                    dayNote = side + " FVG cancelled: candle closed through the gap";
+                    Print(barCloseEt.ToString("yyyy-MM-dd HH:mm") + " ET  " + dayNote);
+                }
+                else if (CurrentBar - fvgBar >= FvgMaxBars || nyEnding || !inNY)
+                {
+                    fvgState = 3;
+                    dayNote = side + " FVG cancelled: not filled in time";
+                    Print(barCloseEt.ToString("yyyy-MM-dd HH:mm") + " ET  " + dayNote);
+                }
+                else
+                {
+                    string legs = SubmitBracket(brkDir, true, fvgEntry, fvgStop, fvgQty, brkDir == 1 ? "FVG-L" : "FVG-S");
+                    if (DrawRange)
+                        Draw.Rectangle(this, "FVG" + fvgBar, false, CurrentBar - fvgBar + 2, fvgTop, 0, fvgBot,
+                            brkDir == 1 ? Brushes.LimeGreen : Brushes.IndianRed, brkDir == 1 ? Brushes.LimeGreen : Brushes.IndianRed, 25);
+                    dayNote = string.Format("{0} FVG {1}-{2}: limit {3}, {4} {5}", side, fvgBot, fvgTop, fvgEntry, side, legs);
                 }
             }
 
@@ -314,7 +450,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
 
             // ---- Flat at the New York session end (order goes out at the close of the last New York bar)
-            bool nyEnding = inNY && !InWindow(closeHm, NYStart, NYEnd);
             if (nyEnding || (!inNY && Position.MarketPosition != MarketPosition.Flat))
             {
                 if (Position.MarketPosition == MarketPosition.Long)
@@ -341,8 +476,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                               : !inNY ? "OUTSIDE NEW YORK SESSION" : double.IsNaN(orH) ? "WAITING FOR RANGE" : "WATCHING BREAKOUT";
                 string sessions = string.Format("Asia {0}-{1}  London {2}-{3}  New York {4}-{5}  LC {6}-{7}",
                     Clock(AsiaStart), Clock(AsiaEnd), Clock(LondonStart), Clock(LondonEnd), Clock(NYStart), Clock(NYEnd), Clock(LCStart), Clock(LCEnd));
-                string panel = string.Format("MGC Opening Range Breakout: {0}\n{1}\nRange {2} - {3}   mid {4}\nVWAP {5:F1}\n{6}",
-                    status, sessions, orL, orH, double.IsNaN(mid) ? 0 : mid, vwap, dayNote);
+                string panel = string.Format("MGC Opening Range Breakout ({7}): {0}\n{1}\nRange {2} - {3}   mid {4}\nVWAP {5:F1}\n{6}",
+                    status, sessions, orL, orH, double.IsNaN(mid) ? 0 : mid, vwap, dayNote, EntryMode);
                 Draw.TextFixed(this, "MGCORBStatus", panel, TextPosition.TopRight);
             }
         }
@@ -420,6 +555,30 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty][Range(1, double.MaxValue)]
         [Display(Name = "Max stop (points), skip if wider", Order = 2, GroupName = "2. Entry")]
         public double MaxStopPoints { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Entry mode (breakout close or ICT FVG retrace)", Order = 3, GroupName = "2. Entry")]
+        public MGCOrbEntryMode EntryMode { get; set; }
+
+        [NinjaScriptProperty][Range(0.1, double.MaxValue)]
+        [Display(Name = "FVG: minimum gap (points)", Order = 4, GroupName = "2. Entry")]
+        public double MinFvgPoints { get; set; }
+
+        [NinjaScriptProperty][Range(0, 100)]
+        [Display(Name = "FVG: entry level in the gap (% from the near edge, 50 = midpoint)", Order = 5, GroupName = "2. Entry")]
+        public double FvgEntryPct { get; set; }
+
+        [NinjaScriptProperty][Range(0, 50)]
+        [Display(Name = "FVG: may form up to N candles before the breakout", Order = 6, GroupName = "2. Entry")]
+        public int FvgLookbackBars { get; set; }
+
+        [NinjaScriptProperty][Range(0, 20)]
+        [Display(Name = "FVG: or within N candles after the breakout", Order = 7, GroupName = "2. Entry")]
+        public int FvgWaitBars { get; set; }
+
+        [NinjaScriptProperty][Range(1, 100)]
+        [Display(Name = "FVG: cancel the limit order after N candles", Order = 8, GroupName = "2. Entry")]
+        public int FvgMaxBars { get; set; }
 
         // 3. Targets
         [NinjaScriptProperty][Range(0.5, double.MaxValue)]
