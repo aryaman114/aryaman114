@@ -15,8 +15,8 @@ Same rules and fill model as the NinjaScript strategy:
   * Entry: a limit order at the broken range edge (buy at the range high, sell at the range low),
     working from the next bar until price trades through it (filled) or 10:00 (cancelled). With limit_entry=False: at market, the next bar open + 1 tick.
   * Skipped if the stop (range midpoint) is more than 12 points from the entry, or on Mondays.
-  * Size = floor($200 / (stop distance x $10)), max 10. Half off at +15 points, rest at
-    +20 with breakeven after +15 (from the limit price, or the signal close at market).
+  * Size = floor($200 / (stop distance x $10)), max 10. Half off at +10 points, rest at
+    +20 with breakeven once target 1 has filled (from the limit price, or the signal close at market).
   * Stops checked first inside each 1-minute bar (+1 tick slippage); $1 commission per
     contract round trip; all positions closed at 11:30 New York time.
 """
@@ -25,7 +25,7 @@ import pandas as pd
 
 TICK, PV, FEE = 0.1, 10.0, 1.0
 P = dict(range_start=820, range_end=850, last_entry=1000, flat=1130, max_stop=12.0, min_break=0.5,   # NY 07:00-10:00
-         t1=15.0, t2=20.0, risk=200.0, max_qty=10, vwap_filter=True, skip_monday=True,
+         t1=10.0, t2=20.0, risk=200.0, max_qty=10, vwap_filter=True, skip_monday=True,
          limit_entry=True)
 
 
@@ -136,8 +136,8 @@ def simulate(m5, m1, entries):
                     elif (side == 1 and h >= x['tgt']) or (side == -1 and lo <= x['tgt']):
                         pnl += (x['tgt'] - entry) * side * PV * x['q'] - FEE * x['q']
                         x['open'] = False
-            if len(legs) == 2 and not be and ((side == 1 and bar.h >= ref + P['t1']) or (side == -1 and bar.l <= ref - P['t1'])):
-                be = True
+            if len(legs) == 2 and not be and not legs[0]['open'] and legs[1]['open']:
+                be = True                     # target 1 filled: runner stop to breakeven from the next bar
             j += 1
         trades.append(dict(day=sig.tday.strftime('%a %d %b %Y'), signal_bar=sig.et.strftime('%H:%M'),
                            side='BUY' if side == 1 else 'SELL', qty=qty, entry=round(entry, 1),

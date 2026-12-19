@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.22)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.23)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -18,20 +18,21 @@
 //    ASIA:     opening range 20:00 - 20:30 (Shanghai gold open), entries until 00:00,
 //              flat at 00:00.
 //  BUY : the first 5-min candle after the range that CLOSES AT LEAST 0.5 POINTS
-//        ABOVE the range high AND above the session VWAP  ->  BUY LIMIT at the range high.
+//        ABOVE the range high AND above the session VWAP.
 //  SELL: the first 5-min candle after the range that CLOSES AT LEAST 0.5 POINTS
-//        BELOW the range low AND below the session VWAP   ->  SELL LIMIT at the range low.
-//  The limit is re-sent every bar until it fills; if it hasn't filled by the cancel
-//  time (New York 10:00, Asia 23:30) it is cancelled, and no new limit is placed after
-//  it. Each module has a setting to enter at market (the breakout close) instead.
+//        BELOW the range low AND below the session VWAP.
+//  ENTRY: NEW YORK - a LIMIT at the broken range edge (buy at the range high, sell at
+//         the range low), re-sent every bar; cancelled if not filled by 10:00.
+//         ASIA - at MARKET at the breakout close.
+//         Each module's entry type is a setting (limit or market).
 //  Weaker closes (a marginal poke through the range) are ignored and the bot keeps
 //  watching: on the Jan 2026 data this cut losing trades from 6 to 4.
 //  Only the first qualifying breakout of each module counts each day. If its stop
 //  (from the entry price) is wider than the max stop, that module does not trade that day.
 //
 //  STOP:    the opening-range midpoint.
-//  TARGETS: half the contracts at +15 points, the rest at +20 points; the
-//           runner's stop moves to breakeven once +15 is reached (New York and Asia).
+//  TARGETS: half the contracts at +10 points, the rest at +20 points; the
+//           runner's stop moves to breakeven once +10 is reached (New York and Asia).
 //           (1 point = $1.00 of gold price = $10 per MGC contract.)
 //  SIZE:    whole contracts from a fixed dollar risk per trade ($200 default).
 //  RULES:   at most 1 Asia + 1 New York trade per trading day, one position at a
@@ -109,8 +110,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // Active trade
         private string runnerTag = string.Empty;
-        private double tRef, tT1;
         private bool split, beDone;
+        private int beTrades;                   // closed trades when the bracket was set (target 1 fill = one more)
 
         // Entry orders of the current bracket
         private int eDir, eQ1, eQ2;
@@ -132,7 +133,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "MGC: session indicator + opening range breakout in the New York and Asia sessions, VWAP filter, limit entry at the range edge, both directions, 15/20-point targets.";
+                Description = "MGC: session indicator + opening range breakout in the New York and Asia sessions, VWAP filter, limit entry in New York, market entry in Asia, both directions, 10/20-point targets.";
                 Name = "MGCOpeningRangeBreakout";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -158,10 +159,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DrawSessions = true; SessionBoxOpacity = 30; SessionBoxWidth = 1; SessionTextSize = 9;
 
                 UseNYModule = true; RangeStart = 820; RangeEnd = 850;
-                MaxStopPoints = 12; Target1Points = 15; Target2Points = 20; NYLimitEntry = true; NYLimitCancel = 1000; NYFlatTime = 1130;
+                MaxStopPoints = 12; Target1Points = 10; Target2Points = 20; NYLimitEntry = true; NYLimitCancel = 1000; NYFlatTime = 1130;
 
                 UseAsiaModule = true; AsiaRangeStart = 2000; AsiaRangeEnd = 2030;
-                AsiaMaxStopPoints = 12; AsiaTarget1Points = 15; AsiaTarget2Points = 20; AsiaLimitEntry = true; AsiaLimitCancel = 2330; AsiaFlatTime = 0;
+                AsiaMaxStopPoints = 12; AsiaTarget1Points = 10; AsiaTarget2Points = 20; AsiaLimitEntry = false; AsiaLimitCancel = 2330; AsiaFlatTime = 0;
 
                 UseVwapFilter = true; MinBreakPoints = 0.5; SkipMondayEvening = false;
                 RiskUSD = 200; MaxQty = 10; SkipMonday = true;
@@ -280,6 +281,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             eB = b;
             ePrice = price;
             runnerTag = split ? b : a;
+            beTrades = SystemPerformance.AllTrades.Count;
             lnTag = "TRD" + CurrentBar;
             lnStart = CurrentBar;
             lnBeBar = -1;
@@ -290,8 +292,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             lnLive = true;
             lnPending = false;
             lnCancelled = false;
-            tRef = price;
-            tT1 = t1;
             beDone = false;
             return split ? string.Format("{0} @ T1 {1}, {2} @ T2 {3}, stop {4}", q1, tp1, q2, tp2, stop)
                          : string.Format("{0} @ T1 {1}, stop {2}", qty, tp1, stop);
@@ -477,16 +477,14 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
 
             // ---- Runner to breakeven once target 1 is reached
-            if (split && !beDone && Position.MarketPosition != MarketPosition.Flat)
+            //      (target 1 has filled: a trade closed while the runner is still open. Checking the fill,
+            //      not the bar's high/low, ignores prices from before a limit entry filled)
+            if (split && !beDone && Position.MarketPosition != MarketPosition.Flat && SystemPerformance.AllTrades.Count > beTrades)
             {
-                bool lng = Position.MarketPosition == MarketPosition.Long;
-                if (lng ? High[0] >= tRef + tT1 : Low[0] <= tRef - tT1)
-                {
-                    SetStopLoss(runnerTag, CalculationMode.Price, Position.AveragePrice, false);
-                    beDone = true;
-                    lnBeBar = CurrentBar;
-                    lnBePrice = Position.AveragePrice;
-                }
+                SetStopLoss(runnerTag, CalculationMode.Price, Position.AveragePrice, false);
+                beDone = true;
+                lnBeBar = CurrentBar;
+                lnBePrice = Position.AveragePrice;
             }
 
             // ---- Close all positions at the module's close-out time (New York 11:30, Asia 00:00);

@@ -64,7 +64,7 @@ def replay(m5, m1, e):
                     x.update(open=False, exit=(min(s, o) - TICK) if side == 1 else (max(s, o) + TICK), ex_t=bar.et, why='stop' if not (be and k == 1) else 'breakeven')
                 elif (side == 1 and h >= x['tgt']) or (side == -1 and lo <= x['tgt']):
                     x.update(open=False, exit=x['tgt'], ex_t=bar.et, why='T%d' % (k + 1))
-        if len(legs) == 2 and not be and ((side == 1 and bar.h >= tps[0]) or (side == -1 and bar.l <= tps[0])):
+        if len(legs) == 2 and not be and not legs[0]['open'] and legs[1]['open']:
             be = True
         j += 1
     for x in legs:

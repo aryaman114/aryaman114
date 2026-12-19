@@ -1,6 +1,6 @@
 # MGC Opening Range Breakout: New York + Asia (NinjaTrader 8 bot)
 
-An intraday bot for **Micro Gold futures (MGC)** on **prop-firm accounts**. It marks the four sessions of a session indicator (Asia, London, New York, London Close) and trades **two entry modules with the same rules**: the **New York** session (07:00–10:00 New York time) and the **Asia** session (20:00–00:00 New York time). Both take **buy and sell setups**: a breakout of the session's opening range, filtered by VWAP, entered with a **limit order back at the broken range edge**. Each module can be switched off.
+An intraday bot for **Micro Gold futures (MGC)** on **prop-firm accounts**. It marks the four sessions of a session indicator (Asia, London, New York, London Close) and trades **two entry modules with the same rules**: the **New York** session (07:00–10:00 New York time) and the **Asia** session (20:00–00:00 New York time). Both take **buy and sell setups**: a breakout of the session's opening range, filtered by VWAP. New York enters with a **limit order back at the broken range edge**; Asia enters **at market** on the breakout close. Each module can be switched off.
 
 | Item | Rule |
 |---|---|
@@ -8,9 +8,9 @@ An intraday bot for **Micro Gold futures (MGC)** on **prop-firm accounts**. It m
 | Chart | 5-minute, **ETH / 24-hour** trading hours |
 | Trading windows | **New York 07:00–10:00** and **Asia 20:00–00:00** (New York time). **No trades on Monday's trading day** (Sunday 18:00 – Monday 17:00) |
 | Setup | First 5-min close at least 0.5 points outside the opening range, on the correct side of VWAP. **New York:** 08:20–08:50 range. **Asia:** 20:00–20:30 range (breakout only) |
-| Entry | **Limit order at the range high (buy) or range low (sell)** after the breakout. If it hasn't filled by **10:00** (New York) or **23:30** (Asia), it's cancelled. Each module can enter at market instead |
+| Entry | **New York:** limit order at the range high (buy) or range low (sell) after the breakout, cancelled if not filled by 10:00. **Asia:** at market on the breakout close. Each module's entry type is a setting |
 | Stop | Opening-range midpoint. The session is skipped if the stop is more than 12 points from the entry |
-| Targets | **Half off at +15 points, the rest at +20 points** (New York and Asia); the runner's stop moves to breakeven after +15 |
+| Targets | **Half off at +10 points, the rest at +20 points** (New York and Asia); the runner's stop moves to breakeven once target 1 fills |
 | Size | $200 risk per trade, in whole contracts (max 10) |
 | Limits | At most 1 New York + 1 Asia trade per trading day, one position at a time. **All New York positions closed at 11:30**, Asia positions at **00:00** (New York time) |
 
@@ -31,7 +31,7 @@ The bot draws each session as a labelled box with its start and end time, for ex
 
 **Trade lines:** every trade is marked on the chart from the breakout candle until it closes, each line labelled with its price:
 - **ENTRY** (grey): `BUY LIMIT` / `SELL LIMIT` while the order waits, then `BUY` / `SELL` at the fill price, or `(cancelled)` if it never fills.
-- **SL** (red, dashed): the stop. Once target 1 is hit it ends, and an orange dashed **SL BE** line continues at the entry price.
+- **SL** (red, dashed): the stop. Once target 1 fills it ends, and an orange dashed **SL BE** line continues at the entry price.
 - **TP1** and **TP2** (green): the targets (just **TP** with 1 contract).
 
 | Session | New York time | India (IST), winter | India (IST), summer* |
@@ -41,7 +41,6 @@ The bot draws each session as a labelled box with its start and end time, for ex
 | **New York** (trading) | **07:00 – 10:00** | **17:30 – 20:30** | **16:30 – 19:30** |
 | New York opening range | 08:20 – 08:50 | 18:50 – 19:20 | 17:50 – 18:20 |
 | Asia opening range | 20:00 – 20:30 | 06:30 – 07:00 | 05:30 – 06:00 |
-| Asia limit cancel | **23:30** | **10:00** | **09:00** |
 | New York close-out | **11:30** | **22:00** | **21:00** |
 | **London Close** | 10:00 – 12:00 | 20:30 – 22:30 | 19:30 – 21:30 |
 
@@ -54,129 +53,93 @@ The bot places orders **only in the New York and Asia sessions**. London and Lon
 | Module | Opening range | Entries | Positions closed at | Why that time |
 |---|---|---|---|---|
 | **New York** | 08:20 – 08:50 | 08:50 – 10:00 | 11:30 | COMEX gold open (08:20) and US data (08:30) |
-| **Asia** | 20:00 – 20:30 | 20:30 – 23:30 (limit) | 00:00 | Shanghai gold open (09:00 Beijing) |
+| **Asia** | 20:00 – 20:30 | 20:30 – 00:00 | 00:00 | Shanghai gold open (09:00 Beijing) |
 
 ### Entry: opening-range breakout (New York and Asia)
 
-**Opening range:** the high and low of **08:20–08:50** in New York (around the COMEX gold open) and **20:00–20:30** in Asia (around the Shanghai gold open). The midpoint is halfway between them. The times below are for New York; Asia uses the same rules from 20:30 to 00:00.
+**Opening range:** the high and low of **08:20–08:50** in New York (around the COMEX gold open) and **20:00–20:30** in Asia (around the Shanghai gold open). The midpoint is halfway between them. The times below are for New York. Asia uses the same breakout rules from 20:30 to 00:00, but enters at market (see below).
 
 ### BUY
 
 1. A 5-minute candle **closes at least 0.5 points above the range high**, between 08:50 and 10:00. A weaker close is ignored, and the bot keeps watching.
 2. That close is **above the session VWAP** (VWAP starts at the 18:00 session open).
 3. Place a **buy limit at the range high**. It's re-sent every 5-minute bar until it fills.
-4. If the limit hasn't filled by **10:00** in New York (**23:30** in Asia), it's **cancelled**. No new limit is placed after that time.
+4. If the limit hasn't filled by **10:00**, it's **cancelled**. No new limit is placed after that time.
 
 ### SELL
 
 1. A 5-minute candle **closes at least 0.5 points below the range low**, between 08:50 and 10:00. A weaker close is ignored, and the bot keeps watching.
 2. That close is **below the session VWAP**.
 3. Place a **sell limit at the range low**. It's re-sent every 5-minute bar until it fills.
-4. If the limit hasn't filled by 10:00 (23:30 in Asia), it's **cancelled**.
+4. If the limit hasn't filled by 10:00, it's **cancelled**.
 
-**Only the first qualifying breakout of each session counts.** If its stop is more than **12 points** from the entry, there's no trade in that session. With the limit entry, that distance is half the range, so ranges up to 24 points can trade. A wider range means too much risk for the 15–20 point targets.
+**Asia (market entry):** steps 1 and 2 are the same on the 20:00–20:30 range, then the bot **buys or sells at the close of the breakout candle**. Strong Asia breakouts rarely come back to the range edge, so a limit there missed the best trades (section 4).
 
-**Market entry instead:** turn off *NY limit entry* or *Asia limit entry* to buy or sell at the close of the breakout candle, as earlier versions did. The stop is then measured from that close.
+**Only the first qualifying breakout of each session counts.** If its stop is more than **12 points** from the entry, there's no trade in that session. With the limit entry, that distance is half the range; at market it's measured from the breakout close.
+
+**Entry type is a setting:** *NY limit entry* (on) and *Asia limit entry* (off). An Asia limit, if switched on, is cancelled at 23:30 (*Asia cancel an unfilled limit at*).
 
 ## 3. Stop, targets and size
 
 - **Stop:** the opening-range midpoint.
-- **Target 1:** +15 points, for half the contracts (rounded up).
-- **Target 2:** +20 points, for the rest. Once +15 is reached, this runner's stop moves to breakeven.
-- **Contracts:** floor($200 ÷ (stop points × $10)), max 10. With only 1 contract there's a single target at +15.
-- **Targets and breakeven** are measured from the entry: the range edge with the limit entry.
+- **Target 1:** +10 points, for half the contracts (rounded up).
+- **Target 2:** +20 points, for the rest. Once target 1 has filled, this runner's stop moves to breakeven.
+- **Contracts:** floor($200 ÷ (stop points × $10)), max 10. With only 1 contract there's a single target at +10.
+- **Targets and breakeven** are measured from the entry: the range edge in New York, the breakout close in Asia.
 - **Time exit:** New York positions still open are closed at **11:30**, and Asia positions at **00:00** (New York time). Both times are settings. New entries still stop at 10:00.
 
 | Stop distance | Contracts | Full win (T1 + T2) | Loss |
 |---|---|---|---|
-| 4 points | 5 (3 + 2) | +$850 | −$200 |
-| 6 points | 3 (2 + 1) | +$500 | −$180 |
-| 8 points | 2 (1 + 1) | +$350 | −$160 |
-| 10 points | 2 (1 + 1) | +$350 | −$200 |
-| 12 points | 1 | +$150 | −$120 |
+| 4 points | 5 (3 + 2) | +$700 | −$200 |
+| 6 points | 3 (2 + 1) | +$400 | −$180 |
+| 8 points | 2 (1 + 1) | +$300 | −$160 |
+| 10 points | 2 (1 + 1) | +$300 | −$200 |
+| 12 points | 1 | +$100 | −$120 |
 
 ## 4. Results on real data
 
 **Data:** MGC 02-26, 1-minute bars, **2–22 Jan 2026**, 15 trading days.
 
 **Fill model:**
-- Entry at the next 5-min open plus 1 tick.
+- Market entries at the next 5-min open plus 1 tick.
+- Limit entries only when price trades through the limit by a tick (NinjaTrader's *fill limit on touch* is off).
 - Stops checked minute by minute, with 1 tick of slippage.
 - $1 commission per contract round trip.
 
 The NinjaScript bot was run through this data, and its New York module matches `tools/backtest_orb.py` trade for trade.
 
 **Default settings:**
-- **New York:** breakout, close at least 0.5 points beyond the range, limit entry at the range edge.
-- **Asia:** the same breakout and limit entry on the 20:00–20:30 range.
-- **Targets:** +15 / +20 points.
-- **Close-out:** New York at 11:30, Asia at 00:00.
-- **Limit fills:** price must trade through the limit by a tick (NinjaTrader's *fill limit on touch* is off).
+- **New York:** breakout close at least 0.5 points beyond the range, limit entry at the range edge, positions closed at 11:30.
+- **Asia:** the same breakout on the 20:00–20:30 range, market entry, positions closed at 00:00.
+- **Targets:** +10 / +20 points, breakeven once target 1 fills.
 
 | Module | Trades | Wins | Losses | Net |
 |---|---|---|---|---|
-| New York | 6 | 3 | 3 | +$387.50 |
-| Asia | 6 | 2 | 4 | +$53 |
-| **Total** | **12** | **5** | **7** | **+$440.50** (profit factor 1.5, worst drop −$472) |
+| New York | 6 | 5 | 1 | +$724.50 |
+| Asia | 8 | 5 | 3 | +$633 |
+| **Total** | **14** | **10** | **4** | **+$1,357.50** (profit factor 3.5, worst drop −$374) |
 
-### New York close-out at 11:30 compared with 10:00
+NinjaTrader's *percent profitable* counts each half of a trade separately: **16 of 24 = 67%** here.
 
-| New York positions closed at | New York trades | Wins | Losses | New York net |
-|---|---|---|---|---|
-| 10:00 (previous) | 6 | 4 | 2 | +$487.50 |
-| **11:30 (default)** | **6** | **3** | **3** | **+$387.50** |
+### How the win rate was raised
 
-Two trades were still open at 10:00:
-- **Tue 13 Jan:** +$91 at 10:00. With more time it fell back to the stop at 10:17: **−$108**.
-- **Fri 16 Jan:** +$50 at 10:00. With more time it reached target 1 at 10:05: **+$149**.
+With the earlier defaults (limit entry in both sessions, target 1 at +15), only 43% of trades were profitable on this data. Two changes raised it:
 
-On this data the extra 90 minutes cost $100. With market entries it cost $50 (+$419 → +$369).
-
-### Limit entry compared with market entry (New York close-out 11:30)
-
-| New York entry | Asia entry | Trades | Wins | Losses | Net |
+| Settings | % profitable (NinjaTrader) | Trades | Wins | Losses | Net |
 |---|---|---|---|---|---|
-| **Limit (default)** | **Limit (default)** | **12** | **5** | **7** | **+$440.50** |
-| Market | Market | 13 | 8 | 5 | +$1,163 |
-| Limit | Market | 14 | 8 | 6 | +$1,181.50 |
-| Market | Limit | 11 | 5 | 6 | +$422 |
+| Limit entry both, target 1 +15 (v3.22) | 43% | 12 | 5 | 7 | +$440.50 |
+| Target 1 +10 only | 48% | 12 | 7 | 5 | +$616.50 |
+| Asia market entry only | 58% | 14 | 8 | 6 | +$1,181.50 |
+| **Asia market entry + target 1 +10 (default)** | **67%** | **14** | **10** | **4** | **+$1,357.50** |
+| Market entry both + target 1 +10 | 64% | 13 | 9 | 4 | +$1,070 |
 
-**New York did a little better with the limit (+$369 → +$387.50).**
-- Every winning breakout came back to the range edge. The better price let two runners reach +20 (Jan 6 and Jan 20, +$348 each).
-- **Wed 21 Jan** added a loser (−$183). Price fell more than 15 points below the range, then came all the way back up, filled the sell limit and hit the stop. At market this breakout was skipped because its stop was too wide.
+- **Asia market entry:** with a limit, the Asia breakouts that came back to fill were mostly the failing ones, while the three best (Jan 1, Jan 5, Jan 19) never came back and were missed. Asia won 2 of 6 with the limit and 5 of 8 at market.
+- **Target 1 at +10:** several trades went 10–14 points in profit and then reversed or ran out of time before +15. Now they bank half. New York won 5 of 6.
+- **New York keeps the limit:** its breakouts came back to the range edge, and the better price helped (+$724.50 with the limit, +$437 at market).
+- **Close-out time:** with these targets every New York trade had finished by 10:00, so closing at 11:30 or 10:00 gave the same result.
+- **0.5-point breakout rule:** removing it drops the result to +$670.
 
-**Asia got much worse with the limit (+$794 → +$53).**
-- Its three best breakouts never came back to the range edge, so the limit was cancelled: Thu 01 Jan (+$275 at market), Mon 05 Jan (+$147) and Mon 19 Jan (+$348).
-- It also added a loser on Wed 14 Jan, a breakout that was skipped at market because its stop was too wide.
-
-This is the usual trade-off: a limit entry gets a better price on breakouts that retest, but misses the strongest ones, which don't come back. Each module has its own *limit entry* setting.
-
-**Cancel rule:** an unfilled limit is cancelled only at its cancel time: 10:00 in New York, 23:30 in Asia (both settings). Moving the Asia cancel from 00:00 to 23:30 changed no January trade: every Asia limit that filled did so by 22:00. Version 3.18 also cancelled a limit once price reached +15 without a retest. That avoided the Jan 21 loss and made +$723 in total.
-
-### Targets compared (market entries, New York closed at 10:00)
-
-| Targets | New York | Asia | Total |
-|---|---|---|---|
-| +10 / +15 (previous) | +$540 | +$598 | +$1,138 |
-| **+15 / +20 (default)** | **+$419** | **+$794** | **+$1,213** |
-
-Bigger targets helped **Asia**, which has until 00:00 for price to travel. They hurt **New York**, where everything must close at 10:00:
-- **Jan 13 and Jan 16:** the trades closed at 10:00 for +$78 and +$35 instead of reaching target 1.
-- **Jan 20:** reached +15, but the runner came back to breakeven instead of reaching +20.
-
-The New York and Asia targets are separate settings if you want them to differ.
-
-### How losing trades were reduced (measured with the earlier +10 / +15 targets)
-
-The losing trades shared one trait: **the breakout candle only just closed outside the range**. Losers closed a median of 0.45 points beyond it; winners closed 1.25 points beyond. So a breakout now has to **close at least 0.5 points beyond the range**. Weaker closes are ignored, and the bot keeps watching.
-
-| Settings tested | Trades | Wins | Losses | Net |
-|---|---|---|---|---|
-| No minimum (v3.4) | 14 | 8 | 6 | +$548.50 |
-| **Close ≥ 0.5 points beyond (default)** | **13** | **9** | **4** | **+$1,138** |
-| Close ≥ 1.0 point beyond | 12 | 8 | 4 | +$865 |
-| Skip Monday-evening Asia too | 11 | 7 | 4 | +$711.50 |
-| 0.5 points + skip Monday-evening Asia | 10 | 7 | 3 | +$906 |
+**Breakeven fix (v3.23):** the runner's stop now moves to breakeven only after target 1 has actually filled. Before, a limit entry could move it early because the 5-minute candle had already touched +10 before the order filled.
 
 ### New York trades
 
@@ -186,13 +149,13 @@ The losing trades shared one trait: **the breakout candle only just closed outsi
 
 | Day | Setup | Contracts | Exit | Result |
 |---|---|---|---|---|
-| Tue 06 Jan | BUY limit 4479.4 | 2 | T1 + T2 | +$348 |
+| Tue 06 Jan | BUY limit 4479.4 | 2 | T1 + T2 | +$298 |
 | Thu 08 Jan | SELL limit 4433.8 | 3 | stop | −$166.50 |
-| Tue 13 Jan | BUY limit 4629.4 | 1 | stop (10:17) | −$108 |
+| Tue 13 Jan | BUY limit 4629.4 | 1 | TP | +$99 |
 | Wed 14 Jan | SELL limit 4631.6 | – | cancelled at 10:00 (not filled) | – |
-| Fri 16 Jan | BUY limit 4606.2 | 1 | T1 (10:05) | +$149 |
-| Tue 20 Jan | BUY limit 4736.6 | 2 | T1 + T2 | +$348 |
-| Wed 21 Jan | SELL limit 4864.2 | 2 | stop | −$183 |
+| Fri 16 Jan | BUY limit 4606.2 | 1 | TP | +$99 |
+| Tue 20 Jan | BUY limit 4736.6 | 2 | T1 + T2 | +$298 |
+| Wed 21 Jan | SELL limit 4864.2 | 2 | T1 + breakeven | +$97 |
 
 ### Asia trades
 
@@ -200,20 +163,19 @@ New York time. Monday-evening sessions belong to Tuesday's trading day.
 
 | Session (evening of) | Setup | Contracts | Exit | Result |
 |---|---|---|---|---|
-| Thu 01 Jan | BUY limit 4369.3 | – | cancelled at 23:30 (not filled) | – |
-| Mon 05 Jan | BUY limit 4454.8 | – | cancelled at 23:30 (not filled) | – |
-| Wed 07 Jan | SELL limit 4452.6 | 2 | 00:00 exit | +$250 |
-| Thu 08 Jan | BUY limit 4475.4 | 2 | 00:00 exit | −$44 |
-| Mon 12 Jan | SELL limit 4590.0 | 2 | stop | −$150 |
-| Tue 13 Jan | BUY limit 4626.2 | 3 | 00:00 exit | +$309 |
-| Wed 14 Jan | SELL limit 4601.3 | 1 | stop | −$106.50 |
-| Thu 15 Jan | SELL limit 4597.9 | 3 | stop | −$205.50 |
-| Mon 19 Jan | BUY limit 4679.4 | – | cancelled at 23:30 (not filled) | – |
+| Thu 01 Jan | BUY | 2 | T1 + 00:00 exit | +$225 |
+| Mon 05 Jan | BUY | 1 | TP | +$97 |
+| Wed 07 Jan | SELL | 2 | T1 + 00:00 exit | +$207 |
+| Thu 08 Jan | BUY | 2 | 00:00 exit | −$94 |
+| Mon 12 Jan | SELL | 1 | stop | −$113 |
+| Tue 13 Jan | BUY | 2 | T1 + 00:00 exit | +$192 |
+| Thu 15 Jan | SELL | 2 | stop | −$179 |
+| Mon 19 Jan | BUY | 2 | T1 + T2 | +$298 |
 
 **Read this before trading:**
 
-- **12 trades in 3 weeks proves nothing.** The 0.5-point rule, the 15/20 targets and the entry type were chosen after looking at this data, so they will look better here than on new months.
-- **January 2026 was a strong rally** (gold +14%). Most of the profit came from buys; sells lost money overall.
+- **14 trades in 3 weeks proves nothing.** The 0.5-point rule, the 10/20 targets and the entry types were chosen after looking at this data, so they will look better here than on new months.
+- **January 2026 was a strong rally** (gold +14%). Most of the profit came from buys.
 - **Test on more months** (section 6) before trusting the pace this sample suggests.
 
 ## 5. Install
@@ -223,8 +185,8 @@ New York time. Monday-evening sessions belong to Tuesday's trading day.
 3. Open a chart of the **MGC front month**, **5 Minute**, with an **ETH / 24-hour** trading-hours template.
 4. Add the strategy **MGCOpeningRangeBreakout**. Check these settings:
    - **Sessions:** Asia (20:00–00:00), London, New York (07:00–10:00) and London Close. Session box opacity 30%, outline width 1, label text size 9.
-   - **New York module:** on, range 08:20–08:50, max stop 12 points, targets 15 and 20 points, limit entry on, cancel an unfilled limit at 10:00, close all positions at 11:30.
-   - **Asia module:** on, range 20:00–20:30, max stop 12 points, targets 15 and 20 points, limit entry on, cancel an unfilled limit at 23:30, close all positions at 00:00.
+   - **New York module:** on, range 08:20–08:50, max stop 12 points, targets 10 and 20 points, limit entry on, cancel an unfilled limit at 10:00, close all positions at 11:30.
+   - **Asia module:** on, range 20:00–20:30, max stop 12 points, targets 10 and 20 points, limit entry **off** (market entry), close all positions at 00:00.
    - **Risk and filters:** VWAP filter on, minimum breakout close 0.5 points, $200 per trade, max 10 contracts, *No trades on Monday's trading day* on (*Also skip Monday-evening Asia* off).
    - **Visuals:** opening range boxes on, opacity 10%, outline width 1. Entry, SL and TP lines on, width 1.
 5. Run it on a **Sim** account first. The status panel (top right) shows the session times, the range, VWAP and today's decision. The Output window logs every breakout, including skipped ones and why, and when each limit order fills or is cancelled.
