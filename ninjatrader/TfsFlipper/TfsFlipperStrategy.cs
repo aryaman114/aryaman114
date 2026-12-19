@@ -259,6 +259,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private int lastStructureBreak;         // +1 last M15 break was above a swing high, -1 below a swing low
         private double m15SwingHigh = double.NaN, m15SwingLow = double.NaN;
         private bool m15HighBroken, m15LowBroken;
+        private DateTime m15SwingHighTime, m15SwingLowTime;
         private int smtBip = -1;
 
         private readonly List<Zone> zones = new List<Zone>();
@@ -394,6 +395,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 // 9. Display
                 ShowDrawings = true;
+                ShowDealingRange = true;
+                DealingRangeOpacity = 10;
                 BoxOpacity = 30;
                 StatusTextSize = 10;
                 LabelTextSize = 9;
@@ -485,7 +488,37 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RunSetup(ny, entrySignal, bullTriggers, bearTriggers);
 
             if (ShowDrawings && (State == State.Realtime || CurrentBar >= Bars.Count - 2))
+            {
                 DrawStatus();
+                if (ShowDealingRange)
+                    DrawDealingRange();
+            }
+        }
+
+        /// <summary>
+        /// The M15 dealing range (PDF p.11): latest M15 swing high to latest M15 swing low,
+        /// EQ 0.5 in the middle, premium above it and discount below it. Redrawn each bar.
+        /// </summary>
+        private void DrawDealingRange()
+        {
+            if (double.IsNaN(m15SwingHigh) || double.IsNaN(m15SwingLow))
+                return;
+            double top = Math.Max(m15SwingHigh, m15SwingLow);
+            double bottom = Math.Min(m15SwingHigh, m15SwingLow);
+            double eq = (top + bottom) / 2.0;
+            DateTime start = m15SwingHighTime < m15SwingLowTime ? m15SwingHighTime : m15SwingLowTime;
+            int from = BarsAgoOf(start, 1000);
+
+            Draw.Rectangle(this, "tfsDrPrem", false, from, top, 0, eq, Brushes.Transparent, Brushes.IndianRed, DealingRangeOpacity);
+            Draw.Rectangle(this, "tfsDrDisc", false, from, eq, 0, bottom, Brushes.Transparent, Brushes.SeaGreen, DealingRangeOpacity);
+            Draw.Line(this, "tfsDrHi", false, from, top, 0, top, Brushes.Silver, DashStyleHelper.Dash, 1);
+            Draw.Line(this, "tfsDrEq", false, from, eq, 0, eq, Brushes.Silver, DashStyleHelper.Dot, 1);
+            Draw.Line(this, "tfsDrLo", false, from, bottom, 0, bottom, Brushes.Silver, DashStyleHelper.Dash, 1);
+            DrawLabel("tfsDrHiTx", "Dealing range high", from, top, 1, Brushes.Silver);
+            DrawLabel("tfsDrEqTx", "EQ 0.5", from, eq, 1, Brushes.Silver);
+            DrawLabel("tfsDrLoTx", "Dealing range low", from, bottom, -1, Brushes.Silver);
+            DrawLabel("tfsDrPremTx", "Premium", from, (top + eq) / 2.0, 0, Brushes.IndianRed);
+            DrawLabel("tfsDrDiscTx", "Discount", from, (eq + bottom) / 2.0, 0, Brushes.SeaGreen);
         }
 
         /// <summary>Day / week / month rollover, opening gaps, daily and hourly opens.</summary>
@@ -1385,12 +1418,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (isHigh)
                 {
                     AddPool(hS, 1, label + " swing high", true);
-                    if (s == M15) { m15SwingHigh = hS; m15HighBroken = false; }
+                    if (s == M15) { m15SwingHigh = hS; m15SwingHighTime = Times[s][S]; m15HighBroken = false; }
                 }
                 if (isLow)
                 {
                     AddPool(lS, -1, label + " swing low", true);
-                    if (s == M15) { m15SwingLow = lS; m15LowBroken = false; }
+                    if (s == M15) { m15SwingLow = lS; m15SwingLowTime = Times[s][S]; m15LowBroken = false; }
                 }
             }
         }
@@ -1857,6 +1890,13 @@ namespace NinjaTrader.NinjaScript.Strategies
         // ---------- 9. Display ----------
         [Display(Name = "Show drawings", Order = 1, GroupName = "9. Display")]
         public bool ShowDrawings { get; set; }
+
+        [Display(Name = "Show dealing range", Description = "M15 dealing range: high, EQ 0.5, low, premium (red) and discount (green) shading.", Order = 6, GroupName = "9. Display")]
+        public bool ShowDealingRange { get; set; }
+
+        [Range(0, 100)]
+        [Display(Name = "Dealing range shading opacity (%)", Order = 7, GroupName = "9. Display")]
+        public int DealingRangeOpacity { get; set; }
 
         [Range(0, 100)]
         [Display(Name = "Note and label box opacity (%)", Description = "Status note box: green = bullish order flow, red = bearish, grey = neutral. Label boxes use the label's colour. No border.", Order = 2, GroupName = "9. Display")]
