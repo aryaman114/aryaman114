@@ -8,7 +8,7 @@ An intraday bot for **Micro Gold futures (MGC)** on **prop-firm accounts**. It m
 | Chart | 5-minute, **ETH / 24-hour** trading hours |
 | Trading windows | **New York 07:00–10:00** and **Asia 20:00–00:00** (New York time). **No trades on Monday's trading day** (Sunday 18:00 – Monday 17:00) |
 | Setup | First 5-min close at least 0.5 points outside the opening range, on the correct side of VWAP. **New York:** 08:20–08:50 range. **Asia:** 20:00–20:30 range (breakout only) |
-| Entry | **Limit order at the range high (buy) or range low (sell)** after the breakout. Cancelled if price reaches +15 before the retest, or at the session end. Each module can enter at market instead |
+| Entry | **Limit order at the range high (buy) or range low (sell)** after the breakout. If it hasn't filled by the session end, it's cancelled. Each module can enter at market instead |
 | Stop | Opening-range midpoint. The session is skipped if the stop is more than 12 points from the entry |
 | Targets | **Half off at +15 points, the rest at +20 points** (New York and Asia); the runner's stop moves to breakeven after +15 |
 | Size | $200 risk per trade, in whole contracts (max 10) |
@@ -58,14 +58,14 @@ The bot places orders **only in the New York and Asia sessions**. London and Lon
 1. A 5-minute candle **closes at least 0.5 points above the range high**, between 08:50 and 10:00. A weaker close is ignored, and the bot keeps watching.
 2. That close is **above the session VWAP** (VWAP starts at the 18:00 session open).
 3. Place a **buy limit at the range high**. It's re-sent every 5-minute bar until it fills.
-4. The limit is **cancelled** if price reaches +15 points above the range high before coming back to it, or at the session end (10:00).
+4. If the limit hasn't filled by the session end (10:00), it's **cancelled**.
 
 ### SELL
 
 1. A 5-minute candle **closes at least 0.5 points below the range low**, between 08:50 and 10:00. A weaker close is ignored, and the bot keeps watching.
 2. That close is **below the session VWAP**.
 3. Place a **sell limit at the range low**. It's re-sent every 5-minute bar until it fills.
-4. The limit is **cancelled** if price reaches +15 points below the range low before coming back to it, or at the session end.
+4. If the limit hasn't filled by the session end, it's **cancelled**.
 
 **Only the first qualifying breakout of each session counts.** If its stop is more than **12 points** from the entry, there's no trade in that session. With the limit entry, that distance is half the range, so ranges up to 24 points can trade. A wider range means too much risk for the 15–20 point targets.
 
@@ -107,24 +107,30 @@ The NinjaScript bot was run through this data, and its New York module matches `
 
 | Module | Trades | Wins | Losses | Net |
 |---|---|---|---|---|
-| New York | 5 | 4 | 1 | +$670 |
+| New York | 6 | 4 | 2 | +$487.50 |
 | Asia | 6 | 2 | 4 | +$53 |
-| **Total** | **11** | **6** | **5** | **+$723** (profit factor 2.1, worst drop −$360) |
+| **Total** | **12** | **6** | **6** | **+$540.50** (profit factor 1.6, worst drop −$360) |
 
 ### Limit entry compared with market entry
 
 | New York entry | Asia entry | Trades | Wins | Losses | Net |
 |---|---|---|---|---|---|
-| **Limit (default)** | **Limit (default)** | **11** | **6** | **5** | **+$723** |
+| **Limit (default)** | **Limit (default)** | **12** | **6** | **6** | **+$540.50** |
 | Market | Market | 13 | 9 | 4 | +$1,213 |
-| Limit | Market | 13 | 9 | 4 | +$1,464 |
+| Limit | Market | 14 | 9 | 5 | +$1,281.50 |
 | Market | Limit | 11 | 6 | 5 | +$472 |
 
-**New York got better with the limit (+$419 → +$670).** Every breakout came back to the range edge, and the better price let two runners reach +20 (Jan 6 and Jan 20, +$348 each).
+**New York got a little better with the limit (+$419 → +$487.50).**
+- Every winning breakout came back to the range edge. The better price let two runners reach +20 (Jan 6 and Jan 20, +$348 each).
+- **Wed 21 Jan** added a loser (−$183). Price fell more than 15 points below the range, then came all the way back up, filled the sell limit and hit the stop. At market this breakout was skipped because its stop was too wide.
 
-**Asia got worse with the limit (+$794 → +$53).** Its three best breakouts never came back to the range edge, so the limit was cancelled: Thu 01 Jan (+$275 at market), Mon 05 Jan (+$147) and Mon 19 Jan (+$348). It also added a loser on Wed 14 Jan, a breakout that was skipped at market because its stop was too wide.
+**Asia got much worse with the limit (+$794 → +$53).**
+- Its three best breakouts never came back to the range edge before 00:00, so the limit was cancelled: Thu 01 Jan (+$275 at market), Mon 05 Jan (+$147) and Mon 19 Jan (+$348).
+- It also added a loser on Wed 14 Jan, a breakout that was skipped at market because its stop was too wide.
 
 This is the usual trade-off: a limit entry gets a better price on breakouts that retest, but misses the strongest ones, which don't come back. Each module has its own *limit entry* setting.
+
+**Cancel rule:** an unfilled limit is cancelled only at the session end. Version 3.18 also cancelled it once price reached +15 without a retest. That avoided the Jan 21 loss and made +$723 in total.
 
 ### Targets compared (same market entries)
 
@@ -162,10 +168,10 @@ The losing trades shared one trait: **the breakout candle only just closed outsi
 | Tue 06 Jan | BUY limit 4479.4 | 2 | T1 + T2 | +$348 |
 | Thu 08 Jan | SELL limit 4433.8 | 3 | stop | −$166.50 |
 | Tue 13 Jan | BUY limit 4629.4 | 1 | 10:00 exit | +$91 |
-| Wed 14 Jan | SELL limit 4631.6 | – | cancelled: +15 reached before the retest | – |
+| Wed 14 Jan | SELL limit 4631.6 | – | cancelled at 10:00 (not filled) | – |
 | Fri 16 Jan | BUY limit 4606.2 | 1 | 10:00 exit | +$50 |
 | Tue 20 Jan | BUY limit 4736.6 | 2 | T1 + T2 | +$348 |
-| Wed 21 Jan | SELL limit 4864.2 | – | cancelled: +15 reached before the retest | – |
+| Wed 21 Jan | SELL limit 4864.2 | 2 | stop | −$183 |
 
 ### Asia trades
 
@@ -173,19 +179,19 @@ New York time. Monday-evening sessions belong to Tuesday's trading day.
 
 | Session (evening of) | Setup | Contracts | Exit | Result |
 |---|---|---|---|---|
-| Thu 01 Jan | BUY limit 4369.3 | – | cancelled: +15 reached before the retest | – |
-| Mon 05 Jan | BUY limit 4454.8 | – | cancelled: +15 reached before the retest | – |
+| Thu 01 Jan | BUY limit 4369.3 | – | cancelled at 00:00 (not filled) | – |
+| Mon 05 Jan | BUY limit 4454.8 | – | cancelled at 00:00 (not filled) | – |
 | Wed 07 Jan | SELL limit 4452.6 | 2 | 00:00 exit | +$250 |
 | Thu 08 Jan | BUY limit 4475.4 | 2 | 00:00 exit | −$44 |
 | Mon 12 Jan | SELL limit 4590.0 | 2 | stop | −$150 |
 | Tue 13 Jan | BUY limit 4626.2 | 3 | 00:00 exit | +$309 |
 | Wed 14 Jan | SELL limit 4601.3 | 1 | stop | −$106.50 |
 | Thu 15 Jan | SELL limit 4597.9 | 3 | stop | −$205.50 |
-| Mon 19 Jan | BUY limit 4679.4 | – | cancelled: +15 reached before the retest | – |
+| Mon 19 Jan | BUY limit 4679.4 | – | cancelled at 00:00 (not filled) | – |
 
 **Read this before trading:**
 
-- **11 trades in 3 weeks proves nothing.** The 0.5-point rule, the 15/20 targets and the entry type were chosen after looking at this data, so they will look better here than on new months.
+- **12 trades in 3 weeks proves nothing.** The 0.5-point rule, the 15/20 targets and the entry type were chosen after looking at this data, so they will look better here than on new months.
 - **January 2026 was a strong rally** (gold +14%). Most of the profit came from buys; sells lost money overall.
 - **Test on more months** (section 6) before trusting the pace this sample suggests.
 

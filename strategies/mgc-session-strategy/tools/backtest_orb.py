@@ -13,8 +13,7 @@ Same rules and fill model as the NinjaScript strategy:
   * Opening range 08:20-08:50. First 5-min close at least 0.5 points outside it, on the right side of VWAP
     (08:50 to the New York session end, 10:00) is the day's only signal.
   * Entry: a limit order at the broken range edge (buy at the range high, sell at the range low),
-    working from the next bar until price trades through it (filled), target 1 is reached first,
-    or 10:00 (cancelled). With limit_entry=False: at market, the next bar open + 1 tick.
+    working from the next bar until price trades through it (filled) or 10:00 (cancelled). With limit_entry=False: at market, the next bar open + 1 tick.
   * Skipped if the stop (range midpoint) is more than 12 points from the entry, or on Mondays.
   * Size = floor($200 / (stop distance x $10)), max 10. Half off at +15 points, rest at
     +20 with breakeven after +15 (from the limit price, or the signal close at market).
@@ -86,8 +85,6 @@ def fill_limit(m5, m1, i, side, px):
         for k, (o, h, lo) in enumerate(m1[bar.et]):
             if (side == 1 and lo < px - 1e-9) or (side == -1 and h > px + 1e-9):   # traded through
                 return (j, k, min(px, o) if side == 1 else max(px, o)), None
-        if (side == 1 and bar.h >= px + P['t1']) or (side == -1 and bar.l <= px - P['t1']):
-            return None, 'target 1 reached before the retest'
         j += 1
     return None, 'end of data'
 

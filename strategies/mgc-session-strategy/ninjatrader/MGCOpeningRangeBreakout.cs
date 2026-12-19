@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.18)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.19)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -19,9 +19,9 @@
 //        ABOVE the range high AND above the session VWAP  ->  BUY LIMIT at the range high.
 //  SELL: the first 5-min candle after the range that CLOSES AT LEAST 0.5 POINTS
 //        BELOW the range low AND below the session VWAP   ->  SELL LIMIT at the range low.
-//  The limit is re-sent every bar until it fills, and cancelled if price reaches
-//  target 1 before the retest or at the session end. Each module has a setting to
-//  enter at market (the breakout close) instead.
+//  The limit is re-sent every bar until it fills; if it hasn't filled by the session
+//  end it is cancelled. Each module has a setting to enter at market (the breakout
+//  close) instead.
 //  Weaker closes (a marginal poke through the range) are ignored and the bot keeps
 //  watching: on the Jan 2026 data this cut losing trades from 6 to 4.
 //  Only the first qualifying breakout of each module counts each day. If its stop
@@ -395,7 +395,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 bool pendAsia = pendSetup == asiaSetup;
                 int sStart = pendAsia ? AsiaStart : NYStart, sEnd = pendAsia ? AsiaEnd : NYEnd;
-                double tgt1 = ePrice + eDir * tT1;
                 string cancel = null;
                 if (Position.MarketPosition != MarketPosition.Flat || SystemPerformance.AllTrades.Count > pendTrades)
                 {
@@ -403,8 +402,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                     Print(barCloseEt.ToString("yyyy-MM-dd HH:mm") + " ET  " + pendSetup.Note);
                     pendSetup = null;
                 }
-                else if (eDir == 1 ? High[0] >= tgt1 : Low[0] <= tgt1)
-                    cancel = "target 1 reached before the retest";
                 else if (!InWindow(closeHm, sStart, sEnd))
                     cancel = "session end";
                 else
