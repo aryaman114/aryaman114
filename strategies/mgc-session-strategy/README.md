@@ -15,10 +15,53 @@ An intraday plan for **Micro Gold futures (MGC)** traded on **prop-firm accounts
 | Daily rules | Max 2 trades. Stop after 1 win, or after 2 losses |
 | Risk per trade | **$200 total** (one 100K account, or two 50K accounts copy-traded at $100 each) |
 
+> **Update, Dec 2026: v1 lost money. Don't trade it.** In a NinjaTrader backtest on MGC from 1 Jan to 18 Dec 2026, v1 (Sweep & Reclaim / Break & Retest, sections 1–14 below) took about 112 trades and won only about 26% of them, with a profit factor below 1. A 2R target needs at least 34% winners to break even. Its fixed $2–$10 stops were too tight for gold's current volatility, and it traded both directions without a daily direction.
+>
+> **v2, `ninjatrader/MGCSessionBias.cs`**, is described in the next section. It is **not backtested yet**.
+
+## v2: Session Bias (Asia → London → New York → London Close)
+
+These are the four killzone sessions of a typical session indicator. Every time is an input, so type in your indicator's exact times if they differ.
+
+| Session (New York time) | What it does |
+|---|---|
+| **Asia** 20:00 – 00:00 | Marks the Asia high and low (where the stops sit) |
+| **London** 02:00 – 05:00 | Decides the day's **bias** (direction) |
+| **New York** 07:00 – 10:00 | Entry window: trade **only with the bias** |
+| **London Close** 10:00 – 12:00 | No new trades. Anything still open is closed at 12:00 |
+
+**Bias** (checked when London ends):
+
+| Bias | "Judas" type | "Continuation" type |
+|---|---|---|
+| **LONG** | London swept below the Asia low, then closed back above it | London closed above the Asia high |
+| **SHORT** | London swept above the Asia high, then closed back below it | London closed below the Asia low |
+| **No trade** | London swept both sides, or nothing happened | |
+
+**Entry (New York window):**
+
+- **Long:** price pulls back to the **London midpoint** or lower. Then a 5-min candle closes **green, above the previous candle's high**. Buy at the close.
+- **Short:** price rallies to the London midpoint or higher. Then a 5-min candle closes **red, below the previous candle's low**. Sell at the close.
+- If price breaks the London low before a long entry (or the London high before a short entry), the bias is cancelled for the day.
+
+**Stop:** beyond the pullback extreme plus 0.2 ATR(14). It is at least **1 ATR**, and the trade is skipped if the stop is wider than **3 ATR**. This replaces v1's fixed $2 minimum, which gold's normal noise kept hitting.
+
+**Target:** 2R. **Limits:** 1 trade a day. **Size:** whole contracts from the risk per trade ($200 by default).
+
+**How to test v2 without fooling yourself:**
+
+1. In Strategy Analyzer, backtest **1 Jan – 30 Sep 2026 only**, with the default settings. In the **Trades** tab, check the results for each signal name: `L-Judas`, `L-Cont`, `S-Judas`, `S-Cont`.
+2. If one bias type loses, turn it off with **Bias model** (*JudasOnly* or *ContinuationOnly*). You can also try the New York window at **0830–1100**. Change only one thing at a time.
+3. Run the version you chose **once** on **1 Oct – 18 Dec 2026**, data it has never seen. If it doesn't hold up there, it doesn't work. Don't keep tuning until it looks good.
+4. Pass mark: at least 40 trades, a win rate of 38% or more at 2R (profit factor ≥ 1.3 after costs), and a profitable result on the unseen months.
+
+---
+
 Files:
 
 - `mgc_session_strategy.pine`: TradingView strategy (session boxes + levels + both setups + risk rules + alerts)
-- `ninjatrader/MGCSessionLiquidity.cs`: NinjaTrader 8 strategy with the same rules
+- `ninjatrader/MGCSessionLiquidity.cs`: NinjaTrader 8 strategy with the same rules (v1, lost in the 2026 backtest)
+- `ninjatrader/MGCSessionBias.cs`: **v2**, NinjaTrader 8 Asia / London / New York / London Close session-bias strategy
 - `tools/monte_carlo.py`: monthly-income and drawdown calculator; plug in your own backtest win rate
 - `images/mgc_entry_setups.png`: annotated picture of all four entries (drawn by `tools/draw_entries.py`)
 
