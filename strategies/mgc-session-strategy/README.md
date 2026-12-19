@@ -26,7 +26,7 @@ Files:
 
 ## 1. Session indicator
 
-The bot draws each session as a labelled box with its start and end time, for example `NEW YORK 07:00-10:00`. The boxes have a 30% fill opacity and a 1-pixel outline. The opening-range boxes have a 10% fill opacity and a 1-pixel outline. All the times, opacities and outline widths are settings, so you can match your own indicator.
+The bot draws each session as a labelled box with its start and end time, for example `NEW YORK 07:00-10:00`. The boxes have a 30% fill opacity and a 1-pixel outline, and the labels use text size 9. The opening-range boxes have a 10% fill opacity and a 1-pixel outline. All the times, opacities, outline widths and the text size are settings, so you can match your own indicator.
 
 | Session | New York time | India (IST), winter | India (IST), summer* |
 |---|---|---|---|
@@ -170,7 +170,7 @@ New York time. Monday-evening sessions belong to Tuesday's trading day.
 2. In NinjaTrader, open the **NinjaScript Editor** and press **F5** to compile.
 3. Open a chart of the **MGC front month**, **5 Minute**, with an **ETH / 24-hour** trading-hours template.
 4. Add the strategy **MGCOpeningRangeBreakout**. Check these settings:
-   - **Sessions:** Asia (20:00–00:00), London, New York (07:00–10:00) and London Close. Session box opacity 30%, outline width 1.
+   - **Sessions:** Asia (20:00–00:00), London, New York (07:00–10:00) and London Close. Session box opacity 30%, outline width 1, label text size 9.
    - **New York module:** on, range 08:20–08:50, max stop 12 points, targets 15 and 20 points.
    - **Asia module:** on, range 20:00–20:30, max stop 12 points, targets 15 and 20 points.
    - **Risk and filters:** VWAP filter on, minimum breakout close 0.5 points, $200 per trade, max 10 contracts, *No trades on Monday's trading day* on (*Also skip Monday-evening Asia* off).

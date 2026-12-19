@@ -1,12 +1,12 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.13)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.14)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
 //  SESSION INDICATOR (New York time, each start/end is a setting):
 //    ASIA 20:00-00:00   LONDON 02:00-05:00   NEW YORK 07:00-10:00   LC 10:00-12:00
 //    Each session is drawn as a box labelled with its name, start and end time
-//    (fill opacity 30%, outline width 1; both are settings).
+//    (fill opacity 30%, outline width 1, label text size 9; all are settings).
 //    Opening-range boxes: fill opacity 10%, outline width 1 (also settings).
 //
 //  TWO ENTRY MODULES, the same rules in two sessions (each can be switched off):
@@ -92,6 +92,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         private TimeZoneInfo etZone;
+        private SimpleFont sessionFont;         // font of the session labels
         private readonly SessionBox asia = new SessionBox(), london = new SessionBox(), ny = new SessionBox(), lc = new SessionBox();
         private readonly RangeSetup nySetup = new RangeSetup { Name = "NY", Tag = "ORB" };
         private readonly RangeSetup asiaSetup = new RangeSetup { Name = "ASIA", Tag = "ASIA" };
@@ -132,7 +133,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 LondonStart = 200; LondonEnd = 500;
                 NYStart = 700; NYEnd = 1000;
                 LCStart = 1000; LCEnd = 1200;
-                DrawSessions = true; SessionBoxOpacity = 30; SessionBoxWidth = 1;
+                DrawSessions = true; SessionBoxOpacity = 30; SessionBoxWidth = 1; SessionTextSize = 9;
 
                 UseNYModule = true; RangeStart = 820; RangeEnd = 850;
                 MaxStopPoints = 12; Target1Points = 15; Target2Points = 20;
@@ -159,6 +160,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     etZone = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
                 }
+                sessionFont = new SimpleFont("Arial", SessionTextSize);
             }
         }
 
@@ -199,7 +201,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                         CurrentBar - s.StartBar, s.H, 0, s.L, brush, brush, SessionBoxOpacity);
                     if (box != null && box.OutlineStroke != null)
                         box.OutlineStroke.Width = SessionBoxWidth;
-                    Draw.Text(this, name + "Lbl" + s.StartBar, name + "  " + Clock(start) + "-" + Clock(end), CurrentBar - s.StartBar, s.H + 8 * TickSize, brush);
+                    Draw.Text(this, name + "Lbl" + s.StartBar, false, name + "  " + Clock(start) + "-" + Clock(end),
+                        CurrentBar - s.StartBar, s.H + 8 * TickSize, 0, brush, sessionFont,
+                        TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
                 }
             }
             s.PrevIn = inSess;
@@ -471,6 +475,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(1, 10)]
         [Display(Name = "Session box outline width", Order = 11, GroupName = "1. Sessions (New York time)")]
         public int SessionBoxWidth { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(6, 30)]
+        [Display(Name = "Session label text size", Order = 12, GroupName = "1. Sessions (New York time)")]
+        public int SessionTextSize { get; set; }
 
         // 2. New York entry module
         [NinjaScriptProperty]
