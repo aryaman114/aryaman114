@@ -293,6 +293,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private int drawId;
         private Brush statusTextBrush;
         private readonly SimpleFont statusFont = new SimpleFont("Arial", 12);
+        private readonly SimpleFont labelFont = new SimpleFont("Arial", 11);
 
         #endregion
 
@@ -393,7 +394,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 // 9. Display
                 ShowDrawings = true;
-                StatusBoxOpacity = 30;
+                BoxOpacity = 30;
                 LogToOutput  = false;
             }
             else if (State == State.Configure)
@@ -409,7 +410,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             else if (State == State.Historical)
             {
-                // status text in the chart's own text colour (readable on dark and light charts)
+                // note and label text in the chart's own text colour (readable on dark and light charts)
                 if (ChartControl != null)
                     statusTextBrush = ChartControl.Properties.ChartText;
             }
@@ -1073,14 +1074,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (t.IsZone)
                 {
                     Draw.Rectangle(this, "tfsIrl" + id, false, from, t.Top, 0, t.Bottom, side, side, 15);
-                    Draw.Text(this, "tfsIrlTx" + id, t.Text.Replace("tapped ", ""), from, d > 0 ? t.Bottom - 3 * tick : t.Top + 3 * tick, side);
+                    DrawLabel("tfsIrlTx" + id, t.Text.Replace("tapped ", ""), from, d > 0 ? t.Bottom : t.Top, -d, side);
                 }
                 else
                 {
                     int arm = Math.Min(CurrentBar - setup.ArmBar, CurrentBar);
                     from = Math.Max(from, arm);
                     Draw.Line(this, "tfsLiq" + id, false, Math.Min(from + 30, CurrentBar), t.Top, arm, t.Top, side, DashStyleHelper.Dot, 2);
-                    Draw.Text(this, "tfsLiqTx" + id, t.Text, Math.Min(from + 15, CurrentBar), d > 0 ? t.Top - 3 * tick : t.Top + 3 * tick, side);
+                    DrawLabel("tfsLiqTx" + id, t.Text, Math.Min(from + 15, CurrentBar), t.Top, -d, side);
                 }
             }
 
@@ -1089,20 +1090,20 @@ namespace NinjaTrader.NinjaScript.Strategies
                 int a = Math.Min(CurrentBar - setup.CisdRunStart, CurrentBar);
                 int b = CurrentBar - setup.CisdBar;
                 Draw.Line(this, "tfsCisd" + id, false, a, setup.CisdLevel, b, setup.CisdLevel, Brushes.Violet, DashStyleHelper.Solid, 2);
-                Draw.Text(this, "tfsCisdTx" + id, "CISD", a, setup.CisdLevel + d * 3 * tick, Brushes.Violet);
+                DrawLabel("tfsCisdTx" + id, "CISD", a, setup.CisdLevel, d, Brushes.Violet);
             }
 
             if (modelInversion && setup.Ifvg != null)
             {
                 int a = Math.Min(CurrentBar - setup.Ifvg.CreatedBar + 2, CurrentBar);
                 Draw.Rectangle(this, "tfsIfvg" + id, false, a, setup.Ifvg.Top, 0, setup.Ifvg.Bottom, Brushes.Gold, Brushes.Gold, 25);
-                Draw.Text(this, "tfsIfvgTx" + id, "IFVG", a, d > 0 ? setup.Ifvg.Bottom - 3 * tick : setup.Ifvg.Top + 3 * tick, Brushes.Gold);
+                DrawLabel("tfsIfvgTx" + id, "IFVG", a, d > 0 ? setup.Ifvg.Bottom : setup.Ifvg.Top, -d, Brushes.Gold);
             }
             if (modelBreaker && setup.BreakerIdx >= 0)
             {
                 int a = Math.Min(CurrentBar - setup.BreakerIdx, CurrentBar);
                 Draw.Rectangle(this, "tfsBrk" + id, false, a, setup.BreakerTop, 0, setup.BreakerBottom, Brushes.Silver, Brushes.Silver, 25);
-                Draw.Text(this, "tfsBrkTx" + id, "Breaker", a, d > 0 ? setup.BreakerBottom - 3 * tick : setup.BreakerTop + 3 * tick, Brushes.Silver);
+                DrawLabel("tfsBrkTx" + id, "Breaker", a, d > 0 ? setup.BreakerBottom : setup.BreakerTop, -d, Brushes.Silver);
             }
 
             if (d > 0) Draw.ArrowUp(this, "tfsSig" + id, false, 0, Low[0] - 3 * tick, Brushes.LimeGreen);
@@ -1122,10 +1123,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             Draw.Line(this, "tfsEn" + id, false, a, plan.Entry, 0, plan.Entry, Brushes.Gold, DashStyleHelper.Solid, 2);
             Draw.Line(this, "tfsSl" + id, false, a, plan.Stop, 0, plan.Stop, Brushes.Red, DashStyleHelper.Dash, 2);
             Draw.Line(this, "tfsTp" + id, false, a, plan.Target, 0, plan.Target, Brushes.LimeGreen, DashStyleHelper.Dash, 2);
-            Draw.Text(this, "tfsEnTx" + id, "Entry: " + plan.Model, a, plan.Entry + plan.Dir * 3 * tick, Brushes.Gold);
-            Draw.Text(this, "tfsSlTx" + id, "Stop", a, plan.Stop - plan.Dir * 3 * tick, Brushes.Red);
-            Draw.Text(this, "tfsTpTx" + id, "Target: " + plan.TargetName + " (" + rr.ToString("0.0") + "R)", a,
-                      plan.Target + plan.Dir * 3 * tick, Brushes.LimeGreen);
+            DrawLabel("tfsEnTx" + id, "Entry: " + plan.Model, a, plan.Entry, plan.Dir, Brushes.Gold);
+            DrawLabel("tfsSlTx" + id, "Stop", a, plan.Stop, -plan.Dir, Brushes.Red);
+            DrawLabel("tfsTpTx" + id, "Target: " + plan.TargetName + " (" + rr.ToString("0.0") + "R)", a,
+                      plan.Target, plan.Dir, Brushes.LimeGreen);
         }
 
         private int BarsAgoOf(DateTime t, int maxBack)
@@ -1135,6 +1136,19 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (ago < 0) ago = 0;
             return Math.Min(Math.Min(ago, maxBack), CurrentBar);
         }
+
+        /// <summary>
+        /// A chart label: box in the label's colour, no border, Box opacity; text in the chart's text colour.
+        /// It is anchored on its line (y) and shifted a few pixels to one side (+1 / -1), so the line
+        /// does not run through the text at any zoom.
+        /// </summary>
+        private void DrawLabel(string tag, string text, int barsAgo, double y, int side, Brush colour)
+        {
+            Draw.Text(this, tag, false, text, barsAgo, y, side * LabelPixelOffset, statusTextBrush ?? Brushes.White, labelFont,
+                      System.Windows.TextAlignment.Center, Brushes.Transparent, colour, BoxOpacity);
+        }
+
+        private const int LabelPixelOffset = 14;
 
         private void Skip(string why)
         {
@@ -1567,7 +1581,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             Brush box = b > 0 ? Brushes.LimeGreen : b < 0 ? Brushes.Red : Brushes.Gray;
             Brush textBrush = statusTextBrush ?? Brushes.White;
             Draw.TextFixed(this, "tfsStatus", text, TextPosition.TopLeft, textBrush, statusFont,
-                           Brushes.Transparent, box, StatusBoxOpacity);
+                           Brushes.Transparent, box, BoxOpacity);
         }
 
         #endregion
@@ -1842,8 +1856,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool ShowDrawings { get; set; }
 
         [Range(0, 100)]
-        [Display(Name = "Status box opacity (%)", Description = "Green box = bullish order flow, red = bearish, grey = neutral. No border.", Order = 2, GroupName = "9. Display")]
-        public int StatusBoxOpacity { get; set; }
+        [Display(Name = "Note and label box opacity (%)", Description = "Status note box: green = bullish order flow, red = bearish, grey = neutral. Label boxes use the label's colour. No border.", Order = 2, GroupName = "9. Display")]
+        public int BoxOpacity { get; set; }
 
         [Display(Name = "Log to Output window", Order = 3, GroupName = "9. Display")]
         public bool LogToOutput { get; set; }

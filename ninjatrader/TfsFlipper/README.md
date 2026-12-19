@@ -100,7 +100,7 @@ Test it in the **Strategy Analyzer** first: 1-minute bars, a few months of data,
 | | Stop for the day after a win | on | |
 | SMT | SMT instrument | blank (off) | e.g. `ES 03-27`; tick *inverse* for DXY |
 
-The chart shows a status note in the top-left (order flow, setup state, trades today, last event). Its box is coloured by order flow (green bullish, red bearish, grey neutral), with no border and 30% opacity (*Status box opacity*). Each trade is drawn as in the example charts above: the zone or level that armed it, the CISD line, the IFVG or breaker box, an arrow on the confirming candle, and entry, stop and target lines that extend while the order or trade is live. Turn on **Log to Output window** to see every decision: setups armed, entries skipped and why, orders, and results.
+The chart shows a status note in the top-left (order flow, setup state, trades today, last event). Its box is coloured by order flow (green bullish, red bearish, grey neutral), with no border and 30% opacity. Each trade is drawn as in the example charts above: the zone or level that armed it, the CISD line, the IFVG or breaker box, an arrow on the confirming candle, and entry, stop and target lines that extend while the order or trade is live. Every label (Entry, Stop, Target, the zone name, CISD, IFVG, Breaker) sits in a box of its own colour with no border and 30% opacity, just above or below its line so the line never runs through the text. *Note and label box opacity* sets the opacity of both. Turn on **Log to Output window** to see every decision: setups armed, entries skipped and why, orders, and results.
 
 ## How it was checked
 
