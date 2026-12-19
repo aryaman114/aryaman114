@@ -170,7 +170,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // Daily bookkeeping
         private double dayStartNet;
-        private int dayStartWins, dayStartLosses, dayTrades;
+        private int dayStartWins, dayTrades;
 
         // Active trade
         private string runnerTag = string.Empty;
@@ -388,7 +388,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             double cumNet = SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit;
             int wins = SystemPerformance.AllTrades.WinningTrades.Count;
-            int losses = SystemPerformance.AllTrades.LosingTrades.Count;
 
             // ---- New trading day (18:00 ET on an ETH template)
             if (Bars.IsFirstBarOfSession)
@@ -405,7 +404,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 midOpen = double.NaN;
                 dayStartNet = cumNet;
                 dayStartWins = wins;
-                dayStartLosses = losses;
                 dayTrades = 0;
                 bias = 0;
                 biasType = string.Empty;
