@@ -1,13 +1,13 @@
 # MGC Opening Range Breakout: New York + Asia (NinjaTrader 8 bot)
 
-An intraday bot for **Micro Gold futures (MGC)** on **prop-firm accounts**. It marks the four sessions of a session indicator (Asia, London, New York, London Close) and trades **two entry modules with the same rules**: the **New York** session (07:00–10:00 New York time) and the **Asia** session (20:00–00:00 New York time). Both take **buy and sell setups**: a breakout of the session's opening range, filtered by VWAP and the 14-period EMA. Each module can be switched off.
+An intraday bot for **Micro Gold futures (MGC)** on **prop-firm accounts**. It marks the four sessions of a session indicator (Asia, London, New York, London Close) and trades **two entry modules with the same rules**: the **New York** session (07:00–10:00 New York time) and the **Asia** session (20:00–00:00 New York time). Both take **buy and sell setups**: a breakout of the session's opening range, filtered by VWAP. Each module can be switched off.
 
 | Item | Rule |
 |---|---|
 | Instrument | MGC (Micro Gold): tick $0.10 = $1.00. **1 point ($1 of gold price) = $10 per contract** |
 | Chart | 5-minute, **ETH / 24-hour** trading hours |
 | Trading windows | **New York 07:00–10:00** and **Asia 20:00–00:00** (New York time). **No trades on Monday's trading day** (Sunday 18:00 – Monday 17:00) |
-| Setup | First 5-min close at least 0.5 points outside the opening range, on the correct side of VWAP and the EMA 14. **New York:** 08:20–08:50 range. **Asia:** 20:00–20:30 range (breakout only) |
+| Setup | First 5-min close at least 0.5 points outside the opening range, on the correct side of VWAP. **New York:** 08:20–08:50 range. **Asia:** 20:00–20:30 range (breakout only) |
 | Stop | Opening-range midpoint. The day is skipped if the stop is more than 12 points away |
 | Targets | **Half off at +15 points, the rest at +20 points** (New York and Asia); the runner's stop moves to breakeven after +15 |
 | Size | $200 risk per trade, in whole contracts (max 10) |
@@ -56,15 +56,13 @@ The bot places orders **only in the New York and Asia sessions**. London and Lon
 
 1. A 5-minute candle **closes at least 0.5 points above the range high**, between 08:50 and 10:00. A weaker close is ignored, and the bot keeps watching.
 2. That close is **above the session VWAP** (VWAP starts at the 18:00 session open).
-3. That close is **above the 14-period EMA** (5-minute).
-4. Buy at the close of that candle.
+3. Buy at the close of that candle.
 
 ### SELL
 
 1. A 5-minute candle **closes at least 0.5 points below the range low**, between 08:50 and 10:00. A weaker close is ignored, and the bot keeps watching.
 2. That close is **below the session VWAP**.
-3. That close is **below the 14-period EMA**.
-4. Sell at the close of that candle.
+3. Sell at the close of that candle.
 
 **Only the first qualifying breakout of each session counts.** If its stop (the distance to the range midpoint) is more than **12 points**, there's no trade in that session. A very wide range means too much risk for the 15–20 point targets.
 
@@ -98,7 +96,6 @@ The NinjaScript bot was run through this data, and its New York module matches `
 **Default settings:**
 - **New York:** breakout, close at least 0.5 points beyond the range.
 - **Asia:** the same breakout on the 20:00–20:30 range.
-- **Filters:** VWAP and EMA 14.
 - **Targets:** +15 / +20 points.
 
 | Module | Trades | Wins | Losses | Net |
@@ -119,16 +116,6 @@ Bigger targets helped **Asia**, which has until 00:00 for price to travel. They 
 - **Jan 20:** reached +15, but the runner came back to breakeven instead of reaching +20.
 
 The New York and Asia targets are separate settings if you want them to differ.
-
-### EMA 14 filter
-
-The EMA filter didn't change any trade in January. Every breakout close was already on the correct side of the 14-period EMA, by 2.9 to 10.5 points. A close that passes the range and VWAP rules is usually beyond the EMA too. The filter is a safety net: it blocks a breakout whose close is still on the wrong side of the EMA.
-
-| EMA filter | Trades | Net |
-|---|---|---|
-| Off | 13 | +$1,213 |
-| **On, period 14 (default)** | **13** | **+$1,213** |
-| On, period 9, 21 or 50 | 13 | +$1,213 |
 
 ### How losing trades were reduced (measured with the earlier +10 / +15 targets)
 
@@ -186,9 +173,9 @@ New York time. Monday-evening sessions belong to Tuesday's trading day.
    - **Sessions:** Asia (20:00–00:00), London, New York (07:00–10:00) and London Close. Session box opacity 30%, outline width 1, label text size 9.
    - **New York module:** on, range 08:20–08:50, max stop 12 points, targets 15 and 20 points.
    - **Asia module:** on, range 20:00–20:30, max stop 12 points, targets 15 and 20 points.
-   - **Risk and filters:** VWAP filter on, EMA filter on (period 14), minimum breakout close 0.5 points, $200 per trade, max 10 contracts, *No trades on Monday's trading day* on (*Also skip Monday-evening Asia* off).
+   - **Risk and filters:** VWAP filter on, minimum breakout close 0.5 points, $200 per trade, max 10 contracts, *No trades on Monday's trading day* on (*Also skip Monday-evening Asia* off).
    - **Visuals:** opening range boxes on, opacity 10%, outline width 1.
-5. Run it on a **Sim** account first. The status panel (top right) shows the session times, the range, VWAP, the EMA 14 and today's decision. The Output window logs every breakout, including skipped ones and why.
+5. Run it on a **Sim** account first. The status panel (top right) shows the session times, the range, VWAP and today's decision. The Output window logs every breakout, including skipped ones and why.
 
 **Prop firms:** $200 risk per trade suits one 100K account. For two 50K accounts copy-traded, use $100 each. With up to 2 trades a day (Asia + New York), the worst day is about −$400. Some firms don't allow fully automated trading on funded accounts; if yours doesn't, use the bot's alerts and place the trades yourself.
 
