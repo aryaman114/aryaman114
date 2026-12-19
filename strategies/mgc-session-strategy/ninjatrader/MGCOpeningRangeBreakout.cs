@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.20)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.21)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -19,9 +19,9 @@
 //        ABOVE the range high AND above the session VWAP  ->  BUY LIMIT at the range high.
 //  SELL: the first 5-min candle after the range that CLOSES AT LEAST 0.5 POINTS
 //        BELOW the range low AND below the session VWAP   ->  SELL LIMIT at the range low.
-//  The limit is re-sent every bar until it fills; if it hasn't filled by the session
-//  end it is cancelled. Each module has a setting to enter at market (the breakout
-//  close) instead.
+//  The limit is re-sent every bar until it fills; if it hasn't filled by the cancel
+//  time (New York 10:00, Asia 23:30) it is cancelled, and no new limit is placed after
+//  it. Each module has a setting to enter at market (the breakout close) instead.
 //  Weaker closes (a marginal poke through the range) are ignored and the bot keeps
 //  watching: on the Jan 2026 data this cut losing trades from 6 to 4.
 //  Only the first qualifying breakout of each module counts each day. If its stop
@@ -150,10 +150,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DrawSessions = true; SessionBoxOpacity = 30; SessionBoxWidth = 1; SessionTextSize = 9;
 
                 UseNYModule = true; RangeStart = 820; RangeEnd = 850;
-                MaxStopPoints = 12; Target1Points = 15; Target2Points = 20; NYLimitEntry = true; NYFlatTime = 1130;
+                MaxStopPoints = 12; Target1Points = 15; Target2Points = 20; NYLimitEntry = true; NYLimitCancel = 1000; NYFlatTime = 1130;
 
                 UseAsiaModule = true; AsiaRangeStart = 2000; AsiaRangeEnd = 2030;
-                AsiaMaxStopPoints = 12; AsiaTarget1Points = 15; AsiaTarget2Points = 20; AsiaLimitEntry = true; AsiaFlatTime = 0;
+                AsiaMaxStopPoints = 12; AsiaTarget1Points = 15; AsiaTarget2Points = 20; AsiaLimitEntry = true; AsiaLimitCancel = 2330; AsiaFlatTime = 0;
 
                 UseVwapFilter = true; MinBreakPoints = 0.5; SkipMondayEvening = false;
                 RiskUSD = 200; MaxQty = 10; SkipMonday = true;
@@ -394,7 +394,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (pendSetup != null)
             {
                 bool pendAsia = pendSetup == asiaSetup;
-                int sStart = pendAsia ? AsiaStart : NYStart, sEnd = pendAsia ? AsiaEnd : NYEnd;
+                int sStart = pendAsia ? AsiaStart : NYStart, sEnd = pendAsia ? AsiaLimitCancel : NYLimitCancel;
                 string cancel = null;
                 if (Position.MarketPosition != MarketPosition.Flat || SystemPerformance.AllTrades.Count > pendTrades)
                 {
@@ -403,7 +403,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     pendSetup = null;
                 }
                 else if (!InWindow(closeHm, sStart, sEnd))
-                    cancel = "session end";
+                    cancel = "not filled by " + Clock(sEnd);
                 else
                     SendEntries(true);
                 if (cancel != null)
@@ -418,13 +418,15 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (UseAsiaModule)
             {
                 UpdateRange(asiaSetup, openHm, AsiaRangeStart, AsiaRangeEnd, Brushes.SlateBlue);
-                bool asiaWindow = inAsia && !InWindow(openHm, AsiaRangeStart, AsiaRangeEnd);
+                bool asiaWindow = inAsia && !InWindow(openHm, AsiaRangeStart, AsiaRangeEnd)
+                               && (!AsiaLimitEntry || InWindow(closeHm, AsiaStart, AsiaLimitCancel));   // no new limit after the cancel time
                 TryBreakout(asiaSetup, asiaWindow, monday, AsiaMaxStopPoints, AsiaTarget1Points, AsiaTarget2Points, AsiaLimitEntry, barCloseEt);
             }
             if (UseNYModule)
             {
                 UpdateRange(nySetup, openHm, RangeStart, RangeEnd, Brushes.DodgerBlue);
-                bool nyWindow = inNY && !InWindow(openHm, RangeStart, RangeEnd);
+                bool nyWindow = inNY && !InWindow(openHm, RangeStart, RangeEnd)
+                             && (!NYLimitEntry || InWindow(closeHm, NYStart, NYLimitCancel));
                 TryBreakout(nySetup, nyWindow, monday, MaxStopPoints, Target1Points, Target2Points, NYLimitEntry, barCloseEt);
             }
 
@@ -585,7 +587,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool NYLimitEntry { get; set; }
 
         [NinjaScriptProperty][Range(0, 2359)]
-        [Display(Name = "NY close all positions at (HHMM ET)", Order = 8, GroupName = "2. New York entry module")]
+        [Display(Name = "NY cancel an unfilled limit at (HHMM ET)", Order = 8, GroupName = "2. New York entry module")]
+        public int NYLimitCancel { get; set; }
+
+        [NinjaScriptProperty][Range(0, 2359)]
+        [Display(Name = "NY close all positions at (HHMM ET)", Order = 9, GroupName = "2. New York entry module")]
         public int NYFlatTime { get; set; }
 
         // 3. Asia entry module
@@ -618,7 +624,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool AsiaLimitEntry { get; set; }
 
         [NinjaScriptProperty][Range(0, 2359)]
-        [Display(Name = "Asia close all positions at (HHMM ET)", Order = 8, GroupName = "3. Asia entry module")]
+        [Display(Name = "Asia cancel an unfilled limit at (HHMM ET)", Order = 8, GroupName = "3. Asia entry module")]
+        public int AsiaLimitCancel { get; set; }
+
+        [NinjaScriptProperty][Range(0, 2359)]
+        [Display(Name = "Asia close all positions at (HHMM ET)", Order = 9, GroupName = "3. Asia entry module")]
         public int AsiaFlatTime { get; set; }
 
         // 4. Common
