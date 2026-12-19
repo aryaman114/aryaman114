@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.14)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.15)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -15,9 +15,11 @@
 //    ASIA:     opening range 20:00 - 20:30 (Shanghai gold open), entries until 00:00,
 //              flat at 00:00.
 //  BUY : the first 5-min candle after the range that CLOSES AT LEAST 0.5 POINTS
-//        ABOVE the range high AND above the session VWAP  ->  buy at the close.
+//        ABOVE the range high AND above the session VWAP AND above the EMA 14
+//        ->  buy at the close.
 //  SELL: the first 5-min candle after the range that CLOSES AT LEAST 0.5 POINTS
-//        BELOW the range low AND below the session VWAP   ->  sell at the close.
+//        BELOW the range low AND below the session VWAP AND below the EMA 14
+//        ->  sell at the close.
 //  Weaker closes (a marginal poke through the range) are ignored and the bot keeps
 //  watching: on the Jan 2026 data this cut losing trades from 6 to 4.
 //  Only the first qualifying breakout of each module counts each day. If its stop
@@ -93,6 +95,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private TimeZoneInfo etZone;
         private SimpleFont sessionFont;         // font of the session labels
+        private ISeries<double> ema;            // EMA filter (14 by default)
         private readonly SessionBox asia = new SessionBox(), london = new SessionBox(), ny = new SessionBox(), lc = new SessionBox();
         private readonly RangeSetup nySetup = new RangeSetup { Name = "NY", Tag = "ORB" };
         private readonly RangeSetup asiaSetup = new RangeSetup { Name = "ASIA", Tag = "ASIA" };
@@ -110,7 +113,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "MGC: session indicator + opening range breakout in the New York and Asia sessions, VWAP filter, both directions, 15/20-point targets.";
+                Description = "MGC: session indicator + opening range breakout in the New York and Asia sessions, VWAP + EMA 14 filters, both directions, 15/20-point targets.";
                 Name = "MGCOpeningRangeBreakout";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -143,12 +146,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 UseVwapFilter = true; MinBreakPoints = 0.5; SkipMondayEvening = false;
                 RiskUSD = 200; MaxQty = 10; SkipMonday = true;
+                UseEmaFilter = true; EmaPeriod = 14;
                 DrawRange = true; RangeBoxOpacity = 10; RangeBoxWidth = 1;
 
                 AddPlot(new Stroke(Brushes.DodgerBlue, 2), PlotStyle.Hash, "RangeHigh");
                 AddPlot(new Stroke(Brushes.DodgerBlue, 2), PlotStyle.Hash, "RangeLow");
                 AddPlot(new Stroke(Brushes.Gray, 1), PlotStyle.Hash, "RangeMid");
                 AddPlot(new Stroke(Brushes.Orange, 1), PlotStyle.Line, "SessionVWAP");
+                AddPlot(new Stroke(Brushes.Gold, 1), PlotStyle.Line, "EMA");
             }
             else if (State == State.DataLoaded)
             {
@@ -161,6 +166,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     etZone = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
                 }
                 sessionFont = new SimpleFont("Arial", SessionTextSize);
+                ema = EMA(EmaPeriod);
             }
         }
 
@@ -270,13 +276,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                          : string.Format("{0} @ T1 {1}, stop {2}", qty, tp1, stop);
         }
 
-        // The first 5-min close outside the module's range, on the right side of VWAP
+        // The first 5-min close outside the module's range, on the right side of VWAP and the EMA
         private void TryBreakout(RangeSetup rs, bool allowed, bool monday, double maxStop, double t1, double t2, DateTime barCloseEt)
         {
             if (rs.Seen || !allowed || double.IsNaN(rs.H))
                 return;
-            bool up = Close[0] > rs.H + MinBreakPoints && (!UseVwapFilter || Close[0] > vwap);   // weak pokes are ignored:
-            bool dn = Close[0] < rs.L - MinBreakPoints && (!UseVwapFilter || Close[0] < vwap);   // keep watching for a decisive close
+            bool up = Close[0] > rs.H + MinBreakPoints && (!UseVwapFilter || Close[0] > vwap)    // weak pokes are ignored:
+                      && (!UseEmaFilter || Close[0] > ema[0]);                                     // keep watching for a decisive close
+            bool dn = Close[0] < rs.L - MinBreakPoints && (!UseVwapFilter || Close[0] < vwap)    // on the right side of VWAP and the EMA
+                      && (!UseEmaFilter || Close[0] < ema[0]);
             if (!up && !dn)
                 return;
 
@@ -300,7 +308,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 double stop = Instrument.MasterInstrument.RoundToTickSize(mid);
                 rs.Note = side + " " + qty + ": " + SubmitBracket(dir, Close[0], stop, qty, rs.Tag + (up ? "-L" : "-S"), t1, t2);
                 active = rs;
-                string msg = string.Format("MGC {0} | entry ~{1} | range {2}-{3} | VWAP {4:F1}", rs.Note, Close[0], rs.L, rs.H, vwap);
+                string msg = string.Format("MGC {0} | entry ~{1} | range {2}-{3} | VWAP {4:F1} | EMA {5:F1}", rs.Note, Close[0], rs.L, rs.H, vwap, ema[0]);
                 if (State == State.Realtime)
                     Alert("MGCORB" + CurrentBar, Priority.High, msg, NinjaTrader.Core.Globals.InstallDir + @"\sounds\Alert1.wav", 10, Brushes.Black, Brushes.Gold);
             }
@@ -393,6 +401,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RangeMid[0] = (shown.H + shown.L) / 2.0;
             }
             SessionVWAP[0] = vwap;
+            EmaLine[0] = ema[0];
 
             // ---- Status panel
             if (State == State.Realtime || CurrentBar >= Count - 2)
@@ -404,8 +413,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                               : "WAITING FOR A SESSION";
                 string sessions = string.Format("Asia {0}-{1}  London {2}-{3}  New York {4}-{5}  LC {6}-{7}",
                     Clock(AsiaStart), Clock(AsiaEnd), Clock(LondonStart), Clock(LondonEnd), Clock(NYStart), Clock(NYEnd), Clock(LCStart), Clock(LCEnd));
-                string panel = string.Format("MGC Opening Range Breakout: {0}\n{1}\nASIA range {2} - {3}  {4}\nNY range {5} - {6}  {7}\nVWAP {8:F1}",
-                    status, sessions, asiaSetup.L, asiaSetup.H, asiaSetup.Note, nySetup.L, nySetup.H, nySetup.Note, vwap);
+                string panel = string.Format("MGC Opening Range Breakout: {0}\n{1}\nASIA range {2} - {3}  {4}\nNY range {5} - {6}  {7}\nVWAP {8:F1}   EMA{9} {10:F1}",
+                    status, sessions, asiaSetup.L, asiaSetup.H, asiaSetup.Note, nySetup.L, nySetup.H, nySetup.Note, vwap, EmaPeriod, ema[0]);
                 Draw.TextFixed(this, "MGCORBStatus", panel, TextPosition.TopRight);
             }
         }
@@ -426,6 +435,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Browsable(false)]
         [XmlIgnore]
         public Series<double> SessionVWAP { get { return Values[3]; } }
+
+        [Browsable(false)]
+        [XmlIgnore]
+        public Series<double> EmaLine { get { return Values[4]; } }
         #endregion
 
         #region Properties
@@ -555,6 +568,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "No trades on Monday's trading day", Order = 4, GroupName = "4. Risk and filters")]
         public bool SkipMonday { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "EMA filter (buy above, sell below)", Order = 7, GroupName = "4. Risk and filters")]
+        public bool UseEmaFilter { get; set; }
+
+        [NinjaScriptProperty][Range(2, int.MaxValue)]
+        [Display(Name = "EMA period", Order = 8, GroupName = "4. Risk and filters")]
+        public int EmaPeriod { get; set; }
 
         // 5. Visuals
         [NinjaScriptProperty]

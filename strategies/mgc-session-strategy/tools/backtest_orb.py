@@ -11,6 +11,7 @@ daily 17:00-18:00 New York break falls; UTC puts it at 22:00-23:00 in winter).
 Same rules and fill model as the NinjaScript strategy:
   * 5-min bars built from the 1-min data, New York time; session VWAP from 18:00.
   * Opening range 08:20-08:50. First 5-min close at least 0.5 points outside it, on the right side of VWAP
+    and of the 14-period EMA of the 5-min closes
     (08:50 to the New York session end, 10:00) is the day's only signal; skipped if the
     stop (range midpoint) is more than 12 points away, or on Mondays.
   * Size = floor($200 / (stop distance x $10)), max 10. Half off at +15 points, rest at
@@ -23,7 +24,8 @@ import pandas as pd
 
 TICK, PV, FEE = 0.1, 10.0, 1.0
 P = dict(range_start=820, range_end=850, last_entry=1000, flat=1000, max_stop=12.0, min_break=0.5,   # NY 07:00-10:00
-         t1=15.0, t2=20.0, risk=200.0, max_qty=10, vwap_filter=True, skip_monday=True)
+         t1=15.0, t2=20.0, risk=200.0, max_qty=10, vwap_filter=True, ema_filter=True, ema_period=14,
+         skip_monday=True)
 
 
 def load(files, tz):
@@ -41,6 +43,7 @@ def load(files, tz):
     m5['hm'] = m5.et.dt.hour * 100 + m5.et.dt.minute
     tp = (m5.h + m5.l + m5.c) / 3
     m5['vwap'] = (tp * m5.v).groupby(m5.tday).cumsum() / m5.v.groupby(m5.tday).cumsum()
+    m5['ema'] = m5.c.ewm(span=P['ema_period'], adjust=False).mean()    # same as NinjaTrader's EMA
     df['b5'] = df.et.dt.floor('5min')
     m1 = {k: g[['o', 'h', 'l']].values for k, g in df.groupby('b5')}
     return m5, m1
@@ -55,8 +58,10 @@ def signals(m5):
         hi, lo = rng.h.max(), rng.l.min()
         mid = (hi + lo) / 2
         for i, b in g[(g.hm >= P['range_end']) & (g.hm < P['last_entry'])].iterrows():
-            up = b.c > hi + P['min_break'] and (not P['vwap_filter'] or b.c > b.vwap)   # decisive close only
-            dn = b.c < lo - P['min_break'] and (not P['vwap_filter'] or b.c < b.vwap)
+            up = (b.c > hi + P['min_break'] and (not P['vwap_filter'] or b.c > b.vwap)   # decisive close only
+                  and (not P['ema_filter'] or b.c > b.ema))
+            dn = (b.c < lo - P['min_break'] and (not P['vwap_filter'] or b.c < b.vwap)
+                  and (not P['ema_filter'] or b.c < b.ema))
             if not (up or dn):
                 continue
             side = 'BUY' if up else 'SELL'
