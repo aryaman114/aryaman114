@@ -136,11 +136,11 @@ The NinjaScript bot was run through this data and matches the Python backtester 
 
 1. In NinjaTrader, go to **Tools > Historical Data > Export**.
 2. Choose **Minute**, value **1**.
-3. Export each contract for the months it was the front month: **MGC 04-26** (Feb–Mar), **06-26** (Apr–May), **08-26** (Jun–Jul), **10-26** (Aug–Sep), **12-26** (Oct–Nov), **02-27** (Dec).
+3. Export each contract for the months it was the most-traded (front) month. Gold rolls a few days before the end of the month before expiry, and skips October: **MGC 04-26** (late Jan – late Mar), **06-26** (late Mar – late May), **08-26** (late May – late Jul), **12-26** (late Jul – late Nov), **02-27** (late Nov – Dec).
 4. Run them all together:
 
 ```bash
-python3 tools/backtest_orb.py "MGC 02-26.Last.txt" "MGC 04-26.Last.txt" "MGC 06-26.Last.txt" ...
+python3 tools/backtest_orb.py "MGC 02-26.Last.txt" "MGC 04-26.Last.txt" "MGC 06-26.Last.txt" "MGC 08-26.Last.txt" "MGC 12-26.Last.txt" "MGC 02-27.Last.txt"
 ```
 
 **Pass mark before trading real money:**
