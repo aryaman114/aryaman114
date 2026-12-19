@@ -1,13 +1,19 @@
 // =============================================================================
-//  MGC NEW YORK OPENING RANGE BREAKOUT (v3)  -  NinjaTrader 8 (NinjaScript)
+//  MGC NEW YORK OPENING RANGE BREAKOUT (v3.1)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
+//  SESSION INDICATOR (New York time, each start/end is a setting):
+//    ASIA 20:00-00:00   LONDON 02:00-05:00   NEW YORK 07:00-10:00   LC 10:00-12:00
+//    Each session is drawn as a box labelled with its name, start and end time.
+//  TRADES ONLY IN THE NEW YORK SESSION: entries and exits happen between the
+//  New York start and end; anything still open is closed at the New York end.
+//
 //  OPENING RANGE: high / low of 08:20 - 08:50 New York time (COMEX gold open).
-//  BUY : the first 5-min candle between 08:50 and 11:00 that CLOSES ABOVE the
-//        range high AND above the session VWAP  ->  buy at the close.
-//  SELL: the first 5-min candle between 08:50 and 11:00 that CLOSES BELOW the
-//        range low AND below the session VWAP   ->  sell at the close.
+//  BUY : the first 5-min candle from 08:50 to the New York end that CLOSES ABOVE
+//        the range high AND above the session VWAP  ->  buy at the close.
+//  SELL: the first 5-min candle from 08:50 to the New York end that CLOSES BELOW
+//        the range low AND below the session VWAP   ->  sell at the close.
 //  Only the first qualifying breakout of the day counts. If its stop would be
 //  wider than 12 points, there is no trade that day.
 //
@@ -16,7 +22,7 @@
 //           runner's stop moves to breakeven once +10 is reached.
 //           (1 point = $1.00 of gold price = $10 per MGC contract.)
 //  SIZE:    whole contracts from a fixed dollar risk per trade ($200 default).
-//  RULES:   1 trade per day, no trades on Monday, flat by 12:00 New York time.
+//  RULES:   1 trade per day, no trades on Monday, flat at the New York session end.
 //
 //  Install: copy to Documents\NinjaTrader 8\bin\Custom\Strategies\ and press F5
 //  in the NinjaScript Editor (or New Strategy > paste > F5).
@@ -54,7 +60,15 @@ namespace NinjaTrader.NinjaScript.Strategies
 {
     public class MGCOpeningRangeBreakout : Strategy
     {
+        private class SessionBox
+        {
+            public double H = double.NaN, L = double.NaN;
+            public int StartBar = -1;
+            public bool PrevIn;
+        }
+
         private TimeZoneInfo etZone;
+        private readonly SessionBox asia = new SessionBox(), london = new SessionBox(), ny = new SessionBox(), lc = new SessionBox();
 
         // Opening range
         private double orH = double.NaN, orL = double.NaN;
@@ -74,7 +88,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "MGC: New York opening range (08:20-08:50 ET) breakout with VWAP filter, both directions, 10/15-point targets.";
+                Description = "MGC: session indicator (Asia/London/New York/London Close) + New York opening range breakout with VWAP filter, both directions, 10/15-point targets, New York session only.";
                 Name = "MGCOpeningRangeBreakout";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -93,7 +107,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BarsRequiredToTrade = 1;
                 IsInstantiatedOnEachOptimizationIteration = true;
 
-                RangeStart = 820; RangeEnd = 850; LastEntry = 1100; FlatTime = 1200;
+                AsiaStart = 2000; AsiaEnd = 0;
+                LondonStart = 200; LondonEnd = 500;
+                NYStart = 700; NYEnd = 1000;
+                LCStart = 1000; LCEnd = 1200;
+                DrawSessions = true;
+
+                RangeStart = 820; RangeEnd = 850;
                 UseVwapFilter = true; MaxStopPoints = 12;
                 Target1Points = 10; Target2Points = 15;
                 RiskUSD = 200; MaxQty = 10; SkipMonday = true;
@@ -113,6 +133,41 @@ namespace NinjaTrader.NinjaScript.Strategies
         private static int Hhmm(DateTime t)
         {
             return t.Hour * 100 + t.Minute;
+        }
+
+        private static bool InWindow(int t, int start, int end)
+        {
+            return start < end ? (t >= start && t < end) : (t >= start || t < end);
+        }
+
+        private static string Clock(int hhmm)
+        {
+            return string.Format("{0:00}:{1:00}", hhmm / 100, hhmm % 100);
+        }
+
+        // Session indicator: a box over each session, labelled with its name, start and end time
+        private void TrackSession(SessionBox s, bool inSess, string name, int start, int end, Brush brush)
+        {
+            if (inSess)
+            {
+                if (!s.PrevIn)
+                {
+                    s.H = High[0];
+                    s.L = Low[0];
+                    s.StartBar = CurrentBar;
+                }
+                else
+                {
+                    s.H = Math.Max(s.H, High[0]);
+                    s.L = Math.Min(s.L, Low[0]);
+                }
+                if (DrawSessions)
+                {
+                    Draw.Rectangle(this, name + s.StartBar, false, CurrentBar - s.StartBar, s.H, 0, s.L, brush, brush, 8);
+                    Draw.Text(this, name + "Lbl" + s.StartBar, name + "  " + Clock(start) + "-" + Clock(end), CurrentBar - s.StartBar, s.H + 8 * TickSize, brush);
+                }
+            }
+            s.PrevIn = inSess;
         }
 
         protected override void OnBarUpdate()
@@ -135,6 +190,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                 breakoutSeen = false;
                 dayNote = string.Empty;
             }
+
+            // ---- Session indicator
+            bool inNY = InWindow(openHm, NYStart, NYEnd);
+            TrackSession(asia, InWindow(openHm, AsiaStart, AsiaEnd), "ASIA", AsiaStart, AsiaEnd, Brushes.RoyalBlue);
+            TrackSession(london, InWindow(openHm, LondonStart, LondonEnd), "LONDON", LondonStart, LondonEnd, Brushes.DarkOrange);
+            TrackSession(ny, inNY, "NEW YORK", NYStart, NYEnd, Brushes.SeaGreen);
+            TrackSession(lc, InWindow(openHm, LCStart, LCEnd), "LC", LCStart, LCEnd, Brushes.MediumPurple);
 
             // ---- Session VWAP
             cumPV += (High[0] + Low[0] + Close[0]) / 3.0 * Volume[0];
@@ -161,7 +223,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             double mid = (orH + orL) / 2.0;
 
             // ---- Breakout: the first 5-min close outside the range, on the right side of VWAP
-            if (!breakoutSeen && !double.IsNaN(orH) && openHm >= RangeEnd && openHm < LastEntry)
+            if (!breakoutSeen && !double.IsNaN(orH) && inNY && openHm >= RangeEnd)
             {
                 bool up = Close[0] > orH && (!UseVwapFilter || Close[0] > vwap);
                 bool dn = Close[0] < orL && (!UseVwapFilter || Close[0] < vwap);
@@ -243,8 +305,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
             }
 
-            // ---- Flat by the flat time (order goes out at this bar's close)
-            if (closeHm >= FlatTime && closeHm < 1700)
+            // ---- Flat at the New York session end (order goes out at the close of the last New York bar)
+            bool nyEnding = inNY && !InWindow(closeHm, NYStart, NYEnd);
+            if (nyEnding || (!inNY && Position.MarketPosition != MarketPosition.Flat))
             {
                 if (Position.MarketPosition == MarketPosition.Long)
                     ExitLong("Time exit");
@@ -253,7 +316,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
 
             // ---- Plots
-            if (!double.IsNaN(orH) && openHm >= RangeStart && openHm < FlatTime)
+            if (!double.IsNaN(orH) && openHm >= RangeStart && inNY)
             {
                 RangeHigh[0] = orH;
                 RangeLow[0] = orL;
@@ -267,9 +330,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 string status = Position.MarketPosition != MarketPosition.Flat ? "IN TRADE"
                               : SkipMonday && barOpenEt.DayOfWeek == DayOfWeek.Monday ? "MONDAY - NO TRADES"
                               : breakoutSeen ? "DONE FOR TODAY"
-                              : double.IsNaN(orH) ? "WAITING FOR RANGE" : openHm < LastEntry ? "WATCHING BREAKOUT" : "WINDOW CLOSED";
-                string panel = string.Format("MGC Opening Range Breakout: {0}\nRange {1} - {2}   mid {3}\nVWAP {4:F1}\n{5}",
-                    status, orL, orH, double.IsNaN(mid) ? 0 : mid, vwap, dayNote);
+                              : !inNY ? "OUTSIDE NEW YORK SESSION" : double.IsNaN(orH) ? "WAITING FOR RANGE" : "WATCHING BREAKOUT";
+                string sessions = string.Format("Asia {0}-{1}  London {2}-{3}  New York {4}-{5}  LC {6}-{7}",
+                    Clock(AsiaStart), Clock(AsiaEnd), Clock(LondonStart), Clock(LondonEnd), Clock(NYStart), Clock(NYEnd), Clock(LCStart), Clock(LCEnd));
+                string panel = string.Format("MGC Opening Range Breakout: {0}\n{1}\nRange {2} - {3}   mid {4}\nVWAP {5:F1}\n{6}",
+                    status, sessions, orL, orH, double.IsNaN(mid) ? 0 : mid, vwap, dayNote);
                 Draw.TextFixed(this, "MGCORBStatus", panel, TextPosition.TopRight);
             }
         }
@@ -293,22 +358,51 @@ namespace NinjaTrader.NinjaScript.Strategies
         #endregion
 
         #region Properties
-        // 1. Times (New York, HHMM)
+        // 1. Sessions (New York time, HHMM) - copy these from your session indicator
         [NinjaScriptProperty][Range(0, 2359)]
-        [Display(Name = "Opening range start (HHMM ET)", Order = 1, GroupName = "1. Times (New York)")]
+        [Display(Name = "Asia start (HHMM ET)", Order = 1, GroupName = "1. Sessions (New York time)")]
+        public int AsiaStart { get; set; }
+
+        [NinjaScriptProperty][Range(0, 2359)]
+        [Display(Name = "Asia end (HHMM ET)", Order = 2, GroupName = "1. Sessions (New York time)")]
+        public int AsiaEnd { get; set; }
+
+        [NinjaScriptProperty][Range(0, 2359)]
+        [Display(Name = "London start (HHMM ET)", Order = 3, GroupName = "1. Sessions (New York time)")]
+        public int LondonStart { get; set; }
+
+        [NinjaScriptProperty][Range(0, 2359)]
+        [Display(Name = "London end (HHMM ET)", Order = 4, GroupName = "1. Sessions (New York time)")]
+        public int LondonEnd { get; set; }
+
+        [NinjaScriptProperty][Range(0, 2359)]
+        [Display(Name = "New York start (HHMM ET) - trading allowed from here", Order = 5, GroupName = "1. Sessions (New York time)")]
+        public int NYStart { get; set; }
+
+        [NinjaScriptProperty][Range(0, 2359)]
+        [Display(Name = "New York end (HHMM ET) - flat here", Order = 6, GroupName = "1. Sessions (New York time)")]
+        public int NYEnd { get; set; }
+
+        [NinjaScriptProperty][Range(0, 2359)]
+        [Display(Name = "London Close start (HHMM ET)", Order = 7, GroupName = "1. Sessions (New York time)")]
+        public int LCStart { get; set; }
+
+        [NinjaScriptProperty][Range(0, 2359)]
+        [Display(Name = "London Close end (HHMM ET)", Order = 8, GroupName = "1. Sessions (New York time)")]
+        public int LCEnd { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Draw session boxes with start/end times", Order = 9, GroupName = "1. Sessions (New York time)")]
+        public bool DrawSessions { get; set; }
+
+        // 1b. Opening range (inside the New York session)
+        [NinjaScriptProperty][Range(0, 2359)]
+        [Display(Name = "Opening range start (HHMM ET)", Order = 10, GroupName = "1. Sessions (New York time)")]
         public int RangeStart { get; set; }
 
         [NinjaScriptProperty][Range(0, 2359)]
-        [Display(Name = "Opening range end (HHMM ET)", Order = 2, GroupName = "1. Times (New York)")]
+        [Display(Name = "Opening range end (HHMM ET)", Order = 11, GroupName = "1. Sessions (New York time)")]
         public int RangeEnd { get; set; }
-
-        [NinjaScriptProperty][Range(0, 2359)]
-        [Display(Name = "Last entry (HHMM ET)", Order = 3, GroupName = "1. Times (New York)")]
-        public int LastEntry { get; set; }
-
-        [NinjaScriptProperty][Range(0, 2359)]
-        [Display(Name = "Flat by (HHMM ET)", Order = 4, GroupName = "1. Times (New York)")]
-        public int FlatTime { get; set; }
 
         // 2. Entry
         [NinjaScriptProperty]
