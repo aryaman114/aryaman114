@@ -34,7 +34,9 @@ The bot draws each session as a labelled box with its start and end time, for ex
 - **SL** (red, dashed): the stop. Once target 1 fills it ends, and an orange dashed **SL BE** line continues at entry + 1 point.
 - **TP1** and **TP2** (green): the targets.
 
-The status panel (top right) shows the session times, both ranges, VWAP, the trend and today's decision, and warns if the chart isn't 15-minute. It's white text (size 8) in a **coloured box**, and the colour shows what the bot is doing: **green** = in a long, **red** = in a short, **teal** = limit order working, **blue** = watching for a breakout, **brown** = Monday (no trades), **slate grey** = waiting or done for the session. Text size and box opacity (90%) are settings in **5. Visuals**.
+The status panel (top right) shows the session times, both ranges, VWAP, the trend and today's decision, and warns if the chart isn't 15-minute. It's white text (size 8) in a **coloured box**, and the colour shows what the bot is doing: **green** = in a long, **red** = in a short, **teal** = limit order working, **blue** = watching for a breakout, **brown** = Monday (no trades), **slate grey** = waiting or done for the session. Text size and box opacity (90%) are settings in **5. Visuals**. A range that hasn't formed yet reads `not set yet`.
+
+![The status box in each of its six colours, with real text from the January run](images/v3_status_colours.png)
 
 ![Illustration of the bot's drawings on a 15-minute MGC chart for Fri 16 Jan 2026: session boxes, opening ranges, VWAP, trade lines and the status panel](images/v3_chart_preview.png)
 

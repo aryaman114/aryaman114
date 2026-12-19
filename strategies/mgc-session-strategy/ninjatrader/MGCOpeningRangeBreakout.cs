@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.32)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.33)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -341,6 +341,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
+        // A module's opening range for the status panel ("not set yet" before it forms)
+        private static string RangeText(RangeSetup rs)
+        {
+            return double.IsNaN(rs.H) ? "not set yet" : rs.L + " - " + rs.H;
+        }
+
         // One price level of the trade: a horizontal line with its label at the right end
         private void Level(string tag, string label, double y, int startAgo, int endAgo, Brush brush, DashStyleHelper dash)
         {
@@ -598,8 +604,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                              : dayCloses.Count < TrendDays ? "not enough history (load more days)"
                              : (Close[0] > dayCloses[dayCloses.Count - TrendDays] ? "UP - buys only" : "DOWN - sells only")
                                + " (" + TrendDays + "-day close " + dayCloses[dayCloses.Count - TrendDays] + ")";
-                string panel = string.Format("MGC Opening Range Breakout: {0}\n{1}\nASIA range {2} - {3}  {4}\nNY range {5} - {6}  {7}\nVWAP {8:F1}   Trend: {9}",
-                    status, sessions, asiaSetup.L, asiaSetup.H, asiaSetup.Note, nySetup.L, nySetup.H, nySetup.Note, vwap, trend) + tf;
+                string panel = string.Format("MGC Opening Range Breakout: {0}\n{1}\nASIA range {2}  {3}\nNY range {4}  {5}\nVWAP {6:F1}   Trend: {7}",
+                    status, sessions, RangeText(asiaSetup), asiaSetup.Note, RangeText(nySetup), nySetup.Note, vwap, trend) + tf;
                 // Status panel (the note) in a coloured box with white text; the colour shows what the bot is doing:
                 //   green = in a long, red = in a short, teal = limit order working, blue = watching for a breakout,
                 //   brown = Monday (no trades), slate grey = waiting / done for the session
