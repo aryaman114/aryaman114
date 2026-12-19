@@ -14,8 +14,8 @@
 //                              a) Inversion + CISD : a bearish FVG is closed through (IFVG)
 //                                                    and a bullish CISD prints close by.
 //                              b) CISD + Breaker   : a bullish CISD prints and price closes
-//                                                    above the last up-close candle before
-//                                                    the drop (the breaker).
+//                                                    above the breaker: the continuous
+//                                                    up-close candles before the drop.
 //    4. ORDER              - Limit order on the retest of the IFVG / breaker (or market).
 //                            Stop below the setup low. Target = the nearest external range
 //                            liquidity (ERL: old high) that pays at least 2R.
@@ -291,6 +291,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private string lastFilledOrderId = "";
         private string lastNote = "";
         private int drawId;
+        private Brush statusTextBrush;
+        private readonly SimpleFont statusFont = new SimpleFont("Arial", 12);
 
         #endregion
 
@@ -357,6 +359,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EntryMode          = TfsEntryMode.LimitRetest;
                 LimitExpiryBars    = 10;
                 OpenFilter         = TfsOpenFilter.DailyOpen;
+                BreakerContinuousCandles = true;
+                MaxBreakerCandles  = 10;
 
                 // 5. Stop and target
                 StopBufferTicks    = 4;
@@ -389,6 +393,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 // 9. Display
                 ShowDrawings = true;
+                StatusBoxOpacity = 30;
                 LogToOutput  = false;
             }
             else if (State == State.Configure)
@@ -401,6 +406,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                     AddDataSeries(SmtSymbol.Trim());        // BarsInProgress 3: same bar period as the chart
                     smtBip = 3;
                 }
+            }
+            else if (State == State.Historical)
+            {
+                // status text in the chart's own text colour (readable on dark and light charts)
+                if (ChartControl != null)
+                    statusTextBrush = ChartControl.Properties.ChartText;
             }
             else if (State == State.DataLoaded)
             {
@@ -847,19 +858,29 @@ namespace NinjaTrader.NinjaScript.Strategies
                 setup.HasBreaker = false;
                 setup.BreakerIdx = -1;
                 setup.BreakerBar = -1;
-                // breaker: the last opposite-close candle before the run that made the extreme
+                // breaker: the opposite-close candles right before the run that made the extreme
+                // (all of them while they are continuous, or only the last one)
                 int stopAt = Math.Max(0, entryCisd.FiredRunStart - 10);
                 for (int k = entryCisd.FiredRunStart - 1; k >= stopAt; k--)
                 {
-                    double o = Bars.GetOpen(k), c = Bars.GetClose(k);
-                    if (dir > 0 ? c > o : c < o)
+                    if (!IsOppositeCandle(k, dir))
+                        continue;
+                    double top = Bars.GetHigh(k), bottom = Bars.GetLow(k);
+                    int first = k;
+                    if (BreakerContinuousCandles)
                     {
-                        setup.HasBreaker = true;
-                        setup.BreakerIdx = k;
-                        setup.BreakerTop = Bars.GetHigh(k);
-                        setup.BreakerBottom = Bars.GetLow(k);
-                        break;
+                        for (int j = k - 1; j >= 0 && k - j < MaxBreakerCandles && IsOppositeCandle(j, dir); j--)
+                        {
+                            top = Math.Max(top, Bars.GetHigh(j));
+                            bottom = Math.Min(bottom, Bars.GetLow(j));
+                            first = j;
+                        }
                     }
+                    setup.HasBreaker = true;
+                    setup.BreakerIdx = first;
+                    setup.BreakerTop = top;
+                    setup.BreakerBottom = bottom;
+                    break;
                 }
             }
 
@@ -905,6 +926,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             // a CISD that found no partner in time is used up
             if (setup.CisdBar >= 0 && CurrentBar - setup.CisdBar > ConfluenceBars)
                 ResetConfirmation(setup);
+        }
+
+        /// <summary>Up-close candle for a long setup's breaker, down-close for a short's.</summary>
+        private bool IsOppositeCandle(int index, int dir)
+        {
+            double o = Bars.GetOpen(index), c = Bars.GetClose(index);
+            return dir > 0 ? c > o : c < o;
         }
 
         private static void ResetConfirmation(Setup s)
@@ -1535,7 +1563,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                         + "State: " + st + "\n"
                         + "Trades today: " + tradesToday + " / " + MaxTradesPerDay + "\n"
                         + "Last: " + lastNote;
-            Draw.TextFixed(this, "tfsStatus", text, TextPosition.TopLeft);
+            // coloured box (order flow colour), no border, 30% opacity
+            Brush box = b > 0 ? Brushes.LimeGreen : b < 0 ? Brushes.Red : Brushes.Gray;
+            Brush textBrush = statusTextBrush ?? Brushes.White;
+            Draw.TextFixed(this, "tfsStatus", text, TextPosition.TopLeft, textBrush, statusFont,
+                           Brushes.Transparent, box, StatusBoxOpacity);
         }
 
         #endregion
@@ -1694,6 +1726,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Open filter (OLHC / OHLC)", Order = 8, GroupName = "4. Entry model")]
         public TfsOpenFilter OpenFilter { get; set; }
 
+        [NinjaScriptProperty]
+        [Display(Name = "Breaker = continuous candles", Description = "On: the breaker spans every consecutive opposite-close candle before the run. Off: only the last one.", Order = 9, GroupName = "4. Entry model")]
+        public bool BreakerContinuousCandles { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 50)]
+        [Display(Name = "Max breaker candles", Order = 10, GroupName = "4. Entry model")]
+        public int MaxBreakerCandles { get; set; }
+
         // ---------- 5. Stop and target ----------
         [NinjaScriptProperty]
         [Range(0, 1000)]
@@ -1800,7 +1841,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Show drawings", Order = 1, GroupName = "9. Display")]
         public bool ShowDrawings { get; set; }
 
-        [Display(Name = "Log to Output window", Order = 2, GroupName = "9. Display")]
+        [Range(0, 100)]
+        [Display(Name = "Status box opacity (%)", Description = "Green box = bullish order flow, red = bearish, grey = neutral. No border.", Order = 2, GroupName = "9. Display")]
+        public int StatusBoxOpacity { get; set; }
+
+        [Display(Name = "Log to Output window", Order = 3, GroupName = "9. Display")]
         public bool LogToOutput { get; set; }
 
         #endregion

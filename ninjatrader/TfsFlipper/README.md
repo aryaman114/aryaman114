@@ -24,7 +24,7 @@ Both charts use default settings: made-up 1-minute bars run through the strategy
 
 1. **Order flow** turns bearish on a 15-minute CISD at 09:30, so the strategy only looks for sells.
 2. Price rallies back into a bearish **M15 FVG** (orange box). That tap arms a short setup.
-3. On the 1-minute chart, a bearish **CISD** prints (violet line: the open of the up run that made the high), and a candle closes below the **breaker** (grey box: the last down-close candle before that run). That is the **CISD + Breaker** entry model, so a sell limit goes in at the bottom of the breaker.
+3. On the 1-minute chart, a bearish **CISD** prints (violet line: the open of the up run that made the high), and a candle closes below the **breaker** (grey box: the continuous down-close candles right before that run, here two candles). That is the **CISD + Breaker** entry model, so a sell limit goes in at the bottom of the breaker.
 4. Price comes back up and **fills the limit**. The **stop** sits 4 ticks above the setup high.
 5. The **target** is the nearest M15 swing low that pays at least 2R, here 4.8R. Price reaches it.
 
@@ -36,7 +36,7 @@ Both charts use default settings: made-up 1-minute bars run through the strategy
 |---|---|---|
 | 1. Order flow | The bias changes **only on a 15-minute CISD**. After a bullish M15 CISD it only buys; after a bearish one it only sells. | PDF p.35: "Our bias can only shift by M15 CISD" |
 | 2. Setup (IRL) | Price trades into **internal range liquidity** in the direction of the bias: a bullish M15 / H1 **FVG, order block or IFVG**, or the **NDOG / NWOG**. A **sweep** of sell-side liquidity also arms a long: the previous day's, week's or month's low, the Asia or London low, or an M15 / H1 swing low. Shorts are the mirror image. | PDF p.10, 13–15, 17–25, 56 ("My model: Flipper Model, IRL > ERL") |
-| 3. Entry model | On the 1-minute chart, one of the two models from the PDF: **Inversion + CISD** (a bearish FVG is closed through, so it becomes an IFVG, and a bullish CISD prints within 3 bars), or **CISD + Breaker** (a bullish CISD prints, then a candle closes above the last up-close candle before the drop). | PDF p.49–50: "We have two entry models: Inversion + CISD, CISD + Breaker" |
+| 3. Entry model | On the 1-minute chart, one of the two models from the PDF: **Inversion + CISD** (a bearish FVG is closed through, so it becomes an IFVG, and a bullish CISD prints within 3 bars), or **CISD + Breaker** (a bullish CISD prints, then a candle closes above the breaker: the continuous up-close candles before the drop). | PDF p.49–50: "We have two entry models: Inversion + CISD, CISD + Breaker" |
 | 4. Order | A limit order on the **retest** of the IFVG top or breaker top, cancelled after 10 bars, at 11:30, or if price reaches the target first. You can switch to a market order instead. | Interpretation |
 | 5. Stop | Beyond the setup low (long) or high (short), plus 4 ticks. | Interpretation (PDF p.60: "If I lose, I lose 1R") |
 | 6. Target | **External range liquidity**: the nearest old high (long) or old low (short) that pays **at least 2R**. If there is none, a fixed 2R target. | PDF p.14–15, 60: "If I win, I win 2R +" |
@@ -51,7 +51,7 @@ Both charts use default settings: made-up 1-minute bars run through the strategy
 * **FVG:** a three-candle gap (candle 1's high below candle 3's low, or the reverse). Minimum size: 4 ticks on M15 / H1 and 2 ticks on the chart.
 * **IFVG:** an FVG that price closes through. On M15 / H1 a failed FVG flips into an IFVG zone facing the other way (PDF p.21: "When an old FVG fails, it becomes an IFVG").
 * **Order block:** the last opposite-close candle before the candle sequence that created an M15 / H1 FVG (PDF p.19).
-* **Breaker:** the last up-close candle before the down run that made the setup low. Once price closes above it, it becomes the bullish breaker (PDF p.22). The short side is the mirror image.
+* **Breaker:** the **continuous up-close candles** right before the down run that made the setup low, as one zone from their highest high to their lowest low (up to 10 candles). Once price closes above it, it becomes the bullish breaker (PDF p.22). The short side is the mirror image. Turn off *Breaker = continuous candles* to use only the last candle.
 * **NDOG / NWOG:** the gap between the previous session's last close and the new session's first open (PDF p.24–25). It is used for one day (NDOG) or one week (NWOG).
 * **Liquidity pools:** the previous day's, week's and month's highs and lows, the Asia (20:00–00:00) and London (02:00–05:00) highs and lows, and M15 / H1 swing highs and lows (PDF p.10). A pool counts as **taken** once price trades through it, and a taken pool is no longer a target.
 
@@ -86,6 +86,7 @@ Test it in the **Strategy Analyzer** first: 1-minute bars, a few months of data,
 | | Setup expiry | 30 bars | After the last new low / high or trigger |
 | Entry | Entry model | Both | Inversion + CISD, CISD + Breaker, or both |
 | | Confluence window | 3 bars | Max gap between the CISD and the IFVG / breaker close |
+| | Breaker = continuous candles | on | The breaker spans every consecutive opposite-close candle; off = last candle only |
 | | Entry order | LimitRetest | Or MarketOnConfirm |
 | | Open filter | DailyOpen | DailyOpen, HourlyOpen, Both, Off |
 | Stop and target | Stop buffer | 4 ticks | |
@@ -99,7 +100,7 @@ Test it in the **Strategy Analyzer** first: 1-minute bars, a few months of data,
 | | Stop for the day after a win | on | |
 | SMT | SMT instrument | blank (off) | e.g. `ES 03-27`; tick *inverse* for DXY |
 
-The chart shows a status box (order flow, setup state, trades today, last event). Each trade is drawn as in the example charts above: the zone or level that armed it, the CISD line, the IFVG or breaker box, an arrow on the confirming candle, and entry, stop and target lines that extend while the order or trade is live. Turn on **Log to Output window** to see every decision: setups armed, entries skipped and why, orders, and results.
+The chart shows a status note in the top-left (order flow, setup state, trades today, last event). Its box is coloured by order flow (green bullish, red bearish, grey neutral), with no border and 30% opacity (*Status box opacity*). Each trade is drawn as in the example charts above: the zone or level that armed it, the CISD line, the IFVG or breaker box, an arrow on the confirming candle, and entry, stop and target lines that extend while the order or trade is live. Turn on **Log to Output window** to see every decision: setups armed, entries skipped and why, orders, and results.
 
 ## How it was checked
 
