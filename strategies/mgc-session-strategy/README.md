@@ -36,6 +36,10 @@ The bot draws each session as a labelled box with its start and end time, for ex
 
 The status panel (top right) shows the session times, both ranges, VWAP, the trend and today's decision, and warns if the chart isn't 15-minute. It sits in a box (85% opaque, in the chart's background colour, grey border) with text size 8; both are settings in **5. Visuals**.
 
+![Illustration of the bot's drawings on a 15-minute MGC chart for Fri 16 Jan 2026: session boxes, opening ranges, VWAP, trade lines and the status panel](images/v3_chart_preview.png)
+
+*Illustration from the real January data, not a NinjaTrader screenshot.*
+
 | Session | New York time | India (IST), winter | India (IST), summer* |
 |---|---|---|---|
 | **Asia** | 20:00 – 00:00 | 06:30 – 10:30 | 05:30 – 09:30 |
