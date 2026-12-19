@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.21)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.22)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -9,6 +9,8 @@
 //    (fill opacity 30%, outline width 1, label text size 9; all are settings).
 //    Opening-range boxes: fill opacity 10%, outline width 1 (also settings).
 //    Opening-range high and low: solid lines, width 1, drawn once the range is set.
+//    Every trade: ENTRY (grey), SL (red dashed, orange once moved to breakeven) and
+//    TP1 / TP2 (green) lines with their prices, from the breakout candle to the exit.
 //
 //  TWO ENTRY MODULES, the same rules in two sessions (each can be switched off):
 //    NEW YORK: opening range 08:20 - 08:50 (COMEX gold open), entries until 10:00,
@@ -120,6 +122,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         private string pendSide = string.Empty;
         private int pendTrades;                 // closed trades when it was placed (detects fill + exit in one bar)
 
+        // Entry / stop / target lines of the current trade
+        private string lnTag = string.Empty;
+        private int lnStart = -1, lnBeBar = -1;
+        private double lnEntry, lnStop, lnT1, lnT2, lnBePrice;
+        private bool lnLive, lnPending, lnCancelled;
+
         protected override void OnStateChange()
         {
             if (State == State.SetDefaults)
@@ -158,6 +166,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 UseVwapFilter = true; MinBreakPoints = 0.5; SkipMondayEvening = false;
                 RiskUSD = 200; MaxQty = 10; SkipMonday = true;
                 DrawRange = true; RangeBoxOpacity = 10; RangeBoxWidth = 1;
+                DrawTradeLevels = true; TradeLineWidth = 1;
 
                 AddPlot(new Stroke(Brushes.DodgerBlue, DashStyleHelper.Solid, 1), PlotStyle.Line, "RangeHigh");
                 AddPlot(new Stroke(Brushes.DodgerBlue, DashStyleHelper.Solid, 1), PlotStyle.Line, "RangeLow");
@@ -271,6 +280,16 @@ namespace NinjaTrader.NinjaScript.Strategies
             eB = b;
             ePrice = price;
             runnerTag = split ? b : a;
+            lnTag = "TRD" + CurrentBar;
+            lnStart = CurrentBar;
+            lnBeBar = -1;
+            lnEntry = price;
+            lnStop = stop;
+            lnT1 = tp1;
+            lnT2 = split ? tp2 : double.NaN;
+            lnLive = true;
+            lnPending = false;
+            lnCancelled = false;
             tRef = price;
             tT1 = t1;
             beDone = false;
@@ -298,6 +317,30 @@ namespace NinjaTrader.NinjaScript.Strategies
                     if (limit) EnterShortLimit(eQ2, ePrice, eB); else EnterShort(eQ2, eB);
                 }
             }
+        }
+
+        // One price level of the trade: a horizontal line with its label at the right end
+        private void Level(string tag, string label, double y, int startAgo, int endAgo, Brush brush, DashStyleHelper dash)
+        {
+            Draw.Line(this, tag, false, startAgo, y, endAgo, y, brush, dash, TradeLineWidth);
+            Draw.Text(this, tag + "Lbl", false, label + " " + Instrument.MasterInstrument.FormatPrice(y), endAgo, y, 7,
+                brush, sessionFont, TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
+        }
+
+        // ENTRY, SL, TP1 / TP2 (and the breakeven stop) of the current trade, from the breakout candle
+        private void DrawTradeLines()
+        {
+            int ago = CurrentBar - lnStart;
+            int beAgo = lnBeBar >= 0 ? CurrentBar - lnBeBar : 0;       // SL and TP1 end where the stop moved to breakeven
+            string side = eDir == 1 ? "BUY" : "SELL";
+            string entry = lnCancelled ? side + " LIMIT (cancelled)" : lnPending ? side + " LIMIT" : side;
+            Level(lnTag + "E", entry, lnEntry, ago, 0, Brushes.Gray, DashStyleHelper.Solid);
+            Level(lnTag + "SL", "SL", lnStop, ago, beAgo, Brushes.Red, DashStyleHelper.Dash);
+            Level(lnTag + "TP1", double.IsNaN(lnT2) ? "TP" : "TP1", lnT1, ago, beAgo, Brushes.LimeGreen, DashStyleHelper.Solid);
+            if (!double.IsNaN(lnT2))
+                Level(lnTag + "TP2", "TP2", lnT2, ago, 0, Brushes.LimeGreen, DashStyleHelper.Solid);
+            if (lnBeBar >= 0)
+                Level(lnTag + "BE", "SL BE", lnBePrice, beAgo, 0, Brushes.Orange, DashStyleHelper.Dash);
         }
 
         // The first 5-min close outside the module's range, on the right side of VWAP
@@ -337,6 +380,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     pendSetup = rs;
                     pendSide = side;
+                    lnPending = true;
                     pendTrades = SystemPerformance.AllTrades.Count;
                     rs.Note = side + " LIMIT @ " + entry + " " + qty + ": " + bracket;
                     SendEntries(true);
@@ -399,6 +443,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (Position.MarketPosition != MarketPosition.Flat || SystemPerformance.AllTrades.Count > pendTrades)
                 {
                     pendSetup.Note = pendSide + " limit filled @ " + ePrice;
+                    lnPending = false;
                     Print(barCloseEt.ToString("yyyy-MM-dd HH:mm") + " ET  " + pendSetup.Note);
                     pendSetup = null;
                 }
@@ -409,6 +454,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (cancel != null)
                 {
                     pendSetup.Note = pendSide + " limit @ " + ePrice + " cancelled: " + cancel;   // not re-sent: NinjaTrader cancels it
+                    lnCancelled = true;
                     Print(barCloseEt.ToString("yyyy-MM-dd HH:mm") + " ET  " + pendSetup.Note);
                     pendSetup = null;
                 }
@@ -438,6 +484,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     SetStopLoss(runnerTag, CalculationMode.Price, Position.AveragePrice, false);
                     beDone = true;
+                    lnBeBar = CurrentBar;
+                    lnBePrice = Position.AveragePrice;
                 }
             }
 
@@ -456,6 +504,21 @@ namespace NinjaTrader.NinjaScript.Strategies
                     else
                         ExitShort("Time exit");
                 }
+            }
+
+            // ---- Entry, SL and TP lines: extended every bar until the trade is closed or the limit cancelled
+            if (lnLive)
+            {
+                if (Position.MarketPosition != MarketPosition.Flat)
+                {
+                    lnPending = false;
+                    lnEntry = Position.AveragePrice;                 // the actual fill
+                }
+                bool done = CurrentBar > lnStart && Position.MarketPosition == MarketPosition.Flat && pendSetup == null;
+                if (DrawTradeLevels)
+                    DrawTradeLines();
+                if (done)
+                    lnLive = false;
             }
 
             // ---- Plots: the finished range of the module whose session is running
@@ -670,6 +733,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(1, 10)]
         [Display(Name = "Opening range box outline width", Order = 3, GroupName = "5. Visuals")]
         public int RangeBoxWidth { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Draw entry, SL and TP lines of each trade", Order = 4, GroupName = "5. Visuals")]
+        public bool DrawTradeLevels { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 10)]
+        [Display(Name = "Entry / SL / TP line width", Order = 5, GroupName = "5. Visuals")]
+        public int TradeLineWidth { get; set; }
         #endregion
     }
 }

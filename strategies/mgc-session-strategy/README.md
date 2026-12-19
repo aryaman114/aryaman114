@@ -29,6 +29,11 @@ Files:
 
 The bot draws each session as a labelled box with its start and end time, for example `NEW YORK 07:00-10:00`. The boxes have a 30% fill opacity and a 1-pixel outline, and the labels use text size 9. The opening-range boxes have a 10% fill opacity and a 1-pixel outline, and the range high and low are solid 1-pixel lines once the range is set. All the times, opacities, outline widths and the text size are settings, so you can match your own indicator.
 
+**Trade lines:** every trade is marked on the chart from the breakout candle until it closes, each line labelled with its price:
+- **ENTRY** (grey): `BUY LIMIT` / `SELL LIMIT` while the order waits, then `BUY` / `SELL` at the fill price, or `(cancelled)` if it never fills.
+- **SL** (red, dashed): the stop. Once target 1 is hit it ends, and an orange dashed **SL BE** line continues at the entry price.
+- **TP1** and **TP2** (green): the targets (just **TP** with 1 contract).
+
 | Session | New York time | India (IST), winter | India (IST), summer* |
 |---|---|---|---|
 | **Asia** | 20:00 – 00:00 | 06:30 – 10:30 | 05:30 – 09:30 |
@@ -221,7 +226,7 @@ New York time. Monday-evening sessions belong to Tuesday's trading day.
    - **New York module:** on, range 08:20–08:50, max stop 12 points, targets 15 and 20 points, limit entry on, cancel an unfilled limit at 10:00, close all positions at 11:30.
    - **Asia module:** on, range 20:00–20:30, max stop 12 points, targets 15 and 20 points, limit entry on, cancel an unfilled limit at 23:30, close all positions at 00:00.
    - **Risk and filters:** VWAP filter on, minimum breakout close 0.5 points, $200 per trade, max 10 contracts, *No trades on Monday's trading day* on (*Also skip Monday-evening Asia* off).
-   - **Visuals:** opening range boxes on, opacity 10%, outline width 1.
+   - **Visuals:** opening range boxes on, opacity 10%, outline width 1. Entry, SL and TP lines on, width 1.
 5. Run it on a **Sim** account first. The status panel (top right) shows the session times, the range, VWAP and today's decision. The Output window logs every breakout, including skipped ones and why, and when each limit order fills or is cancelled.
 
 **Prop firms:** $200 risk per trade suits one 100K account. For two 50K accounts copy-traded, use $100 each. With up to 2 trades a day (Asia + New York), the worst day is about −$400. Some firms don't allow fully automated trading on funded accounts; if yours doesn't, use the bot's alerts and place the trades yourself.
