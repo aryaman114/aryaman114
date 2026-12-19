@@ -41,22 +41,20 @@ These are the four killzone sessions of a typical session indicator. Every time 
 | **LONG** | London swept below the Asia low, then closed back above it | London closed above the Asia high |
 | **SHORT** | London swept above the Asia high, then closed back below it | London closed below the Asia low |
 
-**Confirmations.** Each one scores a point when it agrees with the direction. The bias is used only if **at least 2 of 4** agree:
+**Confirmations.** Each one scores a point when it agrees with the direction. The bias is used only if **at least 2 of 3** agree:
 
 1. London's close is on the same side of the **midnight (00:00) open**.
 2. London's close is on the same side of the **day open** (18:00 Globex).
-3. London's close is on the same side of the **higher-timeframe EMA 200** on the 5-min chart (about 16 hours).
-4. **Previous day:** overnight swept yesterday's low and reclaimed it (long), or swept yesterday's high and rejected it (short). Otherwise, yesterday closed in the upper half (long) or lower half (short) of its range.
+3. **Previous day:** overnight swept yesterday's low and reclaimed it (long), or swept yesterday's high and rejected it (short). Otherwise, yesterday closed in the upper half (long) or lower half (short) of its range.
 
-The chart shows the result, for example `BIAS LONG (Judas) 3/4 [Midnight+ DayOpen+ EMA200+ PrevDay-]`.
+The chart shows the result, for example `BIAS LONG (Judas) 2/3 [Midnight+ DayOpen+ PrevDay-]`.
 
-### 2. Entries after the bias is set
+### 2. Entry after the bias is set: London-midpoint pullback
 
-| Entry mode | Long (shorts are the mirror image) |
-|---|---|
-| **EMA pullback** (default) | EMA 14 is above EMA 50 (an up-trend). A candle makes a lower low down to the EMA 14. Then a green candle with a body at least 40% of its range closes **above the EMA 14 and the previous candle's high**, no more than 1 ATR above the EMA (no chasing) |
-| **London-midpoint pullback** | Price pulls back to the London midpoint. Then a strong green candle closes above the previous candle's high |
-| **Either** | Whichever triggers first |
+- **Long:** price pulls back to the **London midpoint** or lower. Then a green candle, with a body at least 40% of its range, closes **above the previous candle's high**. Buy at the close.
+- **Short:** price rallies to the London midpoint or higher. Then a strong red candle closes **below the previous candle's low**. Sell at the close.
+
+The strategy uses no EMAs anywhere.
 
 The bias is cancelled for the day if price breaks the London low before a long entry (or the London high before a short entry).
 
@@ -89,8 +87,8 @@ When London gives **no confirmed bias**, it is treated as a range.
 ### How to test v2 without fooling yourself
 
 1. In Strategy Analyzer, backtest **1 Jan – 30 Sep 2026 only**, with the default settings.
-2. In the **Trades** tab, check the result for each signal name. Bias trades look like `L-Judas-EMA-T1` or `S-Cont-MID-T2`. The others are `R-PDH…` and `RNG-LH…`. Each trade appears as two lines, `-T1` and `-T2`.
-3. Turn off whatever loses, one setting at a time. The settings are **Bias model**, **Entry mode**, **Min confirmations**, **NY reversal… trade it** and **London range day**.
+2. In the **Trades** tab, check the result for each signal name. Bias trades look like `L-Judas-MID-T1` or `S-Cont-MID-T2`. The others are `R-PDH…` and `RNG-LH…`. Each trade appears as two lines, `-T1` and `-T2`.
+3. Turn off whatever loses, one setting at a time. The settings are **Bias model**, **Min confirmations**, **NY reversal… trade it** and **London range day**.
 4. Run your final settings **once** on **1 Oct – 18 Dec 2026**, data the strategy has never seen. If it fails there, it doesn't work.
 5. Pass mark: at least 40 trades, a profit factor of 1.3 or more after costs, and a profitable result on the unseen months.
 
@@ -100,7 +98,7 @@ Files:
 
 - `mgc_session_strategy.pine`: TradingView strategy (session boxes + levels + both setups + risk rules + alerts)
 - `ninjatrader/MGCSessionLiquidity.cs`: NinjaTrader 8 strategy with the same rules (v1, lost in the 2026 backtest)
-- `ninjatrader/MGCSessionBias.cs`: **v2**, NinjaTrader 8 session-bias strategy. Asia/London/NY/London Close, bias score, EMA 14 entries, NY reversal with 5-min MSS at PDH/PDL/PWH/PWL, London-range sweeps, 10/15-point targets, no Mondays
+- `ninjatrader/MGCSessionBias.cs`: **v2**, NinjaTrader 8 session-bias strategy. Asia/London/NY/London Close, bias score, London-midpoint entry, NY reversal with 5-min MSS at PDH/PDL/PWH/PWL, London-range sweeps, 10/15-point targets, no Mondays
 - `tools/monte_carlo.py`: monthly-income and drawdown calculator; plug in your own backtest win rate
 - `images/mgc_entry_setups.png`: annotated picture of all four entries (drawn by `tools/draw_entries.py`)
 

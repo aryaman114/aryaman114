@@ -17,25 +17,16 @@
 //    CONFIRMATIONS (1 point each when it agrees with the direction):
 //      1. London close vs the midnight (00:00 ET) open
 //      2. London close vs the day (18:00 ET Globex) open
-//      3. London close vs the higher-timeframe trend EMA (EMA 200 on 5-min)
-//      4. Previous day: overnight swept yesterday's low and reclaimed it (long) /
+//      3. Previous day: overnight swept yesterday's low and reclaimed it (long) /
 //         swept yesterday's high and rejected it (short); otherwise yesterday's
 //         close in the upper half (long) / lower half (short) of its range
-//    The bias is only taken if at least "Min confirmations" (default 2) agree.
+//    The bias is only taken if at least "Min confirmations" (default 2 of 3) agree.
 //
-//  ENTRY MODULES (New York window, bias direction only) - pick with "Entry mode":
-//    EMA PULLBACK (default)
-//      LONG : EMA 14 above EMA 50 (up-trend). A candle makes a lower low and
-//             trades down to the EMA 14. Then a candle closes green (body >= 40%),
-//             ABOVE the EMA 14 and ABOVE the previous candle's high, no more than
-//             1 ATR above the EMA (no chasing)  ->  buy at the close.
-//      SHORT: mirror image (EMA 14 below EMA 50, rally up to the EMA 14, red close
-//             below the EMA 14 and below the previous candle's low).
-//    LONDON MIDPOINT PULLBACK
+//  BIAS ENTRY (New York window, bias direction only) - London midpoint pullback:
 //      LONG : price pulls back to the London midpoint or lower, then a green candle
 //             (body >= 40%) closes above the previous candle's high  ->  buy.
-//      SHORT: mirror image.
-//    EITHER: whichever module triggers first.
+//      SHORT: price rallies to the London midpoint or higher, then a red candle
+//             (body >= 40%) closes below the previous candle's low   ->  sell.
 //    The bias is cancelled for the day if price breaks the London low (longs)
 //    or the London high (shorts) before the entry.
 //
@@ -70,7 +61,7 @@
 //  Install: copy to Documents\NinjaTrader 8\bin\Custom\Strategies\ and press F5
 //  in the NinjaScript Editor (or New Strategy > paste > F5).
 //  Chart:   MGC front month, 5 Minute, Trading hours = an ETH / 24-hour template.
-//  Signal names show side, bias type and entry module, e.g. L-Judas-EMA,
+//  Signal names show side, bias type and entry, e.g. L-Judas-MID,
 //  S-Cont-MID, so Strategy Analyzer > Trades shows what makes or loses money.
 //  Educational tool. Backtest, replay and sim-trade it before using real money.
 // =============================================================================
@@ -109,13 +100,6 @@ public enum MGCTargetMode
 {
     Points,
     RMultiple
-}
-
-public enum MGCEntryMode
-{
-    EmaPullback,
-    LondonMidPullback,
-    Either
 }
 
 namespace NinjaTrader.NinjaScript.Strategies
@@ -182,8 +166,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private bool biasTradeDone, revTradeDone;   // revTradeDone covers reversal and range trades
 
         // Entry modules: pullback seen + pullback extreme
-        private bool midTouched, emaTouched;
-        private double midExt = double.NaN, emaExt = double.NaN;
+        private bool midTouched;
+        private double midExt = double.NaN;
 
         // Daily bookkeeping
         private double dayStartNet;
@@ -198,7 +182,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "MGC intraday: Asia range, London bias, New York EMA / London-midpoint pullback entry, London Close exit.";
+                Description = "MGC intraday: Asia range, London bias, New York London-midpoint pullback entry, London Close exit.";
                 Name = "MGCSessionBias";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -214,7 +198,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TraceOrders = false;
                 RealtimeErrorHandling = RealtimeErrorHandling.StopCancelClose;
                 StopTargetHandling = StopTargetHandling.PerEntryExecution;
-                BarsRequiredToTrade = 200;
+                BarsRequiredToTrade = 20;
                 IsInstantiatedOnEachOptimizationIteration = true;
 
                 AsiaStart = 2000; AsiaEnd = 0;
@@ -225,12 +209,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BiasModel = MGCBiasModel.JudasAndContinuation;
                 SweepMin = 0.5;
                 MinConfirmations = 2;
-                UseMidnightOpen = true; UseDayOpen = true; UseHtfEma = true; UsePrevDay = true;
-                HtfEmaPeriod = 200;
+                UseMidnightOpen = true; UseDayOpen = true; UsePrevDay = true;
 
-                EntryMode = MGCEntryMode.EmaPullback;
-                EmaPeriod = 14; TrendEmaPeriod = 50; UseTrendEma = true;
-                EmaTouchATR = 0.1; MaxChaseATR = 1.0; MinBodyPct = 40;
+                MinBodyPct = 40;
 
                 AtrPeriod = 14; StopBufferATR = 0.2; MinStopATR = 1.0; MaxStopATR = 3.0;
                 RiskUSD = 200; MaxQty = 10; TargetR = 2.0;
@@ -246,9 +227,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AddPlot(new Stroke(Brushes.DarkOrange, 2), PlotStyle.Hash, "LondonHigh");
                 AddPlot(new Stroke(Brushes.DarkOrange, 2), PlotStyle.Hash, "LondonLow");
                 AddPlot(new Stroke(Brushes.Gray, 1), PlotStyle.Hash, "LondonMid");
-                AddPlot(new Stroke(Brushes.DodgerBlue, 2), PlotStyle.Line, "EmaFast");
-                AddPlot(new Stroke(Brushes.MediumPurple, 1), PlotStyle.Line, "EmaTrend");
-                AddPlot(new Stroke(Brushes.DimGray, 2), PlotStyle.Line, "EmaHTF");
                 AddPlot(new Stroke(Brushes.Firebrick, 2), PlotStyle.Hash, "PDH");
                 AddPlot(new Stroke(Brushes.ForestGreen, 2), PlotStyle.Hash, "PDL");
                 AddPlot(new Stroke(Brushes.DarkRed, 3), PlotStyle.Hash, "PWH");
@@ -436,7 +414,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 biasDetail = string.Empty;
                 zone = double.NaN;
                 biasDead = false;
-                midTouched = emaTouched = false;
+                midTouched = false;
                 biasTradeDone = revTradeDone = false;
                 mondayNoted = false;
                 htfHi.Reset(); htfLo.Reset(); rngHi.Reset(); rngLo.Reset();
@@ -506,8 +484,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                     add("Midnight", double.IsNaN(midOpen) ? 0 : Math.Sign(lcl - midOpen));
                 if (UseDayOpen)
                     add("DayOpen", double.IsNaN(dayOpen) ? 0 : Math.Sign(lcl - dayOpen));
-                if (UseHtfEma)
-                    add("EMA" + HtfEmaPeriod, Math.Sign(lcl - EMA(HtfEmaPeriod)[1]));
                 if (UsePrevDay)
                 {
                     int vote = 0;
@@ -531,7 +507,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 minSinceLondon = double.NaN;
                 zone = (london.H + london.L) / 2.0;
                 biasDead = false;
-                midTouched = emaTouched = false;
+                midTouched = false;
 
                 string dirTxt = dir == 1 ? "LONG (" + dirType + ")" : dir == -1 ? "SHORT (" + dirType + ")" : "none";
                 string txt = bias == 1 ? "BIAS LONG (" + biasType + ")" : bias == -1 ? "BIAS SHORT (" + biasType + ")"
@@ -548,13 +524,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             // ---- Indicators
             double atrNow = ATR(AtrPeriod)[0];
-            double emaFast = EMA(EmaPeriod)[0];
-            double emaTrend = EMA(TrendEmaPeriod)[0];
             double range = High[0] - Low[0];
             bool bullBody = Close[0] > Open[0] && range > 0 && (Close[0] - Open[0]) >= range * MinBodyPct / 100.0;
             bool bearBody = Close[0] < Open[0] && range > 0 && (Open[0] - Close[0]) >= range * MinBodyPct / 100.0;
-            bool useMid = EntryMode != MGCEntryMode.EmaPullback;
-            bool useEma = EntryMode != MGCEntryMode.LondonMidPullback;
 
             // ---- 5-min swing points (a low with SwingStrength higher lows on each side, and vice versa)
             int k = SwingStrength;
@@ -673,43 +645,19 @@ namespace NinjaTrader.NinjaScript.Strategies
                     else
                     {
                         // Module MID: pullback to the London midpoint, then a strong green close above the previous high
-                        if (useMid)
+                        if (!midTouched && Low[0] <= zone)
                         {
-                            if (!midTouched && Low[0] <= zone)
-                            {
-                                midTouched = true;
-                                midExt = Low[0];
-                            }
-                            else if (midTouched)
-                                midExt = Math.Min(midExt, Low[0]);
-
-                            if (midTouched && bullBody && Close[0] > High[1])
-                            {
-                                goLong = true;
-                                rawStop = midExt - StopBufferATR * atrNow;
-                                module = "MID";
-                            }
+                            midTouched = true;
+                            midExt = Low[0];
                         }
+                        else if (midTouched)
+                            midExt = Math.Min(midExt, Low[0]);
 
-                        // Module EMA: up-trend, pullback (lower low) to the fast EMA, then a strong green close back above it
-                        if (useEma && !goLong)
+                        if (midTouched && bullBody && Close[0] > High[1])
                         {
-                            if (!emaTouched && Low[0] < Low[1] && Low[0] <= emaFast + EmaTouchATR * atrNow)
-                            {
-                                emaTouched = true;
-                                emaExt = Low[0];
-                            }
-                            else if (emaTouched)
-                                emaExt = Math.Min(emaExt, Low[0]);
-
-                            bool trendOK = !UseTrendEma || emaFast > emaTrend;
-                            bool notChasing = Close[0] - emaFast <= MaxChaseATR * atrNow;
-                            if (emaTouched && bullBody && Close[0] > emaFast && Close[0] > High[1] && trendOK && notChasing)
-                            {
-                                goLong = true;
-                                rawStop = emaExt - StopBufferATR * atrNow;
-                                module = "EMA";
-                            }
+                            goLong = true;
+                            rawStop = midExt - StopBufferATR * atrNow;
+                            module = "MID";
                         }
                     }
                 }
@@ -720,43 +668,19 @@ namespace NinjaTrader.NinjaScript.Strategies
                     else
                     {
                         // Module MID: rally to the London midpoint, then a strong red close below the previous low
-                        if (useMid)
+                        if (!midTouched && High[0] >= zone)
                         {
-                            if (!midTouched && High[0] >= zone)
-                            {
-                                midTouched = true;
-                                midExt = High[0];
-                            }
-                            else if (midTouched)
-                                midExt = Math.Max(midExt, High[0]);
-
-                            if (midTouched && bearBody && Close[0] < Low[1])
-                            {
-                                goShort = true;
-                                rawStop = midExt + StopBufferATR * atrNow;
-                                module = "MID";
-                            }
+                            midTouched = true;
+                            midExt = High[0];
                         }
+                        else if (midTouched)
+                            midExt = Math.Max(midExt, High[0]);
 
-                        // Module EMA: down-trend, rally (higher high) to the fast EMA, then a strong red close back below it
-                        if (useEma && !goShort)
+                        if (midTouched && bearBody && Close[0] < Low[1])
                         {
-                            if (!emaTouched && High[0] > High[1] && High[0] >= emaFast - EmaTouchATR * atrNow)
-                            {
-                                emaTouched = true;
-                                emaExt = High[0];
-                            }
-                            else if (emaTouched)
-                                emaExt = Math.Max(emaExt, High[0]);
-
-                            bool trendOK = !UseTrendEma || emaFast < emaTrend;
-                            bool notChasing = emaFast - Close[0] <= MaxChaseATR * atrNow;
-                            if (emaTouched && bearBody && Close[0] < emaFast && Close[0] < Low[1] && trendOK && notChasing)
-                            {
-                                goShort = true;
-                                rawStop = emaExt + StopBufferATR * atrNow;
-                                module = "EMA";
-                            }
+                            goShort = true;
+                            rawStop = midExt + StopBufferATR * atrNow;
+                            module = "MID";
                         }
                     }
                 }
@@ -852,7 +776,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         revTradeDone = true;
                     else
                         biasTradeDone = true;
-                    midTouched = emaTouched = false;
+                    midTouched = false;
 
                     string msg = string.Format("MGC {0} | entry ~{1} | SL {2} ({3:F1} pts) | {4} | ATR {5:F2} | bias score {6}/{7}", candTag, entry, stop, dist, legs, atrNow, biasScore, biasMaxScore);
                     Print(barCloseEt.ToString("yyyy-MM-dd HH:mm") + " ET  " + msg);
@@ -907,9 +831,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 LondonLow[0] = london.L;
                 LondonMid[0] = zone;
             }
-            EmaFast[0] = emaFast;
-            EmaTrend[0] = emaTrend;
-            EmaHTF[0] = EMA(HtfEmaPeriod)[0];
             if (inNY || inLC)
             {
                 if (!double.IsNaN(pdH)) PDH[0] = pdH;
@@ -926,9 +847,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                               : biasDead ? "BIAS CANCELLED" : inNY ? "HUNTING" : "WAITING";
                 string b = (bias == 1 ? "LONG (" + biasType + ")" : bias == -1 ? "SHORT (" + biasType + ")" : "none")
                          + string.Format("  score {0}/{1}  {2}", biasScore, biasMaxScore, biasDetail);
-                string trend = emaFast > emaTrend ? "up" : "down";
-                string panel = string.Format("MGC Session Bias: {0}\nBias {1}   Entry {2}\nAsia {3} - {4}\nLondon {5} - {6}   mid {7}\nEMA{8} {9:F1}  EMA{10} {11:F1}  trend {12}\nPDH {13}  PDL {14}  PWH {15}  PWL {16}\nToday P&L ${17:N0}   Trades {18}   ATR {19:F2}",
-                    status, b, EntryMode, asia.L, asia.H, london.L, london.H, zone, EmaPeriod, emaFast, TrendEmaPeriod, emaTrend, trend, pdH, pdL, pwH, pwL, dayPnL, dayTrades, atrNow);
+                string panel = string.Format("MGC Session Bias: {0}\nBias {1}\nAsia {2} - {3}\nLondon {4} - {5}   mid {6}\nPDH {7}  PDL {8}  PWH {9}  PWL {10}\nToday P&L ${11:N0}   Trades {12}   ATR {13:F2}",
+                    status, b, asia.L, asia.H, london.L, london.H, zone, pdH, pdL, pwH, pwL, dayPnL, dayTrades, atrNow);
                 Draw.TextFixed(this, "MGCBiasStatus", panel, TextPosition.TopRight);
             }
         }
@@ -948,31 +868,19 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [Browsable(false)]
         [XmlIgnore]
-        public Series<double> EmaFast { get { return Values[3]; } }
+        public Series<double> PDH { get { return Values[3]; } }
 
         [Browsable(false)]
         [XmlIgnore]
-        public Series<double> EmaTrend { get { return Values[4]; } }
+        public Series<double> PDL { get { return Values[4]; } }
 
         [Browsable(false)]
         [XmlIgnore]
-        public Series<double> EmaHTF { get { return Values[5]; } }
+        public Series<double> PWH { get { return Values[5]; } }
 
         [Browsable(false)]
         [XmlIgnore]
-        public Series<double> PDH { get { return Values[6]; } }
-
-        [Browsable(false)]
-        [XmlIgnore]
-        public Series<double> PDL { get { return Values[7]; } }
-
-        [Browsable(false)]
-        [XmlIgnore]
-        public Series<double> PWH { get { return Values[8]; } }
-
-        [Browsable(false)]
-        [XmlIgnore]
-        public Series<double> PWL { get { return Values[9]; } }
+        public Series<double> PWL { get { return Values[6]; } }
         #endregion
 
         #region Properties
@@ -1018,8 +926,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Min sweep beyond Asia level ($)", Order = 2, GroupName = "2. Bias")]
         public double SweepMin { get; set; }
 
-        [NinjaScriptProperty][Range(0, 4)]
-        [Display(Name = "Min confirmations (0-4)", Description = "How many of the enabled confirmations must agree with the London direction.", Order = 3, GroupName = "2. Bias")]
+        [NinjaScriptProperty][Range(0, 3)]
+        [Display(Name = "Min confirmations (0-3)", Description = "How many of the enabled confirmations must agree with the London direction.", Order = 3, GroupName = "2. Bias")]
         public int MinConfirmations { get; set; }
 
         [NinjaScriptProperty]
@@ -1031,44 +939,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool UseDayOpen { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Confirm: higher-timeframe EMA", Order = 6, GroupName = "2. Bias")]
-        public bool UseHtfEma { get; set; }
-
-        [NinjaScriptProperty][Range(10, int.MaxValue)]
-        [Display(Name = "Higher-timeframe EMA period (5-min bars)", Order = 7, GroupName = "2. Bias")]
-        public int HtfEmaPeriod { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "Confirm: previous day", Order = 8, GroupName = "2. Bias")]
+        [Display(Name = "Confirm: previous day", Order = 6, GroupName = "2. Bias")]
         public bool UsePrevDay { get; set; }
 
         // 3. Entry
-        [NinjaScriptProperty]
-        [Display(Name = "Entry mode", Order = 1, GroupName = "3. Entry")]
-        public MGCEntryMode EntryMode { get; set; }
-
-        [NinjaScriptProperty][Range(2, int.MaxValue)]
-        [Display(Name = "Fast EMA period", Order = 2, GroupName = "3. Entry")]
-        public int EmaPeriod { get; set; }
-
-        [NinjaScriptProperty][Range(2, int.MaxValue)]
-        [Display(Name = "Trend EMA period", Order = 3, GroupName = "3. Entry")]
-        public int TrendEmaPeriod { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "Require trend (fast EMA vs trend EMA)", Order = 4, GroupName = "3. Entry")]
-        public bool UseTrendEma { get; set; }
-
-        [NinjaScriptProperty][Range(0, double.MaxValue)]
-        [Display(Name = "EMA touch tolerance (ATR)", Order = 5, GroupName = "3. Entry")]
-        public double EmaTouchATR { get; set; }
-
-        [NinjaScriptProperty][Range(0.1, double.MaxValue)]
-        [Display(Name = "Max entry distance from EMA (ATR)", Order = 6, GroupName = "3. Entry")]
-        public double MaxChaseATR { get; set; }
-
         [NinjaScriptProperty][Range(0, 100)]
-        [Display(Name = "Signal candle min body (% of range)", Order = 7, GroupName = "3. Entry")]
+        [Display(Name = "Signal candle min body (% of range)", Order = 1, GroupName = "3. Entry")]
         public double MinBodyPct { get; set; }
 
         // 4. Higher-timeframe levels
