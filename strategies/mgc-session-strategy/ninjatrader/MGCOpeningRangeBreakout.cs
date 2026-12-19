@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA SWEEP/MSS/FVG (v3.7)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA BREAKOUT OR SWEEP/MSS/FVG (v3.8)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -11,7 +11,13 @@
 //    NEW YORK: opening range 08:20 - 08:50 (COMEX gold open), breakout entries
 //              until 10:00, flat at 10:00 (rules below).
 //    ASIA:     opening range 20:00 - 20:30 (Shanghai gold open), entries until 00:00,
-//              flat at 00:00. Default entry = ICT SWEEP -> MSS -> FVG (setting "Asia entry"):
+//              flat at 00:00. Default "Asia entry = Both": the BREAKOUT (New York rules)
+//              and the ICT SWEEP -> MSS -> FVG run side by side, and WHICHEVER FORMS FIRST
+//              takes the night's one Asia trade. A breakout enters at its close; an MSS
+//              first means the bot works the FVG limit (breakout ignored meanwhile). If a
+//              setup ends without a trade (no FVG, limit cancelled, stop too wide), the
+//              other one can still trade later that night.
+//              The ICT SWEEP -> MSS -> FVG entry:
 //      After the sweep and MSS below, the bot finds the Fair Value Gap left by the
 //      MSS move (bearish FVG for a sell: candle-1 low above candle-3 high; bullish for
 //      a buy; at least 0.5 points; formed after the sweep extreme, by the MSS candle or
@@ -80,6 +86,7 @@ using NinjaTrader.NinjaScript.DrawingTools;
 
 public enum MGCAsiaEntry
 {
+    Both,
     SweepMssFvg,
     SweepMSS,
     Breakout
@@ -103,12 +110,16 @@ namespace NinjaTrader.NinjaScript.Strategies
             public double H = double.NaN, L = double.NaN;
             public int StartBar = -1;
             public bool Seen;                   // the module's first qualifying breakout has happened today
+            public bool MssSeen;                // Asia: the sweep + MSS signal has happened today
+            public bool Traded;                 // an order from this module has been placed / filled today
             public string Note = string.Empty;
             public void Reset()
             {
                 H = L = double.NaN;
                 StartBar = -1;
                 Seen = false;
+                MssSeen = false;
+                Traded = false;
                 Note = string.Empty;
             }
         }
@@ -186,7 +197,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 UseAsiaModule = true; AsiaRangeStart = 2000; AsiaRangeEnd = 2030;
                 AsiaMaxStopPoints = 12; AsiaTarget1Points = 10; AsiaTarget2Points = 15;
-                AsiaEntry = MGCAsiaEntry.SweepMssFvg; AsiaSweepMin = 0.5; SwingStrength = 2; MssMaxBars = 12; MssMinBodyPct = 40;
+                AsiaEntry = MGCAsiaEntry.Both; AsiaSweepMin = 0.5; SwingStrength = 2; MssMaxBars = 12; MssMinBodyPct = 40;
                 FvgMinPoints = 0.5; FvgEntryPct = 50; FvgWaitBars = 2; FvgMaxBars = 12;
 
                 UseVwapFilter = true; MinBreakPoints = 0.5; SkipMondayEvening = false;
@@ -332,7 +343,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void TryAsiaMss(bool allowed, bool monday, DateTime barCloseEt)
         {
             RangeSetup rs = asiaSetup;
-            if (rs.Seen || !allowed || double.IsNaN(rs.H))
+            if (rs.MssSeen || rs.Traded || !allowed || double.IsNaN(rs.H))
                 return;
             double range = High[0] - Low[0];
             bool bullBody = Close[0] > Open[0] && range > 0 && (Close[0] - Open[0]) >= range * MssMinBodyPct / 100.0;
@@ -343,7 +354,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (sell == buy)
                 return;                                     // nothing, or both at once (stand aside)
 
-            rs.Seen = true;
+            rs.MssSeen = true;
             int dir = buy ? 1 : -1;
             double stop = Instrument.MasterInstrument.RoundToTickSize(buy ? stopL : stopS);
             double dist = Math.Abs(Close[0] - stop);
@@ -352,7 +363,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (monday)
                 rs.Note = side + " skipped: Monday";
-            else if (AsiaEntry == MGCAsiaEntry.SweepMssFvg)
+            else if (AsiaEntry == MGCAsiaEntry.SweepMssFvg || AsiaEntry == MGCAsiaEntry.Both)
             {
                 SweepState st = buy ? asiaLoSweep : asiaHiSweep;
                 fvgState = 1;                               // look for the MSS move's FVG (this bar included)
@@ -371,6 +382,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             else
             {
                 rs.Note = side + " " + qty + ": " + SubmitBracket(dir, Close[0], stop, qty, buy ? "ASIA-MSS-L" : "ASIA-MSS-S", AsiaTarget1Points, AsiaTarget2Points);
+                rs.Traded = true;
                 active = rs;
                 if (State == State.Realtime)
                     Alert("MGCMSS" + CurrentBar, Priority.High, "MGC " + rs.Note, NinjaTrader.Core.Globals.InstallDir + @"\sounds\Alert1.wav", 10, Brushes.Black, Brushes.Gold);
@@ -429,6 +441,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     fvgState = 3;                           // filled: the bracket manages (or already closed) the trade
                     active = rs;
                     rs.Note = side + " limit filled at " + fvgEntry;
+                    rs.Traded = true;
                     Print(barCloseEt.ToString("yyyy-MM-dd HH:mm") + " ET  " + rs.Note);
                 }
                 else if (fvgDir == 1 ? Close[0] < fvgBot : Close[0] > fvgTop)
@@ -492,7 +505,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         // The first 5-min close outside the module's range, on the right side of VWAP
         private void TryBreakout(RangeSetup rs, bool allowed, bool monday, double maxStop, double t1, double t2, DateTime barCloseEt)
         {
-            if (rs.Seen || !allowed || double.IsNaN(rs.H))
+            if (rs.Seen || rs.Traded || !allowed || double.IsNaN(rs.H))
                 return;
             bool up = Close[0] > rs.H + MinBreakPoints && (!UseVwapFilter || Close[0] > vwap);   // weak pokes are ignored:
             bool dn = Close[0] < rs.L - MinBreakPoints && (!UseVwapFilter || Close[0] < vwap);   // keep watching for a decisive close
@@ -518,6 +531,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 double stop = Instrument.MasterInstrument.RoundToTickSize(mid);
                 rs.Note = side + " " + qty + ": " + SubmitBracket(dir, Close[0], stop, qty, rs.Tag + (up ? "-L" : "-S"), t1, t2);
+                rs.Traded = true;
                 active = rs;
                 string msg = string.Format("MGC {0} | entry ~{1} | range {2}-{3} | VWAP {4:F1}", rs.Note, Close[0], rs.L, rs.H, vwap);
                 if (State == State.Realtime)
@@ -615,9 +629,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 UpdateRange(asiaSetup, openHm, AsiaRangeStart, AsiaRangeEnd, Brushes.SlateBlue);
                 bool asiaWindow = inAsia && !InWindow(openHm, AsiaRangeStart, AsiaRangeEnd);
                 bool asiaEnding = inAsia && !InWindow(closeHm, AsiaStart, AsiaEnd);
-                if (AsiaEntry == MGCAsiaEntry.Breakout)
+                bool useBreakout = AsiaEntry == MGCAsiaEntry.Breakout || AsiaEntry == MGCAsiaEntry.Both;
+                bool useMss = AsiaEntry != MGCAsiaEntry.Breakout;
+                bool fvgBusy = fvgState == 1 || fvgState == 2;      // an MSS formed first: its FVG order has priority
+                if (useBreakout && !fvgBusy)
                     TryBreakout(asiaSetup, asiaWindow, monday, AsiaMaxStopPoints, AsiaTarget1Points, AsiaTarget2Points, barCloseEt);
-                else
+                if (useMss)
                     TryAsiaMss(asiaWindow, monday, barCloseEt);
                 if (fvgState == 1 || fvgState == 2)
                     AsiaFvgStep(inAsia, asiaEnding, barCloseEt);
@@ -671,7 +688,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 string status = Position.MarketPosition != MarketPosition.Flat ? "IN TRADE (" + (active != null ? active.Name : "?") + ")"
                               : monday ? "MONDAY - NO TRADES"
-                              : inAsia && UseAsiaModule ? (asiaSetup.Seen ? "ASIA DONE" : "ASIA: WATCHING")
+                              : inAsia && UseAsiaModule ? (asiaSetup.Traded ? "ASIA DONE" : fvgState == 2 ? "ASIA: FVG LIMIT WORKING" : "ASIA: WATCHING")
                               : inNY && UseNYModule ? (nySetup.Seen ? "NEW YORK DONE" : "NEW YORK: WATCHING")
                               : "WAITING FOR A SESSION";
                 string sessions = string.Format("Asia {0}-{1}  London {2}-{3}  New York {4}-{5}  LC {6}-{7}",
@@ -777,7 +794,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int AsiaRangeEnd { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Asia entry (sweep + MSS + FVG, sweep + MSS, or breakout)", Order = 7, GroupName = "3. Asia entry module")]
+        [Display(Name = "Asia entry (Both = breakout or sweep/MSS/FVG, whichever forms first)", Order = 7, GroupName = "3. Asia entry module")]
         public MGCAsiaEntry AsiaEntry { get; set; }
 
         [NinjaScriptProperty][Range(0.1, double.MaxValue)]
