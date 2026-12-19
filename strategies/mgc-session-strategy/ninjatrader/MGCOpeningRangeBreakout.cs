@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.34)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.35)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -9,7 +9,7 @@
 //    (fill opacity 30%, outline width 1, label text size 9; all are settings).
 //    Opening-range boxes: fill opacity 10%, outline width 1 (also settings).
 //    Opening-range high and low: solid lines, width 1, drawn once the range is set.
-//    Status panel (top right): text size 8 in a 30%-opaque coloured box (solid border) whose colour shows the
+//    Status panel (top right): text size 8 in a 30%-opaque coloured box (no border) whose colour shows the
 //    state (green long, red short, teal limit working, blue watching, brown Monday, grey idle).
 //    Every trade: ENTRY (grey), SL (red dashed, orange once moved to breakeven) and
 //    TP1 / TP2 (green) lines with their prices, from the breakout candle to the exit.
@@ -620,7 +620,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Brush chartText = ChartControl != null ? ChartControl.Properties.ChartText : Brushes.Gray;
                 Brush panelText = PanelBoxOpacity >= 60 ? Brushes.White : chartText;   // see-through box: the chart's text colour
                 Draw.TextFixed(this, "MGCORBStatus", panel, TextPosition.TopRight, panelText, panelFont,
-                    boxed ? panelFill : Brushes.Transparent, boxed ? panelFill : Brushes.Transparent, PanelBoxOpacity);
+                    Brushes.Transparent, boxed ? panelFill : Brushes.Transparent, PanelBoxOpacity);   // no border
             }
         }
 

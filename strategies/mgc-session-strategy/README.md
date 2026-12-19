@@ -34,7 +34,7 @@ The bot draws each session as a labelled box with its start and end time, for ex
 - **SL** (red, dashed): the stop. Once target 1 fills it ends, and an orange dashed **SL BE** line continues at entry + 1 point.
 - **TP1** and **TP2** (green): the targets.
 
-The status panel (top right) shows the session times, both ranges, VWAP, the trend and today's decision, and warns if the chart isn't 15-minute. It's text (size 8) in a **coloured box**: a 30% tint with a solid border in the state colour, and the colour shows what the bot is doing: **green** = in a long, **red** = in a short, **teal** = limit order working, **blue** = watching for a breakout, **brown** = Monday (no trades), **slate grey** = waiting or done for the session. Text size and box opacity (30%) are settings in **5. Visuals**. Below 60% opacity the text uses your chart's normal text colour so it stays readable; at 60% or more it turns white. A range that hasn't formed yet reads `not set yet`.
+The status panel (top right) shows the session times, both ranges, VWAP, the trend and today's decision, and warns if the chart isn't 15-minute. It's text (size 8) in a **coloured box** (a 30% tint, no border), and the colour shows what the bot is doing: **green** = in a long, **red** = in a short, **teal** = limit order working, **blue** = watching for a breakout, **brown** = Monday (no trades), **slate grey** = waiting or done for the session. Text size and box opacity (30%) are settings in **5. Visuals**. Below 60% opacity the text uses your chart's normal text colour so it stays readable; at 60% or more it turns white. A range that hasn't formed yet reads `not set yet`.
 
 ![The status box in each of its six colours, with real text from the January run](images/v3_status_colours.png)
 
