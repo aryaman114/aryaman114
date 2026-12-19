@@ -34,7 +34,7 @@ The bot draws each session as a labelled box with its start and end time, for ex
 - **SL** (red, dashed): the stop. Once target 1 fills it ends, and an orange dashed **SL BE** line continues at entry + 1 point.
 - **TP1** and **TP2** (green): the targets.
 
-The status panel (top right) shows the session times, both ranges, VWAP, the trend and today's decision, and warns if the chart isn't 15-minute.
+The status panel (top right) shows the session times, both ranges, VWAP, the trend and today's decision, and warns if the chart isn't 15-minute. It sits in a box (85% opaque, in the chart's background colour, grey border) with text size 8; both are settings in **5. Visuals**.
 
 | Session | New York time | India (IST), winter | India (IST), summer* |
 |---|---|---|---|
@@ -216,7 +216,7 @@ Skipped: Thu 01, Mon 05, Tue 06 and Tue 20 Jan (stop wider than 12 points).
    - **New York module:** on, range 08:30–09:00, max stop 12 points, targets 10 and 20 points, limit entry on, cancel an unfilled limit at 10:00, close all positions at 11:30.
    - **Asia module:** on, range 20:00–20:30, max stop 12 points, targets 10 and 20 points, limit entry **off** (market entry), close all positions at 00:00.
    - **Risk and filters:** VWAP filter on, minimum breakout close 0.5 points, strong close 60, trend filter 5 days, fixed contracts 2, daily loss limit and profit target off, *No trades on Monday's trading day* on (*Also skip Monday-evening Asia* off).
-   - **Visuals:** opening range boxes on, opacity 10%, outline width 1. Entry, SL and TP lines on, width 1.
+   - **Visuals:** opening range boxes on, opacity 10%, outline width 1. Entry, SL and TP lines on, width 1. Status panel text size 8, box opacity 85%.
 5. Run it on a **Sim** account first. The Output window logs every breakout, including skipped ones and why, and when each limit order fills or is cancelled.
 
 **Prop firms:** 2 MGC contracts risk at most $240 a trade; with up to 2 trades a day (Asia + New York), the worst day is about −$480. That suits a 50K account; set a *daily loss limit* below your firm's daily limit. Some firms don't allow fully automated trading on funded accounts; if yours doesn't, use the bot's alerts and place the trades yourself.
