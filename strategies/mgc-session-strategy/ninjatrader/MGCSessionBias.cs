@@ -32,7 +32,7 @@
 //
 //  HIGHER-TIMEFRAME LEVELS (previous day high/low PDH/PDL, previous week PWH/PWL):
 //    * Room filter: no trade if the next HTF level in the trade's direction is
-//      closer than the 2R target (New York often reverses there).
+//      closer than target 1 (New York often reverses there).
 //    * While New York is sweeping an HTF high (low), bias longs (shorts) wait until
 //      the MSS window has passed - no buying into a possible reversal.
 //    * NY reversal with MSS: New York sweeps a FRESH HTF level (not touched
@@ -160,12 +160,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double swingLow = double.NaN, swingHigh = double.NaN;
         private int swingLowBar = -1, swingHighBar = -1;
         private bool mondayNoted;
-        private string revHiName = string.Empty, revLoName = string.Empty;
 
         // One bias trade and one reversal trade per day
         private bool biasTradeDone, revTradeDone;   // revTradeDone covers reversal and range trades
 
-        // Entry modules: pullback seen + pullback extreme
+        // London-midpoint entry: pullback seen + pullback extreme
         private bool midTouched;
         private double midExt = double.NaN;
 
@@ -423,7 +422,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 preNYHigh = preNYLow = double.NaN;
                 asia.H = asia.L = london.H = london.L = double.NaN;
             }
-
             else
             {
                 dayH = Math.Max(dayH, High[0]);
@@ -956,29 +954,28 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Room filter: skip if an HTF level is closer than target 1", Order = 2, GroupName = "4. Higher-timeframe levels")]
         public bool UseRoomFilter { get; set; }
 
-
         [NinjaScriptProperty]
-        [Display(Name = "NY reversal (sweep + 5-min MSS): cancel bias + close trade", Order = 4, GroupName = "4. Higher-timeframe levels")]
+        [Display(Name = "NY reversal (sweep + 5-min MSS): cancel bias + close trade", Order = 3, GroupName = "4. Higher-timeframe levels")]
         public bool UseHtfReversal { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "NY reversal (sweep + 5-min MSS): trade it", Order = 5, GroupName = "4. Higher-timeframe levels")]
+        [Display(Name = "NY reversal (sweep + 5-min MSS): trade it", Order = 4, GroupName = "4. Higher-timeframe levels")]
         public bool TradeHtfReversal { get; set; }
 
         [NinjaScriptProperty][Range(1, 10)]
-        [Display(Name = "MSS swing strength (bars each side)", Order = 6, GroupName = "4. Higher-timeframe levels")]
+        [Display(Name = "MSS swing strength (bars each side)", Order = 5, GroupName = "4. Higher-timeframe levels")]
         public int SwingStrength { get; set; }
 
         [NinjaScriptProperty][Range(1, int.MaxValue)]
-        [Display(Name = "MSS must happen within N bars of the sweep", Order = 7, GroupName = "4. Higher-timeframe levels")]
+        [Display(Name = "MSS must happen within N bars of the sweep", Order = 6, GroupName = "4. Higher-timeframe levels")]
         public int MssMaxBars { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "London range day: trade NY-open sweep of London high/low + MSS", Order = 8, GroupName = "4. Higher-timeframe levels")]
+        [Display(Name = "London range day: trade NY-open sweep of London high/low + MSS", Order = 7, GroupName = "4. Higher-timeframe levels")]
         public bool UseLondonRange { get; set; }
 
         [NinjaScriptProperty][Range(5, 180)]
-        [Display(Name = "London range: sweep must happen in the first N minutes of NY", Order = 9, GroupName = "4. Higher-timeframe levels")]
+        [Display(Name = "London range: sweep must happen in the first N minutes of NY", Order = 8, GroupName = "4. Higher-timeframe levels")]
         public int RangeSweepMinutes { get; set; }
 
         // 5. Stops and targets
