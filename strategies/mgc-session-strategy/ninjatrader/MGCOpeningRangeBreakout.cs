@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.12)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.13)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -7,6 +7,7 @@
 //    ASIA 20:00-00:00   LONDON 02:00-05:00   NEW YORK 07:00-10:00   LC 10:00-12:00
 //    Each session is drawn as a box labelled with its name, start and end time
 //    (fill opacity 30%, outline width 1; both are settings).
+//    Opening-range boxes: fill opacity 10%, outline width 1 (also settings).
 //
 //  TWO ENTRY MODULES, the same rules in two sessions (each can be switched off):
 //    NEW YORK: opening range 08:20 - 08:50 (COMEX gold open), entries until 10:00,
@@ -141,7 +142,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 UseVwapFilter = true; MinBreakPoints = 0.5; SkipMondayEvening = false;
                 RiskUSD = 200; MaxQty = 10; SkipMonday = true;
-                DrawRange = true;
+                DrawRange = true; RangeBoxOpacity = 10; RangeBoxWidth = 1;
 
                 AddPlot(new Stroke(Brushes.DodgerBlue, 2), PlotStyle.Hash, "RangeHigh");
                 AddPlot(new Stroke(Brushes.DodgerBlue, 2), PlotStyle.Hash, "RangeLow");
@@ -221,7 +222,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 rs.L = Math.Min(rs.L, Low[0]);
             }
             if (DrawRange)
-                Draw.Rectangle(this, rs.Name + "OR" + rs.StartBar, false, CurrentBar - rs.StartBar, rs.H, 0, rs.L, brush, brush, 10);
+            {
+                NinjaTrader.NinjaScript.DrawingTools.Rectangle box = Draw.Rectangle(this, rs.Name + "OR" + rs.StartBar, false,
+                    CurrentBar - rs.StartBar, rs.H, 0, rs.L, brush, brush, RangeBoxOpacity);
+                if (box != null && box.OutlineStroke != null)
+                    box.OutlineStroke.Width = RangeBoxWidth;
+            }
         }
 
         // Places the two-leg bracket at market (entry at the next bar open)
@@ -545,6 +551,16 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Draw opening range boxes", Order = 1, GroupName = "5. Visuals")]
         public bool DrawRange { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 100)]
+        [Display(Name = "Opening range box opacity (%)", Order = 2, GroupName = "5. Visuals")]
+        public int RangeBoxOpacity { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 10)]
+        [Display(Name = "Opening range box outline width", Order = 3, GroupName = "5. Visuals")]
+        public int RangeBoxWidth { get; set; }
         #endregion
     }
 }

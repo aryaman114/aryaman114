@@ -26,7 +26,7 @@ Files:
 
 ## 1. Session indicator
 
-The bot draws each session as a labelled box with its start and end time, for example `NEW YORK 07:00-10:00`. The boxes have a 30% fill opacity and a 1-pixel outline. All the times, the opacity and the outline width are settings, so you can match your own indicator.
+The bot draws each session as a labelled box with its start and end time, for example `NEW YORK 07:00-10:00`. The boxes have a 30% fill opacity and a 1-pixel outline. The opening-range boxes have a 10% fill opacity and a 1-pixel outline. All the times, opacities and outline widths are settings, so you can match your own indicator.
 
 | Session | New York time | India (IST), winter | India (IST), summer* |
 |---|---|---|---|
@@ -174,6 +174,7 @@ New York time. Monday-evening sessions belong to Tuesday's trading day.
    - **New York module:** on, range 08:20–08:50, max stop 12 points, targets 15 and 20 points.
    - **Asia module:** on, range 20:00–20:30, max stop 12 points, targets 15 and 20 points.
    - **Risk and filters:** VWAP filter on, minimum breakout close 0.5 points, $200 per trade, max 10 contracts, *No trades on Monday's trading day* on (*Also skip Monday-evening Asia* off).
+   - **Visuals:** opening range boxes on, opacity 10%, outline width 1.
 5. Run it on a **Sim** account first. The status panel (top right) shows the session times, the range, VWAP and today's decision. The Output window logs every breakout, including skipped ones and why.
 
 **Prop firms:** $200 risk per trade suits one 100K account. For two 50K accounts copy-traded, use $100 each. With up to 2 trades a day (Asia + New York), the worst day is about −$400. Some firms don't allow fully automated trading on funded accounts; if yours doesn't, use the bot's alerts and place the trades yourself.
