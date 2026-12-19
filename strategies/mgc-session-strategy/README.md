@@ -20,6 +20,7 @@ Files:
 - `mgc_session_strategy.pine`: TradingView strategy (session boxes + levels + both setups + risk rules + alerts)
 - `ninjatrader/MGCSessionLiquidity.cs`: NinjaTrader 8 strategy with the same rules
 - `tools/monte_carlo.py`: monthly-income and drawdown calculator; plug in your own backtest win rate
+- `images/mgc_entry_setups.png`: annotated picture of all four entries (drawn by `tools/draw_entries.py`)
 
 > Educational material, not financial advice. Futures are leveraged and most traders lose money.
 > No strategy guarantees a monthly income. Backtest it, replay it and sim-trade it before you pay for an evaluation.
@@ -51,6 +52,14 @@ US daylight saving time runs from 14 Mar to 7 Nov 2027. Both scripts work in New
 3. **Mark the midnight open** (00:00 ET). Above it is "premium" and below it is "discount".
 4. **Set price alerts** at the Key High and Key Low.
 5. **Know your size** for a $3, $5 and $8 stop before the bell (see section 5).
+
+---
+
+## The four entries at a glance
+
+![The four MGC entries: Setup A sweep & reclaim buy and sell, Setup B break & retest buy and sell](images/mgc_entry_setups.png)
+
+*Illustrative, simulated candles. Prices match the worked examples below. Regenerate with `python3 tools/draw_entries.py`.*
 
 ---
 
