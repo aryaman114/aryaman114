@@ -17,6 +17,7 @@ Files:
 
 - `ninjatrader/MGCOpeningRangeBreakout.cs`: the NinjaTrader 8 bot (also draws the session indicator)
 - `tools/backtest_orb.py`: backtests the same rules on NinjaTrader 1-minute exports
+- `tools/draw_trades.py`: draws every trade on a chart (`images/v3_entries.png`)
 
 > Educational material, not financial advice. Futures are leveraged and most traders lose money.
 > 15 trading days of data is **not** enough to prove an edge. Read the results section before trading it.
@@ -83,6 +84,10 @@ The bot places orders **only during the New York session**. Asia, London and Lon
 - $1 commission per contract round trip.
 
 The NinjaScript bot was run through this data and matches the Python backtester trade for trade.
+
+![Every trade the bot took on the Jan 2026 MGC data: opening range, VWAP, entry, stop, targets and exits](images/v3_entries.png)
+
+*Redraw it from any export with `python3 tools/draw_trades.py "MGC 02-26.Last.txt"`.*
 
 | Day | Setup | Contracts | Result |
 |---|---|---|---|
