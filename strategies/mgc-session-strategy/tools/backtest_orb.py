@@ -9,11 +9,11 @@ Export each contract only for the dates it was the front month, so files don't o
 daily 17:00-18:00 New York break falls; UTC puts it at 22:00-23:00 in winter).
 
 Same rules and fill model as the NinjaScript strategy:
-  * 5-min bars built from the 1-min data, New York time; session VWAP from 18:00.
-  * Opening range 08:20-08:50. First 5-min close at least 0.5 points outside it, on the right side of VWAP,
+  * 15-min bars built from the 1-min data, New York time; session VWAP from 18:00.
+  * Opening range 08:30-09:00. First 15-min close at least 0.5 points outside it, on the right side of VWAP,
     in the top 40% of its candle for a buy (bottom 40% for a sell), and with the 5-day trend
     (buys only above the close of 5 trading days ago, sells only below it)
-    (08:50 to the New York session end, 10:00) is the day's only signal.
+    (09:00 to the New York session end, 10:00) is the day's only signal.
   * Entry: a limit order at the broken range edge (buy at the range high, sell at the range low),
     working from the next bar until price trades through it (filled) or 10:00 (cancelled). With limit_entry=False: at market, the next bar open + 1 tick.
   * Skipped if the stop (range midpoint) is more than 12 points from the entry, or on Mondays.
@@ -26,7 +26,7 @@ import argparse
 import pandas as pd
 
 TICK, PV, FEE = 0.1, 10.0, 1.0
-P = dict(range_start=820, range_end=850, last_entry=1000, flat=1130, max_stop=12.0, min_break=0.5,   # NY 07:00-10:00
+P = dict(bar=15, range_start=830, range_end=900, last_entry=1000, flat=1130, max_stop=12.0, min_break=0.5,   # NY 07:00-10:00
          t1=10.0, t2=20.0, risk=200.0, max_qty=10, vwap_filter=True, skip_monday=True,
          limit_entry=True, strong_close=0.6, trend_days=5,
          fixed_qty=2)
@@ -42,12 +42,12 @@ def load(files, tz):
     wd = df.et.dt.weekday
     df = df[~((t >= 1700) & (t < 1800)) & (wd != 5) & ~((wd == 6) & (t < 1800))].copy()
     df['tday'] = (df.et + pd.Timedelta(hours=6)).dt.normalize()        # CME trading day starts 18:00 New York
-    m5 = (df.set_index('et').groupby(['tday', pd.Grouper(freq='5min')])
+    m5 = (df.set_index('et').groupby(['tday', pd.Grouper(freq=f"{P['bar']}min")])   # candles of P['bar'] minutes
           .agg(o=('o', 'first'), h=('h', 'max'), l=('l', 'min'), c=('c', 'last'), v=('v', 'sum')).dropna().reset_index())
     m5['hm'] = m5.et.dt.hour * 100 + m5.et.dt.minute
     tp = (m5.h + m5.l + m5.c) / 3
     m5['vwap'] = (tp * m5.v).groupby(m5.tday).cumsum() / m5.v.groupby(m5.tday).cumsum()
-    df['b5'] = df.et.dt.floor('5min')
+    df['b5'] = df.et.dt.floor(f"{P['bar']}min")
     m1 = {k: g[['o', 'h', 'l']].values for k, g in df.groupby('b5')}
     return m5, m1
 
@@ -69,6 +69,9 @@ def signals(m5):
         hi, lo = rng.h.max(), rng.l.min()
         mid = (hi + lo) / 2
         for i, b in g[(g.hm >= P['range_end']) & (g.hm < P['last_entry'])].iterrows():
+            end = b.et + pd.Timedelta(minutes=P['bar'])
+            if P['limit_entry'] and end.hour * 100 + end.minute >= P['last_entry']:
+                break                                   # last candle: too late for a limit, as in the bot
             loc = (b.c - b.l) / (b.h - b.l) if b.h > b.l else 0.5               # 1 = closed at the high
             up = (b.c > hi + P['min_break'] and (not P['vwap_filter'] or b.c > b.vwap)   # decisive, strong close only
                   and loc >= P['strong_close'] and (ref is None or b.c > ref))         # with the trend

@@ -3,7 +3,7 @@
 
     python3 draw_trades.py "MGC 02-26.Last.txt" [more files] [--tz UTC] [--out ../images/v3_entries.png]
 
-Each panel shows 07:00 to the 11:30 close-out (New York time) on 5-min candles: the 08:20-08:50
+Each panel shows 07:00 to the 11:30 close-out (New York time) on 15-min candles: the 08:30-09:00
 opening range, the session VWAP, the breakout candle, the entry (a limit at the broken
 range edge, or at market), the stop (range midpoint), targets T1/T2 and where each part
 of the trade exited. Same rules and fills as backtest_orb.py.
@@ -89,7 +89,8 @@ def panel(ax, m5, tr):
     r0, r1 = pos[rng.et.iloc[0]], pos[rng.et.iloc[-1]]
     ax.add_patch(Rectangle((r0 - 0.45, lo), r1 - r0 + 0.9, hi - lo, facecolor=RANGE_C, alpha=0.12, edgecolor=RANGE_C, lw=1.0, zorder=1))
     above = tr['side'] == 1
-    ax.text(r0 - 0.4, hi if above else lo, 'opening range\n08:20-08:50', color=RANGE_C, fontsize=8,
+    ax.text(r0 - 0.4, hi if above else lo, 'opening range\n%02d:%02d-%02d:%02d' % (P['range_start'] // 100, P['range_start'] % 100,
+            P['range_end'] // 100, P['range_end'] % 100), color=RANGE_C, fontsize=8,
             va='bottom' if above else 'top', fontweight='bold', zorder=8,
             bbox=dict(boxstyle='square,pad=0.15', fc='white', ec='none', alpha=0.85))
     ax.plot(range(len(win)), win.vwap, color=VWAP_C, lw=1.6, zorder=2)
@@ -122,7 +123,7 @@ def panel(ax, m5, tr):
             ax.plot(kx, x['exit'], marker='X' if x['why'] in ('stop', 'breakeven') else 'o', ms=9,
                     color=STOP_C if x['why'] in ('stop', 'breakeven') else TGT_C, mec='white', mew=1.2, zorder=10)
 
-    ticks = [h for h in (700, 820, 850, 930, 1000, 1100, P['flat']) if any(win.hm == h)]
+    ticks = [h for h in (700, 800, P['range_start'], P['range_end'], 930, 1000, 1100, P['flat']) if any(win.hm == h)]
     ax.set_xticks([int(win.index[win.hm == h][0]) for h in ticks])
     ax.set_xticklabels(['%02d:%02d' % (h // 100, h % 100) for h in ticks])
     ax.tick_params(colors=TEXT2, labelsize=8, length=0)
@@ -167,8 +168,8 @@ def main():
     net = sum(t['pnl'] for t in trades)
     wins = sum(t['pnl'] > 0 for t in trades)
     ny_days = m5[(m5.hm >= P['range_start']) & (m5.hm < P['last_entry'])].tday
-    fig.suptitle('MGC Opening Range Breakout: every trade on your data (%s - %s, 5-min, New York time)'
-                 % (ny_days.min().strftime('%d %b'), ny_days.max().strftime('%d %b %Y')),
+    fig.suptitle('MGC Opening Range Breakout: every trade on your data (%s - %s, %d-min, New York time)'
+                 % (ny_days.min().strftime('%d %b'), ny_days.max().strftime('%d %b %Y'), P['bar']),
                  x=0.01, ha='left', fontsize=16, fontweight='bold', color=TEXT, y=0.995)
     nl = len(trades) - wins
     fmt = ('Real MGC data. %d trades: %d wins, %d ' + ('loss' if nl == 1 else 'losses') + ', net %s$%.0f with 2 contracts per trade.\n'

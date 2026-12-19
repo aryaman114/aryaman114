@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.26)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.27)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -12,15 +12,17 @@
 //    Every trade: ENTRY (grey), SL (red dashed, orange once moved to breakeven) and
 //    TP1 / TP2 (green) lines with their prices, from the breakout candle to the exit.
 //
+//  TIMEFRAME: 15-MINUTE candles (ranges, breakout closes, VWAP and all checks).
+//
 //  TWO ENTRY MODULES, the same rules in two sessions (each can be switched off):
-//    NEW YORK: opening range 08:20 - 08:50 (COMEX gold open), entries until 10:00,
+//    NEW YORK: opening range 08:30 - 09:00 (US data at 08:30), entries until 10:00,
 //              all positions closed at 11:30.
 //    ASIA:     opening range 20:00 - 20:30 (Shanghai gold open), entries until 00:00,
 //              flat at 00:00.
-//  BUY : the first 5-min candle after the range that CLOSES AT LEAST 0.5 POINTS
+//  BUY : the first 15-min candle after the range that CLOSES AT LEAST 0.5 POINTS
 //        ABOVE the range high, above the session VWAP, and in the TOP 40% of its
 //        own high-low range (a strong close).
-//  SELL: the first 5-min candle after the range that CLOSES AT LEAST 0.5 POINTS
+//  SELL: the first 15-min candle after the range that CLOSES AT LEAST 0.5 POINTS
 //        BELOW the range low, below the session VWAP, and in the BOTTOM 40% of its
 //        own high-low range.
 //  TREND: buys only above the close of 5 trading days ago, sells only below it
@@ -47,7 +49,8 @@
 //
 //  Install: copy to Documents\NinjaTrader 8\bin\Custom\Strategies\ and press F5
 //  in the NinjaScript Editor (or New Strategy > paste > F5).
-//  Chart:   MGC front month, 5 Minute, Trading hours = an ETH / 24-hour template
+//  Chart:   MGC front month, 15 Minute, Trading hours = an ETH / 24-hour template,
+//           Days to load 10 or more
 //           (the VWAP starts at the 18:00 New York session open).
 //  Times are New York time whatever your PC time zone is.
 //  Educational tool. 15 trading days of data is NOT enough to prove an edge:
@@ -171,7 +174,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 LCStart = 1000; LCEnd = 1200;
                 DrawSessions = true; SessionBoxOpacity = 30; SessionBoxWidth = 1; SessionTextSize = 9;
 
-                UseNYModule = true; RangeStart = 820; RangeEnd = 850;
+                UseNYModule = true; RangeStart = 830; RangeEnd = 900;
                 MaxStopPoints = 12; Target1Points = 10; Target2Points = 20; NYLimitEntry = true; NYLimitCancel = 1000; NYFlatTime = 1130;
 
                 UseAsiaModule = true; AsiaRangeStart = 2000; AsiaRangeEnd = 2030;
@@ -357,7 +360,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Level(lnTag + "BE", "SL BE", lnBePrice, beAgo, 0, Brushes.Orange, DashStyleHelper.Dash);
         }
 
-        // The first 5-min close outside the module's range, on the right side of VWAP
+        // The first candle close outside the module's range, on the right side of VWAP
         private void TryBreakout(RangeSetup rs, bool allowed, bool monday, double maxStop, double t1, double t2, bool limit, DateTime barCloseEt)
         {
             if (rs.Seen || !allowed || double.IsNaN(rs.H))
@@ -572,12 +575,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                               : "WAITING FOR A SESSION";
                 string sessions = string.Format("Asia {0}-{1}  London {2}-{3}  New York {4}-{5}  LC {6}-{7}",
                     Clock(AsiaStart), Clock(AsiaEnd), Clock(LondonStart), Clock(LondonEnd), Clock(NYStart), Clock(NYEnd), Clock(LCStart), Clock(LCEnd));
+                string tf = BarsPeriod.BarsPeriodType == BarsPeriodType.Minute && BarsPeriod.Value == 15 ? string.Empty
+                          : "\nWARNING: the settings are made for a 15-minute chart";
                 string trend = TrendDays <= 0 ? "off"
                              : dayCloses.Count < TrendDays ? "not enough history (load more days)"
                              : (Close[0] > dayCloses[dayCloses.Count - TrendDays] ? "UP - buys only" : "DOWN - sells only")
                                + " (" + TrendDays + "-day close " + dayCloses[dayCloses.Count - TrendDays] + ")";
                 string panel = string.Format("MGC Opening Range Breakout: {0}\n{1}\nASIA range {2} - {3}  {4}\nNY range {5} - {6}  {7}\nVWAP {8:F1}   Trend: {9}",
-                    status, sessions, asiaSetup.L, asiaSetup.H, asiaSetup.Note, nySetup.L, nySetup.H, nySetup.Note, vwap, trend);
+                    status, sessions, asiaSetup.L, asiaSetup.H, asiaSetup.Note, nySetup.L, nySetup.H, nySetup.Note, vwap, trend) + tf;
                 Draw.TextFixed(this, "MGCORBStatus", panel, TextPosition.TopRight);
             }
         }
