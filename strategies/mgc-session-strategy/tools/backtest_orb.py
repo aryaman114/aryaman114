@@ -18,13 +18,13 @@ Same rules and fill model as the NinjaScript strategy:
   * Size = floor($200 / (stop distance x $10)), max 10. Half off at +15 points, rest at
     +20 with breakeven after +15 (from the limit price, or the signal close at market).
   * Stops checked first inside each 1-minute bar (+1 tick slippage); $1 commission per
-    contract round trip; flat at the New York end (10:00).
+    contract round trip; all positions closed at 11:30 New York time.
 """
 import argparse
 import pandas as pd
 
 TICK, PV, FEE = 0.1, 10.0, 1.0
-P = dict(range_start=820, range_end=850, last_entry=1000, flat=1000, max_stop=12.0, min_break=0.5,   # NY 07:00-10:00
+P = dict(range_start=820, range_end=850, last_entry=1000, flat=1130, max_stop=12.0, min_break=0.5,   # NY 07:00-10:00
          t1=15.0, t2=20.0, risk=200.0, max_qty=10, vwap_filter=True, skip_monday=True,
          limit_entry=True)
 
@@ -80,7 +80,7 @@ def fill_limit(m5, m1, i, side, px):
     tday, j = m5.iloc[i].tday, i + 1
     while j < len(m5):
         bar = m5.iloc[j]
-        if bar.tday != tday or bar.hm >= P['flat']:
+        if bar.tday != tday or bar.hm >= P['last_entry']:
             return None, 'session end'
         for k, (o, h, lo) in enumerate(m1[bar.et]):
             if (side == 1 and lo < px - 1e-9) or (side == -1 and h > px + 1e-9):   # traded through
@@ -151,7 +151,7 @@ def main():
     ap.add_argument('--tz', default='UTC', help='time zone of the timestamps in the export (default UTC)')
     a = ap.parse_args()
     m5, m1 = load(a.files, a.tz)
-    days = m5[(m5.hm >= P['range_start']) & (m5.hm < P['flat'])].tday.nunique()   # days with a New York session
+    days = m5[(m5.hm >= P['range_start']) & (m5.hm < P['last_entry'])].tday.nunique()   # days with a New York session
     entries, notes = signals(m5)
     t, cancels = simulate(m5, m1, entries)
     notes = sorted(notes + cancels)

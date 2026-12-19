@@ -3,7 +3,7 @@
 
     python3 draw_trades.py "MGC 02-26.Last.txt" [more files] [--tz UTC] [--out ../images/v3_entries.png]
 
-Each panel shows the New York session (07:00-10:00) on 5-min candles: the 08:20-08:50
+Each panel shows 07:00 to the 11:30 close-out (New York time) on 5-min candles: the 08:20-08:50
 opening range, the session VWAP, the breakout candle, the entry (a limit at the broken
 range edge, or at market), the stop (range midpoint), targets T1/T2 and where each part
 of the trade exited. Same rules and fills as backtest_orb.py.
@@ -75,7 +75,7 @@ def replay(m5, m1, e):
 
 def panel(ax, m5, tr):
     day = m5[m5.tday == tr['sig'].tday]
-    win = day[(day.hm >= 700) & (day.hm < 1005)].reset_index()
+    win = day[(day.hm >= 700) & (day.hm < P['flat'] + 5)].reset_index()
     pos = {t: k for k, t in enumerate(win.et)}
     for k, b in win.iterrows():
         up = b.c >= b.o
@@ -122,7 +122,7 @@ def panel(ax, m5, tr):
             ax.plot(kx, x['exit'], marker='X' if x['why'] in ('stop', 'breakeven') else 'o', ms=9,
                     color=STOP_C if x['why'] in ('stop', 'breakeven') else TGT_C, mec='white', mew=1.2, zorder=10)
 
-    ticks = [h for h in (700, 800, 820, 850, 930, 1000) if any(win.hm == h)]
+    ticks = [h for h in (700, 820, 850, 930, 1000, 1100, P['flat']) if any(win.hm == h)]
     ax.set_xticks([int(win.index[win.hm == h][0]) for h in ticks])
     ax.set_xticklabels(['%02d:%02d' % (h // 100, h % 100) for h in ticks])
     ax.tick_params(colors=TEXT2, labelsize=8, length=0)
@@ -130,7 +130,7 @@ def panel(ax, m5, tr):
     for s in ('top', 'right', 'left'):
         ax.spines[s].set_visible(False)
     ax.spines['bottom'].set_color(GRID)
-    ax.set_xlim(-1, len(win) + 7)
+    ax.set_xlim(-1, len(win) + 11)
     lows = [win.l.min(), tr['stop'], min(tr['tps'])]
     highs = [win.h.max(), tr['stop'], max(tr['tps'])]
     pad = (max(highs) - min(lows)) * 0.08
@@ -166,7 +166,7 @@ def main():
         ax.axis('off')
     net = sum(t['pnl'] for t in trades)
     wins = sum(t['pnl'] > 0 for t in trades)
-    ny_days = m5[(m5.hm >= P['range_start']) & (m5.hm < P['flat'])].tday
+    ny_days = m5[(m5.hm >= P['range_start']) & (m5.hm < P['last_entry'])].tday
     fig.suptitle('MGC Opening Range Breakout: every trade on your data (%s - %s, 5-min, New York time)'
                  % (ny_days.min().strftime('%d %b'), ny_days.max().strftime('%d %b %Y')),
                  x=0.01, ha='left', fontsize=16, fontweight='bold', color=TEXT, y=0.995)

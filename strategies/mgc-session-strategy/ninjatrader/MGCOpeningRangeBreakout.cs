@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.19)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.20)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -12,7 +12,7 @@
 //
 //  TWO ENTRY MODULES, the same rules in two sessions (each can be switched off):
 //    NEW YORK: opening range 08:20 - 08:50 (COMEX gold open), entries until 10:00,
-//              flat at 10:00.
+//              all positions closed at 11:30.
 //    ASIA:     opening range 20:00 - 20:30 (Shanghai gold open), entries until 00:00,
 //              flat at 00:00.
 //  BUY : the first 5-min candle after the range that CLOSES AT LEAST 0.5 POINTS
@@ -150,10 +150,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DrawSessions = true; SessionBoxOpacity = 30; SessionBoxWidth = 1; SessionTextSize = 9;
 
                 UseNYModule = true; RangeStart = 820; RangeEnd = 850;
-                MaxStopPoints = 12; Target1Points = 15; Target2Points = 20; NYLimitEntry = true;
+                MaxStopPoints = 12; Target1Points = 15; Target2Points = 20; NYLimitEntry = true; NYFlatTime = 1130;
 
                 UseAsiaModule = true; AsiaRangeStart = 2000; AsiaRangeEnd = 2030;
-                AsiaMaxStopPoints = 12; AsiaTarget1Points = 15; AsiaTarget2Points = 20; AsiaLimitEntry = true;
+                AsiaMaxStopPoints = 12; AsiaTarget1Points = 15; AsiaTarget2Points = 20; AsiaLimitEntry = true; AsiaFlatTime = 0;
 
                 UseVwapFilter = true; MinBreakPoints = 0.5; SkipMondayEvening = false;
                 RiskUSD = 200; MaxQty = 10; SkipMonday = true;
@@ -439,14 +439,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
             }
 
-            // ---- Flat at the end of the session that opened the trade (order goes out at its last bar's close)
+            // ---- Close all positions at the module's close-out time (New York 11:30, Asia 00:00);
+            //      the order goes out at the close of the bar that ends at that time
             if (Position.MarketPosition != MarketPosition.Flat && active != null)
             {
                 bool isAsia = active == asiaSetup;
-                bool inSess = isAsia ? inAsia : inNY;
-                int sStart = isAsia ? AsiaStart : NYStart, sEnd = isAsia ? AsiaEnd : NYEnd;
-                bool ending = inSess && !InWindow(closeHm, sStart, sEnd);
-                if (ending || !inSess)
+                int sStart = isAsia ? AsiaStart : NYStart, sEnd = isAsia ? AsiaFlatTime : NYFlatTime;
+                bool inHold = InWindow(openHm, sStart, sEnd);
+                bool ending = inHold && !InWindow(closeHm, sStart, sEnd);
+                if (ending || !inHold)
                 {
                     if (Position.MarketPosition == MarketPosition.Long)
                         ExitLong("Time exit");
@@ -583,6 +584,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "NY limit entry at the range high/low after the breakout (off = market)", Order = 7, GroupName = "2. New York entry module")]
         public bool NYLimitEntry { get; set; }
 
+        [NinjaScriptProperty][Range(0, 2359)]
+        [Display(Name = "NY close all positions at (HHMM ET)", Order = 8, GroupName = "2. New York entry module")]
+        public int NYFlatTime { get; set; }
+
         // 3. Asia entry module
         [NinjaScriptProperty]
         [Display(Name = "Trade the Asia module", Order = 1, GroupName = "3. Asia entry module")]
@@ -611,6 +616,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Asia limit entry at the range high/low after the breakout (off = market)", Order = 7, GroupName = "3. Asia entry module")]
         public bool AsiaLimitEntry { get; set; }
+
+        [NinjaScriptProperty][Range(0, 2359)]
+        [Display(Name = "Asia close all positions at (HHMM ET)", Order = 8, GroupName = "3. Asia entry module")]
+        public int AsiaFlatTime { get; set; }
 
         // 4. Common
         [NinjaScriptProperty]
