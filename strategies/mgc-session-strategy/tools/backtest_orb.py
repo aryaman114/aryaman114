@@ -10,7 +10,8 @@ daily 17:00-18:00 New York break falls; UTC puts it at 22:00-23:00 in winter).
 
 Same rules and fill model as the NinjaScript strategy:
   * 5-min bars built from the 1-min data, New York time; session VWAP from 18:00.
-  * Opening range 08:20-08:50. First 5-min close at least 0.5 points outside it, on the right side of VWAP
+  * Opening range 08:20-08:50. First 5-min close at least 0.5 points outside it, on the right side of VWAP,
+    in the top 40% of its candle for a buy (bottom 40% for a sell)
     (08:50 to the New York session end, 10:00) is the day's only signal.
   * Entry: a limit order at the broken range edge (buy at the range high, sell at the range low),
     working from the next bar until price trades through it (filled) or 10:00 (cancelled). With limit_entry=False: at market, the next bar open + 1 tick.
@@ -26,7 +27,7 @@ import pandas as pd
 TICK, PV, FEE = 0.1, 10.0, 1.0
 P = dict(range_start=820, range_end=850, last_entry=1000, flat=1130, max_stop=12.0, min_break=0.5,   # NY 07:00-10:00
          t1=10.0, t2=20.0, risk=200.0, max_qty=10, vwap_filter=True, skip_monday=True,
-         limit_entry=True)
+         limit_entry=True, strong_close=0.6)
 
 
 def load(files, tz):
@@ -58,8 +59,11 @@ def signals(m5):
         hi, lo = rng.h.max(), rng.l.min()
         mid = (hi + lo) / 2
         for i, b in g[(g.hm >= P['range_end']) & (g.hm < P['last_entry'])].iterrows():
-            up = b.c > hi + P['min_break'] and (not P['vwap_filter'] or b.c > b.vwap)   # decisive close only
-            dn = b.c < lo - P['min_break'] and (not P['vwap_filter'] or b.c < b.vwap)
+            loc = (b.c - b.l) / (b.h - b.l) if b.h > b.l else 0.5               # 1 = closed at the high
+            up = (b.c > hi + P['min_break'] and (not P['vwap_filter'] or b.c > b.vwap)   # decisive, strong close only
+                  and loc >= P['strong_close'])
+            dn = (b.c < lo - P['min_break'] and (not P['vwap_filter'] or b.c < b.vwap)
+                  and 1 - loc >= P['strong_close'])
             if not (up or dn):
                 continue
             side = 'BUY' if up else 'SELL'

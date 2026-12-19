@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.23)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.24)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -18,9 +18,11 @@
 //    ASIA:     opening range 20:00 - 20:30 (Shanghai gold open), entries until 00:00,
 //              flat at 00:00.
 //  BUY : the first 5-min candle after the range that CLOSES AT LEAST 0.5 POINTS
-//        ABOVE the range high AND above the session VWAP.
+//        ABOVE the range high, above the session VWAP, and in the TOP 40% of its
+//        own high-low range (a strong close).
 //  SELL: the first 5-min candle after the range that CLOSES AT LEAST 0.5 POINTS
-//        BELOW the range low AND below the session VWAP.
+//        BELOW the range low, below the session VWAP, and in the BOTTOM 40% of its
+//        own high-low range.
 //  ENTRY: NEW YORK - a LIMIT at the broken range edge (buy at the range high, sell at
 //         the range low), re-sent every bar; cancelled if not filled by 10:00.
 //         ASIA - at MARKET at the breakout close.
@@ -165,7 +167,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AsiaMaxStopPoints = 12; AsiaTarget1Points = 10; AsiaTarget2Points = 20; AsiaLimitEntry = false; AsiaLimitCancel = 2330; AsiaFlatTime = 0;
 
                 UseVwapFilter = true; MinBreakPoints = 0.5; SkipMondayEvening = false;
-                RiskUSD = 200; MaxQty = 10; SkipMonday = true;
+                RiskUSD = 200; MaxQty = 10; SkipMonday = true; StrongClosePct = 60;
                 DrawRange = true; RangeBoxOpacity = 10; RangeBoxWidth = 1;
                 DrawTradeLevels = true; TradeLineWidth = 1;
 
@@ -348,8 +350,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (rs.Seen || !allowed || double.IsNaN(rs.H))
                 return;
-            bool up = Close[0] > rs.H + MinBreakPoints && (!UseVwapFilter || Close[0] > vwap);   // weak pokes are ignored:
-            bool dn = Close[0] < rs.L - MinBreakPoints && (!UseVwapFilter || Close[0] < vwap);   // keep watching for a decisive close
+            double span = High[0] - Low[0];
+            double closeLoc = span > 0 ? (Close[0] - Low[0]) / span : 0.5;   // 1 = closed at the high, 0 = at the low
+            bool up = Close[0] > rs.H + MinBreakPoints && (!UseVwapFilter || Close[0] > vwap)        // weak pokes are ignored:
+                      && closeLoc >= StrongClosePct / 100.0;                                          // keep watching for a decisive,
+            bool dn = Close[0] < rs.L - MinBreakPoints && (!UseVwapFilter || Close[0] < vwap)        // strong close
+                      && 1 - closeLoc >= StrongClosePct / 100.0;
             if (!up && !dn)
                 return;
 
@@ -716,6 +722,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "No trades on Monday's trading day", Order = 4, GroupName = "4. Risk and filters")]
         public bool SkipMonday { get; set; }
+
+        [NinjaScriptProperty][Range(0, 100)]
+        [Display(Name = "Strong close: breakout candle closes in its top/bottom (%) of range, 0 = off", Order = 7, GroupName = "4. Risk and filters")]
+        public int StrongClosePct { get; set; }
 
         // 5. Visuals
         [NinjaScriptProperty]

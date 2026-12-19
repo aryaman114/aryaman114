@@ -7,7 +7,7 @@ An intraday bot for **Micro Gold futures (MGC)** on **prop-firm accounts**. It m
 | Instrument | MGC (Micro Gold): tick $0.10 = $1.00. **1 point ($1 of gold price) = $10 per contract** |
 | Chart | 5-minute, **ETH / 24-hour** trading hours |
 | Trading windows | **New York 07:00–10:00** and **Asia 20:00–00:00** (New York time). **No trades on Monday's trading day** (Sunday 18:00 – Monday 17:00) |
-| Setup | First 5-min close at least 0.5 points outside the opening range, on the correct side of VWAP. **New York:** 08:20–08:50 range. **Asia:** 20:00–20:30 range (breakout only) |
+| Setup | First 5-min close at least 0.5 points outside the opening range, on the correct side of VWAP, with a **strong close** (top 40% of the candle for a buy, bottom 40% for a sell). **New York:** 08:20–08:50 range. **Asia:** 20:00–20:30 range (breakout only) |
 | Entry | **New York:** limit order at the range high (buy) or range low (sell) after the breakout, cancelled if not filled by 10:00. **Asia:** at market on the breakout close. Each module's entry type is a setting |
 | Stop | Opening-range midpoint. The session is skipped if the stop is more than 12 points from the entry |
 | Targets | **Half off at +10 points, the rest at +20 points** (New York and Asia); the runner's stop moves to breakeven once target 1 fills |
@@ -63,17 +63,19 @@ The bot places orders **only in the New York and Asia sessions**. London and Lon
 
 1. A 5-minute candle **closes at least 0.5 points above the range high**, between 08:50 and 10:00. A weaker close is ignored, and the bot keeps watching.
 2. That close is **above the session VWAP** (VWAP starts at the 18:00 session open).
-3. Place a **buy limit at the range high**. It's re-sent every 5-minute bar until it fills.
-4. If the limit hasn't filled by **10:00**, it's **cancelled**. No new limit is placed after that time.
+3. It's a **strong close**: in the **top 40%** of that candle's high-low range. A candle that pokes through but closes near its middle or low is ignored, and the bot keeps watching.
+4. Place a **buy limit at the range high**. It's re-sent every 5-minute bar until it fills.
+5. If the limit hasn't filled by **10:00**, it's **cancelled**. No new limit is placed after that time.
 
 ### SELL
 
 1. A 5-minute candle **closes at least 0.5 points below the range low**, between 08:50 and 10:00. A weaker close is ignored, and the bot keeps watching.
 2. That close is **below the session VWAP**.
-3. Place a **sell limit at the range low**. It's re-sent every 5-minute bar until it fills.
-4. If the limit hasn't filled by 10:00, it's **cancelled**.
+3. It's a **strong close**: in the **bottom 40%** of that candle's high-low range.
+4. Place a **sell limit at the range low**. It's re-sent every 5-minute bar until it fills.
+5. If the limit hasn't filled by 10:00, it's **cancelled**.
 
-**Asia (market entry):** steps 1 and 2 are the same on the 20:00–20:30 range, then the bot **buys or sells at the close of the breakout candle**. Strong Asia breakouts rarely come back to the range edge, so a limit there missed the best trades (section 4).
+**Asia (market entry):** steps 1 to 3 are the same on the 20:00–20:30 range, then the bot **buys or sells at the close of the breakout candle**. Strong Asia breakouts rarely come back to the range edge, so a limit there missed the best trades (section 4).
 
 **Only the first qualifying breakout of each session counts.** If its stop is more than **12 points** from the entry, there's no trade in that session. With the limit entry, that distance is half the range; at market it's measured from the breakout close.
 
@@ -112,14 +114,15 @@ The NinjaScript bot was run through this data, and its New York module matches `
 - **New York:** breakout close at least 0.5 points beyond the range, limit entry at the range edge, positions closed at 11:30.
 - **Asia:** the same breakout on the 20:00–20:30 range, market entry, positions closed at 00:00.
 - **Targets:** +10 / +20 points, breakeven once target 1 fills.
+- **Strong close:** breakout candle closes in its top/bottom 40%.
 
 | Module | Trades | Wins | Losses | Net |
 |---|---|---|---|---|
 | New York | 6 | 5 | 1 | +$724.50 |
-| Asia | 8 | 5 | 3 | +$633 |
-| **Total** | **14** | **10** | **4** | **+$1,357.50** (profit factor 3.5, worst drop −$374) |
+| Asia | 7 | 5 | 2 | +$727 |
+| **Total** | **13** | **10** | **3** | **+$1,451.50** (profit factor 4.2, worst drop −$280) |
 
-NinjaTrader's *percent profitable* counts each half of a trade separately: **16 of 24 = 67%** here.
+NinjaTrader's *percent profitable* counts each half of a trade separately: **16 of 22 = 73%** here.
 
 ### How the win rate was raised
 
@@ -130,14 +133,32 @@ With the earlier defaults (limit entry in both sessions, target 1 at +15), only 
 | Limit entry both, target 1 +15 (v3.22) | 43% | 12 | 5 | 7 | +$440.50 |
 | Target 1 +10 only | 48% | 12 | 7 | 5 | +$616.50 |
 | Asia market entry only | 58% | 14 | 8 | 6 | +$1,181.50 |
-| **Asia market entry + target 1 +10 (default)** | **67%** | **14** | **10** | **4** | **+$1,357.50** |
+| Asia market entry + target 1 +10 (v3.23) | 67% | 14 | 10 | 4 | +$1,357.50 |
 | Market entry both + target 1 +10 | 64% | 13 | 9 | 4 | +$1,070 |
+| **v3.23 + strong close 60% (default)** | **73%** | **13** | **10** | **3** | **+$1,451.50** |
 
 - **Asia market entry:** with a limit, the Asia breakouts that came back to fill were mostly the failing ones, while the three best (Jan 1, Jan 5, Jan 19) never came back and were missed. Asia won 2 of 6 with the limit and 5 of 8 at market.
 - **Target 1 at +10:** several trades went 10–14 points in profit and then reversed or ran out of time before +15. Now they bank half. New York won 5 of 6.
 - **New York keeps the limit:** its breakouts came back to the range edge, and the better price helped (+$724.50 with the limit, +$437 at market).
 - **Close-out time:** with these targets every New York trade had finished by 10:00, so closing at 11:30 or 10:00 gave the same result.
-- **0.5-point breakout rule:** removing it drops the result to +$670.
+- **0.5-point breakout rule:** removing it drops the result to +$670.50.
+
+### Strong-close filter (v3.24): only the higher-probability breakouts
+
+A breakout candle that closes near its high (for a buy) shows buyers in control at the close; one that pokes through the range and then closes near its middle often fails. So the breakout candle must close in the **top 40%** of its own high-low range for a buy (bottom 40% for a sell). Otherwise the bot ignores it and keeps watching.
+
+The setting is *Strong close* in **4. Risk and filters** (60 = top/bottom 40%; 0 turns it off). In January it changed one trade: the Thu 08 Jan Asia buy (−$94) closed weakly, and the later strong breakout had a stop wider than 12 points, so there was no trade. 55% to 65% all gave the same result, and 60% helped in every other configuration tested:
+
+| Configuration | Strong close off | Strong close 60% |
+|---|---|---|
+| Default (v3.23 settings) | +$1,357.50 | **+$1,451.50** |
+| Target 1 +15 | +$1,181.50 | +$1,275.50 |
+| Market entry both | +$1,070 | +$1,156 |
+| Limit entry both | +$616.50 | +$822 |
+| Mondays traded | +$860.50 | +$1,076.50 |
+| No 0.5-point minimum | +$670.50 | +$1,204.50 |
+
+Other traits were checked and didn't separate winners from losers in January: breakout-candle volume, candle body size, the previous day's direction, the previous session's direction and the time of the breakout.
 
 **Breakeven fix (v3.23):** the runner's stop now moves to breakeven only after target 1 has actually filled. Before, a limit entry could move it early because the 5-minute candle had already touched +10 before the order filled.
 
@@ -166,7 +187,7 @@ New York time. Monday-evening sessions belong to Tuesday's trading day.
 | Thu 01 Jan | BUY | 2 | T1 + 00:00 exit | +$225 |
 | Mon 05 Jan | BUY | 1 | TP | +$97 |
 | Wed 07 Jan | SELL | 2 | T1 + 00:00 exit | +$207 |
-| Thu 08 Jan | BUY | 2 | 00:00 exit | −$94 |
+| Thu 08 Jan | BUY | – | no trade: weak close, then stop too wide | – |
 | Mon 12 Jan | SELL | 1 | stop | −$113 |
 | Tue 13 Jan | BUY | 2 | T1 + 00:00 exit | +$192 |
 | Thu 15 Jan | SELL | 2 | stop | −$179 |
@@ -174,7 +195,7 @@ New York time. Monday-evening sessions belong to Tuesday's trading day.
 
 **Read this before trading:**
 
-- **14 trades in 3 weeks proves nothing.** The 0.5-point rule, the 10/20 targets and the entry types were chosen after looking at this data, so they will look better here than on new months.
+- **13 trades in 3 weeks proves nothing.** The 0.5-point rule, the strong-close filter, the 10/20 targets and the entry types were chosen after looking at this data, so they will look better here than on new months.
 - **January 2026 was a strong rally** (gold +14%). Most of the profit came from buys.
 - **Test on more months** (section 6) before trusting the pace this sample suggests.
 
@@ -187,7 +208,7 @@ New York time. Monday-evening sessions belong to Tuesday's trading day.
    - **Sessions:** Asia (20:00–00:00), London, New York (07:00–10:00) and London Close. Session box opacity 30%, outline width 1, label text size 9.
    - **New York module:** on, range 08:20–08:50, max stop 12 points, targets 10 and 20 points, limit entry on, cancel an unfilled limit at 10:00, close all positions at 11:30.
    - **Asia module:** on, range 20:00–20:30, max stop 12 points, targets 10 and 20 points, limit entry **off** (market entry), close all positions at 00:00.
-   - **Risk and filters:** VWAP filter on, minimum breakout close 0.5 points, $200 per trade, max 10 contracts, *No trades on Monday's trading day* on (*Also skip Monday-evening Asia* off).
+   - **Risk and filters:** VWAP filter on, minimum breakout close 0.5 points, strong close 60, $200 per trade, max 10 contracts, *No trades on Monday's trading day* on (*Also skip Monday-evening Asia* off).
    - **Visuals:** opening range boxes on, opacity 10%, outline width 1. Entry, SL and TP lines on, width 1.
 5. Run it on a **Sim** account first. The status panel (top right) shows the session times, the range, VWAP and today's decision. The Output window logs every breakout, including skipped ones and why, and when each limit order fills or is cancelled.
 
