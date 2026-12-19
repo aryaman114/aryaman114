@@ -70,7 +70,6 @@ The sweep → MSS → FVG setup, step by step (also available on its own with *A
 7. **Targets:** +15 and +20 points from the entry, with breakeven after +15. Flat at 00:00.
 
 **Other settings:**
-- *Asia entry = SweepMSS* enters at the MSS candle's close instead of waiting for the FVG.
 - *Asia entry = Breakout* uses the New York breakout rules below on the Asia range.
 - **Swing:** a 5-min low with 2 higher lows on each side (or a high with 2 lower highs).
 - **No VWAP filter** on the sweep entries.
@@ -150,7 +149,6 @@ The New York and Asia targets are separate settings if you want them to differ.
 |---|---|---|---|---|---|
 | **Both, first one wins (default)** | 8 | 5 | 3 | +$794 | +$1,213 (13 trades) |
 | Sweep → MSS → FVG only | 0 | 0 | 0 | $0 | +$419 (5 trades) |
-| Sweep → MSS only | 1 | 0 | 1 | −$33 | +$386 (6 trades) |
 | Breakout only | 8 | 5 | 3 | +$794 | +$1,213 (13 trades) |
 
 On this data, *Both* matched the breakout-only result. The breakout formed first every night except Thu 15 Jan: there, the MSS came first (21:15), found no FVG, and the breakout then traded at 21:55. In January the Asia session swept one side of its range in 14 of 16 sessions, but price came back through the range in only 2. Gold was trending, so reversal setups like MSS rarely appeared. On a scripted MSS session, the FVG path worked as designed: it found the FVG, filled at the midpoint and hit both targets.
@@ -210,7 +208,7 @@ New York time. Monday-evening sessions belong to Tuesday's trading day.
 4. Add the strategy **MGCOpeningRangeBreakout**. Check these settings:
    - **Sessions:** Asia (20:00–00:00), London, New York (07:00–10:00) and London Close.
    - **New York module:** on, range 08:20–08:50, max stop 12 points, targets 15 and 20 points.
-   - **Asia module:** on, range 20:00–20:30, *Asia entry* = Both (or SweepMssFvg / SweepMSS / Breakout), max stop 12 points, targets 15 and 20 points.
+   - **Asia module:** on, range 20:00–20:30, *Asia entry* = Both (or SweepMssFvg / Breakout), max stop 12 points, targets 15 and 20 points.
    - **Risk and filters:** VWAP filter on, minimum breakout close 0.5 points, $200 per trade, max 10 contracts, *No trades on Monday's trading day* on (*Also skip Monday-evening Asia* off).
 5. Run it on a **Sim** account first. The status panel (top right) shows the session times, the range, VWAP and today's decision. The Output window logs every breakout, including skipped ones and why.
 

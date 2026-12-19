@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA BREAKOUT OR SWEEP/MSS/FVG (v3.9)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA BREAKOUT OR SWEEP/MSS/FVG (v3.10)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -24,7 +24,7 @@
 //      up to 2 candles later) and places a LIMIT order at the FVG midpoint. Stop 1 tick
 //      beyond the sweep extreme (skip if > 12 points). The order is cancelled if a
 //      candle closes through the far side of the FVG, after 12 candles, or at 00:00.
-//      (Setting "Asia entry = SweepMSS" enters at the MSS candle close instead.)
+//      (Setting "Asia entry" = Both [default], SweepMssFvg or Breakout.)
 //    The sweep + MSS:
 //      SELL: price sweeps ABOVE the Asia range high (by 0.5+ points), then a strong
 //            5-min candle (body >= 40%) closes BELOW the last 5-min swing low that
@@ -88,7 +88,6 @@ public enum MGCAsiaEntry
 {
     Both,
     SweepMssFvg,
-    SweepMSS,
     Breakout
 }
 
@@ -356,36 +355,21 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             rs.MssSeen = true;
             int dir = buy ? 1 : -1;
-            double stop = Instrument.MasterInstrument.RoundToTickSize(buy ? stopL : stopS);
-            double dist = Math.Abs(Close[0] - stop);
-            int qty = Math.Min(MaxQty, (int)Math.Floor(RiskUSD / (dist * Instrument.MasterInstrument.PointValue)));
             string side = "ASIA MSS " + (buy ? "BUY" : "SELL");
 
             if (monday)
                 rs.Note = side + " skipped: Monday";
-            else if (AsiaEntry == MGCAsiaEntry.SweepMssFvg || AsiaEntry == MGCAsiaEntry.Both)
-            {
-                SweepState st = buy ? asiaLoSweep : asiaHiSweep;
-                fvgState = 1;                               // look for the MSS move's FVG (this bar included)
-                fvgDir = dir;
-                fvgStop = stop;
-                fvgExtBar = st.ExtBar;
-                fvgMssBar = CurrentBar;
-                rs.Note = side + ": looking for the FVG";
-            }
-            else if (dist > AsiaMaxStopPoints)
-                rs.Note = string.Format("{0} skipped: stop {1:F1} pts > {2:F1}", side, dist, AsiaMaxStopPoints);
-            else if (qty < 1)
-                rs.Note = side + " skipped: size rounds to 0 contracts";
             else if (Position.MarketPosition != MarketPosition.Flat)
                 rs.Note = side + " skipped: already in a position";
             else
             {
-                rs.Note = side + " " + qty + ": " + SubmitBracket(dir, Close[0], stop, qty, buy ? "ASIA-MSS-L" : "ASIA-MSS-S", AsiaTarget1Points, AsiaTarget2Points);
-                rs.Traded = true;
-                active = rs;
-                if (State == State.Realtime)
-                    Alert("MGCMSS" + CurrentBar, Priority.High, "MGC " + rs.Note, NinjaTrader.Core.Globals.InstallDir + @"\sounds\Alert1.wav", 10, Brushes.Black, Brushes.Gold);
+                SweepState st = buy ? asiaLoSweep : asiaHiSweep;
+                fvgState = 1;                               // look for the MSS move's FVG (this bar included)
+                fvgDir = dir;
+                fvgStop = Instrument.MasterInstrument.RoundToTickSize(buy ? stopL : stopS);
+                fvgExtBar = st.ExtBar;
+                fvgMssBar = CurrentBar;
+                rs.Note = side + ": looking for the FVG";
             }
             Print(barCloseEt.ToString("yyyy-MM-dd HH:mm") + " ET  " + rs.Note);
         }
@@ -794,7 +778,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int AsiaRangeEnd { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Asia entry (Both = breakout or sweep/MSS/FVG, whichever forms first)", Order = 7, GroupName = "3. Asia entry module")]
+        [Display(Name = "Asia entry (Both = breakout or sweep/MSS/FVG, whichever first; SweepMssFvg; Breakout)", Order = 7, GroupName = "3. Asia entry module")]
         public MGCAsiaEntry AsiaEntry { get; set; }
 
         [NinjaScriptProperty][Range(0.1, double.MaxValue)]
