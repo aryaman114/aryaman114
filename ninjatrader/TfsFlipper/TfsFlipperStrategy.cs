@@ -16,7 +16,8 @@
 //                              b) CISD + Breaker   : a bullish CISD prints and price closes
 //                                                    above the breaker: the continuous
 //                                                    up-close candles before the drop.
-//    4. ORDER              - Limit order on the retest of the IFVG / breaker (or market).
+//    4. ORDER              - Limit order on the retest of the IFVG / breaker (or market),
+//                            only in discount: at or below the 0.5 of the M15 dealing range.
 //                            Stop below the setup low. Target = the nearest external range
 //                            liquidity (ERL: old high) that pays at least 2R.
 //    5. RULES              - Entries 09:30-11:30 New York only. Max 2 trades a day; stop for
@@ -350,7 +351,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 HtfSwingStrength   = 2;
                 ZoneMaxAgeDays     = 10;
                 SetupExpiryBars    = 30;
-                RequireDiscount    = false;
+                RequireDiscount    = true;
 
                 // 4. Entry
                 EntryModel         = TfsEntryModel.Both;

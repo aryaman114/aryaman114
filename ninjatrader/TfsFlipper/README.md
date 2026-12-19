@@ -12,11 +12,11 @@ Both charts use default settings: made-up 1-minute bars run through the strategy
 
 ![Example long setup](example-setup.png)
 
-1. **Order flow** turned bullish on a 15-minute CISD (at 02:00, before this chart), so the strategy only looks for buys.
-2. Price pulls back into a bullish **M15 FVG** (blue box) in the **discount** half of the dealing range. That tap of internal range liquidity arms a long setup.
-3. On the 1-minute chart, a bearish FVG is closed through and becomes an **IFVG** (gold box), and a **CISD** prints (violet line). That is the **Inversion + CISD** entry model, so a buy limit goes in at the top of the IFVG: 21584.5, right at the dealing range's **EQ** (21584).
+1. **Order flow** turns bullish on a 15-minute CISD at 10:30, so the strategy only looks for buys.
+2. Price drops into **discount** and **sweeps the M15 swing low** at 18290.75 (blue dotted line), which is also the dealing range low. That liquidity sweep arms a long setup.
+3. On the 1-minute chart, a bearish FVG is closed through and becomes an **IFVG** (gold box), and a **CISD** prints (violet line). That is the **Inversion + CISD** entry model, so a buy limit goes in at the top of the IFVG: 18302.75, in discount, below the **EQ** (18322.25).
 4. Price comes back and **fills the limit** (gold circle). The **stop** (red) sits 4 ticks below the setup low.
-5. The **target** (green) is the nearest M15 swing high that pays at least 2R. Here that is the **dealing range high** (21627), 2.3R away. Price reaches it.
+5. The **target** (green) is the nearest M15 swing high that pays at least 2R. Here that is the **dealing range high** (18353.75), 2.1R away. Price reaches it.
 
 ### Short: CISD + Breaker
 
@@ -37,7 +37,7 @@ Both charts use default settings: made-up 1-minute bars run through the strategy
 | 1. Order flow | The bias changes **only on a 15-minute CISD**. After a bullish M15 CISD it only buys; after a bearish one it only sells. | PDF p.35: "Our bias can only shift by M15 CISD" |
 | 2. Setup (IRL) | Price trades into **internal range liquidity** in the direction of the bias: a bullish M15 / H1 **FVG, order block or IFVG**, or the **NDOG / NWOG**. A **sweep** of sell-side liquidity also arms a long: the previous day's, week's or month's low, the Asia or London low, or an M15 / H1 swing low. Shorts are the mirror image. | PDF p.10, 13–15, 17–25, 56 ("My model: Flipper Model, IRL > ERL") |
 | 3. Entry model | On the 1-minute chart, one of the two models from the PDF: **Inversion + CISD** (a bearish FVG is closed through, so it becomes an IFVG, and a bullish CISD prints within 3 bars), or **CISD + Breaker** (a bullish CISD prints, then a candle closes above the breaker: the continuous up-close candles before the drop). | PDF p.49–50: "We have two entry models: Inversion + CISD, CISD + Breaker" |
-| 4. Order | A limit order on the **retest** of the IFVG top or breaker top, cancelled after 10 bars, at 11:30, or if price reaches the target first. You can switch to a market order instead. | Interpretation |
+| 4. Order | A limit order on the **retest** of the IFVG top or breaker top, cancelled after 10 bars, at 11:30, or if price reaches the target first. You can switch to a market order instead. Buys only in **discount** and sells only in **premium** of the M15 dealing range. | Interpretation; premium / discount: PDF p.11 |
 | 5. Stop | Beyond the setup low (long) or high (short), plus 4 ticks. | Interpretation (PDF p.60: "If I lose, I lose 1R") |
 | 6. Target | **External range liquidity**: the nearest old high (long) or old low (short) that pays **at least 2R**. If there is none, a fixed 2R target. | PDF p.14–15, 60: "If I win, I win 2R +" |
 | 7. Daily rules | Entries **09:30–11:30 New York** only. **Max 2 trades a day**, and it **stops for the day after a win**. | PDF p.46, 59 |
@@ -53,7 +53,7 @@ Both charts use default settings: made-up 1-minute bars run through the strategy
 * **Order block:** the last opposite-close candle before the candle sequence that created an M15 / H1 FVG (PDF p.19).
 * **Breaker:** the **continuous up-close candles** right before the down run that made the setup low, as one zone from their highest high to their lowest low (up to 10 candles). Once price closes above it, it becomes the bullish breaker (PDF p.22). The short side is the mirror image. Turn off *Breaker = continuous candles* to use only the last candle.
 * **NDOG / NWOG:** the gap between the previous session's last close and the new session's first open (PDF p.24–25). It is used for one day (NDOG) or one week (NWOG).
-* **Dealing range:** from the latest confirmed M15 swing high to the latest confirmed M15 swing low (PDF p.11). Its midpoint is the 0.5 equilibrium: above it is **premium**, below it is **discount**. It is drawn on the chart (*Show dealing range*): grey dashed high and low, a dotted EQ 0.5 line, red premium shading and green discount shading, redrawn as new M15 swings form. It only affects trading when *Require discount / premium* is on: then longs only enter in discount and shorts only in premium. That setting is **off by default**. In the tests on made-up data, many entries with it off were on the wrong side of EQ (longs in premium, shorts in discount), so turn it on if you want the premium / discount rule applied strictly.
+* **Dealing range:** from the latest confirmed M15 swing high to the latest confirmed M15 swing low (PDF p.11). Its midpoint is the 0.5 equilibrium: above it is **premium**, below it is **discount**. It is drawn on the chart (*Show dealing range*): grey dashed high and low, a dotted EQ 0.5 line, red premium shading and green discount shading, redrawn as new M15 swings form. With *Require discount / premium* (**on by default**), longs only enter in discount (at or below EQ) and shorts only in premium (at or above EQ). Turn it off to trade both halves of the range; in the tests on made-up data that roughly doubles the number of trades, and many of the extra entries are on the wrong side of EQ (longs in premium, shorts in discount).
 * **Liquidity pools:** the previous day's, week's and month's highs and lows, the Asia (20:00–00:00) and London (02:00–05:00) highs and lows, and M15 / H1 swing highs and lows (PDF p.10). A pool counts as **taken** once price trades through it, and a taken pool is no longer a target.
 
 ### Interpretation: rules the PDF does not spell out
@@ -85,7 +85,7 @@ Test it in the **Strategy Analyzer** first: 1-minute bars, a few months of data,
 | Setup | Setup trigger | Either | IRL tap, liquidity sweep, or either |
 | | IRL timeframe | Both | M15, H1 or both |
 | | Setup expiry | 30 bars | After the last new low / high or trigger |
-| | Require discount / premium | off | On: buy only below the M15 dealing range's 0.5, sell only above it |
+| | Require discount / premium | on | Buy only at or below the M15 dealing range's EQ 0.5, sell only at or above it |
 | Display | Show dealing range | on | M15 dealing range: high, EQ 0.5, low, premium / discount shading (10% opacity) |
 | Entry | Entry model | Both | Inversion + CISD, CISD + Breaker, or both |
 | | Confluence window | 3 bars | Max gap between the CISD and the IFVG / breaker close |
