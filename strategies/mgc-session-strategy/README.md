@@ -183,7 +183,7 @@ What the 0.5-point rule changed:
 
 New York time. Monday-evening sessions belong to Tuesday's trading day.
 
-The single sweep + MSS trade was a SELL on the evening of Thu 15 Jan (1 contract, −$33).
+With *Asia entry = SweepMSS* (entry at the MSS close), the only Asia trade was a SELL on the evening of Thu 15 Jan (1 contract, −$33).
 
 | Session (evening of) | Setup | Contracts | Exit | Result |
 |---|---|---|---|---|
