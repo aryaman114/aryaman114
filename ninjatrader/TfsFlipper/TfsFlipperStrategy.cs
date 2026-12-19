@@ -23,8 +23,9 @@
 //    5. RULES              - Entries 09:30-11:30 New York only. Max 2 trades a day; stop for
 //                            the day after a win. Risk 0.5% of the account per trade.
 //
-//  Run it on a 1-minute chart of NQ / MNQ (or ES / MES). The strategy adds its own 15-minute
-//  and 60-minute series. All times are HHMM in the time zone named by "Time zone id"
+//  Trades MNQ (Micro E-mini Nasdaq-100): run it on a 1-minute MNQ chart. On any other
+//  instrument it places no orders ("Trade only this instrument", blank = any instrument).
+//  The strategy adds its own 15-minute and 60-minute series. All times are HHMM in the time zone named by "Time zone id"
 //  (default New York); bar times are converted, so your PC time zone does not matter.
 // =====================================================================================
 
@@ -262,6 +263,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private bool m15HighBroken, m15LowBroken;
         private DateTime m15SwingHighTime, m15SwingLowTime;
         private int smtBip = -1;
+        private bool instrumentOk = true;
 
         private readonly List<Zone> zones = new List<Zone>();
         private readonly List<Pool> pools = new List<Pool>();
@@ -322,6 +324,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 StopTargetHandling = StopTargetHandling.PerEntryExecution;
                 BarsRequiredToTrade = 30;
                 IsInstantiatedOnEachOptimizationIteration = true;
+
+                // 0. Instrument
+                RequiredInstrument = "MNQ";
 
                 // 1. Sessions
                 TimeZoneId        = "Eastern Standard Time";
@@ -433,6 +438,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
                 statusFont = new SimpleFont("Arial", StatusTextSize);
                 labelFont = new SimpleFont("Arial", LabelTextSize);
+                string want = RequiredInstrument == null ? "" : RequiredInstrument.Trim();
+                instrumentOk = want.Length == 0
+                               || string.Equals(Instrument.MasterInstrument.Name, want, StringComparison.OrdinalIgnoreCase);
+                if (!instrumentOk)
+                    Print("TfsFlipper: this strategy trades " + want + " only; it is on " + Instrument.MasterInstrument.Name
+                          + ", so it will place no orders. Use a " + want + " chart, or clear 'Trade only this instrument'.");
                 biasCisd = new CisdTracker();
                 biasCisd.Lookback = BiasCisdLookback;
                 entryCisd = new CisdTracker();
@@ -827,7 +838,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             bool setupWindow = InWindow(hhmm, SetupStart, TradeEnd);
             bool tradeWindow = InWindow(hhmm, TradeStart, TradeEnd);
             int dir = CurrentBias();
-            bool canTrade = !doneForDay && tradesToday < MaxTradesPerDay && !awaitingResult
+            bool canTrade = instrumentOk && !doneForDay && tradesToday < MaxTradesPerDay && !awaitingResult
                             && Position.MarketPosition == MarketPosition.Flat
                             && (entryOrder == null || Order.IsTerminalState(entryOrder.OrderState));
 
@@ -1604,7 +1615,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             int b = CurrentBias();
             string flow = b > 0 ? "BULLISH (buys only)" : b < 0 ? "BEARISH (sells only)" : "NEUTRAL (no trades)";
             string st;
-            if (Position.MarketPosition != MarketPosition.Flat) st = "in a trade";
+            if (!instrumentOk) st = "NOT TRADING: use a " + RequiredInstrument.Trim() + " chart (this is " + Instrument.MasterInstrument.Name + ")";
+            else if (Position.MarketPosition != MarketPosition.Flat) st = "in a trade";
             else if (entryOrder != null) st = "entry order working";
             else if (doneForDay) st = "done for the day (" + doneReason + ")";
             else if (setup != null) st = (setup.Dir > 0 ? "long" : "short") + " setup armed: " + setup.Reason;
@@ -1624,6 +1636,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         #endregion
 
         #region Properties
+
+        // ---------- 0. Instrument ----------
+        [NinjaScriptProperty]
+        [Display(Name = "Trade only this instrument", Description = "Master instrument name, e.g. MNQ. On any other instrument the strategy places no orders. Blank = any instrument.", Order = 1, GroupName = "0. Instrument")]
+        public string RequiredInstrument { get; set; }
 
         // ---------- 1. Sessions ----------
         [NinjaScriptProperty]
@@ -1876,7 +1893,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ---------- 8. SMT ----------
         [NinjaScriptProperty]
-        [Display(Name = "SMT instrument (blank = off)", Description = "e.g. 'ES 03-27' or 'MES 03-27'. When set, every entry needs SMT divergence.", Order = 1, GroupName = "8. SMT (optional)")]
+        [Display(Name = "SMT instrument (blank = off)", Description = "e.g. 'MES 03-27' (or 'ES 03-27'). When set, every entry needs SMT divergence.", Order = 1, GroupName = "8. SMT (optional)")]
         public string SmtSymbol { get; set; }
 
         [NinjaScriptProperty]

@@ -1,12 +1,12 @@
 # TfsFlipperStrategy: NinjaTrader 8 strategy
 
-An automated version of the **TFS Price Action Trading Blueprint** ("The Flipper Private Lessons Blueprint", 68 pages) for **NQ / MNQ** (it also works on ES / MES).
+An automated version of the **TFS Price Action Trading Blueprint** ("The Flipper Private Lessons Blueprint", 68 pages) for **MNQ** (Micro E-mini Nasdaq-100 futures).
 
-**Chart:** run it on a **1-minute** chart. The strategy adds its own **15-minute** series (order flow and PD arrays) and **60-minute** series (PD arrays).
+**Chart:** run it on a **1-minute MNQ** chart. On any other instrument it places no orders and the status note says so; clear *Trade only this instrument* to allow any instrument. The strategy adds its own **15-minute** series (order flow and PD arrays) and **60-minute** series (PD arrays).
 
 ## Example setups
 
-Both charts use default settings: made-up 1-minute bars run through the strategy code. These are not real NQ prices. The numbers on each chart match the step list in its corner. The **dealing range** is the one on the chart when the trade was taken: grey dashed high and low, a dotted EQ 0.5 line, red **premium** shading above EQ and green **discount** shading below it.
+Both charts use default settings: made-up 1-minute bars run through the strategy code. These are not real MNQ prices. The numbers on each chart match the step list in its corner. The **dealing range** is the one on the chart when the trade was taken: grey dashed high and low, a dotted EQ 0.5 line, red **premium** shading above EQ and green **discount** shading below it.
 
 ### Long: Inversion + CISD
 
@@ -43,7 +43,7 @@ Both charts use default settings: made-up 1-minute bars run through the strategy
 | 7. Daily rules | Entries **09:30–11:30 New York** only. **Max 2 trades a day**, and it **stops for the day after a win**. | PDF p.46, 59 |
 | 8. Risk | **0.5% of the account** per trade (the PDF says 0.5–1%); contracts are sized from the stop distance. | PDF p.57 |
 | 9. Daily open | Buys only **below the daily open** and sells only **above it**, in the manipulation leg of the candle (OLHC / OHLC). | PDF p.44–46 |
-| 10. SMT (optional) | Off by default. Enter a second market such as `ES 03-27` and every entry then needs **SMT divergence**: in the setup leg, one market makes a new low and the other does not. | PDF p.37–40 |
+| 10. SMT (optional) | Off by default. Enter a second market such as `MES 03-27` and every entry then needs **SMT divergence**: in the setup leg, one market makes a new low and the other does not. | PDF p.37–40 |
 
 ### Definitions used in the code
 
@@ -68,7 +68,7 @@ Both charts use default settings: made-up 1-minute bars run through the strategy
 
 1. Copy `TfsFlipperStrategy.cs` to `Documents\NinjaTrader 8\bin\Custom\Strategies\`.
 2. In NinjaTrader: **New → NinjaScript Editor**, open the file, press **F5** to compile.
-3. Open a **1-minute MNQ** chart (or NQ / ES / MES) with the **CME US Index Futures ETH** trading hours, and **Days to load ≥ 45**. The previous month's high and low need a full month of data.
+3. Open a **1-minute MNQ** chart with the **CME US Index Futures ETH** trading hours, and **Days to load ≥ 45**. The previous month's high and low need a full month of data.
 4. **Strategies → TfsFlipperStrategy**, check the settings, choose the **Sim101** account, and enable it.
 
 Test it in the **Strategy Analyzer** first: 1-minute bars, a few months of data, and your commission. Then run it on **Sim101** for a few weeks before you trade live money with it.
@@ -77,6 +77,7 @@ Test it in the **Strategy Analyzer** first: 1-minute bars, a few months of data,
 
 | Group | Setting | Default | Notes |
 |---|---|---|---|
+| Instrument | Trade only this instrument | MNQ | On any other instrument: no orders. Blank = any instrument |
 | Sessions | Trading window | 0930–1130 | PDF p.59 |
 | | Setup arming start | 0830 | Taps / sweeps from here can arm a setup |
 | | Flatten time | 1555 | Close any open trade |
@@ -97,11 +98,11 @@ Test it in the **Strategy Analyzer** first: 1-minute bars, a few months of data,
 | | Target mode | LiquidityOrFixed | Nearest ERL ≥ Min R:R, else Fixed R:R |
 | | Min R:R / Fixed R:R | 2.0 / 2.0 | |
 | | Break-even at R | 0 (off) | |
-| Position size | Risk per trade | 0.5% of 50,000 | Contracts = risk $ / (stop ticks × tick value) |
+| Position size | Risk per trade | 0.5% of 50,000 | Contracts = risk $ / (stop ticks × tick value); MNQ tick = $0.50 |
 | | Max contracts | 10 | |
 | Daily rules | Max trades per day | 2 | |
 | | Stop for the day after a win | on | |
-| SMT | SMT instrument | blank (off) | e.g. `ES 03-27`; tick *inverse* for DXY |
+| SMT | SMT instrument | blank (off) | e.g. `MES 03-27`; tick *inverse* for DXY |
 
 The chart shows a status note in the top-left (order flow, setup state, trades today, last event). Its box is coloured by order flow (green bullish, red bearish, grey neutral), with no border and 30% opacity. Each trade is drawn as in the example charts above: the zone or level that armed it, the CISD line, the IFVG or breaker box, an arrow on the confirming candle, and entry, stop and target lines that extend while the order or trade is live. Every label (Entry, Stop, Target, the zone name, CISD, IFVG, Breaker) sits in a box of its own colour with no border and 30% opacity, just above or below its line so the line never runs through the text. *Note and label box opacity* sets the opacity of both. The status note's text is 10 pt (*Status note text size*) and the labels' text is 9 pt (*Label text size*). Turn on **Log to Output window** to see every decision: setups armed, entries skipped and why, orders, and results.
 
