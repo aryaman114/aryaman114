@@ -1,11 +1,12 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.11)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.12)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
 //  SESSION INDICATOR (New York time, each start/end is a setting):
 //    ASIA 20:00-00:00   LONDON 02:00-05:00   NEW YORK 07:00-10:00   LC 10:00-12:00
-//    Each session is drawn as a box labelled with its name, start and end time.
+//    Each session is drawn as a box labelled with its name, start and end time
+//    (fill opacity 30%, outline width 1; both are settings).
 //
 //  TWO ENTRY MODULES, the same rules in two sessions (each can be switched off):
 //    NEW YORK: opening range 08:20 - 08:50 (COMEX gold open), entries until 10:00,
@@ -130,7 +131,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 LondonStart = 200; LondonEnd = 500;
                 NYStart = 700; NYEnd = 1000;
                 LCStart = 1000; LCEnd = 1200;
-                DrawSessions = true;
+                DrawSessions = true; SessionBoxOpacity = 30; SessionBoxWidth = 1;
 
                 UseNYModule = true; RangeStart = 820; RangeEnd = 850;
                 MaxStopPoints = 12; Target1Points = 15; Target2Points = 20;
@@ -193,7 +194,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
                 if (DrawSessions)
                 {
-                    Draw.Rectangle(this, name + s.StartBar, false, CurrentBar - s.StartBar, s.H, 0, s.L, brush, brush, 8);
+                    NinjaTrader.NinjaScript.DrawingTools.Rectangle box = Draw.Rectangle(this, name + s.StartBar, false,
+                        CurrentBar - s.StartBar, s.H, 0, s.L, brush, brush, SessionBoxOpacity);
+                    if (box != null && box.OutlineStroke != null)
+                        box.OutlineStroke.Width = SessionBoxWidth;
                     Draw.Text(this, name + "Lbl" + s.StartBar, name + "  " + Clock(start) + "-" + Clock(end), CurrentBar - s.StartBar, s.H + 8 * TickSize, brush);
                 }
             }
@@ -451,6 +455,16 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Draw session boxes with start/end times", Order = 9, GroupName = "1. Sessions (New York time)")]
         public bool DrawSessions { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 100)]
+        [Display(Name = "Session box opacity (%)", Order = 10, GroupName = "1. Sessions (New York time)")]
+        public int SessionBoxOpacity { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 10)]
+        [Display(Name = "Session box outline width", Order = 11, GroupName = "1. Sessions (New York time)")]
+        public int SessionBoxWidth { get; set; }
 
         // 2. New York entry module
         [NinjaScriptProperty]
