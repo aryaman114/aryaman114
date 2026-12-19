@@ -7,7 +7,7 @@ An intraday bot for **Micro Gold futures (MGC)** on **prop-firm accounts**. It m
 | Instrument | MGC (Micro Gold): tick $0.10 = $1.00. **1 point ($1 of gold price) = $10 per contract** |
 | Chart | 5-minute, **ETH / 24-hour** trading hours |
 | Trading windows | **New York 07:00–10:00** and **Asia 20:00–00:00** (New York time). **No trades on Monday's trading day** (Sunday 18:00 – Monday 17:00) |
-| Setup | **New York:** first 5-min close at least 0.5 points outside the 08:20–08:50 range, on the correct side of VWAP. **Asia:** the **breakout** and the ICT **sweep → MSS → FVG** run together on the 20:00–20:30 range, and **whichever forms first** is traded |
+| Setup | First 5-min close at least 0.5 points outside the opening range, on the correct side of VWAP. **New York:** 08:20–08:50 range. **Asia:** 20:00–20:30 range (breakout only) |
 | Stop | Opening-range midpoint. The day is skipped if the stop is more than 12 points away |
 | Targets | **Half off at +15 points, the rest at +20 points** (New York and Asia); the runner's stop moves to breakeven after +15 |
 | Size | $200 risk per trade, in whole contracts (max 10) |
@@ -48,35 +48,9 @@ The bot places orders **only in the New York and Asia sessions**. London and Lon
 | **New York** | 08:20 – 08:50 | 08:50 – 10:00 | 10:00 | COMEX gold open (08:20) and US data (08:30) |
 | **Asia** | 20:00 – 20:30 | 20:30 – 00:00 | 00:00 | Shanghai gold open (09:00 Beijing) |
 
-### Asia entry: breakout OR sweep → MSS → FVG, whichever forms first (default, setting *Asia entry = Both*)
+### Entry: opening-range breakout (New York and Asia)
 
-Both setups are watched from 20:30 to 00:00, and the **first one to form takes the night's single Asia trade**.
-
-- **Breakout first:** a 5-min close at least 0.5 points beyond the Asia range, on the correct side of VWAP. The bot enters at the close and ignores the MSS for the rest of the night.
-- **MSS first:** the bot looks for the FVG and works the limit order. The breakout is ignored while that order is waiting.
-- **A setup that ends without a trade doesn't use up the night.** This covers no FVG, a limit cancelled unfilled, or a stop that's too wide. The other setup can still trade later.
-
-The sweep → MSS → FVG setup, step by step (also available on its own with *Asia entry = SweepMssFvg*):
-
-1. **Sweep:** between 20:30 and 00:00, price trades at least 0.5 points beyond the Asia range high (for a sell) or low (for a buy).
-2. **MSS:** a strong 5-min candle (body at least 40%) closes through the last swing point that formed before the sweep extreme. For a sell, that's a close below the last swing low; for a buy, a close above the last swing high. The candle must also close back inside the range. The MSS must come within 12 candles of the sweep.
-3. **FVG:** the bot finds the Fair Value Gap left by the MSS move, at least 0.5 points.
-   - **Bearish FVG (for a sell):** candle 1's low is above candle 3's high.
-   - **Bullish FVG (for a buy):** candle 1's high is below candle 3's low.
-   - It must form after the sweep extreme, by the MSS candle or within 2 candles after it.
-4. **Entry:** a **limit order at the FVG midpoint** (consequent encroachment).
-5. **Stop:** 1 tick beyond the sweep extreme. The trade is skipped if that's more than 12 points from the entry.
-6. **Cancellation:** the order is cancelled if a candle closes through the far side of the FVG, after 12 candles, or at 00:00.
-7. **Targets:** +15 and +20 points from the entry, with breakeven after +15. Flat at 00:00.
-
-**Other settings:**
-- *Asia entry = Breakout* uses the New York breakout rules below on the Asia range.
-- **Swing:** a 5-min low with 2 higher lows on each side (or a high with 2 lower highs).
-- **No VWAP filter** on the sweep entries.
-
-### New York entry: opening-range breakout
-
-**Opening range:** the high and low of **08:20–08:50**, around the COMEX gold open. The midpoint is halfway between them.
+**Opening range:** the high and low of **08:20–08:50** in New York (around the COMEX gold open) and **20:00–20:30** in Asia (around the Shanghai gold open). The midpoint is halfway between them. The times below are for New York; Asia uses the same rules from 20:30 to 00:00.
 
 ### BUY
 
@@ -90,7 +64,7 @@ The sweep → MSS → FVG setup, step by step (also available on its own with *A
 2. That close is **below the session VWAP**.
 3. Sell at the close of that candle.
 
-**Only the first qualifying breakout of the day counts.** If its stop (the distance to the range midpoint) is more than **12 points**, there's no trade that day. A very wide range means too much risk for the 15–20 point targets.
+**Only the first qualifying breakout of each session counts.** If its stop (the distance to the range midpoint) is more than **12 points**, there's no trade in that session. A very wide range means too much risk for the 15–20 point targets.
 
 ## 3. Stop, targets and size
 
@@ -98,7 +72,7 @@ The sweep → MSS → FVG setup, step by step (also available on its own with *A
 - **Target 1:** +15 points, for half the contracts (rounded up).
 - **Target 2:** +20 points, for the rest. Once +15 is reached, this runner's stop moves to breakeven.
 - **Contracts:** floor($200 ÷ (stop points × $10)), max 10. With only 1 contract there's a single target at +15.
-- **Time exit:** anything still open is closed at 10:00, the end of the New York session.
+- **Time exit:** anything still open is closed at the end of its session: 10:00 for New York, 00:00 for Asia.
 
 | Stop distance | Contracts | Full win (T1 + T2) | Loss |
 |---|---|---|---|
@@ -121,7 +95,7 @@ The NinjaScript bot was run through this data, and its New York module matches `
 
 **Default settings:**
 - **New York:** breakout, close at least 0.5 points beyond the range.
-- **Asia:** *Both* (breakout or sweep → MSS → FVG, whichever forms first).
+- **Asia:** the same breakout on the 20:00–20:30 range.
 - **Targets:** +15 / +20 points.
 
 | Module | Trades | Wins | Losses | Net |
@@ -142,16 +116,6 @@ Bigger targets helped **Asia**, which has until 00:00 for price to travel. They 
 - **Jan 20:** reached +15, but the runner came back to breakeven instead of reaching +20.
 
 The New York and Asia targets are separate settings if you want them to differ.
-
-### Asia entry compared (targets +15 / +20)
-
-| Asia entry | Asia trades | Wins | Losses | Asia net | Total with New York |
-|---|---|---|---|---|---|
-| **Both, first one wins (default)** | 8 | 5 | 3 | +$794 | +$1,213 (13 trades) |
-| Sweep → MSS → FVG only | 0 | 0 | 0 | $0 | +$419 (5 trades) |
-| Breakout only | 8 | 5 | 3 | +$794 | +$1,213 (13 trades) |
-
-On this data, *Both* matched the breakout-only result. The breakout formed first every night except Thu 15 Jan: there, the MSS came first (21:15), found no FVG, and the breakout then traded at 21:55. In January the Asia session swept one side of its range in 14 of 16 sessions, but price came back through the range in only 2. Gold was trending, so reversal setups like MSS rarely appeared. On a scripted MSS session, the FVG path worked as designed: it found the FVG, filled at the midpoint and hit both targets.
 
 ### How losing trades were reduced (measured with the earlier +10 / +15 targets)
 
@@ -185,14 +149,14 @@ New York time. Monday-evening sessions belong to Tuesday's trading day.
 
 | Session (evening of) | Setup | Contracts | Exit | Result |
 |---|---|---|---|---|
-| Thu 01 Jan | BUY (breakout) | 2 | T1 + 00:00 exit | +$275 |
-| Mon 05 Jan | BUY (breakout) | 1 | T1 | +$147 |
-| Wed 07 Jan | SELL (breakout) | 2 | 00:00 exit | +$224 |
-| Thu 08 Jan | BUY (breakout) | 2 | 00:00 exit | −$94 |
-| Mon 12 Jan | SELL (breakout) | 1 | stop | −$113 |
-| Tue 13 Jan | BUY (breakout) | 2 | 00:00 exit | +$186 |
-| Thu 15 Jan | SELL (breakout, after an MSS with no FVG) | 2 | stop | −$179 |
-| Mon 19 Jan | BUY (breakout) | 2 | T1 + T2 | +$348 |
+| Thu 01 Jan | BUY | 2 | T1 + 00:00 exit | +$275 |
+| Mon 05 Jan | BUY | 1 | T1 | +$147 |
+| Wed 07 Jan | SELL | 2 | 00:00 exit | +$224 |
+| Thu 08 Jan | BUY | 2 | 00:00 exit | −$94 |
+| Mon 12 Jan | SELL | 1 | stop | −$113 |
+| Tue 13 Jan | BUY | 2 | 00:00 exit | +$186 |
+| Thu 15 Jan | SELL | 2 | stop | −$179 |
+| Mon 19 Jan | BUY | 2 | T1 + T2 | +$348 |
 
 **Read this before trading:**
 
@@ -208,7 +172,7 @@ New York time. Monday-evening sessions belong to Tuesday's trading day.
 4. Add the strategy **MGCOpeningRangeBreakout**. Check these settings:
    - **Sessions:** Asia (20:00–00:00), London, New York (07:00–10:00) and London Close.
    - **New York module:** on, range 08:20–08:50, max stop 12 points, targets 15 and 20 points.
-   - **Asia module:** on, range 20:00–20:30, *Asia entry* = Both (or SweepMssFvg / Breakout), max stop 12 points, targets 15 and 20 points.
+   - **Asia module:** on, range 20:00–20:30, max stop 12 points, targets 15 and 20 points.
    - **Risk and filters:** VWAP filter on, minimum breakout close 0.5 points, $200 per trade, max 10 contracts, *No trades on Monday's trading day* on (*Also skip Monday-evening Asia* off).
 5. Run it on a **Sim** account first. The status panel (top right) shows the session times, the range, VWAP and today's decision. The Output window logs every breakout, including skipped ones and why.
 
