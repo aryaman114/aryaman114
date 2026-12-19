@@ -4,6 +4,10 @@ A NinjaTrader 8 port of TorioTrades' TradingView indicator *The Indicator for CR
 
 File: [`TheIndicatorForCRT.cs`](TheIndicatorForCRT.cs)
 
+![Preview of the indicator on a 15-minute chart](preview.png)
+
+*Preview drawn from the indicator's own output on synthetic test data with default settings (times in UTC−5). The blue labels are explanations added to the picture, not part of the indicator.*
+
 ## What it draws
 
 | Feature | Default | Notes |
