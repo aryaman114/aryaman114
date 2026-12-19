@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.17)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.18)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -16,13 +16,16 @@
 //    ASIA:     opening range 20:00 - 20:30 (Shanghai gold open), entries until 00:00,
 //              flat at 00:00.
 //  BUY : the first 5-min candle after the range that CLOSES AT LEAST 0.5 POINTS
-//        ABOVE the range high AND above the session VWAP  ->  buy at the close.
+//        ABOVE the range high AND above the session VWAP  ->  BUY LIMIT at the range high.
 //  SELL: the first 5-min candle after the range that CLOSES AT LEAST 0.5 POINTS
-//        BELOW the range low AND below the session VWAP   ->  sell at the close.
+//        BELOW the range low AND below the session VWAP   ->  SELL LIMIT at the range low.
+//  The limit is re-sent every bar until it fills, and cancelled if price reaches
+//  target 1 before the retest or at the session end. Each module has a setting to
+//  enter at market (the breakout close) instead.
 //  Weaker closes (a marginal poke through the range) are ignored and the bot keeps
 //  watching: on the Jan 2026 data this cut losing trades from 6 to 4.
 //  Only the first qualifying breakout of each module counts each day. If its stop
-//  would be wider than the max stop, that module does not trade that day.
+//  (from the entry price) is wider than the max stop, that module does not trade that day.
 //
 //  STOP:    the opening-range midpoint.
 //  TARGETS: half the contracts at +15 points, the rest at +20 points; the
@@ -107,11 +110,21 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double tRef, tT1;
         private bool split, beDone;
 
+        // Entry orders of the current bracket
+        private int eDir, eQ1, eQ2;
+        private double ePrice;
+        private string eA = string.Empty, eB = string.Empty;
+
+        // Limit order waiting for the retest of the range high / low after the breakout
+        private RangeSetup pendSetup;           // module whose limit order is working (null = none)
+        private string pendSide = string.Empty;
+        private int pendTrades;                 // closed trades when it was placed (detects fill + exit in one bar)
+
         protected override void OnStateChange()
         {
             if (State == State.SetDefaults)
             {
-                Description = "MGC: session indicator + opening range breakout in the New York and Asia sessions, VWAP filter, both directions, 15/20-point targets.";
+                Description = "MGC: session indicator + opening range breakout in the New York and Asia sessions, VWAP filter, limit entry at the range edge, both directions, 15/20-point targets.";
                 Name = "MGCOpeningRangeBreakout";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -137,10 +150,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DrawSessions = true; SessionBoxOpacity = 30; SessionBoxWidth = 1; SessionTextSize = 9;
 
                 UseNYModule = true; RangeStart = 820; RangeEnd = 850;
-                MaxStopPoints = 12; Target1Points = 15; Target2Points = 20;
+                MaxStopPoints = 12; Target1Points = 15; Target2Points = 20; NYLimitEntry = true;
 
                 UseAsiaModule = true; AsiaRangeStart = 2000; AsiaRangeEnd = 2030;
-                AsiaMaxStopPoints = 12; AsiaTarget1Points = 15; AsiaTarget2Points = 20;
+                AsiaMaxStopPoints = 12; AsiaTarget1Points = 15; AsiaTarget2Points = 20; AsiaLimitEntry = true;
 
                 UseVwapFilter = true; MinBreakPoints = 0.5; SkipMondayEvening = false;
                 RiskUSD = 200; MaxQty = 10; SkipMonday = true;
@@ -235,8 +248,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
-        // Places the two-leg bracket at market (entry at the next bar open)
-        private string SubmitBracket(int dir, double price, double stop, int qty, string tag, double t1, double t2)
+        // Sets the stop and both targets of the two-leg bracket (the entry orders are sent by SendEntries)
+        private string SetBracket(int dir, double price, double stop, int qty, string tag, double t1, double t2)
         {
             double tp1 = Instrument.MasterInstrument.RoundToTickSize(price + dir * t1);
             double tp2 = Instrument.MasterInstrument.RoundToTickSize(price + dir * t2);
@@ -251,18 +264,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 SetStopLoss(b, CalculationMode.Price, stop, false);
                 SetProfitTarget(b, CalculationMode.Price, tp2);
             }
-            if (dir == 1)
-            {
-                EnterLong(q1, a);
-                if (split)
-                    EnterLong(q2, b);
-            }
-            else
-            {
-                EnterShort(q1, a);
-                if (split)
-                    EnterShort(q2, b);
-            }
+            eDir = dir;
+            eQ1 = q1;
+            eQ2 = q2;
+            eA = a;
+            eB = b;
+            ePrice = price;
             runnerTag = split ? b : a;
             tRef = price;
             tT1 = t1;
@@ -271,8 +278,30 @@ namespace NinjaTrader.NinjaScript.Strategies
                          : string.Format("{0} @ T1 {1}, stop {2}", qty, tp1, stop);
         }
 
+        // Sends the entry orders: a limit at the range high / low (re-sent every bar until it
+        // fills or is cancelled), or at market (fills at the next bar open)
+        private void SendEntries(bool limit)
+        {
+            if (eDir == 1)
+            {
+                if (limit) EnterLongLimit(eQ1, ePrice, eA); else EnterLong(eQ1, eA);
+                if (split)
+                {
+                    if (limit) EnterLongLimit(eQ2, ePrice, eB); else EnterLong(eQ2, eB);
+                }
+            }
+            else
+            {
+                if (limit) EnterShortLimit(eQ1, ePrice, eA); else EnterShort(eQ1, eA);
+                if (split)
+                {
+                    if (limit) EnterShortLimit(eQ2, ePrice, eB); else EnterShort(eQ2, eB);
+                }
+            }
+        }
+
         // The first 5-min close outside the module's range, on the right side of VWAP
-        private void TryBreakout(RangeSetup rs, bool allowed, bool monday, double maxStop, double t1, double t2, DateTime barCloseEt)
+        private void TryBreakout(RangeSetup rs, bool allowed, bool monday, double maxStop, double t1, double t2, bool limit, DateTime barCloseEt)
         {
             if (rs.Seen || !allowed || double.IsNaN(rs.H))
                 return;
@@ -284,7 +313,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             rs.Seen = true;
             int dir = up ? 1 : -1;
             double mid = (rs.H + rs.L) / 2.0;
-            double dist = Math.Abs(Close[0] - mid);
+            double entry = limit ? (up ? rs.H : rs.L) : Close[0];     // limit: back at the broken range edge
+            double dist = Math.Abs(entry - mid);
             int qty = Math.Min(MaxQty, (int)Math.Floor(RiskUSD / (dist * Instrument.MasterInstrument.PointValue)));
             string side = rs.Name + " " + (up ? "BUY" : "SELL");
 
@@ -296,12 +326,27 @@ namespace NinjaTrader.NinjaScript.Strategies
                 rs.Note = side + " breakout skipped: size rounds to 0 contracts";
             else if (Position.MarketPosition != MarketPosition.Flat)
                 rs.Note = side + " breakout skipped: already in a position";
+            else if (pendSetup != null)
+                rs.Note = side + " breakout skipped: a limit order is already working";
             else
             {
                 double stop = Instrument.MasterInstrument.RoundToTickSize(mid);
-                rs.Note = side + " " + qty + ": " + SubmitBracket(dir, Close[0], stop, qty, rs.Tag + (up ? "-L" : "-S"), t1, t2);
+                string bracket = SetBracket(dir, entry, stop, qty, rs.Tag + (up ? "-L" : "-S"), t1, t2);
                 active = rs;
-                string msg = string.Format("MGC {0} | entry ~{1} | range {2}-{3} | VWAP {4:F1}", rs.Note, Close[0], rs.L, rs.H, vwap);
+                if (limit)
+                {
+                    pendSetup = rs;
+                    pendSide = side;
+                    pendTrades = SystemPerformance.AllTrades.Count;
+                    rs.Note = side + " LIMIT @ " + entry + " " + qty + ": " + bracket;
+                    SendEntries(true);
+                }
+                else
+                {
+                    rs.Note = side + " " + qty + ": " + bracket;
+                    SendEntries(false);
+                }
+                string msg = string.Format("MGC {0} | entry {1} | range {2}-{3} | VWAP {4:F1}", rs.Note, limit ? entry.ToString() : "~" + Close[0], rs.L, rs.H, vwap);
                 if (State == State.Realtime)
                     Alert("MGCORB" + CurrentBar, Priority.High, msg, NinjaTrader.Core.Globals.InstallDir + @"\sounds\Alert1.wav", 10, Brushes.Black, Brushes.Gold);
             }
@@ -329,6 +374,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 cumVol = 0;
                 nySetup.Reset();
                 asiaSetup.Reset();
+                pendSetup = null;
             }
 
             // ---- Session indicator
@@ -344,18 +390,45 @@ namespace NinjaTrader.NinjaScript.Strategies
             cumVol += Volume[0];
             vwap = cumVol > 0 ? cumPV / cumVol : Close[0];
 
+            // ---- Working limit order: filled, cancelled, or re-sent for the next bar
+            if (pendSetup != null)
+            {
+                bool pendAsia = pendSetup == asiaSetup;
+                int sStart = pendAsia ? AsiaStart : NYStart, sEnd = pendAsia ? AsiaEnd : NYEnd;
+                double tgt1 = ePrice + eDir * tT1;
+                string cancel = null;
+                if (Position.MarketPosition != MarketPosition.Flat || SystemPerformance.AllTrades.Count > pendTrades)
+                {
+                    pendSetup.Note = pendSide + " limit filled @ " + ePrice;
+                    Print(barCloseEt.ToString("yyyy-MM-dd HH:mm") + " ET  " + pendSetup.Note);
+                    pendSetup = null;
+                }
+                else if (eDir == 1 ? High[0] >= tgt1 : Low[0] <= tgt1)
+                    cancel = "target 1 reached before the retest";
+                else if (!InWindow(closeHm, sStart, sEnd))
+                    cancel = "session end";
+                else
+                    SendEntries(true);
+                if (cancel != null)
+                {
+                    pendSetup.Note = pendSide + " limit @ " + ePrice + " cancelled: " + cancel;   // not re-sent: NinjaTrader cancels it
+                    Print(barCloseEt.ToString("yyyy-MM-dd HH:mm") + " ET  " + pendSetup.Note);
+                    pendSetup = null;
+                }
+            }
+
             // ---- Opening ranges and breakouts (entries only inside the module's session, after its range)
             if (UseAsiaModule)
             {
                 UpdateRange(asiaSetup, openHm, AsiaRangeStart, AsiaRangeEnd, Brushes.SlateBlue);
                 bool asiaWindow = inAsia && !InWindow(openHm, AsiaRangeStart, AsiaRangeEnd);
-                TryBreakout(asiaSetup, asiaWindow, monday, AsiaMaxStopPoints, AsiaTarget1Points, AsiaTarget2Points, barCloseEt);
+                TryBreakout(asiaSetup, asiaWindow, monday, AsiaMaxStopPoints, AsiaTarget1Points, AsiaTarget2Points, AsiaLimitEntry, barCloseEt);
             }
             if (UseNYModule)
             {
                 UpdateRange(nySetup, openHm, RangeStart, RangeEnd, Brushes.DodgerBlue);
                 bool nyWindow = inNY && !InWindow(openHm, RangeStart, RangeEnd);
-                TryBreakout(nySetup, nyWindow, monday, MaxStopPoints, Target1Points, Target2Points, barCloseEt);
+                TryBreakout(nySetup, nyWindow, monday, MaxStopPoints, Target1Points, Target2Points, NYLimitEntry, barCloseEt);
             }
 
             // ---- Runner to breakeven once target 1 is reached
@@ -509,6 +582,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "NY target 2 (points) - runner", Order = 6, GroupName = "2. New York entry module")]
         public double Target2Points { get; set; }
 
+        [NinjaScriptProperty]
+        [Display(Name = "NY limit entry at the range high/low after the breakout (off = market)", Order = 7, GroupName = "2. New York entry module")]
+        public bool NYLimitEntry { get; set; }
+
         // 3. Asia entry module
         [NinjaScriptProperty]
         [Display(Name = "Trade the Asia module", Order = 1, GroupName = "3. Asia entry module")]
@@ -533,6 +610,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty][Range(0.5, double.MaxValue)]
         [Display(Name = "Asia target 2 (points) - runner", Order = 6, GroupName = "3. Asia entry module")]
         public double AsiaTarget2Points { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Asia limit entry at the range high/low after the breakout (off = market)", Order = 7, GroupName = "3. Asia entry module")]
+        public bool AsiaLimitEntry { get; set; }
 
         // 4. Common
         [NinjaScriptProperty]

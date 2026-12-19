@@ -11,19 +11,23 @@ daily 17:00-18:00 New York break falls; UTC puts it at 22:00-23:00 in winter).
 Same rules and fill model as the NinjaScript strategy:
   * 5-min bars built from the 1-min data, New York time; session VWAP from 18:00.
   * Opening range 08:20-08:50. First 5-min close at least 0.5 points outside it, on the right side of VWAP
-    (08:50 to the New York session end, 10:00) is the day's only signal; skipped if the
-    stop (range midpoint) is more than 12 points away, or on Mondays.
+    (08:50 to the New York session end, 10:00) is the day's only signal.
+  * Entry: a limit order at the broken range edge (buy at the range high, sell at the range low),
+    working from the next bar until price trades through it (filled), target 1 is reached first,
+    or 10:00 (cancelled). With limit_entry=False: at market, the next bar open + 1 tick.
+  * Skipped if the stop (range midpoint) is more than 12 points from the entry, or on Mondays.
   * Size = floor($200 / (stop distance x $10)), max 10. Half off at +15 points, rest at
-    +20 with breakeven after +15 (targets/size from the signal close, like NinjaTrader).
-  * Entry at the next bar open + 1 tick; stops checked first inside each 1-minute bar
-    (+1 tick slippage); $1 commission per contract round trip; flat at the New York end (10:00).
+    +20 with breakeven after +15 (from the limit price, or the signal close at market).
+  * Stops checked first inside each 1-minute bar (+1 tick slippage); $1 commission per
+    contract round trip; flat at the New York end (10:00).
 """
 import argparse
 import pandas as pd
 
 TICK, PV, FEE = 0.1, 10.0, 1.0
 P = dict(range_start=820, range_end=850, last_entry=1000, flat=1000, max_stop=12.0, min_break=0.5,   # NY 07:00-10:00
-         t1=15.0, t2=20.0, risk=200.0, max_qty=10, vwap_filter=True, skip_monday=True)
+         t1=15.0, t2=20.0, risk=200.0, max_qty=10, vwap_filter=True, skip_monday=True,
+         limit_entry=True)
 
 
 def load(files, tz):
@@ -60,34 +64,59 @@ def signals(m5):
             if not (up or dn):
                 continue
             side = 'BUY' if up else 'SELL'
-            dist = abs(b.c - mid)
+            ref = (hi if up else lo) if P['limit_entry'] else b.c     # limit at the broken range edge
+            dist = abs(ref - mid)
             if P['skip_monday'] and b.et.weekday() == 0:
                 notes.append((b.et, side + ' skipped: Monday'))
             elif dist > P['max_stop']:
                 notes.append((b.et, f'{side} skipped: stop {dist:.1f} pts > {P["max_stop"]}'))
             else:
-                out.append(dict(i=i, side=1 if up else -1, stop=mid))
+                out.append(dict(i=i, side=1 if up else -1, stop=mid, ref=ref))
             break
     return out, notes
 
 
+def fill_limit(m5, m1, i, side, px):
+    """Limit at px, working from bar i+1: (bar, minute, fill price) or (None, why it was cancelled)."""
+    tday, j = m5.iloc[i].tday, i + 1
+    while j < len(m5):
+        bar = m5.iloc[j]
+        if bar.tday != tday or bar.hm >= P['flat']:
+            return None, 'session end'
+        for k, (o, h, lo) in enumerate(m1[bar.et]):
+            if (side == 1 and lo < px - 1e-9) or (side == -1 and h > px + 1e-9):   # traded through
+                return (j, k, min(px, o) if side == 1 else max(px, o)), None
+        if (side == 1 and bar.h >= px + P['t1']) or (side == -1 and bar.l <= px - P['t1']):
+            return None, 'target 1 reached before the retest'
+        j += 1
+    return None, 'end of data'
+
+
 def simulate(m5, m1, entries):
-    trades = []
+    trades, cancels = [], []
     for e in entries:
         i, side = e['i'], e['side']
         if i + 1 >= len(m5):
             continue
-        sig, nxt = m5.iloc[i], m5.iloc[i + 1]
-        ref, entry, stop = sig.c, nxt.o + side * TICK, e['stop']
+        sig, stop = m5.iloc[i], e['stop']
+        ref = e['ref']
         qty = min(P['max_qty'], int(P['risk'] // (abs(ref - stop) * PV)))
         if qty < 1:
             continue
+        if P['limit_entry']:
+            f, why = fill_limit(m5, m1, i, side, ref)
+            if f is None:
+                cancels.append((sig.et, f"{'BUY' if side == 1 else 'SELL'} limit @ {ref} cancelled: {why}"))
+                continue
+            j0, k0, entry = f
+        else:
+            j0, k0, entry = i + 1, -1, m5.iloc[i + 1].o + side * TICK
         if qty >= 2:
             legs = [dict(q=(qty + 1) // 2, tgt=ref + side * P['t1'], open=True),
                     dict(q=qty - (qty + 1) // 2, tgt=ref + side * P['t2'], open=True)]
         else:
             legs = [dict(q=qty, tgt=ref + side * P['t1'], open=True)]
-        be, pnl, j = False, 0.0, i + 1
+        be, pnl, j = False, 0.0, j0
         while j < len(m5) and any(x['open'] for x in legs):
             bar = m5.iloc[j]
             if bar.tday != sig.tday or (P['flat'] <= bar.hm < 1800):
@@ -96,7 +125,9 @@ def simulate(m5, m1, entries):
                         pnl += (bar.o - side * TICK - entry) * side * PV * x['q'] - FEE * x['q']
                         x['open'] = False
                 break
-            for (o, h, lo) in m1[bar.et]:
+            for mi, (o, h, lo) in enumerate(m1[bar.et]):
+                if j == j0 and mi <= k0:
+                    continue                  # stops and targets from the minute after the fill
                 for k, x in enumerate(legs):
                     if not x['open']:
                         continue
@@ -114,7 +145,7 @@ def simulate(m5, m1, entries):
         trades.append(dict(day=sig.tday.strftime('%a %d %b %Y'), signal_bar=sig.et.strftime('%H:%M'),
                            side='BUY' if side == 1 else 'SELL', qty=qty, entry=round(entry, 1),
                            stop_pts=round(abs(ref - stop), 1), pnl=round(pnl, 2)))
-    return pd.DataFrame(trades)
+    return pd.DataFrame(trades), cancels
 
 
 def main():
@@ -125,7 +156,8 @@ def main():
     m5, m1 = load(a.files, a.tz)
     days = m5[(m5.hm >= P['range_start']) & (m5.hm < P['flat'])].tday.nunique()   # days with a New York session
     entries, notes = signals(m5)
-    t = simulate(m5, m1, entries)
+    t, cancels = simulate(m5, m1, entries)
+    notes = sorted(notes + cancels)
     print(f'{days} New York sessions, {m5.et.min():%d %b %Y} - {m5.et.max():%d %b %Y} (New York time)\n')
     for when, n in notes:
         print(f'  {when:%a %d %b %H:%M}  {n}')

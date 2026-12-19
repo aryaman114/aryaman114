@@ -4,8 +4,9 @@
     python3 draw_trades.py "MGC 02-26.Last.txt" [more files] [--tz UTC] [--out ../images/v3_entries.png]
 
 Each panel shows the New York session (07:00-10:00) on 5-min candles: the 08:20-08:50
-opening range, the session VWAP, the entry, the stop (range midpoint), targets T1/T2
-and where each part of the trade exited. Same rules and fills as backtest_orb.py.
+opening range, the session VWAP, the breakout candle, the entry (a limit at the broken
+range edge, or at market), the stop (range midpoint), targets T1/T2 and where each part
+of the trade exited. Same rules and fills as backtest_orb.py.
 """
 import argparse
 import math
@@ -18,7 +19,7 @@ import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from backtest_orb import P, TICK, load, signals  # noqa: E402
+from backtest_orb import P, TICK, fill_limit, load, signals  # noqa: E402
 
 TEXT, TEXT2, GRID = '#191919', '#666666', '#e6e6e6'
 UP, DOWN = '#008a17', '#ec4647'
@@ -28,15 +29,23 @@ RANGE_C, VWAP_C, STOP_C, TGT_C, NY_C = '#257de0', '#f47230', '#dc3c3d', '#0aac23
 def replay(m5, m1, e):
     """Legs of one trade with their exits: same logic as backtest_orb.simulate."""
     i, side = e['i'], e['side']
-    sig, nxt = m5.iloc[i], m5.iloc[i + 1]
-    ref, entry, stop = sig.c, nxt.o + side * TICK, e['stop']
+    sig, ref, stop = m5.iloc[i], e['ref'], e['stop']
     qty = min(P['max_qty'], int(P['risk'] // (abs(ref - stop) * 10)))
+    if qty < 1:
+        return None
+    if P['limit_entry']:
+        f, _ = fill_limit(m5, m1, i, side, ref)
+        if f is None:
+            return None                       # limit cancelled: no trade
+        j0, k0, entry = f
+    else:
+        j0, k0, entry = i + 1, -1, m5.iloc[i + 1].o + side * TICK
     tps = [ref + side * P['t1'], ref + side * P['t2']]
     legs = ([dict(q=(qty + 1) // 2, tgt=tps[0]), dict(q=qty - (qty + 1) // 2, tgt=tps[1])] if qty >= 2
             else [dict(q=qty, tgt=tps[0])])
     for x in legs:
         x.update(open=True, exit=None, ex_t=None, why=None)
-    be, j, pnl = False, i + 1, 0.0
+    be, j, pnl = False, j0, 0.0
     while j < len(m5) and any(x['open'] for x in legs):
         bar = m5.iloc[j]
         if bar.tday != sig.tday or (P['flat'] <= bar.hm < 1800):
@@ -44,7 +53,9 @@ def replay(m5, m1, e):
                 if x['open']:
                     x.update(open=False, exit=bar.o - side * TICK, ex_t=bar.et, why='time')
             break
-        for (o, h, lo), t in zip(m1[bar.et], range(5)):
+        for mi, (o, h, lo) in enumerate(m1[bar.et]):
+            if j == j0 and mi <= k0:
+                continue                      # stops and targets from the minute after the fill
             for k, x in enumerate(legs):
                 if not x['open']:
                     continue
@@ -58,7 +69,8 @@ def replay(m5, m1, e):
         j += 1
     for x in legs:
         pnl += (x['exit'] - entry) * side * 10 * x['q'] - 1.0 * x['q']
-    return dict(sig=sig, entry=entry, stop=stop, tps=tps, qty=qty, legs=legs, pnl=pnl, side=side, ref=ref)
+    return dict(sig=sig, entry=entry, stop=stop, tps=tps, qty=qty, legs=legs, pnl=pnl, side=side, ref=ref,
+                fill_t=m5.iloc[j0].et)
 
 
 def panel(ax, m5, tr):
@@ -92,6 +104,12 @@ def panel(ax, m5, tr):
         ax.plot([k_sig, end], [tp] * 2, color=TGT_C, lw=1.6, zorder=5)
         ax.text(end, tp, ' %s  %.1f' % (nm, tp), color=TEXT, fontsize=8, va='center')
     ax.plot([k_sig, end], [tr['ref']] * 2, color=TEXT, lw=0.8, zorder=5)
+    kf = pos.get(tr['fill_t'])
+    if kf is not None:
+        ax.plot(kf, tr['entry'], marker='^' if tr['side'] == 1 else 'v', ms=10, color=TEXT, mec='white', mew=1.2, zorder=10)
+        if P['limit_entry']:
+            ax.text(kf + 0.6, tr['entry'], 'limit fill', color=TEXT, fontsize=8, va='top' if tr['side'] == 1 else 'bottom',
+                    fontweight='bold', zorder=9, bbox=dict(boxstyle='square,pad=0.1', fc='white', ec='none', alpha=0.85))
 
     b = tr['sig']
     y0, y1 = (b.l, b.l - 2.2 * (hi - lo) / 10 - 3) if tr['side'] == 1 else (b.h, b.h + 2.2 * (hi - lo) / 10 + 3)
@@ -134,7 +152,7 @@ def main():
     a = ap.parse_args()
     m5, m1 = load(a.files, a.tz)
     entries, _ = signals(m5)
-    trades = [replay(m5, m1, e) for e in entries if e['i'] + 1 < len(m5)]
+    trades = [t for t in (replay(m5, m1, e) for e in entries if e['i'] + 1 < len(m5)) if t]
     if not trades:
         print('No trades to draw.')
         return
@@ -153,12 +171,15 @@ def main():
                  % (ny_days.min().strftime('%d %b'), ny_days.max().strftime('%d %b %Y')),
                  x=0.01, ha='left', fontsize=16, fontweight='bold', color=TEXT, y=0.995)
     nl = len(trades) - wins
-    fmt = ('Real MGC data. %d trades: %d wins, %d ' + ('loss' if nl == 1 else 'losses') + ', net %s$%.0f at $200 risk.   '
-           'Blue box = opening range   orange = session VWAP   red dashed = stop (range midpoint)   '
+    fmt = ('Real MGC data. %d trades: %d wins, %d ' + ('loss' if nl == 1 else 'losses') + ', net %s$%.0f at $200 risk.\n'
+           'Blue box = opening range   orange = session VWAP   arrow = breakout candle   '
+           + ('triangle = limit fill at the range edge   ' if P['limit_entry'] else 'triangle = entry   ') +
+           'red dashed = stop (range midpoint)   '
            'green = targets +' + '%g' % P['t1'] + ' / +' + '%g' % P['t2'] + '   circle = target hit   X = stopped out.')
     sub = fmt % (len(trades), wins, nl, '+' if net >= 0 else '-', abs(net))
-    fig.text(0.01, 1 - 0.55 / (5.6 * rows + 1.3), sub.replace('$', r'\$'), fontsize=9.5, color=TEXT2, ha='left')
-    fig.subplots_adjust(left=0.04, right=0.99, top=1 - 1.2 / (5.6 * rows + 1.3), bottom=0.05, wspace=0.13, hspace=0.3)
+    fig.text(0.01, 1 - 0.5 / (5.6 * rows + 1.3), sub.replace('$', r'\$'), fontsize=9.5, color=TEXT2, ha='left',
+             va='top', linespacing=1.5)
+    fig.subplots_adjust(left=0.04, right=0.99, top=1 - 1.35 / (5.6 * rows + 1.3), bottom=0.05, wspace=0.13, hspace=0.3)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     fig.savefig(a.out, dpi=140)
     print(os.path.normpath(a.out))
