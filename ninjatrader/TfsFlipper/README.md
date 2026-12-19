@@ -53,6 +53,7 @@ Both charts use default settings: made-up 1-minute bars run through the strategy
 * **Order block:** the last opposite-close candle before the candle sequence that created an M15 / H1 FVG (PDF p.19).
 * **Breaker:** the **continuous up-close candles** right before the down run that made the setup low, as one zone from their highest high to their lowest low (up to 10 candles). Once price closes above it, it becomes the bullish breaker (PDF p.22). The short side is the mirror image. Turn off *Breaker = continuous candles* to use only the last candle.
 * **NDOG / NWOG:** the gap between the previous session's last close and the new session's first open (PDF p.24–25). It is used for one day (NDOG) or one week (NWOG).
+* **Dealing range:** from the latest confirmed M15 swing high to the latest confirmed M15 swing low (PDF p.11). Its midpoint is the 0.5 equilibrium: above it is **premium**, below it is **discount**. It is used only when *Require discount / premium* is on: then longs only enter in discount and shorts only in premium. That setting is **off by default**, and the dealing range is not drawn on the chart.
 * **Liquidity pools:** the previous day's, week's and month's highs and lows, the Asia (20:00–00:00) and London (02:00–05:00) highs and lows, and M15 / H1 swing highs and lows (PDF p.10). A pool counts as **taken** once price trades through it, and a taken pool is no longer a target.
 
 ### Interpretation: rules the PDF does not spell out
@@ -84,6 +85,7 @@ Test it in the **Strategy Analyzer** first: 1-minute bars, a few months of data,
 | Setup | Setup trigger | Either | IRL tap, liquidity sweep, or either |
 | | IRL timeframe | Both | M15, H1 or both |
 | | Setup expiry | 30 bars | After the last new low / high or trigger |
+| | Require discount / premium | off | On: buy only below the M15 dealing range's 0.5, sell only above it |
 | Entry | Entry model | Both | Inversion + CISD, CISD + Breaker, or both |
 | | Confluence window | 3 bars | Max gap between the CISD and the IFVG / breaker close |
 | | Breaker = continuous candles | on | The breaker spans every consecutive opposite-close candle; off = last candle only |
