@@ -11,7 +11,8 @@ daily 17:00-18:00 New York break falls; UTC puts it at 22:00-23:00 in winter).
 Same rules and fill model as the NinjaScript strategy:
   * 5-min bars built from the 1-min data, New York time; session VWAP from 18:00.
   * Opening range 08:20-08:50. First 5-min close at least 0.5 points outside it, on the right side of VWAP,
-    in the top 40% of its candle for a buy (bottom 40% for a sell)
+    in the top 40% of its candle for a buy (bottom 40% for a sell), and with the 5-day trend
+    (buys only above the close of 5 trading days ago, sells only below it)
     (08:50 to the New York session end, 10:00) is the day's only signal.
   * Entry: a limit order at the broken range edge (buy at the range high, sell at the range low),
     working from the next bar until price trades through it (filled) or 10:00 (cancelled). With limit_entry=False: at market, the next bar open + 1 tick.
@@ -27,7 +28,7 @@ import pandas as pd
 TICK, PV, FEE = 0.1, 10.0, 1.0
 P = dict(range_start=820, range_end=850, last_entry=1000, flat=1130, max_stop=12.0, min_break=0.5,   # NY 07:00-10:00
          t1=10.0, t2=20.0, risk=200.0, max_qty=10, vwap_filter=True, skip_monday=True,
-         limit_entry=True, strong_close=0.6)
+         limit_entry=True, strong_close=0.6, trend_days=5)
 
 
 def load(files, tz):
@@ -52,7 +53,15 @@ def load(files, tz):
 
 def signals(m5):
     out, notes = [], []
+    size = m5.groupby('tday').size()
+    days = sorted(size[size >= 12].index)                               # ignore stray holiday bars
+    closes = m5.groupby('tday').c.last()                                # close of each trading day
     for d, g in m5.groupby('tday'):
+        if d not in days:
+            continue
+        k = days.index(d)
+        n = P['trend_days']
+        ref = closes[days[k - n]] if n > 0 and k >= n else None         # close n trading days ago
         rng = g[(g.hm >= P['range_start']) & (g.hm < P['range_end'])]
         if rng.empty:
             continue
@@ -61,9 +70,9 @@ def signals(m5):
         for i, b in g[(g.hm >= P['range_end']) & (g.hm < P['last_entry'])].iterrows():
             loc = (b.c - b.l) / (b.h - b.l) if b.h > b.l else 0.5               # 1 = closed at the high
             up = (b.c > hi + P['min_break'] and (not P['vwap_filter'] or b.c > b.vwap)   # decisive, strong close only
-                  and loc >= P['strong_close'])
+                  and loc >= P['strong_close'] and (ref is None or b.c > ref))         # with the trend
             dn = (b.c < lo - P['min_break'] and (not P['vwap_filter'] or b.c < b.vwap)
-                  and 1 - loc >= P['strong_close'])
+                  and 1 - loc >= P['strong_close'] and (ref is None or b.c < ref))
             if not (up or dn):
                 continue
             side = 'BUY' if up else 'SELL'

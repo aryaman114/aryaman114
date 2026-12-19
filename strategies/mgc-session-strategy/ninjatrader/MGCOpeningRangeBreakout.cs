@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.24)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.25)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -23,6 +23,8 @@
 //  SELL: the first 5-min candle after the range that CLOSES AT LEAST 0.5 POINTS
 //        BELOW the range low, below the session VWAP, and in the BOTTOM 40% of its
 //        own high-low range.
+//  TREND: buys only above the close of 5 trading days ago, sells only below it
+//        (load at least 10 days of data so the filter is active from the start).
 //  ENTRY: NEW YORK - a LIMIT at the broken range edge (buy at the range high, sell at
 //         the range low), re-sent every bar; cancelled if not filled by 10:00.
 //         ASIA - at MARKET at the breakout close.
@@ -110,6 +112,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         // Session VWAP (from 18:00 New York)
         private double cumPV, cumVol, vwap = double.NaN;
 
+        // Closes of past trading days (for the trend filter)
+        private readonly List<double> dayCloses = new List<double>();
+
         // Active trade
         private string runnerTag = string.Empty;
         private bool split, beDone;
@@ -167,7 +172,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AsiaMaxStopPoints = 12; AsiaTarget1Points = 10; AsiaTarget2Points = 20; AsiaLimitEntry = false; AsiaLimitCancel = 2330; AsiaFlatTime = 0;
 
                 UseVwapFilter = true; MinBreakPoints = 0.5; SkipMondayEvening = false;
-                RiskUSD = 200; MaxQty = 10; SkipMonday = true; StrongClosePct = 60;
+                RiskUSD = 200; MaxQty = 10; SkipMonday = true; StrongClosePct = 60; TrendDays = 5;
                 DrawRange = true; RangeBoxOpacity = 10; RangeBoxWidth = 1;
                 DrawTradeLevels = true; TradeLineWidth = 1;
 
@@ -352,10 +357,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
             double span = High[0] - Low[0];
             double closeLoc = span > 0 ? (Close[0] - Low[0]) / span : 0.5;   // 1 = closed at the high, 0 = at the low
+            bool trendKnown = TrendDays > 0 && dayCloses.Count >= TrendDays;
+            double trendRef = trendKnown ? dayCloses[dayCloses.Count - TrendDays] : double.NaN;   // close N trading days ago
             bool up = Close[0] > rs.H + MinBreakPoints && (!UseVwapFilter || Close[0] > vwap)        // weak pokes are ignored:
-                      && closeLoc >= StrongClosePct / 100.0;                                          // keep watching for a decisive,
-            bool dn = Close[0] < rs.L - MinBreakPoints && (!UseVwapFilter || Close[0] < vwap)        // strong close
-                      && 1 - closeLoc >= StrongClosePct / 100.0;
+                      && closeLoc >= StrongClosePct / 100.0                                           // keep watching for a decisive,
+                      && (!trendKnown || Close[0] > trendRef);                                        // strong close with the trend
+            bool dn = Close[0] < rs.L - MinBreakPoints && (!UseVwapFilter || Close[0] < vwap)
+                      && 1 - closeLoc >= StrongClosePct / 100.0
+                      && (!trendKnown || Close[0] < trendRef);
             if (!up && !dn)
                 return;
 
@@ -420,6 +429,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             // ---- New trading day (18:00 New York on an ETH template)
             if (Bars.IsFirstBarOfSession)
             {
+                if (CurrentBar > 0)
+                    dayCloses.Add(Close[1]);                      // the trading day that just ended
                 cumPV = 0;
                 cumVol = 0;
                 nySetup.Reset();
@@ -547,8 +558,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                               : "WAITING FOR A SESSION";
                 string sessions = string.Format("Asia {0}-{1}  London {2}-{3}  New York {4}-{5}  LC {6}-{7}",
                     Clock(AsiaStart), Clock(AsiaEnd), Clock(LondonStart), Clock(LondonEnd), Clock(NYStart), Clock(NYEnd), Clock(LCStart), Clock(LCEnd));
-                string panel = string.Format("MGC Opening Range Breakout: {0}\n{1}\nASIA range {2} - {3}  {4}\nNY range {5} - {6}  {7}\nVWAP {8:F1}",
-                    status, sessions, asiaSetup.L, asiaSetup.H, asiaSetup.Note, nySetup.L, nySetup.H, nySetup.Note, vwap);
+                string trend = TrendDays <= 0 ? "off"
+                             : dayCloses.Count < TrendDays ? "not enough history (load more days)"
+                             : (Close[0] > dayCloses[dayCloses.Count - TrendDays] ? "UP - buys only" : "DOWN - sells only")
+                               + " (" + TrendDays + "-day close " + dayCloses[dayCloses.Count - TrendDays] + ")";
+                string panel = string.Format("MGC Opening Range Breakout: {0}\n{1}\nASIA range {2} - {3}  {4}\nNY range {5} - {6}  {7}\nVWAP {8:F1}   Trend: {9}",
+                    status, sessions, asiaSetup.L, asiaSetup.H, asiaSetup.Note, nySetup.L, nySetup.H, nySetup.Note, vwap, trend);
                 Draw.TextFixed(this, "MGCORBStatus", panel, TextPosition.TopRight);
             }
         }
@@ -726,6 +741,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty][Range(0, 100)]
         [Display(Name = "Strong close: breakout candle closes in its top/bottom (%) of range, 0 = off", Order = 7, GroupName = "4. Risk and filters")]
         public int StrongClosePct { get; set; }
+
+        [NinjaScriptProperty][Range(0, 60)]
+        [Display(Name = "Trend filter: buy above / sell below the close N trading days ago (0 = off)", Order = 8, GroupName = "4. Risk and filters")]
+        public int TrendDays { get; set; }
 
         // 5. Visuals
         [NinjaScriptProperty]
