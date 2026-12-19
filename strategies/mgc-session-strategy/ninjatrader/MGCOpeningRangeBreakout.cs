@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.5)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA MSS (v3.6)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -7,11 +7,20 @@
 //    ASIA 20:00-00:00   LONDON 02:00-05:00   NEW YORK 07:00-10:00   LC 10:00-12:00
 //    Each session is drawn as a box labelled with its name, start and end time.
 //
-//  TWO ENTRY MODULES, the same rules in two sessions (each can be switched off):
-//    NEW YORK: opening range 08:20 - 08:50 (COMEX gold open), entries until 10:00,
-//              flat at 10:00.
+//  TWO ENTRY MODULES (each can be switched off):
+//    NEW YORK: opening range 08:20 - 08:50 (COMEX gold open), breakout entries
+//              until 10:00, flat at 10:00 (rules below).
 //    ASIA:     opening range 20:00 - 20:30 (Shanghai gold open), entries until 00:00,
-//              flat at 00:00.
+//              flat at 00:00. Default entry = ICT SWEEP + MSS (setting "Asia entry"):
+//      SELL: price sweeps ABOVE the Asia range high (by 0.5+ points), then a strong
+//            5-min candle (body >= 40%) closes BELOW the last 5-min swing low that
+//            formed before the sweep high (market structure shift) and back inside
+//            the range  ->  sell at the close. Stop 1 tick above the sweep high.
+//      BUY : price sweeps BELOW the Asia range low, then a strong candle closes ABOVE
+//            the last swing high before the sweep low  ->  buy. Stop 1 tick below.
+//      Swing = a 5-min low (high) with 2 higher lows (lower highs) on each side.
+//      The MSS must come within 12 candles of the sweep. No VWAP filter here.
+//      (Setting "Asia entry = Breakout" uses the New York breakout rules instead.)
 //  BUY : the first 5-min candle after the range that CLOSES AT LEAST 0.5 POINTS
 //        ABOVE the range high AND above the session VWAP  ->  buy at the close.
 //  SELL: the first 5-min candle after the range that CLOSES AT LEAST 0.5 POINTS
@@ -61,6 +70,12 @@ using NinjaTrader.NinjaScript.Indicators;
 using NinjaTrader.NinjaScript.DrawingTools;
 #endregion
 
+public enum MGCAsiaEntry
+{
+    SweepMSS,
+    Breakout
+}
+
 namespace NinjaTrader.NinjaScript.Strategies
 {
     public class MGCOpeningRangeBreakout : Strategy
@@ -89,7 +104,24 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
+        // A sweep of the Asia range, waiting for a 5-min market structure shift (MSS) the other way
+        private class SweepState
+        {
+            public bool Armed, Done;
+            public double Level = double.NaN, Ext = double.NaN, Mss = double.NaN;
+            public int Bar = -1, ExtBar = -1, MssBar = -1;
+            public void Reset()
+            {
+                Armed = Done = false;
+                Level = Ext = Mss = double.NaN;
+                Bar = ExtBar = MssBar = -1;
+            }
+        }
+
         private TimeZoneInfo etZone;
+        private readonly SweepState asiaHiSweep = new SweepState(), asiaLoSweep = new SweepState();
+        private double swingLow = double.NaN, swingHigh = double.NaN;
+        private int swingLowBar = -1, swingHighBar = -1;
         private readonly SessionBox asia = new SessionBox(), london = new SessionBox(), ny = new SessionBox(), lc = new SessionBox();
         private readonly RangeSetup nySetup = new RangeSetup { Name = "NY", Tag = "ORB" };
         private readonly RangeSetup asiaSetup = new RangeSetup { Name = "ASIA", Tag = "ASIA" };
@@ -137,6 +169,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 UseAsiaModule = true; AsiaRangeStart = 2000; AsiaRangeEnd = 2030;
                 AsiaMaxStopPoints = 12; AsiaTarget1Points = 10; AsiaTarget2Points = 15;
+                AsiaEntry = MGCAsiaEntry.SweepMSS; AsiaSweepMin = 0.5; SwingStrength = 2; MssMaxBars = 12; MssMinBodyPct = 40;
 
                 UseVwapFilter = true; MinBreakPoints = 0.5; SkipMondayEvening = false;
                 RiskUSD = 200; MaxQty = 10; SkipMonday = true;
@@ -218,6 +251,103 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             if (DrawRange)
                 Draw.Rectangle(this, rs.Name + "OR" + rs.StartBar, false, CurrentBar - rs.StartBar, rs.H, 0, rs.L, brush, brush, 10);
+        }
+
+        // One bar of a sweep + MSS state machine for the Asia range.
+        // dir = -1: sweep ABOVE lvl, then MSS down (close below the swing low that led into the sweep) -> sell.
+        // dir = +1: sweep BELOW lvl, then MSS up (close above the swing high that led into the sweep) -> buy.
+        private bool StepSweep(SweepState st, int dir, double lvl, bool strongBody, out double stopPx)
+        {
+            stopPx = double.NaN;
+            if (st.Done)
+                return false;
+            if (!st.Armed)
+            {
+                if (double.IsNaN(lvl) || (dir == -1 ? High[0] < lvl + AsiaSweepMin : Low[0] > lvl - AsiaSweepMin))
+                    return false;
+                st.Armed = true;
+                st.Level = lvl;
+                st.Bar = CurrentBar;
+                st.Ext = dir == -1 ? High[0] : Low[0];
+                st.ExtBar = CurrentBar;
+                st.Mss = dir == -1 ? swingLow : swingHigh;
+                st.MssBar = dir == -1 ? swingLowBar : swingHighBar;
+            }
+            else if (dir == -1 ? High[0] > st.Ext : Low[0] < st.Ext)
+            {
+                st.Ext = dir == -1 ? High[0] : Low[0];       // new extreme: MSS level = latest swing before it
+                st.ExtBar = CurrentBar;
+                int sb = dir == -1 ? swingLowBar : swingHighBar;
+                if (sb > st.MssBar)
+                {
+                    st.Mss = dir == -1 ? swingLow : swingHigh;
+                    st.MssBar = sb;
+                }
+            }
+            bool mss = !double.IsNaN(st.Mss) && strongBody
+                    && (dir == -1 ? Close[0] < st.Mss && Close[0] < st.Level : Close[0] > st.Mss && Close[0] > st.Level);
+            if (mss)
+            {
+                st.Done = true;
+                stopPx = dir == -1 ? st.Ext + TickSize : st.Ext - TickSize;
+                Brush br = dir == -1 ? Brushes.Firebrick : Brushes.ForestGreen;
+                Draw.Line(this, "MSS" + CurrentBar, false, CurrentBar - st.MssBar, st.Mss, 0, st.Mss, br, DashStyleHelper.Dash, 2);
+                Draw.Text(this, "MSSt" + CurrentBar, "MSS", 0, dir == -1 ? st.Mss - 6 * TickSize : st.Mss + 6 * TickSize, br);
+                return true;
+            }
+            if (CurrentBar - st.Bar >= MssMaxBars)
+                st.Done = true;                             // no MSS in time
+            return false;
+        }
+
+        // A newly confirmed swing that sits before the sweep extreme becomes the MSS level
+        private static void OfferSwing(SweepState st, double level, int bar)
+        {
+            if (st.Armed && !st.Done && bar < st.ExtBar && bar > st.MssBar)
+            {
+                st.Mss = level;
+                st.MssBar = bar;
+            }
+        }
+
+        // Asia sweep + MSS entry
+        private void TryAsiaMss(bool allowed, bool monday, DateTime barCloseEt)
+        {
+            RangeSetup rs = asiaSetup;
+            if (rs.Seen || !allowed || double.IsNaN(rs.H))
+                return;
+            double range = High[0] - Low[0];
+            bool bullBody = Close[0] > Open[0] && range > 0 && (Close[0] - Open[0]) >= range * MssMinBodyPct / 100.0;
+            bool bearBody = Close[0] < Open[0] && range > 0 && (Open[0] - Close[0]) >= range * MssMinBodyPct / 100.0;
+            double stopS, stopL;
+            bool sell = StepSweep(asiaHiSweep, -1, rs.H, bearBody, out stopS);
+            bool buy = StepSweep(asiaLoSweep, 1, rs.L, bullBody, out stopL);
+            if (sell == buy)
+                return;                                     // nothing, or both at once (stand aside)
+
+            rs.Seen = true;
+            int dir = buy ? 1 : -1;
+            double stop = Instrument.MasterInstrument.RoundToTickSize(buy ? stopL : stopS);
+            double dist = Math.Abs(Close[0] - stop);
+            int qty = Math.Min(MaxQty, (int)Math.Floor(RiskUSD / (dist * Instrument.MasterInstrument.PointValue)));
+            string side = "ASIA MSS " + (buy ? "BUY" : "SELL");
+
+            if (monday)
+                rs.Note = side + " skipped: Monday";
+            else if (dist > AsiaMaxStopPoints)
+                rs.Note = string.Format("{0} skipped: stop {1:F1} pts > {2:F1}", side, dist, AsiaMaxStopPoints);
+            else if (qty < 1)
+                rs.Note = side + " skipped: size rounds to 0 contracts";
+            else if (Position.MarketPosition != MarketPosition.Flat)
+                rs.Note = side + " skipped: already in a position";
+            else
+            {
+                rs.Note = side + " " + qty + ": " + SubmitBracket(dir, Close[0], stop, qty, buy ? "ASIA-MSS-L" : "ASIA-MSS-S", AsiaTarget1Points, AsiaTarget2Points);
+                active = rs;
+                if (State == State.Realtime)
+                    Alert("MGCMSS" + CurrentBar, Priority.High, "MGC " + rs.Note, NinjaTrader.Core.Globals.InstallDir + @"\sounds\Alert1.wav", 10, Brushes.Black, Brushes.Gold);
+            }
+            Print(barCloseEt.ToString("yyyy-MM-dd HH:mm") + " ET  " + rs.Note);
         }
 
         // Places the two-leg bracket at market (entry at the next bar open)
@@ -314,6 +444,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 cumVol = 0;
                 nySetup.Reset();
                 asiaSetup.Reset();
+                asiaHiSweep.Reset();
+                asiaLoSweep.Reset();
             }
 
             // ---- Session indicator
@@ -329,12 +461,41 @@ namespace NinjaTrader.NinjaScript.Strategies
             cumVol += Volume[0];
             vwap = cumVol > 0 ? cumPV / cumVol : Close[0];
 
-            // ---- Opening ranges and breakouts (entries only inside the module's session, after its range)
+            // ---- 5-min swing points (a low with SwingStrength higher lows on each side, and vice versa)
+            int k = SwingStrength;
+            if (CurrentBar >= 2 * k)
+            {
+                bool isLow = true, isHigh = true;
+                for (int j = 1; j <= k; j++)
+                {
+                    if (Low[k - j] <= Low[k] || Low[k + j] <= Low[k])
+                        isLow = false;
+                    if (High[k - j] >= High[k] || High[k + j] >= High[k])
+                        isHigh = false;
+                }
+                if (isLow)
+                {
+                    swingLow = Low[k];
+                    swingLowBar = CurrentBar - k;
+                    OfferSwing(asiaHiSweep, swingLow, swingLowBar);
+                }
+                if (isHigh)
+                {
+                    swingHigh = High[k];
+                    swingHighBar = CurrentBar - k;
+                    OfferSwing(asiaLoSweep, swingHigh, swingHighBar);
+                }
+            }
+
+            // ---- Opening ranges and entries (only inside the module's session, after its range)
             if (UseAsiaModule)
             {
                 UpdateRange(asiaSetup, openHm, AsiaRangeStart, AsiaRangeEnd, Brushes.SlateBlue);
                 bool asiaWindow = inAsia && !InWindow(openHm, AsiaRangeStart, AsiaRangeEnd);
-                TryBreakout(asiaSetup, asiaWindow, monday, AsiaMaxStopPoints, AsiaTarget1Points, AsiaTarget2Points, barCloseEt);
+                if (AsiaEntry == MGCAsiaEntry.SweepMSS)
+                    TryAsiaMss(asiaWindow, monday, barCloseEt);
+                else
+                    TryBreakout(asiaSetup, asiaWindow, monday, AsiaMaxStopPoints, AsiaTarget1Points, AsiaTarget2Points, barCloseEt);
             }
             if (UseNYModule)
             {
@@ -489,6 +650,26 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty][Range(0, 2359)]
         [Display(Name = "Asia opening range end (HHMM ET)", Order = 3, GroupName = "3. Asia entry module")]
         public int AsiaRangeEnd { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Asia entry (ICT sweep + MSS, or breakout)", Order = 7, GroupName = "3. Asia entry module")]
+        public MGCAsiaEntry AsiaEntry { get; set; }
+
+        [NinjaScriptProperty][Range(0.1, double.MaxValue)]
+        [Display(Name = "MSS: min sweep beyond the Asia range (points)", Order = 8, GroupName = "3. Asia entry module")]
+        public double AsiaSweepMin { get; set; }
+
+        [NinjaScriptProperty][Range(1, 10)]
+        [Display(Name = "MSS: swing strength (candles each side)", Order = 9, GroupName = "3. Asia entry module")]
+        public int SwingStrength { get; set; }
+
+        [NinjaScriptProperty][Range(1, 100)]
+        [Display(Name = "MSS: must happen within N candles of the sweep", Order = 10, GroupName = "3. Asia entry module")]
+        public int MssMaxBars { get; set; }
+
+        [NinjaScriptProperty][Range(0, 100)]
+        [Display(Name = "MSS: candle min body (% of range)", Order = 11, GroupName = "3. Asia entry module")]
+        public double MssMinBodyPct { get; set; }
 
         [NinjaScriptProperty][Range(1, double.MaxValue)]
         [Display(Name = "Asia max stop (points), skip if wider", Order = 4, GroupName = "3. Asia entry module")]
