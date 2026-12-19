@@ -17,7 +17,70 @@ An intraday plan for **Micro Gold futures (MGC)** traded on **prop-firm accounts
 
 > **Update, Dec 2026: v1 lost money. Don't trade it.** In a NinjaTrader backtest on MGC from 1 Jan to 18 Dec 2026, v1 (Sweep & Reclaim / Break & Retest, sections 1–14 below) took about 112 trades and won only about 26% of them, with a profit factor below 1. A 2R target needs at least 34% winners to break even. Its fixed $2–$10 stops were too tight for gold's current volatility, and it traded both directions without a daily direction.
 >
-> **v2, `ninjatrader/MGCSessionBias.cs`**, is described in the next section. It is **not backtested yet**.
+> **v2, `ninjatrader/MGCSessionBias.cs`**, is described in the v2 section below. It lost money on real data (see the next section).
+
+## v3: New York Opening Range Breakout (tested on real MGC data)
+
+**File:** `ninjatrader/MGCOpeningRangeBreakout.cs`. **Backtester:** `tools/backtest_orb.py`.
+
+### Results on real data
+
+Data: MGC 02-26, 1-minute bars, **2–22 Jan 2026** (15 New York sessions). All versions were run with the same fill model:
+
+- Entry at the next 5-min open plus 1 tick.
+- Stops checked minute by minute (+1 tick slippage).
+- $1 commission per contract round trip.
+- $200 risk per trade.
+
+| Version | Trades | Net |
+|---|---|---|
+| v1: Sweep & Reclaim / Break & Retest | 8 | **−$903** |
+| v2.3: London bias + midpoint pullback (no Mondays) | 4 (all stopped out) | **−$728** |
+| v2.2: v2 + bias score, MSS reversals, London range, 10/15-pt targets | 3 | **−$543** |
+| **v3: NY opening range breakout** | **6 (4 wins)** | **+$308** (profit factor 1.8) |
+
+The C# bot was run trade-for-trade through the same data and matches the Python backtest ($308 vs $307, rounding).
+
+**Be careful with these numbers:**
+
+- **15 days and 6 trades prove nothing.** A good or bad week can produce this result by luck.
+- **January 2026 was a one-way rally** (+14%), so the bot mostly bought. Buys made +$492 on 5 trades; the only sell lost −$184. The sell side is untested.
+- **The pace is about $430 a month at $200 risk.** That is below the $800–$1,000 goal. Don't raise the risk to close the gap until many more months confirm the edge.
+- Robustness check: 30 of 36 nearby settings (range window, last entry time, max stop) were also profitable. That's encouraging, but it's still the same 15 days.
+
+### Rules (all New York time)
+
+| Step | Rule |
+|---|---|
+| Opening range | High and low of **08:20–08:50** (the COMEX gold open) |
+| **BUY** | The first 5-min candle between 08:50 and 11:00 that **closes above the range high and above the session VWAP** |
+| **SELL** | The first 5-min candle between 08:50 and 11:00 that **closes below the range low and below the session VWAP** |
+| One shot a day | Only the first qualifying breakout counts. If its stop would be more than **12 points**, there's no trade that day |
+| Stop | The **opening-range midpoint** |
+| Targets | **Half off at +10 points**, the rest at **+15 points**, with the runner's stop moved to breakeven after +10 |
+| Size | floor($200 ÷ (stop points × $10)), max 10 contracts |
+| Days | **No trades on Monday**. Flat by **12:00** |
+
+### Before trading it: get more data
+
+The bot needs to be tested on **at least 6–12 months**. In NinjaTrader:
+
+1. Go to **Tools > Historical Data > Export**.
+2. Choose **Minute**, value **1**.
+3. Export each contract for the period it was the front month: **MGC 04-26** (Feb–Mar), **06-26** (Apr–May), **08-26** (Jun–Jul), **10-26** (Aug–Sep), **12-26** (Oct–Nov), **02-27** (Dec).
+4. Run all the files together:
+
+```bash
+python3 tools/backtest_orb.py "MGC 02-26.Last.txt" "MGC 04-26.Last.txt" "MGC 06-26.Last.txt" ...
+```
+
+**Pass mark before risking money:**
+- At least 80 trades.
+- A profit factor of 1.3 or more.
+- Both buys and sells profitable.
+- No single month worse than −$600.
+
+Only then size the risk to the $800–$1,000 goal.
 
 ## v2: Session Bias (Asia → London → New York → London Close)
 
@@ -61,7 +124,9 @@ Files:
 
 - `mgc_session_strategy.pine`: TradingView strategy (session boxes + levels + both setups + risk rules + alerts)
 - `ninjatrader/MGCSessionLiquidity.cs`: NinjaTrader 8 strategy with the same rules (v1, lost in the 2026 backtest)
-- `ninjatrader/MGCSessionBias.cs`: **v2**, NinjaTrader 8 Asia / London / New York / London Close session-bias strategy (no trades on Mondays)
+- `ninjatrader/MGCSessionBias.cs`: **v2**, NinjaTrader 8 Asia / London / New York / London Close session-bias strategy (no trades on Mondays). Lost on real Jan 2026 data
+- `ninjatrader/MGCOpeningRangeBreakout.cs`: **v3**, NinjaTrader 8 New York opening-range breakout, buy and sell, tested on real Jan 2026 data
+- `tools/backtest_orb.py`: backtests v3 on NinjaTrader 1-minute exports with the same rules and fills as the bot
 - `tools/monte_carlo.py`: monthly-income and drawdown calculator; plug in your own backtest win rate
 - `images/mgc_entry_setups.png`: annotated picture of all four entries (drawn by `tools/draw_entries.py`)
 
