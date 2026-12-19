@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.31)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.32)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -9,7 +9,8 @@
 //    (fill opacity 30%, outline width 1, label text size 9; all are settings).
 //    Opening-range boxes: fill opacity 10%, outline width 1 (also settings).
 //    Opening-range high and low: solid lines, width 1, drawn once the range is set.
-//    Status panel (top right): in a box (85% opaque, grey border), text size 8 (settings).
+//    Status panel (top right): white text size 8 in a coloured box whose colour shows the
+//    state (green long, red short, teal limit working, blue watching, brown Monday, grey idle).
 //    Every trade: ENTRY (grey), SL (red dashed, orange once moved to breakeven) and
 //    TP1 / TP2 (green) lines with their prices, from the breakout candle to the exit.
 //
@@ -187,7 +188,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RiskUSD = 200; MaxQty = 10; SkipMonday = true; StrongClosePct = 60; TrendDays = 5;
                 FixedQty = 2; DailyLossLimit = 0; DailyProfitTarget = 0; BreakevenPlusPoints = 1;
                 DrawRange = true; RangeBoxOpacity = 10; RangeBoxWidth = 1;
-                DrawTradeLevels = true; TradeLineWidth = 1; PanelTextSize = 8; PanelBoxOpacity = 85;
+                DrawTradeLevels = true; TradeLineWidth = 1; PanelTextSize = 8; PanelBoxOpacity = 90;
 
                 AddPlot(new Stroke(Brushes.DodgerBlue, DashStyleHelper.Solid, 1), PlotStyle.Line, "RangeHigh");
                 AddPlot(new Stroke(Brushes.DodgerBlue, DashStyleHelper.Solid, 1), PlotStyle.Line, "RangeLow");
@@ -584,6 +585,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (State == State.Realtime || CurrentBar >= Count - 2)
             {
                 string status = Position.MarketPosition != MarketPosition.Flat ? "IN TRADE (" + (active != null ? active.Name : "?") + ")"
+                              : pendSetup != null ? pendSetup.Name + " LIMIT ORDER WORKING"
                               : monday ? "MONDAY - NO TRADES"
                               : inAsia && UseAsiaModule ? (asiaSetup.Seen ? "ASIA DONE" : "ASIA: WATCHING")
                               : inNY && UseNYModule ? (nySetup.Seen ? "NEW YORK DONE" : "NEW YORK: WATCHING")
@@ -598,12 +600,20 @@ namespace NinjaTrader.NinjaScript.Strategies
                                + " (" + TrendDays + "-day close " + dayCloses[dayCloses.Count - TrendDays] + ")";
                 string panel = string.Format("MGC Opening Range Breakout: {0}\n{1}\nASIA range {2} - {3}  {4}\nNY range {5} - {6}  {7}\nVWAP {8:F1}   Trend: {9}",
                     status, sessions, asiaSetup.L, asiaSetup.H, asiaSetup.Note, nySetup.L, nySetup.H, nySetup.Note, vwap, trend) + tf;
-                // Status panel in a box: chart-coloured fill with a grey border, chart text colour
-                Brush panelText = ChartControl != null ? ChartControl.Properties.ChartText : Brushes.Gray;
-                Brush panelFill = ChartControl != null ? ChartControl.Properties.ChartBackground : Brushes.White;
+                // Status panel (the note) in a coloured box with white text; the colour shows what the bot is doing:
+                //   green = in a long, red = in a short, teal = limit order working, blue = watching for a breakout,
+                //   brown = Monday (no trades), slate grey = waiting / done for the session
+                bool watching = (inAsia && UseAsiaModule && !asiaSetup.Seen) || (inNY && UseNYModule && !nySetup.Seen);
+                Brush panelFill = Position.MarketPosition == MarketPosition.Long ? Brushes.DarkGreen
+                                : Position.MarketPosition == MarketPosition.Short ? Brushes.Firebrick
+                                : pendSetup != null ? Brushes.Teal
+                                : monday ? Brushes.Sienna
+                                : watching ? Brushes.RoyalBlue
+                                : Brushes.DarkSlateGray;
                 bool boxed = PanelBoxOpacity > 0;
+                Brush panelText = boxed ? Brushes.White : (ChartControl != null ? ChartControl.Properties.ChartText : Brushes.Gray);
                 Draw.TextFixed(this, "MGCORBStatus", panel, TextPosition.TopRight, panelText, panelFont,
-                    boxed ? Brushes.Gray : Brushes.Transparent, boxed ? panelFill : Brushes.Transparent, PanelBoxOpacity);
+                    boxed ? panelFill : Brushes.Transparent, boxed ? panelFill : Brushes.Transparent, PanelBoxOpacity);
             }
         }
 
