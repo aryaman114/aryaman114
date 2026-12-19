@@ -11,7 +11,7 @@ An intraday bot for **Micro Gold futures (MGC)** on **prop-firm accounts**. It m
 | Entry | **New York:** limit order at the range high (buy) or range low (sell) after the breakout, cancelled if not filled by 10:00. **Asia:** at market on the breakout close. Each module's entry type is a setting |
 | Stop | Opening-range midpoint. The session is skipped if the stop is more than 12 points from the entry |
 | Targets | **Half off at +10 points, the rest at +20 points** (New York and Asia); the runner's stop moves to breakeven once target 1 fills |
-| Size | $200 risk per trade, in whole contracts (max 10) |
+| Size | **2 contracts every trade** (1 at each target). The stop is at most 12 points, so a trade loses at most $240. Sizing from a dollar risk is a setting |
 | Limits | At most 1 New York + 1 Asia trade per trading day, one position at a time. **All New York positions closed at 11:30**, Asia positions at **00:00** (New York time) |
 
 Files:
@@ -88,17 +88,17 @@ The bot places orders **only in the New York and Asia sessions**. London and Lon
 - **Stop:** the opening-range midpoint.
 - **Target 1:** +10 points, for half the contracts (rounded up).
 - **Target 2:** +20 points, for the rest. Once target 1 has filled, this runner's stop moves to breakeven.
-- **Contracts:** floor($200 ÷ (stop points × $10)), max 10. With only 1 contract there's a single target at +10.
+- **Contracts:** **2 per trade**: 1 comes off at target 1, the other is the runner. (Setting *Fixed contracts* = 0 sizes from a dollar risk instead: floor($200 ÷ (stop points × $10)), max 10.)
 - **Targets and breakeven** are measured from the entry: the range edge in New York, the breakout close in Asia.
 - **Time exit:** New York positions still open are closed at **11:30**, and Asia positions at **00:00** (New York time). Both times are settings. New entries still stop at 10:00.
 
-| Stop distance | Contracts | Full win (T1 + T2) | Loss |
-|---|---|---|---|
-| 4 points | 5 (3 + 2) | +$700 | −$200 |
-| 6 points | 3 (2 + 1) | +$400 | −$180 |
-| 8 points | 2 (1 + 1) | +$300 | −$160 |
-| 10 points | 2 (1 + 1) | +$300 | −$200 |
-| 12 points | 1 | +$100 | −$120 |
+| Outcome (2 contracts) | Result |
+|---|---|
+| T1 + T2 | +$300 |
+| T1, then the runner at breakeven | +$100 |
+| Stop at 4 / 6 / 8 / 10 / 12 points | −$80 / −$120 / −$160 / −$200 / −$240 |
+
+(Before commission and slippage.)
 
 ## 4. Results on real data
 
@@ -118,14 +118,15 @@ The NinjaScript bot was run through this data, and its New York module matches `
 - **Targets:** +10 / +20 points, breakeven once target 1 fills.
 - **Strong close:** breakout candle closes in its top/bottom 40%.
 - **Trend filter:** 5 trading days.
+- **Size:** 2 contracts per trade.
 
 | Module | Trades | Wins | Losses | Net |
 |---|---|---|---|---|
-| New York | 5 | 4 | 1 | +$627.50 |
-| Asia | 6 | 5 | 1 | +$981 |
-| **Total** | **11** | **9** | **2** | **+$1,608.50** (profit factor 8.9, worst drop −$204) |
+| New York | 5 | 4 | 1 | +$679 |
+| Asia | 6 | 5 | 1 | +$1,178 |
+| **Total** | **11** | **9** | **2** | **+$1,857** (profit factor 13.5, worst drop −$149) |
 
-NinjaTrader's *percent profitable* counts each half of a trade separately: **15 of 19 = 79%** here.
+All 7 trading days with a trade ended positive, and so did all 4 weeks. NinjaTrader's *percent profitable* counts each half of a trade separately: **16 of 22 = 73%** here (two runners closed at breakeven for −$2 after target 1).
 
 ### How the win rate was raised
 
@@ -139,7 +140,8 @@ With the earlier defaults (limit entry in both sessions, target 1 at +15), only 
 | Asia market entry + target 1 +10 (v3.23) | 67% | 14 | 10 | 4 | +$1,357.50 |
 | Market entry both + target 1 +10 | 64% | 13 | 9 | 4 | +$1,070 |
 | v3.23 + strong close 60% (v3.24) | 73% | 13 | 10 | 3 | +$1,451.50 |
-| **v3.24 + 5-day trend filter (default)** | **79%** | **11** | **9** | **2** | **+$1,608.50** |
+| v3.24 + 5-day trend filter (v3.25) | 79% | 11 | 9 | 2 | +$1,608.50 |
+| **v3.25 + 2 contracts per trade (default)** | **73%** | **11** | **9** | **2** | **+$1,857** |
 
 - **Asia market entry:** with a limit, the Asia breakouts that came back to fill were mostly the failing ones, while the three best (Jan 1, Jan 5, Jan 19) never came back and were missed. Asia won 2 of 6 with the limit and 5 of 8 at market.
 - **Target 1 at +10:** several trades went 10–14 points in profit and then reversed or ran out of time before +15. Now they bank half. New York won 5 of 6.
@@ -188,6 +190,21 @@ What it changed in January:
 - The status panel shows the trend (`UP - buys only` / `DOWN - sells only`) and the reference close.
 - Setting: *Trend filter* in **4. Risk and filters** (5; 0 turns it off).
 
+### Consistency (v3.26): same size every trade, optional daily limits
+
+With dollar-risk sizing, the bot traded 1 to 3 contracts depending on the stop, so a win paid anywhere from $97 to $298. Now it trades **2 contracts every time**, so wins are the same size and the risk per trade is capped by the 12-point maximum stop.
+
+| Sizing | Net | Best day (share of total) | Worst day | Worst drop |
+|---|---|---|---|---|
+| $200 risk, 1–3 contracts (v3.25) | +$1,608.50 | +$596 (37%) | +$40.50 | −$204 |
+| Fixed 1 contract | +$806.50 | +$198 (25%) | +$40.50 | −$74 |
+| **Fixed 2 contracts (default)** | **+$1,857** | **+$596 (32%)** | **+$59** | **−$149** |
+| Fixed 3 contracts | +$2,663.50 | +$794 (30%) | +$136 | −$224 |
+
+Prop-firm settings in **4. Risk and filters**, both off by default:
+- **Daily loss limit ($):** no new trades that trading day once the day's realized loss reaches it. With 2 trades a day, the worst possible day is about −$480; a limit of $250 stops after one full loss. No January day was affected.
+- **Daily profit target ($):** no new trades that day once it's reached. It helps with a payout *consistency rule* (best day no more than 30–40% of total profit) but costs profit: at $250 it skipped the Jan 20 New York win, cutting the best day to 30% and the total to +$1,310.50 (with dollar-risk sizing).
+
 **Breakeven fix (v3.23):** the runner's stop now moves to breakeven only after target 1 has actually filled. Before, a limit entry could move it early because the 5-minute candle had already touched +10 before the order filled.
 
 ### New York trades
@@ -199,10 +216,10 @@ What it changed in January:
 | Day | Setup | Contracts | Exit | Result |
 |---|---|---|---|---|
 | Tue 06 Jan | BUY limit 4479.4 | 2 | T1 + T2 | +$298 |
-| Thu 08 Jan | SELL limit 4433.8 | 3 | stop | −$166.50 |
-| Tue 13 Jan | BUY limit 4629.4 | 1 | TP | +$99 |
+| Thu 08 Jan | SELL limit 4433.8 | 2 | stop | −$111 |
+| Tue 13 Jan | BUY limit 4629.4 | 2 | T1 + breakeven | +$97 |
 | Wed 14 Jan | SELL limit 4631.6 | – | cancelled at 10:00 (not filled) | – |
-| Fri 16 Jan | BUY limit 4606.2 | 1 | TP | +$99 |
+| Fri 16 Jan | BUY limit 4606.2 | 2 | T1 + breakeven | +$97 |
 | Tue 20 Jan | BUY limit 4736.6 | 2 | T1 + T2 | +$298 |
 | Wed 21 Jan | SELL | – | no trade: against the 5-day trend | – |
 
@@ -213,7 +230,7 @@ New York time. Monday-evening sessions belong to Tuesday's trading day.
 | Session (evening of) | Setup | Contracts | Exit | Result |
 |---|---|---|---|---|
 | Thu 01 Jan | BUY | 2 | T1 + 00:00 exit | +$225 |
-| Mon 05 Jan | BUY | 1 | TP | +$97 |
+| Mon 05 Jan | BUY | 2 | T1 + T2 | +$294 |
 | Wed 07 Jan | SELL | 2 | T1 + 00:00 exit | +$207 |
 | Thu 08 Jan | BUY | – | no trade: weak close, then stop too wide | – |
 | Mon 12 Jan | BUY (the sell was against the trend) | 2 | 00:00 exit | −$38 |
@@ -236,11 +253,11 @@ New York time. Monday-evening sessions belong to Tuesday's trading day.
    - **Sessions:** Asia (20:00–00:00), London, New York (07:00–10:00) and London Close. Session box opacity 30%, outline width 1, label text size 9.
    - **New York module:** on, range 08:20–08:50, max stop 12 points, targets 10 and 20 points, limit entry on, cancel an unfilled limit at 10:00, close all positions at 11:30.
    - **Asia module:** on, range 20:00–20:30, max stop 12 points, targets 10 and 20 points, limit entry **off** (market entry), close all positions at 00:00.
-   - **Risk and filters:** VWAP filter on, minimum breakout close 0.5 points, strong close 60, trend filter 5 days, $200 per trade, max 10 contracts, *No trades on Monday's trading day* on (*Also skip Monday-evening Asia* off).
+   - **Risk and filters:** VWAP filter on, minimum breakout close 0.5 points, strong close 60, trend filter 5 days, fixed contracts 2, daily loss limit and profit target off, *No trades on Monday's trading day* on (*Also skip Monday-evening Asia* off).
    - **Visuals:** opening range boxes on, opacity 10%, outline width 1. Entry, SL and TP lines on, width 1.
 5. Run it on a **Sim** account first. The status panel (top right) shows the session times, the range, VWAP and today's decision. The Output window logs every breakout, including skipped ones and why, and when each limit order fills or is cancelled.
 
-**Prop firms:** $200 risk per trade suits one 100K account. For two 50K accounts copy-traded, use $100 each. With up to 2 trades a day (Asia + New York), the worst day is about −$400. Some firms don't allow fully automated trading on funded accounts; if yours doesn't, use the bot's alerts and place the trades yourself.
+**Prop firms:** 2 MGC contracts risk at most $240 a trade; with up to 2 trades a day (Asia + New York), the worst day is about −$480. That suits a 50K account; set a *daily loss limit* below your firm's daily limit. Some firms don't allow fully automated trading on funded accounts; if yours doesn't, use the bot's alerts and place the trades yourself.
 
 ## 6. Test it on more data before risking money
 

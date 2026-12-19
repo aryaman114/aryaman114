@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.25)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.26)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -38,7 +38,10 @@
 //  TARGETS: half the contracts at +10 points, the rest at +20 points; the
 //           runner's stop moves to breakeven once +10 is reached (New York and Asia).
 //           (1 point = $1.00 of gold price = $10 per MGC contract.)
-//  SIZE:    whole contracts from a fixed dollar risk per trade ($200 default).
+//  SIZE:    2 contracts every trade (1 at target 1, 1 at target 2), so every win is
+//           the same size; the stop is at most 12 points, so the most a trade can lose
+//           is $240. Set Fixed contracts to 0 to size from a dollar risk instead.
+//  DAILY:   optional daily loss limit and daily profit target (prop-firm rules).
 //  RULES:   at most 1 Asia + 1 New York trade per trading day, one position at a
 //           time, no trades on Monday's trading day (Sunday 18:00 - Monday 17:00).
 //
@@ -115,6 +118,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         // Closes of past trading days (for the trend filter)
         private readonly List<double> dayCloses = new List<double>();
 
+        // Realized profit at the start of the trading day (daily profit target / loss limit)
+        private double dayStartProfit;
+
         // Active trade
         private string runnerTag = string.Empty;
         private bool split, beDone;
@@ -173,6 +179,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 UseVwapFilter = true; MinBreakPoints = 0.5; SkipMondayEvening = false;
                 RiskUSD = 200; MaxQty = 10; SkipMonday = true; StrongClosePct = 60; TrendDays = 5;
+                FixedQty = 2; DailyLossLimit = 0; DailyProfitTarget = 0;
                 DrawRange = true; RangeBoxOpacity = 10; RangeBoxWidth = 1;
                 DrawTradeLevels = true; TradeLineWidth = 1;
 
@@ -373,11 +380,17 @@ namespace NinjaTrader.NinjaScript.Strategies
             double mid = (rs.H + rs.L) / 2.0;
             double entry = limit ? (up ? rs.H : rs.L) : Close[0];     // limit: back at the broken range edge
             double dist = Math.Abs(entry - mid);
-            int qty = Math.Min(MaxQty, (int)Math.Floor(RiskUSD / (dist * Instrument.MasterInstrument.PointValue)));
+            int qty = FixedQty > 0 ? FixedQty                                   // same size every trade, or
+                    : Math.Min(MaxQty, (int)Math.Floor(RiskUSD / (dist * Instrument.MasterInstrument.PointValue)));   // from the $ risk
+            double dayProfit = SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit - dayStartProfit;
             string side = rs.Name + " " + (up ? "BUY" : "SELL");
 
             if (monday)
                 rs.Note = side + " breakout skipped: Monday";
+            else if (DailyLossLimit > 0 && dayProfit <= -DailyLossLimit)
+                rs.Note = string.Format("{0} breakout skipped: daily loss limit (day {1:F0})", side, dayProfit);
+            else if (DailyProfitTarget > 0 && dayProfit >= DailyProfitTarget)
+                rs.Note = string.Format("{0} breakout skipped: daily profit target reached (day +{1:F0})", side, dayProfit);
             else if (dist > maxStop)
                 rs.Note = string.Format("{0} breakout skipped: stop {1:F1} pts > {2:F1}", side, dist, maxStop);
             else if (qty < 1)
@@ -431,6 +444,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 if (CurrentBar > 0)
                     dayCloses.Add(Close[1]);                      // the trading day that just ended
+                dayStartProfit = SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit;
                 cumPV = 0;
                 cumVol = 0;
                 nySetup.Reset();
@@ -745,6 +759,18 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty][Range(0, 60)]
         [Display(Name = "Trend filter: buy above / sell below the close N trading days ago (0 = off)", Order = 8, GroupName = "4. Risk and filters")]
         public int TrendDays { get; set; }
+
+        [NinjaScriptProperty][Range(0, 50)]
+        [Display(Name = "Fixed contracts per trade (0 = size from the $ risk)", Order = 9, GroupName = "4. Risk and filters")]
+        public int FixedQty { get; set; }
+
+        [NinjaScriptProperty][Range(0, double.MaxValue)]
+        [Display(Name = "Daily loss limit $ - no new trades that day (0 = off)", Order = 10, GroupName = "4. Risk and filters")]
+        public double DailyLossLimit { get; set; }
+
+        [NinjaScriptProperty][Range(0, double.MaxValue)]
+        [Display(Name = "Daily profit target $ - no new trades that day (0 = off)", Order = 11, GroupName = "4. Risk and filters")]
+        public double DailyProfitTarget { get; set; }
 
         // 5. Visuals
         [NinjaScriptProperty]

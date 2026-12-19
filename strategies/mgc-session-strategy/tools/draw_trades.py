@@ -30,7 +30,7 @@ def replay(m5, m1, e):
     """Legs of one trade with their exits: same logic as backtest_orb.simulate."""
     i, side = e['i'], e['side']
     sig, ref, stop = m5.iloc[i], e['ref'], e['stop']
-    qty = min(P['max_qty'], int(P['risk'] // (abs(ref - stop) * 10)))
+    qty = P['fixed_qty'] or min(P['max_qty'], int(P['risk'] // (abs(ref - stop) * 10)))
     if qty < 1:
         return None
     if P['limit_entry']:
@@ -171,7 +171,7 @@ def main():
                  % (ny_days.min().strftime('%d %b'), ny_days.max().strftime('%d %b %Y')),
                  x=0.01, ha='left', fontsize=16, fontweight='bold', color=TEXT, y=0.995)
     nl = len(trades) - wins
-    fmt = ('Real MGC data. %d trades: %d wins, %d ' + ('loss' if nl == 1 else 'losses') + ', net %s$%.0f at $200 risk.\n'
+    fmt = ('Real MGC data. %d trades: %d wins, %d ' + ('loss' if nl == 1 else 'losses') + ', net %s$%.0f with 2 contracts per trade.\n'
            'Blue box = opening range   orange = session VWAP   arrow = breakout candle   '
            + ('triangle = limit fill at the range edge   ' if P['limit_entry'] else 'triangle = entry   ') +
            'red dashed = stop (range midpoint)   '
