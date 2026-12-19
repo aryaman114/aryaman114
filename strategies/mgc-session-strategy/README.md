@@ -21,76 +21,39 @@ An intraday plan for **Micro Gold futures (MGC)** traded on **prop-firm accounts
 
 ## v2: Session Bias (Asia → London → New York → London Close)
 
-These are the four killzone sessions of a typical session indicator. Every time is an input, so type in your indicator's exact times if they differ. All times are New York time.
+These are the four killzone sessions of a typical session indicator. Every time is an input, so type in your indicator's exact times if they differ.
 
-| Session | What it does |
+| Session (New York time) | What it does |
 |---|---|
-| **Asia** 20:00 – 00:00 | Marks the Asia high and low |
+| **Asia** 20:00 – 00:00 | Marks the Asia high and low (where the stops sit) |
 | **London** 02:00 – 05:00 | Decides the day's **bias** (direction) |
-| **New York** 07:00 – 10:00 | Entries |
+| **New York** 07:00 – 10:00 | Entry window: trade **only with the bias** |
 | **London Close** 10:00 – 12:00 | No new trades. Anything still open is closed at 12:00 |
 
-**No trades on Mondays** (setting *No trades on Monday*).
+**Bias** (checked when London ends):
 
-### 1. Bias: direction + confirmation score
-
-**Direction** (checked when London ends):
-
-| | "Judas" | "Continuation" |
+| Bias | "Judas" type | "Continuation" type |
 |---|---|---|
 | **LONG** | London swept below the Asia low, then closed back above it | London closed above the Asia high |
 | **SHORT** | London swept above the Asia high, then closed back below it | London closed below the Asia low |
+| **No trade** | London swept both sides, or nothing happened | |
 
-**Confirmations.** Each one scores a point when it agrees with the direction. The bias is used only if **at least 2 of 3** agree:
+**Entry (New York window):**
 
-1. London's close is on the same side of the **midnight (00:00) open**.
-2. London's close is on the same side of the **day open** (18:00 Globex).
-3. **Previous day:** overnight swept yesterday's low and reclaimed it (long), or swept yesterday's high and rejected it (short). Otherwise, yesterday closed in the upper half (long) or lower half (short) of its range.
+- **Long:** price pulls back to the **London midpoint** or lower. Then a 5-min candle closes **green, above the previous candle's high**. Buy at the close.
+- **Short:** price rallies to the London midpoint or higher. Then a 5-min candle closes **red, below the previous candle's low**. Sell at the close.
+- If price breaks the London low before a long entry (or the London high before a short entry), the bias is cancelled for the day.
 
-The chart shows the result, for example `BIAS LONG (Judas) 2/3 [Midnight+ DayOpen+ PrevDay-]`.
+**Stop:** beyond the pullback extreme plus 0.2 ATR(14). It is at least **1 ATR**, and the trade is skipped if the stop is wider than **3 ATR**. This replaces v1's fixed $2 minimum, which gold's normal noise kept hitting.
 
-### 2. Entry after the bias is set: London-midpoint pullback
+**Target:** 2R. **Limits:** 1 trade a day, **no trades on Mondays**. **Size:** whole contracts from the risk per trade ($200 by default).
 
-- **Long:** price pulls back to the **London midpoint** or lower. Then a green candle, with a body at least 40% of its range, closes **above the previous candle's high**. Buy at the close.
-- **Short:** price rallies to the London midpoint or higher. Then a strong red candle closes **below the previous candle's low**. Sell at the close.
+**How to test v2 without fooling yourself:**
 
-The strategy uses no EMAs anywhere.
-
-The bias is cancelled for the day if price breaks the London low before a long entry (or the London high before a short entry).
-
-### 3. New York reversals at higher-timeframe levels
-
-The levels are the previous day's high and low (PDH/PDL) and the previous week's high and low (PWH/PWL).
-
-- **Room filter:** no trade if the next PDH/PDL/PWH/PWL in the trade's direction is closer than Target 1 (10 points).
-- **Waiting during a sweep:** while New York is sweeping one of these levels, bias trades into it wait until the MSS window has passed.
-- **MSS reversal:** New York sweeps one of these levels that the overnight session did not touch. Then a **5-min market structure shift (MSS)** confirms it: a strong candle closes through the last 5-min swing low (or swing high) that formed before the sweep, within 12 candles. The London bias is then cancelled, any open trade against the reversal is closed, and the reversal is traded. Its signal is named after the level: `R-PDH`, `R-PDL`, `R-PWH` or `R-PWL`.
-
-### 4. London range days
-
-When London gives **no confirmed bias**, it is treated as a range.
-
-- **Short (`RNG-LH`):** New York's **first 30 minutes** sweep the London high (untouched since London ended), then a 5-min MSS confirms the move back through the range.
-- **Long (`RNG-LL`):** the mirror image at the London low.
-
-### 5. Stops, targets and size
-
-- **Stop:** beyond the pullback or sweep extreme, plus 0.2 ATR. It is at least 1 ATR, and the trade is skipped if the stop is wider than 3 ATR.
-- **Targets: aim for 10–15 points.**
-  - **Half off at +10 points.** The rest goes on to **+15 points**, with its stop moved to **breakeven** once +10 is reached.
-  - 1 point = $1 of gold price = **$10 per MGC contract**.
-  - The trade is skipped if the stop is wider than about **8 points**: the 12.5-point average target must be at least 1.5 times the stop.
-- **Size:** whole contracts from the risk per trade ($200 by default). At a 4-point stop that is 5 contracts: 3 come off at +10 and 2 run to +15, so a full win is about **+$600** and a full loss about **−$200**.
-- **Limits:** at most 1 bias trade plus 1 reversal or range trade a day. The daily loss limit is 2R, and trading stops for the day after a win.
-- **R mode** (setting *Target mode = RMultiple*) uses a single 2R target instead.
-
-### How to test v2 without fooling yourself
-
-1. In Strategy Analyzer, backtest **1 Jan – 30 Sep 2026 only**, with the default settings.
-2. In the **Trades** tab, check the result for each signal name. Bias trades look like `L-Judas-MID-T1` or `S-Cont-MID-T2`. The others are `R-PDH…` and `RNG-LH…`. Each trade appears as two lines, `-T1` and `-T2`.
-3. Turn off whatever loses, one setting at a time. The settings are **Bias model**, **Min confirmations**, **NY reversal… trade it** and **London range day**.
-4. Run your final settings **once** on **1 Oct – 18 Dec 2026**, data the strategy has never seen. If it fails there, it doesn't work.
-5. Pass mark: at least 40 trades, a profit factor of 1.3 or more after costs, and a profitable result on the unseen months.
+1. In Strategy Analyzer, backtest **1 Jan – 30 Sep 2026 only**, with the default settings. In the **Trades** tab, check the results for each signal name: `L-Judas`, `L-Cont`, `S-Judas`, `S-Cont`.
+2. If one bias type loses, turn it off with **Bias model** (*JudasOnly* or *ContinuationOnly*). You can also try the New York window at **0830–1100**. Change only one thing at a time.
+3. Run the version you chose **once** on **1 Oct – 18 Dec 2026**, data it has never seen. If it doesn't hold up there, it doesn't work. Don't keep tuning until it looks good.
+4. Pass mark: at least 40 trades, a win rate of 38% or more at 2R (profit factor ≥ 1.3 after costs), and a profitable result on the unseen months.
 
 ---
 
@@ -98,7 +61,7 @@ Files:
 
 - `mgc_session_strategy.pine`: TradingView strategy (session boxes + levels + both setups + risk rules + alerts)
 - `ninjatrader/MGCSessionLiquidity.cs`: NinjaTrader 8 strategy with the same rules (v1, lost in the 2026 backtest)
-- `ninjatrader/MGCSessionBias.cs`: **v2**, NinjaTrader 8 session-bias strategy. Asia/London/NY/London Close, bias score, London-midpoint entry, NY reversal with 5-min MSS at PDH/PDL/PWH/PWL, London-range sweeps, 10/15-point targets, no Mondays
+- `ninjatrader/MGCSessionBias.cs`: **v2**, NinjaTrader 8 Asia / London / New York / London Close session-bias strategy (no trades on Mondays)
 - `tools/monte_carlo.py`: monthly-income and drawdown calculator; plug in your own backtest win rate
 - `images/mgc_entry_setups.png`: annotated picture of all four entries (drawn by `tools/draw_entries.py`)
 
