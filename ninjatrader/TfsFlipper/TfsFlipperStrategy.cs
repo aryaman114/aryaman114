@@ -293,7 +293,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private int drawId;
         private Brush statusTextBrush;
         private SimpleFont statusFont;
-        private readonly SimpleFont labelFont = new SimpleFont("Arial", 11);
+        private SimpleFont labelFont;
 
         #endregion
 
@@ -396,6 +396,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowDrawings = true;
                 BoxOpacity = 30;
                 StatusTextSize = 10;
+                LabelTextSize = 9;
                 LogToOutput  = false;
             }
             else if (State == State.Configure)
@@ -427,6 +428,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     Print("TfsFlipper: time zone '" + TimeZoneId + "' not found; using the NinjaTrader time zone.");
                 }
                 statusFont = new SimpleFont("Arial", StatusTextSize);
+                labelFont = new SimpleFont("Arial", LabelTextSize);
                 biasCisd = new CisdTracker();
                 biasCisd.Lookback = BiasCisdLookback;
                 entryCisd = new CisdTracker();
@@ -1146,11 +1148,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         /// </summary>
         private void DrawLabel(string tag, string text, int barsAgo, double y, int side, Brush colour)
         {
-            Draw.Text(this, tag, false, text, barsAgo, y, side * LabelPixelOffset, statusTextBrush ?? Brushes.White, labelFont,
+            int offset = LabelTextSize + 3;   // about half the label's height plus a small gap
+            Draw.Text(this, tag, false, text, barsAgo, y, side * offset, statusTextBrush ?? Brushes.White, labelFont,
                       System.Windows.TextAlignment.Center, Brushes.Transparent, colour, BoxOpacity);
         }
-
-        private const int LabelPixelOffset = 14;
 
         private void Skip(string why)
         {
@@ -1865,7 +1866,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Status note text size", Order = 3, GroupName = "9. Display")]
         public int StatusTextSize { get; set; }
 
-        [Display(Name = "Log to Output window", Order = 4, GroupName = "9. Display")]
+        [Range(6, 30)]
+        [Display(Name = "Label text size", Order = 4, GroupName = "9. Display")]
+        public int LabelTextSize { get; set; }
+
+        [Display(Name = "Log to Output window", Order = 5, GroupName = "9. Display")]
         public bool LogToOutput { get; set; }
 
         #endregion
