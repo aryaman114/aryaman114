@@ -292,7 +292,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private string lastNote = "";
         private int drawId;
         private Brush statusTextBrush;
-        private readonly SimpleFont statusFont = new SimpleFont("Arial", 12);
+        private SimpleFont statusFont;
         private readonly SimpleFont labelFont = new SimpleFont("Arial", 11);
 
         #endregion
@@ -395,6 +395,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // 9. Display
                 ShowDrawings = true;
                 BoxOpacity = 30;
+                StatusTextSize = 10;
                 LogToOutput  = false;
             }
             else if (State == State.Configure)
@@ -425,6 +426,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     nyTz = Core.Globals.GeneralOptions.TimeZoneInfo;
                     Print("TfsFlipper: time zone '" + TimeZoneId + "' not found; using the NinjaTrader time zone.");
                 }
+                statusFont = new SimpleFont("Arial", StatusTextSize);
                 biasCisd = new CisdTracker();
                 biasCisd.Lookback = BiasCisdLookback;
                 entryCisd = new CisdTracker();
@@ -1859,7 +1861,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Note and label box opacity (%)", Description = "Status note box: green = bullish order flow, red = bearish, grey = neutral. Label boxes use the label's colour. No border.", Order = 2, GroupName = "9. Display")]
         public int BoxOpacity { get; set; }
 
-        [Display(Name = "Log to Output window", Order = 3, GroupName = "9. Display")]
+        [Range(6, 30)]
+        [Display(Name = "Status note text size", Order = 3, GroupName = "9. Display")]
+        public int StatusTextSize { get; set; }
+
+        [Display(Name = "Log to Output window", Order = 4, GroupName = "9. Display")]
         public bool LogToOutput { get; set; }
 
         #endregion
