@@ -175,6 +175,12 @@ On 15-minute candles the bot traded less in January:
 - **0.5-point breakout rule:** without it, losses rose in every version tested.
 - **Breakeven fix (v3.23):** the runner's stop moves to breakeven only after target 1 has actually filled.
 
+### Every entry (15-minute, New York and Asia)
+
+![Every entry the bot took on the January 2026 data: breakout candle, entry, stop, targets, runner stop and exits for all 8 trades](images/v3_all_entries.png)
+
+*Drawn from the NinjaScript bot's own run on the January data (illustration, not a NinjaTrader screenshot).*
+
 ### New York trades (15-minute)
 
 ![Every New York trade on the Jan 2026 MGC data: opening range, VWAP, entry, stop, targets and exits](images/v3_entries.png)
