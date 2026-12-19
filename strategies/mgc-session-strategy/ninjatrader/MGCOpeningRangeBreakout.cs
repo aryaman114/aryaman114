@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.14)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.17)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -8,6 +8,7 @@
 //    Each session is drawn as a box labelled with its name, start and end time
 //    (fill opacity 30%, outline width 1, label text size 9; all are settings).
 //    Opening-range boxes: fill opacity 10%, outline width 1 (also settings).
+//    Opening-range high and low: solid lines, width 1, drawn once the range is set.
 //
 //  TWO ENTRY MODULES, the same rules in two sessions (each can be switched off):
 //    NEW YORK: opening range 08:20 - 08:50 (COMEX gold open), entries until 10:00,
@@ -145,8 +146,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 RiskUSD = 200; MaxQty = 10; SkipMonday = true;
                 DrawRange = true; RangeBoxOpacity = 10; RangeBoxWidth = 1;
 
-                AddPlot(new Stroke(Brushes.DodgerBlue, 2), PlotStyle.Hash, "RangeHigh");
-                AddPlot(new Stroke(Brushes.DodgerBlue, 2), PlotStyle.Hash, "RangeLow");
+                AddPlot(new Stroke(Brushes.DodgerBlue, DashStyleHelper.Solid, 1), PlotStyle.Line, "RangeHigh");
+                AddPlot(new Stroke(Brushes.DodgerBlue, DashStyleHelper.Solid, 1), PlotStyle.Line, "RangeLow");
                 AddPlot(new Stroke(Brushes.Gray, 1), PlotStyle.Hash, "RangeMid");
                 AddPlot(new Stroke(Brushes.Orange, 1), PlotStyle.Line, "SessionVWAP");
             }
@@ -384,8 +385,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
             }
 
-            // ---- Plots: the range of the module whose session is running
-            RangeSetup shown = inNY ? nySetup : inAsia ? asiaSetup : null;
+            // ---- Plots: the finished range of the module whose session is running
+            //      (only after the range window, so the solid lines stay flat)
+            RangeSetup shown = inNY && !InWindow(openHm, RangeStart, RangeEnd) ? nySetup
+                             : inAsia && !InWindow(openHm, AsiaRangeStart, AsiaRangeEnd) ? asiaSetup : null;
             if (shown != null && !double.IsNaN(shown.H))
             {
                 RangeHigh[0] = shown.H;

@@ -26,7 +26,7 @@ Files:
 
 ## 1. Session indicator
 
-The bot draws each session as a labelled box with its start and end time, for example `NEW YORK 07:00-10:00`. The boxes have a 30% fill opacity and a 1-pixel outline, and the labels use text size 9. The opening-range boxes have a 10% fill opacity and a 1-pixel outline. All the times, opacities, outline widths and the text size are settings, so you can match your own indicator.
+The bot draws each session as a labelled box with its start and end time, for example `NEW YORK 07:00-10:00`. The boxes have a 30% fill opacity and a 1-pixel outline, and the labels use text size 9. The opening-range boxes have a 10% fill opacity and a 1-pixel outline, and the range high and low are solid 1-pixel lines once the range is set. All the times, opacities, outline widths and the text size are settings, so you can match your own indicator.
 
 | Session | New York time | India (IST), winter | India (IST), summer* |
 |---|---|---|---|
