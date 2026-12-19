@@ -4,8 +4,9 @@
 //  Built from "TFS Price Action Trading Blueprint" (The Flipper Private Lessons Blueprint).
 //
 //  The model, step by step (long side; the short side is the mirror image):
-//    1. ORDER FLOW (bias)  - The bias is set ONLY by a 15-minute CISD (Change in State of
-//                            Delivery). A bullish M15 CISD = bullish order flow: buys only.
+//    1. ORDER FLOW (bias)  - The bias is set ONLY by a CISD (Change in State of Delivery) on
+//                            the order-flow timeframe: 5 minutes by default (the PDF uses 15).
+//                            A bullish CISD = bullish order flow: buys only.
 //    2. SETUP (IRL)        - Price trades down into internal range liquidity (a bullish
 //                            M15 / H1 FVG, order block, IFVG, or the NDOG / NWOG) or sweeps
 //                            sell-side liquidity (previous day / week / month low, Asia or
@@ -25,8 +26,9 @@
 //
 //  Trades MNQ (Micro E-mini Nasdaq-100): run it on a 1-minute MNQ chart. On any other
 //  instrument it places no orders ("Trade only this instrument", blank = any instrument).
-//  The strategy adds its own 15-minute and 60-minute series. All times are HHMM in the time zone named by "Time zone id"
-//  (default New York); bar times are converted, so your PC time zone does not matter.
+//  The strategy adds its own 15-minute and 60-minute series (PD arrays, dealing range) and an
+//  order-flow series (5-minute by default). All times are HHMM in the time zone named by
+//  "Time zone id" (default New York); bar times are converted, so your PC time zone does not matter.
 // =====================================================================================
 
 #region Using declarations
@@ -104,6 +106,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private const string ShortSignal = "TFS Short";
         private const int M15 = 1;   // BarsInProgress of the 15-minute series
         private const int H1  = 2;   // BarsInProgress of the 60-minute series
+        private const int OF  = 3;   // BarsInProgress of the order-flow series (5-minute by default)
 
         /// <summary>A higher-timeframe PD array: FVG, order block, IFVG or opening gap.</summary>
         private class Zone
@@ -258,6 +261,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private CisdTracker biasCisd, entryCisd;
         private int bias;                       // +1 bullish order flow, -1 bearish, 0 neutral
         private DateTime biasTime;
+        private int lockedBias;                 // order flow as it was at the lock time (10:10) today
+        private DateTime lockedBiasTime;
         private int lastStructureBreak;         // +1 last M15 break was above a swing high, -1 below a swing low
         private double m15SwingHigh = double.NaN, m15SwingLow = double.NaN;
         private bool m15HighBroken, m15LowBroken;
@@ -342,7 +347,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DailyOpenTime     = 1800;
 
                 // 2. Order flow
-                BiasCisdLookback      = 6;
+                OrderFlowMinutes      = 5;
+                LockOrderFlow         = true;
+                OrderFlowLockTime     = 1010;
+                BiasCisdLookback      = 12;
                 RequireStructureBreak = false;
                 BiasMaxAgeHours       = 0;
 
@@ -410,13 +418,14 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             else if (State == State.Configure)
             {
-                AddDataSeries(BarsPeriodType.Minute, 15);   // BarsInProgress 1: order flow + M15 PD arrays
+                AddDataSeries(BarsPeriodType.Minute, 15);   // BarsInProgress 1: M15 PD arrays, swings, dealing range
                 AddDataSeries(BarsPeriodType.Minute, 60);   // BarsInProgress 2: H1 PD arrays
+                AddDataSeries(BarsPeriodType.Minute, OrderFlowMinutes);   // BarsInProgress 3: order flow (CISD)
                 smtBip = -1;
                 if (!string.IsNullOrWhiteSpace(SmtSymbol))
                 {
-                    AddDataSeries(SmtSymbol.Trim());        // BarsInProgress 3: same bar period as the chart
-                    smtBip = 3;
+                    AddDataSeries(SmtSymbol.Trim());        // BarsInProgress 4: same bar period as the chart
+                    smtBip = 4;
                 }
             }
             else if (State == State.Historical)
@@ -457,6 +466,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (BarsInProgress == M15 || BarsInProgress == H1)
             {
                 OnHigherTimeframeBar(BarsInProgress);
+                return;
+            }
+            if (BarsInProgress == OF)
+            {
+                OnOrderFlowBar();
                 return;
             }
             if (BarsInProgress != 0)
@@ -1363,7 +1377,31 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         #region Higher-timeframe logic
 
-        /// <summary>M15 / H1: order flow (M15 CISD), PD arrays, swing liquidity.</summary>
+        /// <summary>Order flow: a CISD on the order-flow series (5-minute by default) sets the bias.</summary>
+        private void OnOrderFlowBar()
+        {
+            if (CurrentBars[OF] < 5)
+                return;
+            int sig = biasCisd.Update(CurrentBars[OF], Opens[OF][0], Highs[OF][0], Lows[OF][0], Closes[OF][0],
+                                      LowestLow(OF, BiasCisdLookback), HighestHigh(OF, BiasCisdLookback));
+            bool beforeLock = !LockOrderFlow || MinsIntoDay(ToNy(Times[OF][0])) <= HhmmToDayMins(OrderFlowLockTime);
+            if (sig != 0)
+            {
+                if (sig != bias)
+                    Note("Order flow -> " + (sig > 0 ? "BULLISH" : "BEARISH") + " (" + OrderFlowMinutes + "m CISD at " + biasCisd.FiredLevel + ")"
+                         + (beforeLock ? "" : "; ignored today, direction locked at " + HhmmText(OrderFlowLockTime)));
+                bias = sig;
+                biasTime = Times[OF][0];
+            }
+            // until the lock time the day's direction follows the live order flow; after it, it stays fixed
+            if (beforeLock)
+            {
+                lockedBias = bias;
+                lockedBiasTime = biasTime;
+            }
+        }
+
+        /// <summary>M15 / H1: PD arrays, swing liquidity, M15 structure and dealing range.</summary>
         private void OnHigherTimeframeBar(int s)
         {
             if (CurrentBars[s] < 5)
@@ -1373,15 +1411,6 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (s == M15)
             {
-                int sig = biasCisd.Update(CurrentBars[s], Opens[s][0], Highs[s][0], Lows[s][0], c,
-                                          LowestLow(s, BiasCisdLookback), HighestHigh(s, BiasCisdLookback));
-                if (sig != 0)
-                {
-                    if (sig != bias)
-                        Note("Order flow -> " + (sig > 0 ? "BULLISH" : "BEARISH") + " (M15 CISD at " + biasCisd.FiredLevel + ")");
-                    bias = sig;
-                    biasTime = Times[s][0];
-                }
                 if (!double.IsNaN(m15SwingHigh) && !m15HighBroken && c > m15SwingHigh) { m15HighBroken = true; lastStructureBreak = 1; }
                 if (!double.IsNaN(m15SwingLow) && !m15LowBroken && c < m15SwingLow) { m15LowBroken = true; lastStructureBreak = -1; }
             }
@@ -1502,15 +1531,24 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         #region Helpers
 
+        /// <summary>True after the order-flow lock time (10:10) until the trading day ends at 18:00.</summary>
+        private bool OrderFlowLocked()
+        {
+            return LockOrderFlow && MinsIntoDay(ToNy(Times[0][0])) > HhmmToDayMins(OrderFlowLockTime);
+        }
+
         private int CurrentBias()
         {
-            if (bias == 0)
+            bool locked = OrderFlowLocked();
+            int b = locked ? lockedBias : bias;
+            DateTime bt = locked ? lockedBiasTime : biasTime;
+            if (b == 0)
                 return 0;
-            if (BiasMaxAgeHours > 0 && (Time[0] - biasTime).TotalHours > BiasMaxAgeHours)
+            if (BiasMaxAgeHours > 0 && (Times[0][0] - bt).TotalHours > BiasMaxAgeHours)
                 return 0;
-            if (RequireStructureBreak && lastStructureBreak != bias)
+            if (RequireStructureBreak && lastStructureBreak != b)
                 return 0;
-            return bias;
+            return b;
         }
 
         private void AddZone(double top, double bottom, int dir, string kind, int source, bool isFvg, DateTime start)
@@ -1570,6 +1608,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             return t.Hour * 100 + t.Minute;
         }
 
+        private static string HhmmText(int hhmm)
+        {
+            return (hhmm / 100).ToString("00") + ":" + (hhmm % 100).ToString("00");
+        }
+
         /// <summary>True when a bar that CLOSES at hhmm lies in (start, end]; handles windows past midnight.</summary>
         private static bool InWindow(int hhmm, int start, int end)
         {
@@ -1622,7 +1665,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             else if (setup != null) st = (setup.Dir > 0 ? "long" : "short") + " setup armed: " + setup.Reason;
             else st = "waiting for IRL tap / liquidity sweep";
             string text = "TFS Flipper\n"
-                        + "Order flow (M15 CISD): " + flow + "\n"
+                        + "Order flow (" + OrderFlowMinutes + "m CISD" + (OrderFlowLocked() ? ", locked at " + HhmmText(OrderFlowLockTime) : "") + "): " + flow + "\n"
                         + "State: " + st + "\n"
                         + "Trades today: " + tradesToday + " / " + MaxTradesPerDay + "\n"
                         + "Last: " + lastNote;
@@ -1698,17 +1741,31 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ---------- 2. Order flow ----------
         [NinjaScriptProperty]
-        [Range(2, 50)]
-        [Display(Name = "M15 CISD lookback (bars)", Description = "The M15 run that is flipped must make the lowest low / highest high of this many bars.", Order = 1, GroupName = "2. Order flow (bias)")]
+        [Range(1, 240)]
+        [Display(Name = "Order flow timeframe (minutes)", Description = "Candles whose CISD sets the order flow. Default 5; the PDF uses 15.", Order = 1, GroupName = "2. Order flow (bias)")]
+        public int OrderFlowMinutes { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Lock order flow", Description = "Find the direction before the lock time, then keep it for the rest of the day.", Order = 3, GroupName = "2. Order flow (bias)")]
+        public bool LockOrderFlow { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Order flow lock time (HHMM)", Description = "Direction as it is at this time (a CISD on the candle closing now still counts) is kept for the rest of the day.", Order = 4, GroupName = "2. Order flow (bias)")]
+        public int OrderFlowLockTime { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(2, 100)]
+        [Display(Name = "Order flow CISD lookback (bars)", Description = "The run that is flipped must make the lowest low / highest high of this many order-flow candles (12 x 5 minutes = 1 hour).", Order = 2, GroupName = "2. Order flow (bias)")]
         public int BiasCisdLookback { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Also require M15 structure break", Description = "Bias also needs the last M15 swing break in the same direction.", Order = 2, GroupName = "2. Order flow (bias)")]
+        [Display(Name = "Also require M15 structure break", Description = "Bias also needs the last M15 swing break in the same direction.", Order = 5, GroupName = "2. Order flow (bias)")]
         public bool RequireStructureBreak { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 500)]
-        [Display(Name = "Bias max age (hours, 0 = off)", Description = "Neutral (no trades) when the last M15 CISD is older than this.", Order = 3, GroupName = "2. Order flow (bias)")]
+        [Display(Name = "Bias max age (hours, 0 = off)", Description = "Neutral (no trades) when the last order-flow CISD is older than this.", Order = 6, GroupName = "2. Order flow (bias)")]
         public int BiasMaxAgeHours { get; set; }
 
         // ---------- 3. Setup ----------

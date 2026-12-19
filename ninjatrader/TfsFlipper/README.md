@@ -2,31 +2,43 @@
 
 An automated version of the **TFS Price Action Trading Blueprint** ("The Flipper Private Lessons Blueprint", 68 pages) for **MNQ** (Micro E-mini Nasdaq-100 futures).
 
-**Chart:** run it on a **1-minute MNQ** chart. On any other instrument it places no orders and the status note says so; clear *Trade only this instrument* to allow any instrument. The strategy adds its own **15-minute** series (order flow and PD arrays) and **60-minute** series (PD arrays).
+**Chart:** run it on a **1-minute MNQ** chart. On any other instrument it places no orders and the status note says so; clear *Trade only this instrument* to allow any instrument. The strategy adds its own **5-minute** series (order flow), **15-minute** series (PD arrays, swings, dealing range) and **60-minute** series (PD arrays).
+
+## How the strategy finds its direction (order flow)
+
+![How the strategy finds its direction](order-flow-cisd.png)
+
+**Order flow** is the direction the strategy is allowed to trade: **bullish = buys only**, **bearish = sells only**. It comes from a **CISD on 5-minute candles**:
+
+1. **Bearish** (left): price climbs on green 5-minute candles to a new high. The strategy marks where the **first green candle** of that climb opened (20930). When a 5-minute candle **closes below** that price (the 10:05 candle, at 20925.25), the climb is cancelled and order flow turns **bearish**.
+2. **Bullish** (right) is the mirror image: price drops on red candles to a new low, and a 5-minute candle **closes above** the open of the first red candle (21317.5) at 10:05.
+3. **Locked at 10:10:** before 10:10 the direction follows every new 5-minute CISD. Whatever it is at 10:10 (a CISD on the candle that closes at 10:10 still counts) is kept for the rest of the day; later CISDs are ignored until the next day.
+
+Trades go in from 10:05 to 11:30, only in that direction. The CISD can happen at any time before 10:10, even overnight: the direction stays the same until the opposite CISD.
 
 ## Example setups
 
-Both charts use default settings: made-up 1-minute bars run through the strategy code. These are not real MNQ prices. The numbers on each chart match the step list in its corner. The **dealing range** is the one on the chart when the trade was taken: grey dashed high and low, a dotted EQ 0.5 line, red **premium** shading above EQ and green **discount** shading below it.
+Both charts use default settings: made-up 1-minute bars run through the strategy code. These are not real MNQ prices. The numbers on each chart match the step list under it. The **dealing range** is the one on the chart when the trade was taken: grey dashed high and low, a dotted EQ 0.5 line, red **premium** shading above EQ and green **discount** shading below it.
 
 ### Long: Inversion + CISD
 
 ![Example long setup](example-setup.png)
 
-1. **Order flow** turns bullish on a 15-minute CISD at 10:30, so the strategy only looks for buys.
-2. Price drops into **discount** and **sweeps the M15 swing low** at 18290.75 (blue dotted line), which is also the dealing range low. That liquidity sweep arms a long setup.
-3. On the 1-minute chart, a bearish FVG is closed through and becomes an **IFVG** (gold box), and a **CISD** prints (violet line). That is the **Inversion + CISD** entry model, so a buy limit goes in at the top of the IFVG: 18302.75, in discount, below the **EQ** (18322.25).
-4. Price comes back and **fills the limit** (gold circle). The **stop** (red) sits 4 ticks below the setup low.
-5. The **target** (green) is the nearest M15 swing high that pays at least 2R. Here that is the **dealing range high** (18353.75), 2.1R away. Price reaches it.
+1. **Order flow** turns bullish on a 5-minute CISD at 08:00 and is still bullish at 10:10, so it is locked: the strategy only looks for buys today.
+2. Price pulls back into a bullish **M15 IFVG** (blue box, 21243.75–21249.5) in the **discount** half of the dealing range. That tap arms a long setup.
+3. On the 1-minute chart, a bearish FVG is closed through and becomes an **IFVG** (gold box), and a **CISD** prints (violet line). That is the **Inversion + CISD** entry model, so at 10:30 a buy limit goes in at the top of the IFVG: 21247.25, in discount, below the **EQ** (21272.88).
+4. Price comes back and **fills the limit** at 10:31 (gold circle). The **stop** (red) sits 4 ticks below the setup low.
+5. The **target** (green) is the nearest old high that pays at least 2R: the **London high**, which is also the **dealing range high** (21330.75), 2.5R away. Price reaches it at 11:53.
 
 ### Short: CISD + Breaker
 
 ![Example short setup](example-setup-short.png)
 
-1. **Order flow** turns bearish on a 15-minute CISD at 11:00, so the strategy only looks for sells.
-2. Price rallies into a bearish **M15 IFVG** (orange box) just above EQ, in **premium**. That tap arms a short setup.
-3. On the 1-minute chart, a bearish **CISD** prints (violet line: the open of the up run that made the high), and a candle closes below the **breaker** (grey box: the continuous down-close candles right before that run). That is the **CISD + Breaker** entry model, so a sell limit goes in at the bottom of the breaker: 17574.5, right at **EQ** (17574).
-4. Price comes back up and **fills the limit**. The **stop** sits 4 ticks above the setup high.
-5. The **target** is the nearest M15 swing low that pays at least 2R. Here that is the **dealing range low** (17510.5), 2.0R away. Price reaches it.
+1. **Order flow** turns bearish on a 5-minute CISD at 09:40 and is still bearish at 10:10, so it is locked: the strategy only looks for sells today.
+2. Price rallies into a bearish **M15 IFVG** (orange box, 23032.25–23036.5) above EQ, in **premium**. That tap arms a short setup.
+3. On the 1-minute chart, a bearish **CISD** prints (violet line: the open of the up run that made the high), and a candle closes below the **breaker** (grey box: the continuous down-close candles right before that run). That is the **CISD + Breaker** entry model, so at 10:32 a sell limit goes in at the bottom of the breaker: 23024, just above **EQ** (23022.75).
+4. Price comes back up and **fills the limit** at 10:34. The **stop** sits 4 ticks above the setup high.
+5. The **target** is the nearest M15 swing low that pays at least 2R. Here that is the **dealing range low** (22946.25), 4.1R away. Price reaches it at 11:02.
 
 > The PDF explains the building blocks but says the full "Flipper Model breakdown" is only taught in the author's paid group (p.48 and p.66). Where the PDF stops, this strategy uses standard ICT definitions. The table below shows which rules come from the PDF and which are interpretation. Every interpreted rule is a setting you can change.
 
@@ -34,7 +46,7 @@ Both charts use default settings: made-up 1-minute bars run through the strategy
 
 | Step | What the strategy does | Source |
 |---|---|---|
-| 1. Order flow | The bias changes **only on a 15-minute CISD**. After a bullish M15 CISD it only buys; after a bearish one it only sells. | PDF p.35: "Our bias can only shift by M15 CISD" |
+| 1. Order flow | The bias changes **only on a CISD**, on **5-minute** candles. After a bullish CISD it only buys; after a bearish one it only sells. The direction is **locked at 10:10** for the rest of the day. | PDF p.35: "Our bias can only shift by M15 CISD". 5-minute candles and the 10:10 lock are your choice; set *Order flow timeframe* to 15 for the PDF's version |
 | 2. Setup (IRL) | Price trades into **internal range liquidity** in the direction of the bias: a bullish M15 / H1 **FVG, order block or IFVG**, or the **NDOG / NWOG**. A **sweep** of sell-side liquidity also arms a long: the previous day's, week's or month's low, the Asia or London low, or an M15 / H1 swing low. Shorts are the mirror image. | PDF p.10, 13–15, 17–25, 56 ("My model: Flipper Model, IRL > ERL") |
 | 3. Entry model | On the 1-minute chart, one of the two models from the PDF: **Inversion + CISD** (a bearish FVG is closed through, so it becomes an IFVG, and a bullish CISD prints within 3 bars), or **CISD + Breaker** (a bullish CISD prints, then a candle closes above the breaker: the continuous up-close candles before the drop). | PDF p.49–50: "We have two entry models: Inversion + CISD, CISD + Breaker" |
 | 4. Order | A limit order on the **retest** of the IFVG top or breaker top, cancelled after 10 bars, at 11:30, or if price reaches the target first. You can switch to a market order instead. Buys only in **discount** and sells only in **premium** of the M15 dealing range. | Interpretation; premium / discount: PDF p.11 |
@@ -47,7 +59,7 @@ Both charts use default settings: made-up 1-minute bars run through the strategy
 
 ### Definitions used in the code
 
-* **CISD (Change in State of Delivery):** a run of consecutive down-close candles that makes the lowest low of the last N bars is bearish delivery. A bullish CISD is the first candle that **closes above the open of the first candle in that run**. A bearish CISD is the mirror image. N is 6 on M15 and 10 on the 1-minute chart. The PDF warns that "every up-close candle before buy-side delivery is not your CISD" (p.34), so the run must have made a new low first.
+* **CISD (Change in State of Delivery):** a run of consecutive down-close candles that makes the lowest low of the last N bars is bearish delivery. A bullish CISD is the first candle that **closes above the open of the first candle in that run**. A bearish CISD is the mirror image. N is 12 on the 5-minute order-flow candles (one hour) and 10 on the 1-minute chart. The PDF warns that "every up-close candle before buy-side delivery is not your CISD" (p.34), so the run must have made a new low first.
 * **FVG:** a three-candle gap (candle 1's high below candle 3's low, or the reverse). Minimum size: 4 ticks on M15 / H1 and 2 ticks on the chart.
 * **IFVG:** an FVG that price closes through. On M15 / H1 a failed FVG flips into an IFVG zone facing the other way (PDF p.21: "When an old FVG fails, it becomes an IFVG").
 * **Order block:** the last opposite-close candle before the candle sequence that created an M15 / H1 FVG (PDF p.19).
@@ -61,7 +73,8 @@ Both charts use default settings: made-up 1-minute bars run through the strategy
 * The PDF says "If the first trade wins, I'm …", but the text is cut off. The strategy reads it as "done for the day", which is the usual rule. Turn off *Stop for the day after a win* if that is wrong.
 * Setups can **arm from 08:30**, so a sweep or tap before 10:05 can still be traded, but **orders only go in from 10:05 to 11:30**, for buys and sells alike. The first order can go in at the close of the 10:05 candle. Set *Setup arming start* to `1005` to arm only inside the window.
 * Open trades are **flattened at 15:55** (*Flatten time*). The PDF gives an entry window but no exit time.
-* "Neutral order flow, no trade" (p.32) only happens before the first M15 CISD unless you set *Bias max age* or *Also require M15 structure break*.
+* Order flow uses **5-minute** candles (*Order flow timeframe*) and is **locked at 10:10** (*Lock order flow*, *Order flow lock time*). The PDF uses 15-minute candles and has no lock.
+* "Neutral order flow, no trade" (p.32) only happens before the first order-flow CISD unless you set *Bias max age* or *Also require M15 structure break*.
 * The **10 AM candle / wait for the H1 or M30 open** idea (p.46) is available as *Open filter = HourlyOpen* or *Both*. It is not on by default.
 
 ## Install
@@ -82,7 +95,9 @@ Test it in the **Strategy Analyzer** first: 1-minute bars, a few months of data,
 | | Setup arming start | 0830 | Taps / sweeps from here can arm a setup |
 | | Flatten time | 1555 | Close any open trade |
 | | Daily open time | 1800 | 1800 = futures daily candle; 0000 = midnight open |
-| Order flow | M15 CISD lookback | 6 bars | Bigger = fewer, stronger bias changes |
+| Order flow | Order flow timeframe | 5 minutes | Candles whose CISD sets the direction; 15 = the PDF's version |
+| | Order flow CISD lookback | 12 bars | The run must make the lowest low / highest high of this many candles (1 hour) |
+| | Lock order flow / lock time | on / 1010 | Direction found before 10:10 is kept for the rest of the day |
 | Setup | Setup trigger | Either | IRL tap, liquidity sweep, or either |
 | | IRL timeframe | Both | M15, H1 or both |
 | | Setup expiry | 30 bars | After the last new low / high or trigger |
@@ -111,7 +126,7 @@ The chart shows a status note in the top-left (order flow, setup state, trades t
 NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It was checked as follows:
 
 * It **compiles as C# 5**, the oldest language version NinjaTrader 8 uses, against a stand-in for the NinjaTrader API.
-* A small bar-by-bar engine ran it on **made-up 1-minute data** (17 runs, 7 weeks each, plus variants of the main settings). There were no errors and no rule breaks: never more than 2 trades a day, no trade after a win, entries only in the 10:05–11:30 window, stops and targets on the correct side, R:R at least 2.
+* A small bar-by-bar engine ran it on **made-up 1-minute data** (17 runs, 7 weeks each, plus variants of the main settings). There were no errors and no rule breaks: never more than 2 trades a day, no trade after a win, entries only in the 10:05–11:30 window, no day with both a buy and a sell after the 10:10 lock, stops and targets on the correct side, R:R at least 2.
 
 Made-up prices say nothing about whether the model makes money. Judge that from Strategy Analyzer results on real data. If NinjaTrader reports a compile error, send the message and it can be fixed quickly.
 
