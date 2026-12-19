@@ -18,7 +18,8 @@ Same rules and fill model as the NinjaScript strategy:
     working from the next bar until price trades through it (filled) or 10:00 (cancelled). With limit_entry=False: at market, the next bar open + 1 tick.
   * Skipped if the stop (range midpoint) is more than 12 points from the entry, or on Mondays.
   * Size = 2 contracts (fixed_qty=0: floor($200 / (stop distance x $10)), max 10). Half off at +10 points, rest at
-    +20 with breakeven once target 1 has filled (from the limit price, or the signal close at market).
+    +20; once target 1 has filled the runner's stop moves to entry + 1 point (from the limit price, or the
+    signal close at market).
   * Stops checked first inside each 1-minute bar (+1 tick slippage); $1 commission per
     contract round trip; all positions closed at 11:30 New York time.
 """
@@ -29,7 +30,7 @@ TICK, PV, FEE = 0.1, 10.0, 1.0
 P = dict(bar=15, range_start=830, range_end=900, last_entry=1000, flat=1130, max_stop=12.0, min_break=0.5,   # NY 07:00-10:00
          t1=10.0, t2=20.0, risk=200.0, max_qty=10, vwap_filter=True, skip_monday=True,
          limit_entry=True, strong_close=0.6, trend_days=5,
-         fixed_qty=2)
+         fixed_qty=2, be_plus=1.0)
 
 
 def load(files, tz):
@@ -130,7 +131,7 @@ def simulate(m5, m1, entries):
                     dict(q=qty - (qty + 1) // 2, tgt=ref + side * P['t2'], open=True)]
         else:
             legs = [dict(q=qty, tgt=ref + side * P['t1'], open=True)]
-        be, pnl, j = False, 0.0, j0
+        be, be_px, pnl, j = False, None, 0.0, j0
         while j < len(m5) and any(x['open'] for x in legs):
             bar = m5.iloc[j]
             if bar.tday != sig.tday or (P['flat'] <= bar.hm < 1800):
@@ -145,7 +146,7 @@ def simulate(m5, m1, entries):
                 for k, x in enumerate(legs):
                     if not x['open']:
                         continue
-                    s = entry if (be and k == 1) else stop
+                    s = be_px if (be and k == 1) else stop
                     if (side == 1 and lo <= s) or (side == -1 and h >= s):
                         px = min(s, o) - TICK if side == 1 else max(s, o) + TICK
                         pnl += (px - entry) * side * PV * x['q'] - FEE * x['q']
@@ -154,7 +155,10 @@ def simulate(m5, m1, entries):
                         pnl += (x['tgt'] - entry) * side * PV * x['q'] - FEE * x['q']
                         x['open'] = False
             if len(legs) == 2 and not be and not legs[0]['open'] and legs[1]['open']:
-                be = True                     # target 1 filled: runner stop to breakeven from the next bar
+                be = True                     # target 1 filled: runner stop to breakeven + be_plus from the next bar
+                be_px = entry + side * P['be_plus']
+                if (side == 1 and bar.c <= be_px + TICK) or (side == -1 and bar.c >= be_px - TICK):
+                    be_px = entry             # price already at the lock-in level: plain breakeven
             j += 1
         trades.append(dict(day=sig.tday.strftime('%a %d %b %Y'), signal_bar=sig.et.strftime('%H:%M'),
                            side='BUY' if side == 1 else 'SELL', qty=qty, entry=round(entry, 1),

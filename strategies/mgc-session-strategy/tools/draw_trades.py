@@ -45,7 +45,7 @@ def replay(m5, m1, e):
             else [dict(q=qty, tgt=tps[0])])
     for x in legs:
         x.update(open=True, exit=None, ex_t=None, why=None)
-    be, j, pnl = False, j0, 0.0
+    be, be_px, j, pnl = False, None, j0, 0.0
     while j < len(m5) and any(x['open'] for x in legs):
         bar = m5.iloc[j]
         if bar.tday != sig.tday or (P['flat'] <= bar.hm < 1800):
@@ -59,13 +59,16 @@ def replay(m5, m1, e):
             for k, x in enumerate(legs):
                 if not x['open']:
                     continue
-                s = entry if (be and k == 1) else stop
+                s = be_px if (be and k == 1) else stop
                 if (side == 1 and lo <= s) or (side == -1 and h >= s):
                     x.update(open=False, exit=(min(s, o) - TICK) if side == 1 else (max(s, o) + TICK), ex_t=bar.et, why='stop' if not (be and k == 1) else 'breakeven')
                 elif (side == 1 and h >= x['tgt']) or (side == -1 and lo <= x['tgt']):
                     x.update(open=False, exit=x['tgt'], ex_t=bar.et, why='T%d' % (k + 1))
         if len(legs) == 2 and not be and not legs[0]['open'] and legs[1]['open']:
             be = True
+            be_px = entry + side * P['be_plus']
+            if (side == 1 and bar.c <= be_px + TICK) or (side == -1 and bar.c >= be_px - TICK):
+                be_px = entry
         j += 1
     for x in legs:
         pnl += (x['exit'] - entry) * side * 10 * x['q'] - 1.0 * x['q']

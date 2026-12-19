@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.27)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.28)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -38,7 +38,8 @@
 //
 //  STOP:    the opening-range midpoint.
 //  TARGETS: half the contracts at +10 points, the rest at +20 points; the
-//           runner's stop moves to breakeven once +10 is reached (New York and Asia).
+//           runner's stop moves to entry + 1 point once target 1 fills, so a runner that
+//           comes back still closes with a small profit (New York and Asia).
 //           (1 point = $1.00 of gold price = $10 per MGC contract.)
 //  SIZE:    2 contracts every trade (1 at target 1, 1 at target 2), so every win is
 //           the same size; the stop is at most 12 points, so the most a trade can lose
@@ -182,7 +183,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 UseVwapFilter = true; MinBreakPoints = 0.5; SkipMondayEvening = false;
                 RiskUSD = 200; MaxQty = 10; SkipMonday = true; StrongClosePct = 60; TrendDays = 5;
-                FixedQty = 2; DailyLossLimit = 0; DailyProfitTarget = 0;
+                FixedQty = 2; DailyLossLimit = 0; DailyProfitTarget = 0; BreakevenPlusPoints = 1;
                 DrawRange = true; RangeBoxOpacity = 10; RangeBoxWidth = 1;
                 DrawTradeLevels = true; TradeLineWidth = 1;
 
@@ -513,12 +514,23 @@ namespace NinjaTrader.NinjaScript.Strategies
             // ---- Runner to breakeven once target 1 is reached
             //      (target 1 has filled: a trade closed while the runner is still open. Checking the fill,
             //      not the bar's high/low, ignores prices from before a limit entry filled)
+            //      Breakeven + N points locks in a small profit, so a runner that comes back is a win
             if (split && !beDone && Position.MarketPosition != MarketPosition.Flat && SystemPerformance.AllTrades.Count > beTrades)
             {
-                SetStopLoss(runnerTag, CalculationMode.Price, Position.AveragePrice, false);
+                bool lng = Position.MarketPosition == MarketPosition.Long;
+                double avg = Position.AveragePrice;
+                double bePx = Instrument.MasterInstrument.RoundToTickSize(avg + (lng ? 1 : -1) * BreakevenPlusPoints);
+                if (lng ? Close[0] <= bePx + TickSize : Close[0] >= bePx - TickSize)
+                    bePx = avg;                                          // price already at the lock-in level: plain breakeven
+                if (lng ? Close[0] <= avg : Close[0] >= avg)
+                {
+                    if (lng) ExitLong("BE exit", runnerTag); else ExitShort("BE exit", runnerTag);   // back through the entry: close it
+                }
+                else
+                    SetStopLoss(runnerTag, CalculationMode.Price, bePx, false);
                 beDone = true;
                 lnBeBar = CurrentBar;
-                lnBePrice = Position.AveragePrice;
+                lnBePrice = bePx;
             }
 
             // ---- Close all positions at the module's close-out time (New York 11:30, Asia 00:00);
@@ -776,6 +788,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty][Range(0, double.MaxValue)]
         [Display(Name = "Daily profit target $ - no new trades that day (0 = off)", Order = 11, GroupName = "4. Risk and filters")]
         public double DailyProfitTarget { get; set; }
+
+        [NinjaScriptProperty][Range(0, double.MaxValue)]
+        [Display(Name = "Runner stop after target 1: breakeven + points", Order = 12, GroupName = "4. Risk and filters")]
+        public double BreakevenPlusPoints { get; set; }
 
         // 5. Visuals
         [NinjaScriptProperty]

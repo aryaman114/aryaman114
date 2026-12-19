@@ -10,7 +10,7 @@ An intraday bot for **Micro Gold futures (MGC)** on **prop-firm accounts**, run 
 | Setup | First 15-min close at least 0.5 points outside the opening range, on the correct side of VWAP, with a **strong close** (top 40% of the candle for a buy, bottom 40% for a sell), **with the 5-day trend** (buy only above the close of 5 trading days ago, sell only below it). **New York:** 08:30–09:00 range. **Asia:** 20:00–20:30 range |
 | Entry | **New York:** limit order at the range high (buy) or range low (sell) after the breakout, cancelled if not filled by 10:00. **Asia:** at market on the breakout close. Each module's entry type is a setting |
 | Stop | Opening-range midpoint. The session is skipped if the stop is more than 12 points from the entry |
-| Targets | **1 contract off at +10 points, the other at +20 points** (New York and Asia); the runner's stop moves to breakeven once target 1 fills |
+| Targets | **1 contract off at +10 points, the other at +20 points** (New York and Asia); once target 1 fills, the runner's stop moves to **entry + 1 point** |
 | Size | **2 contracts every trade**. The stop is at most 12 points, so a trade loses at most $240. Sizing from a dollar risk is a setting |
 | Limits | At most 1 New York + 1 Asia trade per trading day, one position at a time. **All New York positions closed at 11:30**, Asia positions at **00:00** (New York time). Optional daily loss limit and daily profit target |
 
@@ -31,7 +31,7 @@ The bot draws each session as a labelled box with its start and end time, for ex
 
 **Trade lines:** every trade is marked on the chart from the breakout candle until it closes, each line labelled with its price:
 - **ENTRY** (grey): `BUY LIMIT` / `SELL LIMIT` while the order waits, then `BUY` / `SELL` at the fill price, or `(cancelled)` if it never fills.
-- **SL** (red, dashed): the stop. Once target 1 fills it ends, and an orange dashed **SL BE** line continues at the entry price.
+- **SL** (red, dashed): the stop. Once target 1 fills it ends, and an orange dashed **SL BE** line continues at entry + 1 point.
 - **TP1** and **TP2** (green): the targets.
 
 The status panel (top right) shows the session times, both ranges, VWAP, the trend and today's decision, and warns if the chart isn't 15-minute.
@@ -83,7 +83,7 @@ The ranges start on 15-minute boundaries so that each one is exactly two candles
 
 - **Stop:** the opening-range midpoint.
 - **Target 1:** +10 points, for 1 contract.
-- **Target 2:** +20 points, for the other. Once target 1 has filled, this runner's stop moves to breakeven.
+- **Target 2:** +20 points, for the other. Once target 1 has filled, this runner's stop moves to **entry + 1 point**, so a runner that comes back still closes with a small profit (setting *Runner stop after target 1: breakeven + points*, 1).
 - **Contracts:** **2 per trade**. (Setting *Fixed contracts* = 0 sizes from a dollar risk instead: floor($200 ÷ (stop points × $10)), max 10.)
 - **Targets and breakeven** are measured from the entry: the range edge in New York, the breakout close in Asia.
 - **Time exit:** New York positions still open are closed at **11:30**, and Asia positions at **00:00** (New York time). Both times are settings. New York entries stop at 10:00.
@@ -92,7 +92,7 @@ The ranges start on 15-minute boundaries so that each one is exactly two candles
 | Outcome (2 contracts) | Result |
 |---|---|
 | T1 + T2 | +$300 |
-| T1, then the runner at breakeven | +$100 |
+| T1, then the runner at entry + 1 point | +$110 |
 | Stop at 4 / 6 / 8 / 10 / 12 points | −$80 / −$120 / −$160 / −$200 / −$240 |
 
 (Before commission and slippage.)
@@ -111,11 +111,31 @@ The NinjaScript bot was run through this data, and its New York module matches `
 
 | Module | Trades | Wins | Losses | Net |
 |---|---|---|---|---|
-| New York | 3 | 3 | 0 | +$693 |
+| New York | 3 | 3 | 0 | +$703 |
 | Asia | 5 | 3 | 2 | +$535 |
-| **Total** | **8** | **6** | **2** | **+$1,228** (profit factor 10.3, worst drop −$132) |
+| **Total** | **8** | **6** | **2** | **+$1,238** (profit factor 10.4, worst drop −$132) |
 
-All 4 weeks were positive; 6 of the 8 trading days with a trade were positive (worst day −$94, best day +$298, 24% of the total). NinjaTrader's *percent profitable* counts each half of a trade separately: **11 of 16 = 69%** here.
+All 4 weeks were positive; 6 of the 8 trading days with a trade were positive (worst day −$94, best day +$298, 24% of the total). NinjaTrader's *percent profitable* counts each contract separately: **12 of 16 = 75%** here.
+
+### Percent profitable (v3.28)
+
+NinjaTrader's *percent profitable* counts each contract as its own trade, and a $1-per-contract commission turns an exit at exactly the entry price into a −$1 "loss". On the January 15-minute data the 5 losing contracts in v3.27 were:
+- **4 from two Asia trades** (Thu 08 and Mon 12 Jan) that reached neither a target nor the stop and closed slightly down at 00:00.
+- **1 runner** stopped at exact breakeven after target 1 (−$2 for that contract).
+
+Moving the runner's stop to **entry + 1 point** instead of exact breakeven turns that scratch into a small win (+$8):
+
+| Change (15-minute) | % profitable | Net |
+|---|---|---|
+| v3.27 (exact breakeven) | 69% (11 of 16) | +$1,228 |
+| **Breakeven + 1 point (default)** | **75% (12 of 16)** | **+$1,238** |
+| Breakeven + 0.5 / + 2 points | 75% | +$1,233 / +$1,248 |
+| Breakeven + 5 points | 69% | +$1,040 |
+| One target: both contracts at +10 | 75% (6 of 8) | +$1,044 |
+| New York positions closed at 10:00 | 75% | +$1,160 |
+| Target 1 at +8 / +12 | 69% | +$1,108 / +$1,293 |
+
++1 point is the smallest lock-in that covers commission and slippage; a bigger one sits closer to price and stops more runners out before +20. Any further filter would be tuned to the last two losing trades, so it isn't added: test on more months first (section 6).
 
 ### 15-minute compared with 5-minute (same rules)
 
@@ -123,6 +143,8 @@ All 4 weeks were positive; 6 of the 8 trading days with a trade were positive (w
 |---|---|---|---|---|---|---|
 | 5-minute (v3.26, New York range 08:20–08:50) | 11 | 9 | 2 | 73% | +$1,857 | −$149 |
 | **15-minute (v3.27, New York range 08:30–09:00)** | **8** | **6** | **2** | **69%** | **+$1,228** | **−$132** |
+
+(Both rows use exact breakeven for the runner; v3.28's entry + 1 point adds $10 on 15-minute.)
 
 On 15-minute candles the bot traded less in January:
 - **Bigger breakout candles:** an Asia market entry is taken at the close of a 15-minute candle, which is usually further from the range midpoint, so more stops came out wider than 12 points (Asia Jan 1, Jan 5 and Jan 6; New York Jan 20 was skipped for the same reason).
@@ -158,7 +180,7 @@ On 15-minute candles the bot traded less in January:
 | Fri 02 Jan | SELL limit 4373.5 | 2 | T1 + T2 | +$298 |
 | Tue 06 Jan | BUY limit 4478.6 | 2 | T1 + T2 | +$298 |
 | Tue 13 Jan | BUY limit 4629.4 | – | cancelled at 10:00 (not filled) | – |
-| Fri 16 Jan | BUY limit 4607.0 | 2 | T1 + breakeven | +$97 |
+| Fri 16 Jan | BUY limit 4607.0 | 2 | T1 + runner at entry + 1 | +$107 |
 | Thu 22 Jan | BUY limit 4830.8 | – | cancelled at 10:00 (not filled) | – |
 
 Skipped: Mon 05 Jan (Monday); Fri 09 and Tue 20 Jan (stop wider than 12 points). Thu 15 Jan broke out on the 09:45 candle, too late for a limit before 10:00.
