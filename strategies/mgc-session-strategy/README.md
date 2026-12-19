@@ -141,7 +141,7 @@ With the earlier defaults (limit entry in both sessions, target 1 at +15), only 
 - **Target 1 at +10:** several trades went 10–14 points in profit and then reversed or ran out of time before +15. Now they bank half. New York won 5 of 6.
 - **New York keeps the limit:** its breakouts came back to the range edge, and the better price helped (+$724.50 with the limit, +$437 at market).
 - **Close-out time:** with these targets every New York trade had finished by 10:00, so closing at 11:30 or 10:00 gave the same result.
-- **0.5-point breakout rule:** removing it drops the result to +$670.50.
+- **0.5-point breakout rule:** removing it drops the v3.23 result to +$670.50 (+$1,204.50 with the strong-close filter on).
 
 ### Strong-close filter (v3.24): only the higher-probability breakouts
 
