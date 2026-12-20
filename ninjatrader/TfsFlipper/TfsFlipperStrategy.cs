@@ -21,22 +21,24 @@
 //              (nothing fills before 10:10). If price reaches the entry before 10:10, that entry
 //              is not taken late: wait for a new entry model. No entry model within 20 bars of
 //              the MSS -> that side is done for the day.
-//    Exit    : stop = the sweep low (buy) / sweep high (sell) if it is within 100 points of the
-//              entry, otherwise 100 points from the entry; target = 100 points. Flat at 11:59.
+//    Exit    : stop = 5 points beyond the sweep low (buy) / sweep high (sell), at least 40 and at
+//              most 100 points from the entry ("Stop buffer", "Min stop", "Max stop"); every
+//              scenario below uses the same stop rule with its own high / low. Target = 100
+//              points. Flat at 11:59.
 //    Continuation ("Trade continuation", on): a 1-minute candle closes above the pre-10:00 high
 //              (buy) / below the pre-10:00 low (sell) from 10:00 and the break holds (a close back
 //              inside cancels it). After a pullback, the next TFS entry model in the break direction
-//              gives the limit order; stop = the pullback low / high since the break (max 100
-//              points), target 100 points. Same order window and rules as the reversal.
+//              gives the limit order; stop beyond the pullback low / high since the break (5 points,
+//              40-100 points from the entry), target 100 points. Same window and rules as the reversal.
 //    No sweep("Trade a firm MSS without a sweep", on): from 10:00 a side follows the range high
 //              (sell) / low (buy) while the pre-10:00 level is not swept; a 1-minute MSS whose move
-//              from that high / low leaves an FVG (firm MSS), then a TFS entry model; stop = that
-//              high / low (max 100 points), target 100 points. Once the level is swept, the sweep
+//              from that high / low leaves an FVG (firm MSS), then a TFS entry model; stop beyond
+//              that high / low (5 points, 40-100 points), target 100 points. Once the level is swept, the sweep
 //              setup takes over and this side is done.
 //    Flip    ("Flip after a reversal stop", on): when a reversal trade hits its stop (before
 //              11:00), the second entry is the opposite direction: from the stop-out candle it
 //              follows the low (flip buy) / high (flip sell), then needs its own 1-minute MSS and
-//              entry model; stop = that low / high (max 100 points), target 100 points. The
+//              entry model; stop beyond that low / high (5 points, 40-100 points), target 100. The
 //              stopped side does not trade again in its own direction that day.
 //    Rules   : max 2 trades a day (all scenarios together). After a trade closes (not a
 //              reversal stop), a reversal side waits for a new range high / low (a new sweep), a
@@ -264,7 +266,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 Description = "Setup C (10:00-12:00): reversal after a sweep of the pre-10:00 high / low (1-minute MSS), continuation "
                             + "after a break that holds, a firm MSS without a sweep, and a flip after a reversal stop, with the two TFS entry models (Inversion + CISD, CISD + Breaker). "
-                            + "Stop = sweep / pullback extreme max 100 pts, target 100 pts, flat 11:59.";
+                            + "Stop 5 pts beyond the sweep / pullback extreme, 40-100 pts from the entry, target 100 pts, flat 11:59.";
                 Name = "TfsFlipperStrategy";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -297,7 +299,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 FlattenTime = 1159;
                 TargetPoints = 100;
                 MaxStopPoints = 100;
-                StopBufferTicks = 0;
+                MinStopPoints = 40;
+                StopBufferPoints = 5;
                 Contracts = 1;
                 SwingStrength = 2;
                 EntrySearchBars = 20;
@@ -668,11 +671,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             ModelState m = s.M;
             int sgn = s.Dir;
             double entry = Instrument.MasterInstrument.RoundToTickSize(m.Edge);
-            double swingStop = s.Ext - sgn * StopBufferTicks * TickSize;
-            double risk = (entry - swingStop) * sgn;
-            if (risk <= 0)
+            if ((entry - s.Ext) * sgn <= 0)
                 return false;   // no room between the zone and the extreme
-            double stop = risk > MaxStopPoints ? entry - sgn * MaxStopPoints : swingStop;
+            // stop: "Stop buffer" beyond the high (sell) / low (buy), at least "Min stop" and at most "Max stop" from the entry
+            double swingStop = s.Ext - sgn * StopBufferPoints;
+            double risk = (entry - swingStop) * sgn;
+            double dist = Math.Min(MaxStopPoints, Math.Max(MinStopPoints, risk));
+            double stop = entry - sgn * dist;
             double ticks = stop / TickSize;
             stop = (sgn > 0 ? Math.Floor(ticks + 1e-9) : Math.Ceiling(ticks - 1e-9)) * TickSize;
             s.Entry = entry;
@@ -695,7 +700,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         /// <summary>Continuation: a 1-minute candle closes beyond the pre-10:00 high (buy) / low (sell) from 10:00 and the
         /// break holds (no close back inside). After a pullback, the next TFS entry model in the break direction gives
-        /// the limit order; the stop is the pullback extreme (lowest low / highest high since the break), max 100 points.</summary>
+        /// the limit order; the stop is beyond the pullback extreme (lowest low / highest high since the break), 40-100 points.</summary>
         private void StepCont(Side s, int startMin, int closeMin)
         {
             if (s.State == IT || s.State == DN)
@@ -1446,15 +1451,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int PreRangeEnd { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Trade continuation (break and hold)", Description = "Also trade with a break: a candle closes beyond the pre-10:00 high (buy) / low (sell) and holds; entry on the next TFS entry model after a pullback, stop at the pullback extreme (max stop points).", Order = 6, GroupName = "1. Setup C")]
+        [Display(Name = "Trade continuation (break and hold)", Description = "Also trade with a break: a candle closes beyond the pre-10:00 high (buy) / low (sell) and holds; entry on the next TFS entry model after a pullback, stop beyond the pullback extreme (min / max stop points).", Order = 6, GroupName = "1. Setup C")]
         public bool TradeContinuation { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Flip after a reversal stop", Description = "When a reversal trade hits its stop, the second entry is the opposite direction: its own 1-minute MSS and entry model, stop at the low / high made after the stop-out (max stop points).", Order = 7, GroupName = "1. Setup C")]
+        [Display(Name = "Flip after a reversal stop", Description = "When a reversal trade hits its stop, the second entry is the opposite direction: its own 1-minute MSS and entry model, stop beyond the low / high made after the stop-out (min / max stop points).", Order = 7, GroupName = "1. Setup C")]
         public bool FlipAfterStop { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Trade a firm MSS without a sweep", Description = "Also trade when the pre-10:00 level is not swept: from 10:00 follow the range high (sell) / low (buy); a 1-minute MSS whose move leaves an FVG, then a TFS entry model; stop = that high / low (max stop points). Ends once the level is swept. Needs Require sweep on.", Order = 8, GroupName = "1. Setup C")]
+        [Display(Name = "Trade a firm MSS without a sweep", Description = "Also trade when the pre-10:00 level is not swept: from 10:00 follow the range high (sell) / low (buy); a 1-minute MSS whose move leaves an FVG, then a TFS entry model; stop beyond that high / low (min / max stop points). Ends once the level is swept. Needs Require sweep on.", Order = 8, GroupName = "1. Setup C")]
         public bool TradeNoSweepMss { get; set; }
 
         [NinjaScriptProperty]
@@ -1479,36 +1484,41 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(1, 10000)]
-        [Display(Name = "Max stop (points)", Description = "Stop = sweep extreme, but never more than this from the entry.", Order = 13, GroupName = "1. Setup C")]
+        [Display(Name = "Max stop (points)", Description = "The stop is never more than this from the entry.", Order = 13, GroupName = "1. Setup C")]
         public double MaxStopPoints { get; set; }
 
         [NinjaScriptProperty]
+        [Range(0, 10000)]
+        [Display(Name = "Min stop (points)", Description = "The stop is never closer than this to the entry: a tighter structural stop is widened to it.", Order = 14, GroupName = "1. Setup C")]
+        public double MinStopPoints { get; set; }
+
+        [NinjaScriptProperty]
         [Range(0, 1000)]
-        [Display(Name = "Stop buffer (ticks)", Order = 14, GroupName = "1. Setup C")]
-        public int StopBufferTicks { get; set; }
+        [Display(Name = "Stop buffer (points)", Description = "The stop sits this far beyond the sweep / pullback / flip high (sell) or low (buy).", Order = 15, GroupName = "1. Setup C")]
+        public double StopBufferPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Contracts", Order = 15, GroupName = "1. Setup C")]
+        [Display(Name = "Contracts", Order = 16, GroupName = "1. Setup C")]
         public int Contracts { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "Swing strength (candles each side)", Order = 16, GroupName = "1. Setup C")]
+        [Display(Name = "Swing strength (candles each side)", Order = 17, GroupName = "1. Setup C")]
         public int SwingStrength { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 500)]
-        [Display(Name = "Bars to find an entry model after the MSS", Order = 17, GroupName = "1. Setup C")]
+        [Display(Name = "Bars to find an entry model after the MSS", Order = 18, GroupName = "1. Setup C")]
         public int EntrySearchBars { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Cancel order if target hit before fill", Order = 18, GroupName = "1. Setup C")]
+        [Display(Name = "Cancel order if target hit before fill", Order = 19, GroupName = "1. Setup C")]
         public bool CancelIfTargetFirst { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 20)]
-        [Display(Name = "Max trades per day", Order = 19, GroupName = "1. Setup C")]
+        [Display(Name = "Max trades per day", Order = 20, GroupName = "1. Setup C")]
         public int MaxTradesPerDay { get; set; }
 
         // ---------- Entry models ----------
