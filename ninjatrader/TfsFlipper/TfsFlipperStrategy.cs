@@ -39,7 +39,8 @@
 //              again. One direction at a time; an order is cancelled if price reaches its target
 //              before it fills, and not sent if price is already through its stop.
 //
-//  Chart  : draws the range, the pre-10:00 high / low (dashed), each side's sweep or break, the MSS,
+//  Chart  : draws the range, the pre-10:00 high / low (solid 1-pixel lines from 7:00 to 10:00),
+//           each side's sweep or break, the MSS,
 //           the CISD and IFVG / breaker, the entry,
 //           stop and target (solid 1-pixel lines, price written on the line, no box, 80% opacity,
 //           "hit" when hit),
@@ -230,6 +231,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double cHi, cLo;
         private double pHi, pLo;              // pre-10:00 (7:00-10:00) high / low: the liquidity to sweep
         private int pHiBar = -1, pLoBar = -1;
+        private int preStartBar = -1, preEndBar = -1;   // first / last candle of the 7:00-10:00 range
         private DateTime curDate = DateTime.MinValue;
         private int tradesToday;
         private Side working;                 // side whose entry order is working
@@ -355,6 +357,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             // pre-10:00 range (7:00-10:00): its high / low is the liquidity the sweep must take
             if (startMin >= Hm(PreRangeStart) && startMin < Hm(PreRangeEnd))
             {
+                if (preStartBar < 0) preStartBar = CurrentBar;
+                preEndBar = CurrentBar;
                 if (High[0] > pHi) { pHi = High[0]; pHiBar = CurrentBar; }
                 if (Low[0] < pLo) { pLo = Low[0]; pLoBar = CurrentBar; }
             }
@@ -426,6 +430,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             pLo = double.MaxValue;
             pHiBar = -1;
             pLoBar = -1;
+            preStartBar = -1;
+            preEndBar = -1;
             tradesToday = 0;
             flipPending = null;
             foreach (Side s in sides)
@@ -935,8 +941,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Draw.Rectangle(this, k, false, a, cHi, 0, cLo, Brushes.Transparent, Brushes.Gray, 8);
             }
 
-            // pre-10:00 high / low: the liquidity each side must sweep (dashed, from the candle that made it)
-            if (RequirePreSweep && startMin >= Hm(PreRangeStart) && startMin < Hm(RangeEnd))
+            // pre-10:00 high / low: solid 1-pixel lines from 7:00 to 10:00 (labels say "swept" once taken, until 12:00)
+            if ((RequirePreSweep || TradeContinuation) && startMin >= Hm(PreRangeStart) && startMin < Hm(RangeEnd))
             {
                 DrawPreLevel(-1, pHiBar, pHi);
                 DrawPreLevel(1, pLoBar, pLo);
@@ -973,7 +979,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             string k = "tfsC_" + dayKey + (dir < 0 ? "_preH" : "_preL");
             Brush c = dir < 0 ? Brushes.Orange : Brushes.DodgerBlue;
             bool swept = rangeStartBar >= 0 && (dir < 0 ? cHi > level : cLo < level);
-            Draw.Line(this, k, false, Ago(bar), level, 0, level, c, DashStyleHelper.Dash, 1);
+            Draw.Line(this, k, false, Ago(preStartBar), level, Ago(preEndBar), level, c, DashStyleHelper.Solid, 1);
             DrawLabel(k + "T", "Pre-" + HhmmText(PreRangeEnd) + (dir < 0 ? " high " : " low ") + Px(level) + (swept ? "  swept" : ""),
                       Ago(bar), level, dir < 0 ? 1 : -1, c);
         }

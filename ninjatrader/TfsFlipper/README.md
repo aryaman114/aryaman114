@@ -19,7 +19,7 @@ Everything else from the earlier versions (order flow, sweep window, dealing ran
 
 ![Setup C entry](setup-c-entry.png)
 
-*A sell (top) and a buy (bottom) from the test data (made-up prices): price trades beyond the pre-10:00 high / low (dashed line), the liquidity sweep; a 1-minute candle closes through the last swing (MSS, aqua line); Inversion + CISD (sell, gold IFVG box) and CISD + Breaker (buy, grey box) give the limit order at the zone edge; the stop sits at the sweep high / low (within 100 points), and the 100-point target is hit.*
+*A sell (top) and a buy (bottom) from the test data (made-up prices): price trades beyond the pre-10:00 high / low (solid line, 7:00–10:00), the liquidity sweep; a 1-minute candle closes through the last swing (MSS, aqua line); Inversion + CISD (sell, gold IFVG box) and CISD + Breaker (buy, grey box) give the limit order at the zone edge; the stop sits at the sweep high / low (within 100 points), and the 100-point target is hit.*
 
 ### Continuation (break and hold)
 
@@ -70,7 +70,7 @@ With **Show drawings** on, the strategy draws each step as it happens:
 
 | Drawing | What it shows |
 |---|---|
-| Orange / blue dashed line, *Pre-10:00 high / low price* | The 7:00–10:00 high and low (the liquidity), from the candle that made it; the label adds *swept* once price trades beyond it |
+| Orange / blue **solid 1-pixel line from 7:00 to 10:00**, *Pre-10:00 high / low price* | The 7:00–10:00 high and low (the liquidity); the label sits at the candle that made it and adds *swept* once price trades beyond it |
 | Grey box | The 10:00–12:00 range, growing live |
 | Green dashed lines, *Orders from 10:10* / *No new orders* | The order window (10:10–11:00) |
 | Red dashed line, *Flat 11:59* | Flatten time |
@@ -90,7 +90,7 @@ Entry, stop and target are **solid 1-pixel lines** from the candle the order was
 
 ![Chart drawings](chart-drawings.png)
 
-*What the strategy draws on a sell that swept the pre-10:00 high and hit its target (test data, made-up prices). The status note shows the state at 10:30.*
+*What the strategy draws from 7:00 on a sell that swept the pre-10:00 high and hit its target (test data, made-up prices). The status note shows the state at 10:30.*
 
 ## Install
 
