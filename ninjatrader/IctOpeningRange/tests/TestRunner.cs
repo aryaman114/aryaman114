@@ -247,6 +247,7 @@ public static class TestRunner
             t.OrS = Min(a); t.OrE = Min(b); t.EnS = Min(c); t.EnE = Min(d); t.Flat = Min(e);
             m[code] = t;
         };
+        add("ASIA", s.AsiaRange, false, s.AsiaDirection, s.AsiaRangeStart, s.AsiaRangeEnd, s.AsiaOrdersFrom, s.AsiaOrdersUntil, s.AsiaFlatten);
         add("MOR", s.MidnightRange, false, s.MidnightDirection, s.MidnightRangeStart, s.MidnightRangeEnd, s.MidnightOrdersFrom, s.MidnightOrdersUntil, s.MidnightFlatten);
         add("LOR", s.LondonRange, false, s.LondonDirection, s.LondonRangeStart, s.LondonRangeEnd, s.LondonOrdersFrom, s.LondonOrdersUntil, s.LondonFlatten);
         add("NYKZ", s.KillZoneRange, gold, s.KillZoneDirection, s.KillZoneRangeStart, s.KillZoneRangeEnd, s.KillZoneOrdersFrom, s.KillZoneOrdersUntil, s.KillZoneFlatten);
@@ -354,12 +355,12 @@ public static class TestRunner
 
     static void AllOn(IctOpeningRangeStrategy x)
     {
-        x.MidnightRange = x.LondonRange = x.KillZoneRange = x.AmRange = x.PmRange = IctOrSwitch.On;
+        x.AsiaRange = x.MidnightRange = x.LondonRange = x.KillZoneRange = x.AmRange = x.PmRange = IctOrSwitch.On;
     }
 
     static void AllOff(IctOpeningRangeStrategy x)
     {
-        x.MidnightRange = x.LondonRange = x.KillZoneRange = x.AmRange = x.PmRange = IctOrSwitch.Off;
+        x.AsiaRange = x.MidnightRange = x.LondonRange = x.KillZoneRange = x.AmRange = x.PmRange = IctOrSwitch.Off;
     }
 
     public static int Main(string[] args)
@@ -374,9 +375,13 @@ public static class TestRunner
             variants.Add(new KeyValuePair<string, KeyValuePair<string, Action<IctOpeningRangeStrategy>>>(l, new KeyValuePair<string, Action<IctOpeningRangeStrategy>>(sym, a)));
         add("MNQ auto (AM)", "MNQ", null);
         add("MGC auto (NY kill zone)", "MGC", null);
-        add("MNQ all 5 ranges", "MNQ", x => { AllOn(x); x.StopAfterWin = false; x.MaxTradesPerDay = 5; });
-        add("MGC all 5 ranges", "MGC", x => { AllOn(x); x.StopAfterWin = false; x.MaxTradesPerDay = 5; });
-        add("MNQ all 5, defaults (2 a day, stop win)", "MNQ", AllOn);
+        add("MNQ all 6 ranges", "MNQ", x => { AllOn(x); x.StopAfterWin = false; x.MaxTradesPerDay = 5; });
+        add("MGC all 6 ranges", "MGC", x => { AllOn(x); x.StopAfterWin = false; x.MaxTradesPerDay = 5; });
+        add("MNQ all 6, defaults (2 a day, stop win)", "MNQ", AllOn);
+        add("MNQ Asia only", "MNQ", x => { AllOff(x); x.AsiaRange = IctOrSwitch.On; });
+        add("MGC Asia only", "MGC", x => { AllOff(x); x.AsiaRange = IctOrSwitch.On; });
+        add("MGC Asia sell only, changed: 19:00-19:30", "MGC", x => { AllOff(x); x.AsiaRange = IctOrSwitch.On; x.AsiaDirection = IctOrDirection.SellOnly;
+            x.AsiaRangeStart = 1900; x.AsiaRangeEnd = 1930; x.AsiaOrdersFrom = 1930; x.AsiaOrdersUntil = 2130; x.AsiaFlatten = 2230; });
         add("MNQ midnight only", "MNQ", x => { AllOff(x); x.MidnightRange = IctOrSwitch.On; });
         add("MNQ London only", "MNQ", x => { AllOff(x); x.LondonRange = IctOrSwitch.On; });
         add("MNQ NY kill zone only", "MNQ", x => { AllOff(x); x.KillZoneRange = IctOrSwitch.On; });
@@ -385,8 +390,8 @@ public static class TestRunner
         add("MNQ all off", "MNQ", AllOff);
         add("MNQ AM buy only", "MNQ", x => x.AmDirection = IctOrDirection.BuyOnly);
         add("MNQ AM sell only", "MNQ", x => x.AmDirection = IctOrDirection.SellOnly);
-        add("MNQ all 5, mixed directions", "MNQ", x => { AllOn(x); x.StopAfterWin = false; x.MaxTradesPerDay = 4;
-            x.MidnightDirection = IctOrDirection.SellOnly; x.LondonDirection = IctOrDirection.BuyOnly; x.PmDirection = IctOrDirection.SellOnly; });
+        add("MNQ all 6, mixed directions", "MNQ", x => { AllOn(x); x.StopAfterWin = false; x.MaxTradesPerDay = 4;
+            x.AsiaDirection = IctOrDirection.BuyOnly; x.MidnightDirection = IctOrDirection.SellOnly; x.LondonDirection = IctOrDirection.BuyOnly; x.PmDirection = IctOrDirection.SellOnly; });
         add("MNQ AM changed: 9:30-9:45, 9:45-10:30", "MNQ", x => { x.AmRangeEnd = 945; x.AmOrdersFrom = 945; x.AmOrdersUntil = 1030; x.AmFlatten = 1100; });
         add("MGC kill zone changed: 8:00-8:30", "MGC", x => { x.KillZoneRangeStart = 800; x.KillZoneRangeEnd = 830; x.KillZoneOrdersFrom = 830;
             x.KillZoneOrdersUntil = 1000; x.KillZoneFlatten = 1100; });
@@ -406,7 +411,7 @@ public static class TestRunner
             for (int seed = 1; seed <= 3; seed++)
                 RunRandom(v.Key, v.Value.Key, seed * 7919 + v.Key.Length, 8, v.Value.Value, tot);
             if (v.Key == "MNQ all off" && tot.Trades != 0) Fail("all ranges off but " + tot.Trades + " trades");
-            if (tot.ByRange.Count > 1 || v.Key.Contains("all 5"))
+            if (tot.ByRange.Count > 1 || v.Key.Contains("all 6"))
                 Console.WriteLine("    trades by range: " + string.Join(", ", tot.ByRange.Select(kv => kv.Key + " " + kv.Value).ToArray()));
         }
 

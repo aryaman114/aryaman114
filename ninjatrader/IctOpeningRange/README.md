@@ -1,6 +1,6 @@
 # IctOpeningRangeStrategy: NinjaTrader 8 strategy
 
-The **ICT opening range** model turned into fixed rules, for **MNQ** and **MGC** on prop firm accounts. It covers **all five opening ranges**. Each range can be **switched on or off**, its **times changed**, and it trades **buys and sells** (or buy only / sell only). It runs on a **1-minute** chart. All times are New York time; the strategy converts bar times itself, so your PC time zone does not matter.
+The **ICT opening range** model turned into fixed rules, for **MNQ** and **MGC** on prop firm accounts. It covers **six opening ranges**: the guide's five plus **Asia**. Each range can be **switched on or off**, its **times changed**, and it trades **buys and sells** (or buy only / sell only). It runs on a **1-minute** chart. All times are New York time; the strategy converts bar times itself, so your PC time zone does not matter.
 
 The rules come from the *Master ICT Opening Ranges* guide (the five 30-minute opening ranges, the raid → MSS → first FVG framework, standard deviation targets and its list of what invalidates a setup), rewritten as exact rules a bot can follow.
 
@@ -10,10 +10,11 @@ An opening range is a 30-minute window. The algorithm uses it to set the session
 
 So the bot does not buy the first break of the range high. It waits for that break to **fail**: the raid takes the liquidity, price shifts structure the other way with displacement, and the bot enters on the retrace into the fair value gap, aiming at the range's standard deviation projections. A raid of the **high** gives a **sell**, a raid of the **low** gives a **buy**: every range watches both sides at once.
 
-## The five ranges
+## The six ranges
 
 | Range | Range | Orders | Flat by | Auto | From the guide |
 |---|---|---|---|---|---|
+| **Asia** | 20:00–20:30 (the evening before) | 20:30–22:00 | 23:00 | off | Not one of the guide's five ranges (it only uses the Asia kill zone low as a target). Added with ICT's usual Asia timing: the 20:00 open and the 20:00–22:00 Asia kill zone. Change the times if you use a different Asia window. |
 | **Midnight** | 00:00–00:30 | 03:00–05:00 | 06:00 | off | Sets the day's blueprint; London trades off it, mostly after 3 AM |
 | **London** | 01:30–02:00 | 02:00–04:00 | 05:00 | off | First real move of the day; 3:30 AM is the sweet spot |
 | **NY kill zone** | 07:00–07:30 | 07:30–09:30 | 10:30 | **on for MGC / GC** | The one range that covers every market, metals included |
@@ -28,13 +29,13 @@ For **every** range you can set:
 
 The ranges work on their own, at the same time if their windows overlap. They **share** the risk rules: **one position at a time**, **max trades a day**, **stop after a win** and the **daily loss limit** count all ranges together. Each range's trades carry its own name (**ICT AM Long**, **ICT LOR Short**, …), so the Strategy Analyzer's trade list shows which range made or lost money.
 
-The trading day starts at **18:00 New York** (the CME open), as at most prop firms, so the daily P&L and trade count reset there.
+The trading day starts at **18:00 New York** (the CME open), as at most prop firms, so the daily P&L and trade count reset there. **Asia is the first range of the trading day**: an Asia trade on Sunday evening counts toward Monday's trades and Monday's $400 limit. The *midnight open* bias filter does nothing for Asia trades (the midnight open comes later).
 
 ## How it trades
 
 | Step | Rule |
 |---|---|
-| 1. Range | Marks the 30-minute range: **open, high, low, CE (midpoint), quadrants**, the **1st presented FVG** and the **standard deviation projections** (±0.5 to ±2.5 range sizes beyond the high / low). A range smaller or larger than the limits means no trades from that range that day (choppy or wild). Auto limits: MNQ 15–250 points (Midnight and London 6–150), MGC 2–40 (Midnight and London 1–30). |
+| 1. Range | Marks the 30-minute range: **open, high, low, CE (midpoint), quadrants**, the **1st presented FVG** and the **standard deviation projections** (±0.5 to ±2.5 range sizes beyond the high / low). A range smaller or larger than the limits means no trades from that range that day (choppy or wild). Auto limits: MNQ 15–250 points (Asia, Midnight and London 6–150), MGC 2–40 (Asia, Midnight and London 1–30). |
 | 2. Raid | Price must **take liquidity** first. While the range forms: the **high / low of the hour before the range**. After the range: the **range high / low** (a false breakout / turtle soup). Taking a **high** sets up a **sell**, taking a **low** sets up a **buy**. The highest high (lowest low) after the raid is the **raid extreme**. |
 | 3. MSS | A candle **closes** through the last swing that formed before the raid extreme (below a swing low for a sell, above a swing high for a buy). A swing is a candle whose high (low) is beyond the 2 candles on each side. No MSS within 30 bars → reset. |
 | 4. Displacement FVG | A **fair value gap in the trade direction** made by a **displacement candle** (body ≥ 1.5 × the average body of the last 20 candles), formed after the raid extreme, found by 3 bars after the MSS. No such FVG → reset (*no displacement / weak FVG*). |
@@ -64,7 +65,7 @@ The trading day starts at **18:00 New York** (the CME open), as at most prop fir
 
 MNQ is $2 a point, MGC $10 a point. Example: an MNQ stop of 19 points costs (19 + 0.25) × $2 + $1 = $39.50 a contract, so $200 buys **5 contracts** ($197.50 at risk).
 
-With several ranges on, **max 2 trades a day** and **stop after a win** mean the first ranges of the day (Midnight, London) often use up the day before the AM range opens. Raise *Max trades per day* or turn *Stop after a win* off if you want every range to get its chance. The $400 daily limit always stays.
+With several ranges on, **max 2 trades a day** and **stop after a win** mean the first ranges of the day (Asia, Midnight, London) often use up the day before the AM range opens. Raise *Max trades per day* or turn *Stop after a win* off if you want every range to get its chance. The $400 daily limit always stays.
 
 **Not tracked by the bot:** your firm's **trailing drawdown** and contract limits. Keep "Max contracts" at or below your firm's limit and watch the trailing drawdown yourself. The daily limit counts only this strategy's trades: running it on MNQ and MGC at the same time gives **each** its own $400.
 
@@ -76,7 +77,7 @@ With several ranges on, **max 2 trades a day** and **stop after a win** mean the
 
 ## On the chart
 
-Every label starts with the range's short name: **MOR** (Midnight), **LOR** (London), **NYKZ**, **AM**, **PM**.
+Every label starts with the range's short name: **ASIA**, **MOR** (Midnight), **LOR** (London), **NYKZ**, **AM**, **PM**.
 
 | Drawing | What it shows |
 |---|---|
@@ -99,27 +100,29 @@ Attempts that never became a trade are removed; each trade's drawings stay.
 
 1. Copy `IctOpeningRangeStrategy.cs` to `Documents\NinjaTrader 8\bin\Custom\Strategies\`.
 2. In NinjaTrader: **New → NinjaScript Editor**, open the file, press **F5** to compile. (If an older version is there, replace it; old saved settings of this strategy will not carry over.)
-3. Open a **1-minute** chart: **MNQ** with the *CME US Index Futures ETH* trading hours, or **MGC** with the *CME Metals ETH* (or *Nymex Metals*) trading hours. Use ETH (24-hour) hours: the Midnight and London ranges, the midnight open and the hour before each range need them.
-4. **Strategies → IctOpeningRangeStrategy**, set the ranges you want (groups 01–05), check the risk settings, choose the **Sim101** account, and enable it.
+3. Open a **1-minute** chart: **MNQ** with the *CME US Index Futures ETH* trading hours, or **MGC** with the *CME Metals ETH* (or *Nymex Metals*) trading hours. Use ETH (24-hour) hours: the Asia, Midnight and London ranges, the midnight open and the hour before each range need them.
+4. **Strategies → IctOpeningRangeStrategy**, set the ranges you want (groups 01–06), check the risk settings, choose the **Sim101** account, and enable it.
 
 ## Settings
 
 | Group | Setting | Default |
 |---|---|---|
-| 01. Midnight range | On / Off / Auto, direction | Auto (off), Both |
+| 01. Asia range | On / Off / Auto, direction | Auto (off), Both |
+| | Range, orders, flatten | 2000–2030, 2030–2200, 2300 |
+| 02. Midnight range | On / Off / Auto, direction | Auto (off), Both |
 | | Range, orders, flatten | 0000–0030, 0300–0500, 0600 |
-| 02. London range | On / Off / Auto, direction | Auto (off), Both |
+| 03. London range | On / Off / Auto, direction | Auto (off), Both |
 | | Range, orders, flatten | 0130–0200, 0200–0400, 0500 |
-| 03. NY kill zone range | On / Off / Auto, direction | Auto (on for MGC / GC), Both |
+| 04. NY kill zone range | On / Off / Auto, direction | Auto (on for MGC / GC), Both |
 | | Range, orders, flatten | 0700–0730, 0730–0930, 1030 |
-| 04. AM session range | On / Off / Auto, direction | Auto (on for MNQ / NQ), Both |
+| 05. AM session range | On / Off / Auto, direction | Auto (on for MNQ / NQ), Both |
 | | Range, orders, flatten | 0930–1000, 1000–1100, 1200 |
-| 05. PM session range | On / Off / Auto, direction | Auto (off), Both |
+| 06. PM session range | On / Off / Auto, direction | Auto (off), Both |
 | | Range, orders, flatten | 1330–1400, 1400–1510, 1550 |
-| 06. All ranges | Liquidity before the range (minutes) | 60 |
+| 07. All ranges | Liquidity before the range (minutes) | 60 |
 | | News times / blackout (minutes each side) | 0830,1000 / 2 |
 | | No-trade dates | (empty) |
-| 07. Setup | Min / max range size (points, 0 = auto) | 0 / 0 |
+| 08. Setup | Min / max range size (points, 0 = auto) | 0 / 0 |
 | | Swing strength | 2 |
 | | Swing for the MSS: max bars before the raid | 30 |
 | | Max bars from the raid to the MSS | 30 |
@@ -128,17 +131,17 @@ Attempts that never became a trade are removed; each trade's drawings stay.
 | | Bars after the MSS to find the FVG | 3 |
 | | Entry at | FVG edge (or FVG midpoint) |
 | | Bias filter | Off (or Midnight open) |
-| 08. Exits | Stop buffer / min stop (points, 0 = auto) | 0 / 0 |
+| 09. Exits | Stop buffer / min stop (points, 0 = auto) | 0 / 0 |
 | | Target | Standard deviation (or Fixed RR) |
 | | Min reward : risk / furthest SD / fixed RR | 2.0 / 2.5 / 2.0 |
 | | Stop to breakeven at R (0 = off) | 0 |
-| 09. Risk | Risk per trade ($, 0 = fixed contracts) | 200 |
+| 10. Risk | Risk per trade ($, 0 = fixed contracts) | 200 |
 | | Fixed contracts / max contracts | 1 / 10 |
 | | Daily loss limit / daily profit target ($, 0 = off) | 400 / 0 |
 | | Max trades per day (all ranges) | 2 |
 | | Stop for the day after a win | on |
 | | Commission per contract (round trip) / slippage (ticks), for sizing | 1.00 / 1 |
-| 10. Display | Print events, show drawings, show SD projections | on |
+| 11. Display | Print events, show drawings, show SD projections | on |
 
 With **Print events** on, the NinjaScript Output window shows every step, with the range's name: range, raid, MSS, FVG, order, fill, exit with P&L, and the reason anything was skipped.
 
@@ -159,7 +162,7 @@ Avoid over-tuning: settings that look perfect on one year usually fail on the ne
 NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API (`tests/NtStub.cs`), and a bar-by-bar test engine (`tests/TestRunner.cs`) ran it:
 
 * **the scripted day above**, checking the exact entry, stop, target, contracts, order time, fill and P&L;
-* **72 runs of 8 weeks of made-up 1-minute data** (MNQ and MGC): each range alone, all five together, all off, buy only, sell only, mixed directions, changed times and the other setting variants. Every order, fill and exit was checked: only from ranges that are on and in the allowed direction, inside that range's window and after its range, none in the news blackout, stop and target on the right side, target ≥ 2R, risk ≤ $200 and ≤ the $ left before the $400 limit, nothing after the loss limit or after a win, never two positions at once, at most the max trades a day, flat by the range's flatten time. All passed, and the default MNQ and MGC results are the same as before the five ranges were added. Deliberately broken versions (no news blackout, a sell-only range that still buys, Auto treated as On) were caught.
+* **81 runs of 8 weeks of made-up 1-minute data** (MNQ and MGC): each range alone (Asia included), all six together, all off, buy only, sell only, mixed directions, changed times and the other setting variants. Every order, fill and exit was checked: only from ranges that are on and in the allowed direction, inside that range's window and after its range, none in the news blackout, stop and target on the right side, target ≥ 2R, risk ≤ $200 and ≤ the $ left before the $400 limit, nothing after the loss limit or after a win, never two positions at once, at most the max trades a day, flat by the range's flatten time. All passed, and the default MNQ and MGC results are the same as before the extra ranges were added. Deliberately broken versions (no news blackout, a sell-only range that still buys, Auto treated as On) were caught.
 
 To rerun: install Mono, then from this folder
 `mcs -langversion:5 -r:System.Xml.dll -r:System.Core.dll -out:test.exe IctOpeningRangeStrategy.cs tests/NtStub.cs tests/TestRunner.cs && mono test.exe`

@@ -1,8 +1,9 @@
 // =====================================================================================
 //  IctOpeningRangeStrategy  -  NinjaTrader 8 strategy (MNQ / MGC, buys and sells)
 //
-//  The ICT opening range model, made mechanical, for all five opening ranges (New York time):
+//  The ICT opening range model, made mechanical, for six opening ranges (New York time):
 //
+//      Asia          20:00-20:30   orders 20:30-22:00   flat 23:00   (the evening before)
 //      Midnight      00:00-00:30   orders 03:00-05:00   flat 06:00
 //      London        01:30-02:00   orders 02:00-04:00   flat 05:00
 //      NY kill zone  07:00-07:30   orders 07:30-09:30   flat 10:30
@@ -218,7 +219,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "ICT opening ranges (Midnight, London, NY kill zone, AM, PM), each on / off with its own times: "
+                Description = "ICT opening ranges (Asia, Midnight, London, NY kill zone, AM, PM), each on / off with its own times: "
                             + "raid of liquidity, MSS, displacement FVG entry, standard deviation targets. Buys and sells. "
                             + "Prop-firm risk rules (risk per trade, daily loss limit, stop after a win).";
                 Name = "IctOpeningRangeStrategy";
@@ -239,7 +240,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BarsRequiredToTrade = 30;
                 IsInstantiatedOnEachOptimizationIteration = true;
 
-                // the five opening ranges
+                // the six opening ranges
+                AsiaRange = IctOrSwitch.Auto; AsiaDirection = IctOrDirection.Both;
+                AsiaRangeStart = 2000; AsiaRangeEnd = 2030; AsiaOrdersFrom = 2030; AsiaOrdersUntil = 2200; AsiaFlatten = 2300;
                 MidnightRange = IctOrSwitch.Auto; MidnightDirection = IctOrDirection.Both;
                 MidnightRangeStart = 0; MidnightRangeEnd = 30; MidnightOrdersFrom = 300; MidnightOrdersUntil = 500; MidnightFlatten = 600;
                 LondonRange = IctOrSwitch.Auto; LondonDirection = IctOrDirection.Both;
@@ -1249,6 +1252,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             sides.Clear();
             bySignal.Clear();
             bool gold = IsGold();
+            AddRange("ASIA", "Asia", AsiaRange, false, AsiaDirection,
+                     AsiaRangeStart, AsiaRangeEnd, AsiaOrdersFrom, AsiaOrdersUntil, AsiaFlatten, true);
             AddRange("MOR", "Midnight", MidnightRange, false, MidnightDirection,
                      MidnightRangeStart, MidnightRangeEnd, MidnightOrdersFrom, MidnightOrdersUntil, MidnightFlatten, true);
             AddRange("LOR", "London", LondonRange, false, LondonDirection,
@@ -1277,7 +1282,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 r.On = false;
             }
             bool gold = IsGold(), nq = IsNasdaq();
-            // auto range size limits: overnight ranges are quieter
+            // auto range size limits: overnight ranges (Asia, Midnight, London) are quieter
             double autoMin = gold ? (overnight ? 1.0 : 2.0) : nq ? (overnight ? 6 : 15) : 0;
             double autoMax = gold ? (overnight ? 30 : 40) : nq ? (overnight ? 150 : 250) : double.MaxValue;
             r.MinRange = MinRangePoints > 0 ? MinRangePoints : autoMin;
@@ -1381,349 +1386,383 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         #region Properties
 
-        // ---------- 01. Midnight range ----------
+        // ---------- 01. Asia range ----------
         [NinjaScriptProperty]
-        [Display(Name = "Midnight range", Description = "Auto = off. On / Off to choose.", Order = 1, GroupName = "01. Midnight range")]
+        [Display(Name = "Asia range", Description = "The evening before (the trading day starts at 18:00). Auto = off. On / Off to choose.", Order = 1, GroupName = "01. Asia range")]
+        public IctOrSwitch AsiaRange { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Direction", Order = 2, GroupName = "01. Asia range")]
+        public IctOrDirection AsiaDirection { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Range start (HHMM)", Order = 3, GroupName = "01. Asia range")]
+        public int AsiaRangeStart { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Range end", Order = 4, GroupName = "01. Asia range")]
+        public int AsiaRangeEnd { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Orders from", Order = 5, GroupName = "01. Asia range")]
+        public int AsiaOrdersFrom { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Orders until", Order = 6, GroupName = "01. Asia range")]
+        public int AsiaOrdersUntil { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Flatten time", Order = 7, GroupName = "01. Asia range")]
+        public int AsiaFlatten { get; set; }
+
+        // ---------- 02. Midnight range ----------
+        [NinjaScriptProperty]
+        [Display(Name = "Midnight range", Description = "Auto = off. On / Off to choose.", Order = 1, GroupName = "02. Midnight range")]
         public IctOrSwitch MidnightRange { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Direction", Order = 2, GroupName = "01. Midnight range")]
+        [Display(Name = "Direction", Order = 2, GroupName = "02. Midnight range")]
         public IctOrDirection MidnightDirection { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Range start (HHMM)", Order = 3, GroupName = "01. Midnight range")]
+        [Display(Name = "Range start (HHMM)", Order = 3, GroupName = "02. Midnight range")]
         public int MidnightRangeStart { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Range end", Order = 4, GroupName = "01. Midnight range")]
+        [Display(Name = "Range end", Order = 4, GroupName = "02. Midnight range")]
         public int MidnightRangeEnd { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Orders from", Order = 5, GroupName = "01. Midnight range")]
+        [Display(Name = "Orders from", Order = 5, GroupName = "02. Midnight range")]
         public int MidnightOrdersFrom { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Orders until", Order = 6, GroupName = "01. Midnight range")]
+        [Display(Name = "Orders until", Order = 6, GroupName = "02. Midnight range")]
         public int MidnightOrdersUntil { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Flatten time", Order = 7, GroupName = "01. Midnight range")]
+        [Display(Name = "Flatten time", Order = 7, GroupName = "02. Midnight range")]
         public int MidnightFlatten { get; set; }
 
-        // ---------- 02. London range ----------
+        // ---------- 03. London range ----------
         [NinjaScriptProperty]
-        [Display(Name = "London range", Description = "Auto = off. On / Off to choose.", Order = 1, GroupName = "02. London range")]
+        [Display(Name = "London range", Description = "Auto = off. On / Off to choose.", Order = 1, GroupName = "03. London range")]
         public IctOrSwitch LondonRange { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Direction", Order = 2, GroupName = "02. London range")]
+        [Display(Name = "Direction", Order = 2, GroupName = "03. London range")]
         public IctOrDirection LondonDirection { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Range start (HHMM)", Order = 3, GroupName = "02. London range")]
+        [Display(Name = "Range start (HHMM)", Order = 3, GroupName = "03. London range")]
         public int LondonRangeStart { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Range end", Order = 4, GroupName = "02. London range")]
+        [Display(Name = "Range end", Order = 4, GroupName = "03. London range")]
         public int LondonRangeEnd { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Orders from", Order = 5, GroupName = "02. London range")]
+        [Display(Name = "Orders from", Order = 5, GroupName = "03. London range")]
         public int LondonOrdersFrom { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Orders until", Order = 6, GroupName = "02. London range")]
+        [Display(Name = "Orders until", Order = 6, GroupName = "03. London range")]
         public int LondonOrdersUntil { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Flatten time", Order = 7, GroupName = "02. London range")]
+        [Display(Name = "Flatten time", Order = 7, GroupName = "03. London range")]
         public int LondonFlatten { get; set; }
 
-        // ---------- 03. NY kill zone range ----------
+        // ---------- 04. NY kill zone range ----------
         [NinjaScriptProperty]
-        [Display(Name = "NY kill zone range", Description = "Auto = on for MGC / GC, off otherwise.", Order = 1, GroupName = "03. NY kill zone range")]
+        [Display(Name = "NY kill zone range", Description = "Auto = on for MGC / GC, off otherwise.", Order = 1, GroupName = "04. NY kill zone range")]
         public IctOrSwitch KillZoneRange { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Direction", Order = 2, GroupName = "03. NY kill zone range")]
+        [Display(Name = "Direction", Order = 2, GroupName = "04. NY kill zone range")]
         public IctOrDirection KillZoneDirection { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Range start (HHMM)", Order = 3, GroupName = "03. NY kill zone range")]
+        [Display(Name = "Range start (HHMM)", Order = 3, GroupName = "04. NY kill zone range")]
         public int KillZoneRangeStart { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Range end", Order = 4, GroupName = "03. NY kill zone range")]
+        [Display(Name = "Range end", Order = 4, GroupName = "04. NY kill zone range")]
         public int KillZoneRangeEnd { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Orders from", Order = 5, GroupName = "03. NY kill zone range")]
+        [Display(Name = "Orders from", Order = 5, GroupName = "04. NY kill zone range")]
         public int KillZoneOrdersFrom { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Orders until", Order = 6, GroupName = "03. NY kill zone range")]
+        [Display(Name = "Orders until", Order = 6, GroupName = "04. NY kill zone range")]
         public int KillZoneOrdersUntil { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Flatten time", Order = 7, GroupName = "03. NY kill zone range")]
+        [Display(Name = "Flatten time", Order = 7, GroupName = "04. NY kill zone range")]
         public int KillZoneFlatten { get; set; }
 
-        // ---------- 04. AM session range ----------
+        // ---------- 05. AM session range ----------
         [NinjaScriptProperty]
-        [Display(Name = "AM session range", Description = "Auto = on for MNQ / NQ and other markets, off for MGC / GC.", Order = 1, GroupName = "04. AM session range")]
+        [Display(Name = "AM session range", Description = "Auto = on for MNQ / NQ and other markets, off for MGC / GC.", Order = 1, GroupName = "05. AM session range")]
         public IctOrSwitch AmRange { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Direction", Order = 2, GroupName = "04. AM session range")]
+        [Display(Name = "Direction", Order = 2, GroupName = "05. AM session range")]
         public IctOrDirection AmDirection { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Range start (HHMM)", Order = 3, GroupName = "04. AM session range")]
+        [Display(Name = "Range start (HHMM)", Order = 3, GroupName = "05. AM session range")]
         public int AmRangeStart { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Range end", Order = 4, GroupName = "04. AM session range")]
+        [Display(Name = "Range end", Order = 4, GroupName = "05. AM session range")]
         public int AmRangeEnd { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Orders from", Order = 5, GroupName = "04. AM session range")]
+        [Display(Name = "Orders from", Order = 5, GroupName = "05. AM session range")]
         public int AmOrdersFrom { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Orders until", Order = 6, GroupName = "04. AM session range")]
+        [Display(Name = "Orders until", Order = 6, GroupName = "05. AM session range")]
         public int AmOrdersUntil { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Flatten time", Order = 7, GroupName = "04. AM session range")]
+        [Display(Name = "Flatten time", Order = 7, GroupName = "05. AM session range")]
         public int AmFlatten { get; set; }
 
-        // ---------- 05. PM session range ----------
+        // ---------- 06. PM session range ----------
         [NinjaScriptProperty]
-        [Display(Name = "PM session range", Description = "Auto = off. On / Off to choose.", Order = 1, GroupName = "05. PM session range")]
+        [Display(Name = "PM session range", Description = "Auto = off. On / Off to choose.", Order = 1, GroupName = "06. PM session range")]
         public IctOrSwitch PmRange { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Direction", Order = 2, GroupName = "05. PM session range")]
+        [Display(Name = "Direction", Order = 2, GroupName = "06. PM session range")]
         public IctOrDirection PmDirection { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Range start (HHMM)", Order = 3, GroupName = "05. PM session range")]
+        [Display(Name = "Range start (HHMM)", Order = 3, GroupName = "06. PM session range")]
         public int PmRangeStart { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Range end", Order = 4, GroupName = "05. PM session range")]
+        [Display(Name = "Range end", Order = 4, GroupName = "06. PM session range")]
         public int PmRangeEnd { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Orders from", Order = 5, GroupName = "05. PM session range")]
+        [Display(Name = "Orders from", Order = 5, GroupName = "06. PM session range")]
         public int PmOrdersFrom { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Orders until", Order = 6, GroupName = "05. PM session range")]
+        [Display(Name = "Orders until", Order = 6, GroupName = "06. PM session range")]
         public int PmOrdersUntil { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Flatten time", Order = 7, GroupName = "05. PM session range")]
+        [Display(Name = "Flatten time", Order = 7, GroupName = "06. PM session range")]
         public int PmFlatten { get; set; }
 
-        // ---------- 06. All ranges ----------
+        // ---------- 07. All ranges ----------
         [NinjaScriptProperty]
         [Range(5, 600)]
-        [Display(Name = "Liquidity before the range (minutes)", Description = "Its high / low is the liquidity a raid during the range must take.", Order = 1, GroupName = "06. All ranges")]
+        [Display(Name = "Liquidity before the range (minutes)", Description = "Its high / low is the liquidity a raid during the range must take.", Order = 1, GroupName = "07. All ranges")]
         public int LiquidityLookbackMinutes { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "News times (HHMM, comma separated)", Description = "No orders working around these times.", Order = 2, GroupName = "06. All ranges")]
+        [Display(Name = "News times (HHMM, comma separated)", Description = "No orders working around these times.", Order = 2, GroupName = "07. All ranges")]
         public string NewsTimes { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 60)]
-        [Display(Name = "News blackout (minutes each side)", Order = 3, GroupName = "06. All ranges")]
+        [Display(Name = "News blackout (minutes each side)", Order = 3, GroupName = "07. All ranges")]
         public int NewsBlackoutMinutes { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "No-trade dates (yyyy-MM-dd, comma separated)", Description = "FOMC, CPI, NFP days and so on.", Order = 4, GroupName = "06. All ranges")]
+        [Display(Name = "No-trade dates (yyyy-MM-dd, comma separated)", Description = "FOMC, CPI, NFP days and so on.", Order = 4, GroupName = "07. All ranges")]
         public string NoTradeDates { get; set; }
 
-        // ---------- 07. Setup ----------
+        // ---------- 08. Setup ----------
         [NinjaScriptProperty]
         [Range(0, 100000)]
-        [Display(Name = "Min range size (points, 0 = auto)", Description = "Auto: MNQ 15 (Midnight / London 6), MGC 2 (Midnight / London 1).", Order = 1, GroupName = "07. Setup")]
+        [Display(Name = "Min range size (points, 0 = auto)", Description = "Auto: MNQ 15 (Asia / Midnight / London 6), MGC 2 (Asia / Midnight / London 1).", Order = 1, GroupName = "08. Setup")]
         public double MinRangePoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 100000)]
-        [Display(Name = "Max range size (points, 0 = auto)", Description = "Auto: MNQ 250 (Midnight / London 150), MGC 40 (Midnight / London 30).", Order = 2, GroupName = "07. Setup")]
+        [Display(Name = "Max range size (points, 0 = auto)", Description = "Auto: MNQ 250 (Asia / Midnight / London 150), MGC 40 (Asia / Midnight / London 30).", Order = 2, GroupName = "08. Setup")]
         public double MaxRangePoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "Swing strength (candles each side)", Order = 3, GroupName = "07. Setup")]
+        [Display(Name = "Swing strength (candles each side)", Order = 3, GroupName = "08. Setup")]
         public int SwingStrength { get; set; }
 
         [NinjaScriptProperty]
         [Range(3, 300)]
-        [Display(Name = "Swing for the MSS: max bars before the raid", Order = 4, GroupName = "07. Setup")]
+        [Display(Name = "Swing for the MSS: max bars before the raid", Order = 4, GroupName = "08. Setup")]
         public int SwingLookbackBars { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 300)]
-        [Display(Name = "Max bars from the raid to the MSS", Order = 5, GroupName = "07. Setup")]
+        [Display(Name = "Max bars from the raid to the MSS", Order = 5, GroupName = "08. Setup")]
         public int MaxBarsToMss { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.5, 10)]
-        [Display(Name = "Displacement: body x average body", Order = 6, GroupName = "07. Setup")]
+        [Display(Name = "Displacement: body x average body", Order = 6, GroupName = "08. Setup")]
         public double DisplacementFactor { get; set; }
 
         [NinjaScriptProperty]
         [Range(5, 200)]
-        [Display(Name = "Displacement: average of bars", Order = 7, GroupName = "07. Setup")]
+        [Display(Name = "Displacement: average of bars", Order = 7, GroupName = "08. Setup")]
         public int DisplacementAvgBars { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Min FVG size (ticks)", Order = 8, GroupName = "07. Setup")]
+        [Display(Name = "Min FVG size (ticks)", Order = 8, GroupName = "08. Setup")]
         public int MinFvgTicks { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 50)]
-        [Display(Name = "Bars after the MSS to find the FVG", Order = 9, GroupName = "07. Setup")]
+        [Display(Name = "Bars after the MSS to find the FVG", Order = 9, GroupName = "08. Setup")]
         public int FvgAfterMssBars { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Entry at", Order = 10, GroupName = "07. Setup")]
+        [Display(Name = "Entry at", Order = 10, GroupName = "08. Setup")]
         public IctOrEntry EntryAt { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Bias filter", Description = "Midnight open: sell only above it (premium), buy only below it (discount).", Order = 11, GroupName = "07. Setup")]
+        [Display(Name = "Bias filter", Description = "Midnight open: sell only above it (premium), buy only below it (discount).", Order = 11, GroupName = "08. Setup")]
         public IctOrBias Bias { get; set; }
 
-        // ---------- 08. Exits ----------
+        // ---------- 09. Exits ----------
         [NinjaScriptProperty]
         [Range(0, 10000)]
-        [Display(Name = "Stop buffer beyond the raid (points, 0 = auto)", Description = "Auto: MNQ 1, MGC 0.3.", Order = 1, GroupName = "08. Exits")]
+        [Display(Name = "Stop buffer beyond the raid (points, 0 = auto)", Description = "Auto: MNQ 1, MGC 0.3.", Order = 1, GroupName = "09. Exits")]
         public double StopBufferPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 10000)]
-        [Display(Name = "Min stop (points, 0 = auto)", Description = "Auto: MNQ 8, MGC 1.5.", Order = 2, GroupName = "08. Exits")]
+        [Display(Name = "Min stop (points, 0 = auto)", Description = "Auto: MNQ 8, MGC 1.5.", Order = 2, GroupName = "09. Exits")]
         public double MinStopPoints { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Target", Order = 3, GroupName = "08. Exits")]
+        [Display(Name = "Target", Order = 3, GroupName = "09. Exits")]
         public IctOrTarget TargetMode { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.5, 20)]
-        [Display(Name = "Min reward : risk (SD target)", Order = 4, GroupName = "08. Exits")]
+        [Display(Name = "Min reward : risk (SD target)", Order = 4, GroupName = "09. Exits")]
         public double MinRR { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.5, 10)]
-        [Display(Name = "Furthest SD projection", Order = 5, GroupName = "08. Exits")]
+        [Display(Name = "Furthest SD projection", Order = 5, GroupName = "09. Exits")]
         public double MaxSd { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.5, 20)]
-        [Display(Name = "Fixed reward : risk", Order = 6, GroupName = "08. Exits")]
+        [Display(Name = "Fixed reward : risk", Order = 6, GroupName = "09. Exits")]
         public double FixedRR { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 20)]
-        [Display(Name = "Stop to breakeven at R (0 = off)", Order = 7, GroupName = "08. Exits")]
+        [Display(Name = "Stop to breakeven at R (0 = off)", Order = 7, GroupName = "09. Exits")]
         public double BreakevenAtR { get; set; }
 
-        // ---------- 09. Risk (prop firm) ----------
+        // ---------- 10. Risk (prop firm) ----------
         [NinjaScriptProperty]
         [Range(0, 100000)]
-        [Display(Name = "Risk per trade ($, 0 = fixed contracts)", Order = 1, GroupName = "09. Risk")]
+        [Display(Name = "Risk per trade ($, 0 = fixed contracts)", Order = 1, GroupName = "10. Risk")]
         public double RiskPerTrade { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Fixed contracts", Order = 2, GroupName = "09. Risk")]
+        [Display(Name = "Fixed contracts", Order = 2, GroupName = "10. Risk")]
         public int FixedContracts { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Max contracts", Order = 3, GroupName = "09. Risk")]
+        [Display(Name = "Max contracts", Order = 3, GroupName = "10. Risk")]
         public int MaxContracts { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 1000000)]
-        [Display(Name = "Daily loss limit ($, 0 = off)", Order = 4, GroupName = "09. Risk")]
+        [Display(Name = "Daily loss limit ($, 0 = off)", Order = 4, GroupName = "10. Risk")]
         public double DailyLossLimit { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 1000000)]
-        [Display(Name = "Daily profit target ($, 0 = off)", Order = 5, GroupName = "09. Risk")]
+        [Display(Name = "Daily profit target ($, 0 = off)", Order = 5, GroupName = "10. Risk")]
         public double DailyProfitTarget { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 20)]
-        [Display(Name = "Max trades per day (all ranges)", Order = 6, GroupName = "09. Risk")]
+        [Display(Name = "Max trades per day (all ranges)", Order = 6, GroupName = "10. Risk")]
         public int MaxTradesPerDay { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Stop for the day after a win", Order = 7, GroupName = "09. Risk")]
+        [Display(Name = "Stop for the day after a win", Order = 7, GroupName = "10. Risk")]
         public bool StopAfterWin { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 100)]
-        [Display(Name = "Commission per contract, round trip ($)", Description = "Used for sizing only.", Order = 8, GroupName = "09. Risk")]
+        [Display(Name = "Commission per contract, round trip ($)", Description = "Used for sizing only.", Order = 8, GroupName = "10. Risk")]
         public double CommissionPerContract { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 100)]
-        [Display(Name = "Slippage allowance (ticks)", Description = "Used for sizing only.", Order = 9, GroupName = "09. Risk")]
+        [Display(Name = "Slippage allowance (ticks)", Description = "Used for sizing only.", Order = 9, GroupName = "10. Risk")]
         public int SlippageTicks { get; set; }
 
-        // ---------- 10. Display ----------
-        [Display(Name = "Print events to Output window", Order = 1, GroupName = "10. Display")]
+        // ---------- 11. Display ----------
+        [Display(Name = "Print events to Output window", Order = 1, GroupName = "11. Display")]
         public bool PrintEvents { get; set; }
 
-        [Display(Name = "Show drawings", Order = 2, GroupName = "10. Display")]
+        [Display(Name = "Show drawings", Order = 2, GroupName = "11. Display")]
         public bool ShowDrawings { get; set; }
 
-        [Display(Name = "Show SD projections", Order = 3, GroupName = "10. Display")]
+        [Display(Name = "Show SD projections", Order = 3, GroupName = "11. Display")]
         public bool ShowProjections { get; set; }
 
         [Range(0, 100)]
-        [Display(Name = "Label box opacity (%)", Order = 4, GroupName = "10. Display")]
+        [Display(Name = "Label box opacity (%)", Order = 4, GroupName = "11. Display")]
         public int BoxOpacity { get; set; }
 
         [Range(6, 30)]
-        [Display(Name = "Label text size", Order = 5, GroupName = "10. Display")]
+        [Display(Name = "Label text size", Order = 5, GroupName = "11. Display")]
         public int LabelTextSize { get; set; }
 
         [Range(6, 30)]
-        [Display(Name = "Status note text size", Order = 6, GroupName = "10. Display")]
+        [Display(Name = "Status note text size", Order = 6, GroupName = "11. Display")]
         public int StatusTextSize { get; set; }
 
         #endregion
