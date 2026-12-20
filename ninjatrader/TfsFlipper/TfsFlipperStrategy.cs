@@ -40,6 +40,9 @@
 //              follows the low (flip buy) / high (flip sell), then needs its own 1-minute MSS and
 //              entry model; stop beyond that low / high (5 points, 40-100 points), target 100. The
 //              stopped side does not trade again in its own direction that day.
+//    High probability ("High-probability only", on): only the sweep reversal trades, and its MSS
+//              must be firm (the move from the sweep extreme leaves an FVG). Continuation, firm MSS
+//              without a sweep and flip are switched off while this is on.
 //    Premium ("Sell only in premium", on): every short needs its entry in the upper half of the
 //              7:00-10:00 range (above its middle); longs are not filtered.
 //    Rules   : max 2 trades a day (all scenarios together). After a trade closes (not a
@@ -290,6 +293,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // Setup C
                 RangeStart = 1000;
                 RangeEnd = 1200;
+                HighProbabilityOnly = true;
                 RequirePreSweep = true;
                 PreRangeStart = 700;
                 PreRangeEnd = 1000;
@@ -420,7 +424,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             Step(flipSell, startMin, closeMin);
             Step(nsSell, startMin, closeMin);
             Step(nsBuy, startMin, closeMin);
-            if (TradeContinuation)
+            if (UseCont)
             {
                 StepCont(contBuy, startMin, closeMin);
                 StepCont(contSell, startMin, closeMin);
@@ -459,8 +463,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             flipPending = null;
             foreach (Side s in sides)
             {
-                s.State = s.IsCont ? (TradeContinuation ? WB : DN) : s.IsFlip ? DN
-                        : s.IsNoSweep ? (TradeNoSweepMss && RequirePreSweep ? WS : DN) : WS;
+                s.State = s.IsCont ? (UseCont ? WB : DN) : s.IsFlip ? DN
+                        : s.IsNoSweep ? (UseNoSweep ? WS : DN) : WS;
                 s.FvgFirst = -1;
                 s.FvgThird = -1;
                 s.BreakBar = -1;
@@ -589,14 +593,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (!broke)
                     return;
                 // no sweep: the MSS must be firm, its move from the extreme leaves an FVG in its direction
-                if (s.IsNoSweep && !FindLegFvg(s))
+                if (NeedFirmMss(s) && !FindLegFvg(s))
                     return;
                 s.MssBar = CurrentBar;
                 s.MssLevel = rf.Price;
                 s.SwingBar = rf.Bar;
                 s.State = SZ;
                 Note(s.Name + ": MSS close " + Close[0] + " through swing " + rf.Price
-                     + (s.IsNoSweep ? ", firm: FVG " + s.FvgBottom + "-" + s.FvgTop + " at " + Time[CurrentBar - s.FvgThird].ToString("HH:mm") : ""));
+                     + (NeedFirmMss(s) ? ", firm: FVG " + s.FvgBottom + "-" + s.FvgTop + " at " + Time[CurrentBar - s.FvgThird].ToString("HH:mm") : ""));
             }
 
             if (s.State == SZ)
@@ -667,6 +671,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             return false;
         }
+
+        // "High-probability only": just the sweep reversal, with a firm MSS
+        private bool UseCont { get { return TradeContinuation && !HighProbabilityOnly; } }
+        private bool UseFlip { get { return FlipAfterStop && !HighProbabilityOnly; } }
+        private bool UseNoSweep { get { return TradeNoSweepMss && RequirePreSweep && !HighProbabilityOnly; } }
+        private bool NeedFirmMss(Side s) { return s.IsNoSweep || HighProbabilityOnly; }
 
         /// <summary>Middle of the 7:00-10:00 range (equilibrium): above it is premium, below it discount. NaN without the range.</summary>
         private double PreMid()
@@ -1050,7 +1060,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
 
             // pre-10:00 high / low: solid 1-pixel lines from 7:00 to 10:00 (labels say "swept" once taken, until 12:00)
-            if ((RequirePreSweep || TradeContinuation) && startMin >= Hm(PreRangeStart) && startMin < Hm(RangeEnd))
+            if ((RequirePreSweep || UseCont) && startMin >= Hm(PreRangeStart) && startMin < Hm(RangeEnd))
             {
                 // the 7:00-10:00 range as a light box, its high / low lines as the edges
                 if (pHiBar >= 0 && pLoBar >= 0)
@@ -1156,9 +1166,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 Draw.Line(this, k + "mss", false, Ago(s.SwingBar), s.MssLevel, Ago(s.MssBar), s.MssLevel, Brushes.Aqua,
                           DashStyleHelper.Solid, 1);
-                DrawLabel(k + "mssT", (s.IsNoSweep ? "Firm MSS " : "MSS ") + Px(s.MssLevel), Ago(s.SwingBar), s.MssLevel, d, Brushes.Aqua);
+                DrawLabel(k + "mssT", (NeedFirmMss(s) ? "Firm MSS " : "MSS ") + Px(s.MssLevel), Ago(s.SwingBar), s.MssLevel, d, Brushes.Aqua);
                 // no sweep: the FVG that makes the MSS firm
-                if (s.IsNoSweep && s.FvgFirst >= 0)
+                if (NeedFirmMss(s) && s.FvgFirst >= 0)
                     Draw.Rectangle(this, k + "fvg", false, Ago(s.FvgFirst), s.FvgTop, Ago(s.FvgThird), s.FvgBottom,
                                    Brushes.Transparent, Brushes.Aqua, 30);
             }
@@ -1270,9 +1280,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                         + (rangeStartBar >= 0 && cHi > cLo ? "Range high / low: " + Px(cHi) + " / " + Px(cLo) + "\n" : "")
                         + "Sell (reversal): " + StateText(sell) + "\n"
                         + "Buy (reversal): " + StateText(buy) + "\n"
-                        + (TradeContinuation ? "Buy (continuation): " + StateText(contBuy) + "\n"
+                        + (HighProbabilityOnly ? "High-probability only: sweep reversal with a firm MSS\n" : "")
+                        + (UseCont ? "Buy (continuation): " + StateText(contBuy) + "\n"
                                              + "Sell (continuation): " + StateText(contSell) + "\n" : "")
-                        + (TradeNoSweepMss && RequirePreSweep ? "Sell (firm MSS, no sweep): " + StateText(nsSell) + "\n"
+                        + (UseNoSweep ? "Sell (firm MSS, no sweep): " + StateText(nsSell) + "\n"
                                                               + "Buy (firm MSS, no sweep): " + StateText(nsBuy) + "\n" : "")
                         + (flipBuy.State != DN || flipBuy.TradeNo > 0 ? "Buy (flip after the sell stop): " + StateText(flipBuy) + "\n" : "")
                         + (flipSell.State != DN || flipSell.TradeNo > 0 ? "Sell (flip after the buy stop): " + StateText(flipSell) + "\n" : "")
@@ -1378,9 +1389,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                     Finish(s, "trade closed");
                 else if (!s.IsCont && !s.IsNoSweep && lastExitKind == 2 && FlipAfterStop && tradesToday < MaxTradesPerDay && lastCloseMin < Hm(EntryEnd))
                 {
-                    // reversal trade stopped out: the second entry is the flip (opposite direction, own MSS)
-                    Finish(s, "stopped out, flip to the " + (s.Dir < 0 ? "buy" : "sell") + " side");
-                    flipPending = s.Dir < 0 ? flipBuy : flipSell;
+                    // reversal trade stopped out: no second trade in its own direction; the flip, if in use, is the second entry
+                    if (UseFlip)
+                    {
+                        Finish(s, "stopped out, flip to the " + (s.Dir < 0 ? "buy" : "sell") + " side");
+                        flipPending = s.Dir < 0 ? flipBuy : flipSell;
+                    }
+                    else
+                        Finish(s, "stopped out");
                 }
                 else if (tradesToday < MaxTradesPerDay && s.IsCont)
                 {
@@ -1458,6 +1474,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         #region Properties
 
         // ---------- Setup C ----------
+        [NinjaScriptProperty]
+        [Display(Name = "High-probability only", Description = "Only the reversal after a sweep of the 7:00-10:00 high / low, and its MSS must be firm (the move leaves an FVG). Continuation, firm MSS without a sweep and flip are off while this is on.", Order = 0, GroupName = "1. Setup C")]
+        public bool HighProbabilityOnly { get; set; }
+
         [NinjaScriptProperty]
         [Range(0, 2359)]
         [Display(Name = "Range start", Description = "HHMM New York.", Order = 1, GroupName = "1. Setup C")]
