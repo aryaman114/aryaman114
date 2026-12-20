@@ -16,6 +16,10 @@ Everything else from the earlier versions (order flow, sweep window, dealing ran
 | 6. Target | **100 points**. |
 | 7. Exit | Stop or target, or **flat at 11:59**. |
 
+![Setup C entry](setup-c-entry.png)
+
+*A sell (top) and a buy (bottom) from the test data (made-up prices): the range starts at 10:00, a new range high / low is the sweep, a 1-minute candle closes through the last swing (MSS, aqua line), CISD + Breaker gives the limit order at the breaker edge (grey box), the stop sits at the sweep high / low (within 100 points), and the 100-point target is hit.*
+
 **Trade rules:**
 
 * **Max 2 trades a day.** After a trade closes, that side waits for a **new range high (sell) / low (buy)**, a new sweep, before it can trade again; the other side carries on. When the second trade fills, the other side is done for the day.
