@@ -6,6 +6,8 @@ An automated version of the **TFS Price Action Trading Blueprint** ("The Flipper
 
 ## Daily timetable (New York time)
 
+![Daily timetable](daily-timetable.png)
+
 | Time | What happens |
 |---|---|
 | **18:00** (evening before) | New trading day. Daily open taken; yesterday's high / low become liquidity; trade counter resets; the overnight gap becomes the NDOG (NWOG on Sunday). |
