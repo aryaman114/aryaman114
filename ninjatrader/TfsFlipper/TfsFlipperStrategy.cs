@@ -11,9 +11,9 @@
 //    MSS     : a 1-minute candle closes through the last swing (2 candles before and after)
 //              that formed before the sweep extreme: below a swing low for a sell, above a
 //              swing high for a buy. A new extreme restarts the setup from the MSS step.
-//    Sells   : a third entry model for shorts ("Sell entry: FVG of the MSS move", on): when no CISD
-//              model has confirmed, sell limit at the midpoint of the bearish FVG the drop left
-//              (not closed above since it formed).
+//    FVG     : a third entry model, for shorts and longs ("Sell / Buy entry: FVG of the MSS move",
+//              on): when no CISD model has confirmed, limit at the midpoint of the FVG the move left
+//              (bearish in the drop for a sell, bullish in the rally for a buy; not closed through).
 //    Entry   : one of the two entry models from the TFS PDF (p.49-50) in the same direction,
 //              confirmed after the sweep extreme:
 //                a) Inversion + CISD : an opposite FVG is closed through (IFVG) and a CISD
@@ -35,7 +35,9 @@
 //              40-100 points from the entry), target 100 points. Same window and rules as the reversal.
 //    No sweep("Trade a firm MSS without a sweep", on): from 10:00 a side follows the range high
 //              (sell) / low (buy) while the pre-10:00 level is not swept; a 1-minute MSS whose move
-//              from that high / low leaves an FVG (firm MSS), then a TFS entry model; stop beyond
+//              from that high / low leaves an FVG or closes through an opposite FVG (IFVG) is firm,
+//              and the entry is taken on that zone at once (FVG midpoint / IFVG edge; if that order
+//              is cancelled, the other entry models); stop beyond
 //              that high / low (5 points, 40-100 points), target 100 points. Once the level is swept, the sweep
 //              setup takes over and this side is done.
 //    Flip    ("Flip after a reversal stop", on): when a reversal trade hits its stop (before
@@ -211,6 +213,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool IsFlip;               // flip side: opposite direction after a reversal trade's stop
             public bool IsNoSweep;            // firm MSS without a sweep of the pre-10:00 level
             public int FvgUsedThird = -1;     // sell "MSS FVG" entry: the last FVG used (by its third candle)
+            public string FirmKind;           // no-sweep: "FVG" or "IFVG" made the MSS firm
+            public EntryFvg FirmIfvg;         // no-sweep: the IFVG that made it firm
+            public bool NsEntryPending;       // no-sweep: take the entry on that FVG / IFVG next
             public int FvgFirst = -1, FvgThird = -1;   // no-sweep: the FVG that makes the MSS firm
             public double FvgTop, FvgBottom;
             public int BreakBar = -1;         // continuation: candle that closed beyond the pre-10:00 level
@@ -329,6 +334,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // Entry models
                 EntryModel = TfsEntryModel.Both;
                 SellMssFvgEntry = true;
+                BuyMssFvgEntry = true;
                 CisdLookback = 10;
                 ConfluenceBars = 3;
                 FvgLookbackBars = 20;
@@ -624,23 +630,48 @@ namespace NinjaTrader.NinjaScript.Strategies
                 bool broke = rf != null && (s.Dir < 0 ? Close[0] < rf.Price : Close[0] > rf.Price);
                 if (!broke)
                     return;
-                // no sweep: the MSS must be firm, its move from the extreme leaves an FVG in its direction
-                if (s.IsNoSweep && !FindLegFvg(s))
-                    return;
+                // no sweep: the MSS must be firm: its move from the extreme leaves an FVG in its direction,
+                // or closes through an opposite FVG (an IFVG)
+                string firm = "";
+                if (s.IsNoSweep)
+                {
+                    s.FirmIfvg = null;
+                    if (FindLegFvg(s))
+                    {
+                        s.FirmKind = "FVG";
+                        firm = ", firm: FVG " + s.FvgBottom + "-" + s.FvgTop + " at " + Time[CurrentBar - s.FvgThird].ToString("HH:mm");
+                    }
+                    else if (s.M.Ifvg != null && s.M.IfvgBar >= s.ExtBar && s.M.IfvgBar <= CurrentBar)
+                    {
+                        s.FirmKind = "IFVG";
+                        s.FirmIfvg = s.M.Ifvg;
+                        s.FvgFirst = -1;
+                        firm = ", firm: IFVG " + s.FirmIfvg.Bottom + "-" + s.FirmIfvg.Top + " inverted at " + Time[CurrentBar - s.M.IfvgBar].ToString("HH:mm");
+                    }
+                    else
+                        return;
+                    s.NsEntryPending = true;
+                }
                 s.MssBar = CurrentBar;
                 s.MssLevel = rf.Price;
                 s.SwingBar = rf.Bar;
                 s.State = SZ;
-                Note(s.Name + ": MSS close " + Close[0] + " through swing " + rf.Price
-                     + (s.IsNoSweep ? ", firm: FVG " + s.FvgBottom + "-" + s.FvgTop + " at " + Time[CurrentBar - s.FvgThird].ToString("HH:mm") : ""));
+                Note(s.Name + ": MSS close " + Close[0] + " through swing " + rf.Price + firm);
             }
 
             if (s.State == SZ)
             {
                 ModelState m = s.M;
+                // no sweep: the entry is on the FVG / IFVG that made the MSS firm, straight away
+                if (s.IsNoSweep && s.NsEntryPending)
+                {
+                    s.NsEntryPending = false;
+                    if (SetNoSweepModel(s) && PriceSetup(s))
+                        return;
+                }
                 if (m.ModelBar >= s.ExtBar && PriceSetup(s))
                     return;
-                // sells: the bearish FVG the drop from the high left behind ("MSS FVG")
+                // the FVG the move from the high (sell) / low (buy) left behind ("MSS FVG")
                 if (m.ModelBar < s.ExtBar && SetMssFvgModel(s, s.ExtBar) && PriceSetup(s))
                     return;
                 if (CurrentBar - s.MssBar >= EntrySearchBars)
@@ -804,25 +835,27 @@ namespace NinjaTrader.NinjaScript.Strategies
             Note(s.Name + ": +" + fav + " points, stop moved to break-even " + Px(be));
         }
 
-        /// <summary>Sell entry "MSS FVG": the newest bearish FVG (candle 1 low above candle 3 high, at least "Min FVG size")
-        /// in the drop from candle fromBar on, that no candle has closed above since it formed and that was not used
-        /// before. The sell limit goes at its midpoint; the zone is the FVG.</summary>
+        /// <summary>Entry "MSS FVG": the newest FVG of the move (sell: bearish FVG, candle 1 low above candle 3 high, in the
+        /// drop; buy: bullish FVG, candle 1 high below candle 3 low, in the rally), at least "Min FVG size", from candle
+        /// fromBar on, that no candle has closed through since it formed and that was not used before. The limit goes
+        /// at its midpoint; the zone is the FVG.</summary>
         private bool SetMssFvgModel(Side s, int fromBar)
         {
-            if (!SellMssFvgEntry || s.Dir > 0)
+            if (s.Dir < 0 ? !SellMssFvgEntry : !BuyMssFvgEntry)
                 return false;
             double min = Math.Max(MinFvgTicks, 1) * TickSize - 1e-9;
             for (int k = CurrentBar; k >= fromBar + 2 && k > s.FvgUsedThird; k--)
             {
                 int a3 = CurrentBar - k, a1 = a3 + 2;
-                double top = Low[a1], bottom = High[a3];
+                double top = s.Dir < 0 ? Low[a1] : Low[a3];
+                double bottom = s.Dir < 0 ? High[a3] : High[a1];
                 if (top - bottom < min)
                     continue;
-                bool closedAbove = false;
-                for (int j = a3 - 1; j >= 0 && !closedAbove; j--)
-                    if (Close[j] > top)
-                        closedAbove = true;
-                if (closedAbove)
+                bool closedThrough = false;
+                for (int j = a3 - 1; j >= 0 && !closedThrough; j--)
+                    if (s.Dir < 0 ? Close[j] > top : Close[j] < bottom)
+                        closedThrough = true;
+                if (closedThrough)
                     continue;
                 ModelState m = s.M;
                 m.ModelBar = CurrentBar;
@@ -839,10 +872,53 @@ namespace NinjaTrader.NinjaScript.Strategies
             return false;
         }
 
-        /// <summary>Continuation sell: the drop that broke the level starts at the last swing high before the break.</summary>
+        /// <summary>No-sweep entry on the zone that made the MSS firm: the FVG of the MSS move (limit at its midpoint), if no
+        /// candle has closed through it since it formed, else the IFVG (limit at the edge price reaches first on the retest:
+        /// its top for a buy, its bottom for a sell).</summary>
+        private bool SetNoSweepModel(Side s)
+        {
+            ModelState m = s.M;
+            int d = s.Dir;
+            if (s.FirmKind == "FVG" && s.FvgThird >= 0 && s.FvgThird > s.FvgUsedThird)
+            {
+                bool closedThrough = false;
+                for (int j = CurrentBar - s.FvgThird - 1; j >= 0 && !closedThrough; j--)
+                    if (d > 0 ? Close[j] < s.FvgBottom : Close[j] > s.FvgTop)
+                        closedThrough = true;
+                if (!closedThrough)
+                {
+                    m.ModelBar = CurrentBar;
+                    m.ModelName = "MSS FVG";
+                    m.ZoneTop = s.FvgTop;
+                    m.ZoneBottom = s.FvgBottom;
+                    m.Edge = Instrument.MasterInstrument.RoundToTickSize((s.FvgTop + s.FvgBottom) / 2);
+                    m.ZoneStart = s.FvgFirst;
+                    m.ModelCisdRun = -1;
+                    m.ModelCisdBar = -1;
+                    s.FvgUsedThird = s.FvgThird;
+                    return true;
+                }
+            }
+            if (s.FirmIfvg != null)
+            {
+                EntryFvg f = s.FirmIfvg;
+                m.ModelBar = CurrentBar;
+                m.ModelName = "MSS IFVG";
+                m.ZoneTop = f.Top;
+                m.ZoneBottom = f.Bottom;
+                m.Edge = d > 0 ? f.Top : f.Bottom;
+                m.ZoneStart = Math.Max(0, f.CreatedBar - 2);
+                m.ModelCisdRun = -1;
+                m.ModelCisdBar = -1;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>Continuation: the move that broke the level starts at the last swing high (sell) / low (buy) before the break.</summary>
         private int ContLegStart(Side s)
         {
-            Swing sh = LatestSwing(swingHighs, s.BreakBar);
+            Swing sh = LatestSwing(s.Dir < 0 ? swingHighs : swingLows, s.BreakBar);
             return sh != null ? sh.Bar : Math.Max(0, s.BreakBar - 5);
         }
 
@@ -951,11 +1027,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                     s.Ext = d > 0 ? Math.Min(s.Ext, Low[0]) : Math.Max(s.Ext, High[0]);
                 if (CurrentBar > s.BreakBar && s.M.ModelBar > s.BreakBar)
                     PriceSetup(s);
-                else if (CurrentBar > s.BreakBar && d < 0 && SetMssFvgModel(s, ContLegStart(s)))
+                else if (CurrentBar > s.BreakBar && SetMssFvgModel(s, ContLegStart(s)))
                 {
-                    // the stop goes beyond the pullback high, and at least beyond the FVG top
+                    // the stop goes beyond the pullback extreme, and at least beyond the FVG (top for a sell, bottom for a buy)
                     double keep = s.Ext;
-                    s.Ext = Math.Max(s.Ext, s.M.ZoneTop);
+                    s.Ext = d < 0 ? Math.Max(s.Ext, s.M.ZoneTop) : Math.Min(s.Ext, s.M.ZoneBottom);
                     if (!PriceSetup(s))
                         s.Ext = keep;
                 }
@@ -1319,7 +1395,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                           DashStyleHelper.Solid, 1);
                 DrawLabel(k + "mssT", (s.IsNoSweep ? "Firm MSS " : "MSS ") + Px(s.MssLevel), Ago(s.SwingBar), s.MssLevel, d, Brushes.Aqua);
                 // no sweep: the FVG that makes the MSS firm
-                if (s.IsNoSweep && s.FvgFirst >= 0)
+                if (s.IsNoSweep && s.FirmKind == "FVG" && s.FvgFirst >= 0)
                     Draw.Rectangle(this, k + "fvg", false, Ago(s.FvgFirst), s.FvgTop, Ago(s.FvgThird), s.FvgBottom,
                                    Brushes.Transparent, Brushes.Aqua, 30);
             }
@@ -1342,7 +1418,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 bool brk = s.Model == "CISD + Breaker";
                 bool fvgModel = s.Model == "MSS FVG";
-                Brush zc = brk ? Brushes.Silver : fvgModel ? Brushes.OrangeRed : Brushes.Gold;
+                Brush zc = brk ? Brushes.Silver : fvgModel ? (d < 0 ? Brushes.OrangeRed : Brushes.DeepSkyBlue) : Brushes.Gold;
                 Draw.Rectangle(this, k + "zone", false, Ago(s.ZoneStart), s.ZoneTop, 0, s.ZoneBottom, Brushes.Transparent, zc, 25);
                 // name inside the zone, in the middle
                 DrawLabel(k + "zoneT", brk ? "Breaker" : fvgModel ? "FVG" : "IFVG", Ago((s.ZoneStart + CurrentBar) / 2), (s.ZoneTop + s.ZoneBottom) / 2, 0, zc);
@@ -1401,7 +1477,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 : new[] { "cisd", "cisdT", "zone", "zoneT", "en", "enT", "sl", "slT", "tp", "tpT", "be", "beT" };
             foreach (string p in parts)
                 RemoveDrawObject(k + p);
-            s.PricedBar = -1;
+            // a trade that just closed still needs its lines finished (they belong to the previous key)
+            if (!s.ClosePending)
+                s.PricedBar = -1;
         }
 
         private string StateText(Side s)
@@ -1668,7 +1746,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool FlipAfterStop { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Trade a firm MSS without a sweep", Description = "Also trade when the pre-10:00 level is not swept: from 10:00 follow the range high (sell) / low (buy); a 1-minute MSS whose move leaves an FVG, then a TFS entry model; stop beyond that high / low (min / max stop points). Ends once the level is swept. Needs Require sweep on.", Order = 8, GroupName = "1. Setup C")]
+        [Display(Name = "Trade a firm MSS without a sweep", Description = "Also trade when the pre-10:00 level is not swept: from 10:00 follow the range high (sell) / low (buy); a 1-minute MSS whose move leaves an FVG or an IFVG, entry on that zone at once (FVG midpoint / IFVG edge); stop beyond that high / low (min / max stop points). Ends once the level is swept. Needs Require sweep on.", Order = 8, GroupName = "1. Setup C")]
         public bool TradeNoSweepMss { get; set; }
 
         [NinjaScriptProperty]
@@ -1750,32 +1828,36 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool SellMssFvgEntry { get; set; }
 
         [NinjaScriptProperty]
+        [Display(Name = "Buy entry: FVG of the MSS move", Description = "Longs: when no CISD model has confirmed, buy limit at the midpoint of the bullish FVG the rally left behind (from the sweep / range / flip low to the MSS; for continuation, the rally that broke the 7:00-10:00 high). The FVG must not have been closed below.", Order = 3, GroupName = "2. Entry models")]
+        public bool BuyMssFvgEntry { get; set; }
+
+        [NinjaScriptProperty]
         [Range(2, 100)]
-        [Display(Name = "CISD lookback (bars)", Description = "The run the CISD flips must make the lowest low / highest high of this many bars.", Order = 3, GroupName = "2. Entry models")]
+        [Display(Name = "CISD lookback (bars)", Description = "The run the CISD flips must make the lowest low / highest high of this many bars.", Order = 4, GroupName = "2. Entry models")]
         public int CisdLookback { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 50)]
-        [Display(Name = "Confluence window (bars)", Description = "Max bars between the CISD and the IFVG / breaker close.", Order = 4, GroupName = "2. Entry models")]
+        [Display(Name = "Confluence window (bars)", Description = "Max bars between the CISD and the IFVG / breaker close.", Order = 5, GroupName = "2. Entry models")]
         public int ConfluenceBars { get; set; }
 
         [NinjaScriptProperty]
         [Range(3, 200)]
-        [Display(Name = "FVG lookback for IFVG (bars)", Order = 5, GroupName = "2. Entry models")]
+        [Display(Name = "FVG lookback for IFVG (bars)", Order = 6, GroupName = "2. Entry models")]
         public int FvgLookbackBars { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Min FVG size (ticks)", Order = 6, GroupName = "2. Entry models")]
+        [Display(Name = "Min FVG size (ticks)", Order = 7, GroupName = "2. Entry models")]
         public int MinFvgTicks { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Breaker = continuous candles", Order = 7, GroupName = "2. Entry models")]
+        [Display(Name = "Breaker = continuous candles", Order = 8, GroupName = "2. Entry models")]
         public bool BreakerContinuousCandles { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 50)]
-        [Display(Name = "Max breaker candles", Order = 8, GroupName = "2. Entry models")]
+        [Display(Name = "Max breaker candles", Order = 9, GroupName = "2. Entry models")]
         public int MaxBreakerCandles { get; set; }
 
         // ---------- Display ----------
