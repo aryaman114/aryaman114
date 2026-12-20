@@ -3,9 +3,11 @@
 //  Setup C (10:00-12:00 range reversal) + the two TFS entry models
 //
 //  Setup C is copied from MNQICTLiquiditySweepAryaV2 (all times New York):
-//    Range   : built live from 10:00 to 12:00. The first range candle starts both sides; from
-//              then on the SELL side follows every new range high and the BUY side every new
-//              range low (that high / low is the sweep extreme).
+//    Sweep   : the pre-10:00 high / low is taken from 7:00 to 10:00. The SELL side starts when
+//              price trades above the pre-10:00 high, the BUY side when it trades below the
+//              pre-10:00 low (any candle from 10:00; a side not swept by 11:00 is done).
+//    Range   : built live from 10:00 to 12:00. After its sweep, the SELL side follows every
+//              new range high and the BUY side every new range low (the sweep extreme).
 //    MSS     : a 1-minute candle closes through the last swing (2 candles before and after)
 //              that formed before the sweep extreme: below a swing low for a sell, above a
 //              swing high for a buy. A new extreme restarts the setup from the MSS step.
@@ -26,7 +28,7 @@
 //              cancelled if price reaches its target before it fills, and not sent if price is
 //              already through its stop.
 //
-//  Chart  : draws the range, each side's sweep, the MSS, the CISD and IFVG / breaker, the entry,
+//  Chart  : draws the range, the pre-10:00 high / low (dashed), each side's sweep, the MSS, the CISD and IFVG / breaker, the entry,
 //           stop and target (solid 1-pixel lines, price written on the line, "hit" when hit),
 //           the fill, the 10:10 / 11:00 / 11:59 lines and a status note with no background
 //           ("Show drawings"). All lines are 1 pixel wide.
@@ -198,6 +200,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private readonly List<Swing> swingLows = new List<Swing>();
         private Side sell, buy;
         private double cHi, cLo;
+        private double pHi, pLo;              // pre-10:00 (7:00-10:00) high / low: the liquidity to sweep
+        private int pHiBar = -1, pLoBar = -1;
         private DateTime curDate = DateTime.MinValue;
         private int tradesToday;
         private Side working;                 // side whose entry order is working
@@ -241,6 +245,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // Setup C
                 RangeStart = 1000;
                 RangeEnd = 1200;
+                RequirePreSweep = true;
+                PreRangeStart = 700;
+                PreRangeEnd = 1000;
                 EntryStart = 1010;
                 EntryEnd = 1100;
                 FlattenTime = 1159;
@@ -304,13 +311,25 @@ namespace NinjaTrader.NinjaScript.Strategies
             UpdateModel(-1, sell.M, signal);
             UpdateModel(1, buy.M, signal);
 
+            // pre-10:00 range (7:00-10:00): its high / low is the liquidity the sweep must take
+            if (startMin >= Hm(PreRangeStart) && startMin < Hm(PreRangeEnd))
+            {
+                if (High[0] > pHi) { pHi = High[0]; pHiBar = CurrentBar; }
+                if (Low[0] < pLo) { pLo = Low[0]; pLoBar = CurrentBar; }
+            }
+
             // range 10:00-12:00, built live
             if (startMin >= Hm(RangeStart) && startMin < Hm(RangeEnd))
             {
+                if (rangeStartBar < 0)
+                    rangeStartBar = CurrentBar;
                 cHi = Math.Max(cHi, High[0]);
                 cLo = Math.Min(cLo, Low[0]);
-                StartSide(sell, High[0]);
-                StartSide(buy, Low[0]);
+                if (closeMin < Hm(EntryEnd))
+                {
+                    StartSide(sell, High[0]);
+                    StartSide(buy, Low[0]);
+                }
             }
 
             Step(sell, startMin, closeMin);
@@ -339,6 +358,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             rangeStartBar = -1;
             cHi = double.MinValue;
             cLo = double.MaxValue;
+            pHi = double.MinValue;
+            pLo = double.MaxValue;
+            pHiBar = -1;
+            pLoBar = -1;
             tradesToday = 0;
             foreach (Side s in new[] { sell, buy })
             {
@@ -355,12 +378,25 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         /// <summary>The first candle of the range starts both sides (the extreme = its high / low).</summary>
+        /// <summary>Start a side on its liquidity sweep: with "Require sweep" on, the first candle that trades above the
+        /// pre-10:00 high (sell) / below the pre-10:00 low (buy); otherwise the first range candle.</summary>
         private void StartSide(Side s, double ext)
         {
             if (s.State != WS)
                 return;
-            if (rangeStartBar < 0)
-                rangeStartBar = CurrentBar;
+            if (RequirePreSweep)
+            {
+                int levelBar = s.Dir < 0 ? pHiBar : pLoBar;
+                double level = s.Dir < 0 ? pHi : pLo;
+                if (levelBar < 0 || (s.Dir < 0 ? !(ext > level) : !(ext < level)))
+                    return;
+                s.State = WM;
+                s.Ext = ext;
+                s.ExtBar = CurrentBar;
+                Note(s.Name + ": pre-" + HhmmText(PreRangeEnd) + " " + (s.Dir < 0 ? "high " : "low ") + level
+                     + " swept, sweep extreme " + ext);
+                return;
+            }
             s.State = WM;
             s.Ext = ext;
             s.ExtBar = CurrentBar;
@@ -385,6 +421,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 s.ExtBar = CurrentBar;
                 s.MssBar = -1;
                 Note(s.Name + ": new extreme after the trade, back to the MSS step");
+            }
+            if (s.State == WS && rangeStartBar >= 0 && closeMin >= Hm(EntryEnd))
+            {
+                Finish(s, "no sweep of the pre-" + HhmmText(PreRangeEnd) + " " + (s.Dir < 0 ? "high" : "low") + " before " + HhmmText(EntryEnd));
+                return;
             }
             if (s.State == WS || s.State == IT || s.State == DN)
                 return;
@@ -734,9 +775,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                 string k = "tfsC_" + dayKey + "_range";
                 int a = Ago(rangeStartBar);
                 Draw.Rectangle(this, k, false, a, cHi, 0, cLo, Brushes.Transparent, Brushes.Gray, 8);
-                // labels just left of the range box, clear of a sweep marker on the first candles
-                DrawLabel(k + "H", "Range high " + Px(cHi), Ago(rangeStartBar - 6), cHi, 1, Brushes.Gray);
-                DrawLabel(k + "L", "Range low " + Px(cLo), Ago(rangeStartBar - 6), cLo, -1, Brushes.Gray);
+            }
+
+            // pre-10:00 high / low: the liquidity each side must sweep (dashed, from the candle that made it)
+            if (RequirePreSweep && closeMin <= Hm(RangeEnd))
+            {
+                DrawPreLevel(-1, pHiBar, pHi);
+                DrawPreLevel(1, pLoBar, pLo);
             }
 
             // order window and flatten time
@@ -761,6 +806,18 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (State == State.Realtime || CurrentBar >= Bars.Count - 2)
                 DrawStatus();
+        }
+
+        private void DrawPreLevel(int dir, int bar, double level)
+        {
+            if (bar < 0)
+                return;
+            string k = "tfsC_" + dayKey + (dir < 0 ? "_preH" : "_preL");
+            Brush c = dir < 0 ? Brushes.Orange : Brushes.DodgerBlue;
+            bool swept = rangeStartBar >= 0 && (dir < 0 ? cHi > level : cLo < level);
+            Draw.Line(this, k, false, Ago(bar), level, 0, level, c, DashStyleHelper.Dash, 1);
+            DrawLabel(k + "T", "Pre-" + HhmmText(PreRangeEnd) + (dir < 0 ? " high " : " low ") + Px(level) + (swept ? "  swept" : ""),
+                      Ago(bar), level, dir < 0 ? 1 : -1, c);
         }
 
         private void DrawSide(Side s)
@@ -876,7 +933,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             switch (s.State)
             {
-                case WS: return "waiting for " + HhmmText(RangeStart);
+                case WS:
+                    if (!RequirePreSweep)
+                        return "waiting for " + HhmmText(RangeStart);
+                    if ((s.Dir < 0 ? pHiBar : pLoBar) < 0)
+                        return "waiting for the pre-" + HhmmText(PreRangeEnd) + " range";
+                    return "waiting for a sweep of the pre-" + HhmmText(PreRangeEnd) + " " + (s.Dir < 0 ? "high " + Px(pHi) : "low " + Px(pLo));
                 case WM: return "sweep " + Px(s.Ext) + ", waiting for the MSS";
                 case SZ: return "MSS done, waiting for an entry model";
                 case RD: return (working == s ? "order working: " : s.PricedBar < 0 && lastCloseMin < Hm(EntryStart)
@@ -892,6 +954,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             string text = "TFS Setup C (" + HhmmText(RangeStart) + "-" + HhmmText(RangeEnd) + ", orders "
                         + HhmmText(EntryStart) + "-" + HhmmText(EntryEnd) + ")\n"
+                        + (RequirePreSweep && pHiBar >= 0 ? "Pre-" + HhmmText(PreRangeEnd) + " high / low: " + Px(pHi) + " / " + Px(pLo) + "\n" : "")
+                        + (rangeStartBar >= 0 && cHi > cLo ? "Range high / low: " + Px(cHi) + " / " + Px(cLo) + "\n" : "")
                         + "Sell: " + StateText(sell) + "\n"
                         + "Buy: " + StateText(buy) + "\n"
                         + "Trades today: " + tradesToday + " / " + MaxTradesPerDay + "\n"
@@ -1052,57 +1116,71 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int RangeEnd { get; set; }
 
         [NinjaScriptProperty]
+        [Display(Name = "Require sweep of the pre-10:00 high / low", Description = "Sell only after price trades above the pre-10:00 high, buy only after it trades below the pre-10:00 low.", Order = 3, GroupName = "1. Setup C")]
+        public bool RequirePreSweep { get; set; }
+
+        [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Entry window start", Order = 3, GroupName = "1. Setup C")]
+        [Display(Name = "Pre-10:00 range start", Description = "HHMM New York. The pre-10:00 high / low is taken from this time to the pre-10:00 range end.", Order = 4, GroupName = "1. Setup C")]
+        public int PreRangeStart { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Pre-10:00 range end", Description = "HHMM New York.", Order = 5, GroupName = "1. Setup C")]
+        public int PreRangeEnd { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Entry window start", Order = 6, GroupName = "1. Setup C")]
         public int EntryStart { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Entry window end", Order = 4, GroupName = "1. Setup C")]
+        [Display(Name = "Entry window end", Order = 7, GroupName = "1. Setup C")]
         public int EntryEnd { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Flatten time", Order = 5, GroupName = "1. Setup C")]
+        [Display(Name = "Flatten time", Order = 8, GroupName = "1. Setup C")]
         public int FlattenTime { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10000)]
-        [Display(Name = "Target (points)", Order = 6, GroupName = "1. Setup C")]
+        [Display(Name = "Target (points)", Order = 9, GroupName = "1. Setup C")]
         public double TargetPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10000)]
-        [Display(Name = "Max stop (points)", Description = "Stop = sweep extreme, but never more than this from the entry.", Order = 7, GroupName = "1. Setup C")]
+        [Display(Name = "Max stop (points)", Description = "Stop = sweep extreme, but never more than this from the entry.", Order = 10, GroupName = "1. Setup C")]
         public double MaxStopPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 1000)]
-        [Display(Name = "Stop buffer (ticks)", Order = 8, GroupName = "1. Setup C")]
+        [Display(Name = "Stop buffer (ticks)", Order = 11, GroupName = "1. Setup C")]
         public int StopBufferTicks { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Contracts", Order = 9, GroupName = "1. Setup C")]
+        [Display(Name = "Contracts", Order = 12, GroupName = "1. Setup C")]
         public int Contracts { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "Swing strength (candles each side)", Order = 10, GroupName = "1. Setup C")]
+        [Display(Name = "Swing strength (candles each side)", Order = 13, GroupName = "1. Setup C")]
         public int SwingStrength { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 500)]
-        [Display(Name = "Bars to find an entry model after the MSS", Order = 11, GroupName = "1. Setup C")]
+        [Display(Name = "Bars to find an entry model after the MSS", Order = 14, GroupName = "1. Setup C")]
         public int EntrySearchBars { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Cancel order if target hit before fill", Order = 12, GroupName = "1. Setup C")]
+        [Display(Name = "Cancel order if target hit before fill", Order = 15, GroupName = "1. Setup C")]
         public bool CancelIfTargetFirst { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 20)]
-        [Display(Name = "Max trades per day", Order = 13, GroupName = "1. Setup C")]
+        [Display(Name = "Max trades per day", Order = 16, GroupName = "1. Setup C")]
         public int MaxTradesPerDay { get; set; }
 
         // ---------- Entry models ----------
