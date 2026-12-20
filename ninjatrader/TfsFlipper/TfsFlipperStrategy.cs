@@ -40,6 +40,10 @@
 //              follows the low (flip buy) / high (flip sell), then needs its own 1-minute MSS and
 //              entry model; stop beyond that low / high (5 points, 40-100 points), target 100. The
 //              stopped side does not trade again in its own direction that day.
+//    Break-even ("Break-even after", 50): once a trade is 50 points in profit, its stop moves to
+//              the entry; a break-even exit is not a stop loss (no flip).
+//    Report  : "Print scenario report" prints trades, win rate, points, money, profit factor and
+//              drawdown per scenario and direction, and money per month, to the Output window.
 //    Rules   : max 2 trades a day (all scenarios together). After a trade closes (not a
 //              reversal stop), a reversal side waits for a new range high / low (a new sweep), a
 //              continuation side for a close back inside and a new break, before it can trade
@@ -226,6 +230,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             public int ZoneStart = -1, CisdRun = -1, CisdBar = -1;
             public double CisdLevel;
             public bool FillPending, ClosePending;
+            // break-even and the scenario report
+            public int FillBar = -1, BeBar = -1;
+            public double FillPrice, Best, InitialStop;
+            public bool BeDone;
+            public string Scenario;
             public string CloseKey;
         }
 
@@ -238,6 +247,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         private Side sell, buy, contBuy, contSell, flipBuy, flipSell, nsSell, nsBuy;
         private Side flipPending;             // flip side to arm on the next bar (a reversal trade was stopped out)
         private Brush enBrush, slBrush, tpBrush;
+        private class ReportTrade { public string Scenario; public string Month; public double Points; public double Money; public bool Be; }
+        private readonly List<ReportTrade> report = new List<ReportTrade>();
+        private bool reportPrinted;
         private Side[] sides;
         private string posSignal = "";
         private double cHi, cLo;
@@ -300,6 +312,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TargetPoints = 100;
                 MaxStopPoints = 100;
                 MinStopPoints = 40;
+                BreakEvenPoints = 50;
+                BreakEvenOffsetPoints = 0;
+                PrintScenarioReport = true;
                 StopBufferPoints = 5;
                 Contracts = 1;
                 SwingStrength = 2;
@@ -322,6 +337,18 @@ namespace NinjaTrader.NinjaScript.Strategies
                 OrderOpacity = 80;
                 LabelTextSize = 9;
                 StatusTextSize = 10;
+            }
+            else if (State == State.Realtime)
+            {
+                PrintReport("historical bars");
+            }
+            else if (State == State.Terminated)
+            {
+                if (!reportPrinted && report.Count > 0)
+                {
+                    reportPrinted = true;
+                    PrintReport("whole run");
+                }
             }
             else if (State == State.Historical)
             {
@@ -346,6 +373,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 nsSell = new Side(); nsSell.Dir = -1; nsSell.Name = "MSS sell"; nsSell.Signal = MssShortSignal; nsSell.IsNoSweep = true;
                 nsBuy = new Side(); nsBuy.Dir = 1; nsBuy.Name = "MSS buy"; nsBuy.Signal = MssLongSignal; nsBuy.IsNoSweep = true;
                 sides = new[] { sell, buy, contBuy, contSell, flipBuy, flipSell, nsSell, nsBuy };
+                foreach (Side sd in sides)
+                    sd.Scenario = (sd.IsCont ? "Continuation" : sd.IsFlip ? "Flip" : sd.IsNoSweep ? "Firm MSS, no sweep" : "Sweep reversal")
+                                  + (sd.Dir > 0 ? " buy" : " sell");
+                report.Clear();
                 // entry / stop / target: text and line at "Entry / stop / target opacity"
                 enBrush = Fade(Brushes.Gold, OrderOpacity);
                 slBrush = Fade(Brushes.Red, OrderOpacity);
@@ -423,6 +454,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 StepCont(contSell, startMin, closeMin);
             }
             ManageOrders(closeMin);
+
+            BreakEven();
 
             if (closeMin >= Hm(FlattenTime) && closeMin < Hm(FlattenTime) + 60 && Position.MarketPosition != MarketPosition.Flat)
             {
@@ -665,6 +698,103 @@ namespace NinjaTrader.NinjaScript.Strategies
             return false;
         }
 
+        /// <summary>Break-even: once the open trade is "Break-even after" points in profit (counted from the candle after
+        /// the fill candle), move its stop to the entry (+ offset) if price closed at least a tick beyond that level.</summary>
+        /// <summary>Scenario report: remember each closed trade (gross points and money, before commission).</summary>
+        private void RecordTrade(Side s)
+        {
+            double pts = (lastExitPrice - s.FillPrice) * s.Dir;
+            ReportTrade r = new ReportTrade();
+            r.Scenario = s.Scenario;
+            r.Month = curDate.ToString("yyyy-MM");
+            r.Points = pts;
+            r.Money = pts * Instrument.MasterInstrument.PointValue * Contracts;
+            r.Be = s.BeDone && lastExitKind == 2;
+            report.Add(r);
+        }
+
+        private static string Money(double v)
+        {
+            return (v < 0 ? "-$" : "+$") + Math.Abs(v).ToString("#,0");
+        }
+
+        /// <summary>Print trades, win rate, points, money, profit factor and drawdown by scenario and direction, and by month.</summary>
+        private void PrintReport(string title)
+        {
+            if (!PrintScenarioReport || report.Count == 0)
+                return;
+            Print("");
+            Print("=== TfsFlipperStrategy scenario report (" + title + "; gross, before commission) ===");
+            Print(string.Format("{0,-26} {1,6} {2,5} {3,6} {4,4} {5,6} {6,9} {7,10} {8,6} {9,10}", "Scenario", "Trades", "Wins", "Losses", "BE", "Win%", "Points", "Money", "PF", "Max DD"));
+            List<string> keys = new List<string>();
+            foreach (Side sd in sides)
+                if (!keys.Contains(sd.Scenario))
+                    keys.Add(sd.Scenario);
+            keys.Add("All");
+            foreach (string key in keys)
+            {
+                int n = 0, w = 0, l = 0, b = 0;
+                double pts = 0, money = 0, gw = 0, gl = 0, eq = 0, peak = 0, dd = 0;
+                foreach (ReportTrade r in report)
+                {
+                    if (key != "All" && r.Scenario != key)
+                        continue;
+                    n++;
+                    if (r.Be && Math.Abs(r.Points) < 1e-9) b++;
+                    else if (r.Points > 0) w++;
+                    else l++;
+                    pts += r.Points;
+                    money += r.Money;
+                    if (r.Money > 0) gw += r.Money; else gl -= r.Money;
+                    eq += r.Money;
+                    peak = Math.Max(peak, eq);
+                    dd = Math.Max(dd, peak - eq);
+                }
+                if (n == 0)
+                    continue;
+                string pf = gl > 0 ? (gw / gl).ToString("0.00") : (gw > 0 ? "inf" : "-");
+                Print(string.Format("{0,-26} {1,6} {2,5} {3,6} {4,4} {5,6} {6,9} {7,10} {8,6} {9,10}", key, n, w, l, b,
+                                    (100.0 * w / n).ToString("0") + "%", pts.ToString("0.00"), Money(money), pf, "-$" + dd.ToString("#,0")));
+            }
+            Print("By month:");
+            List<string> months = new List<string>();
+            foreach (ReportTrade r in report)
+                if (!months.Contains(r.Month))
+                    months.Add(r.Month);
+            foreach (string m in months)
+            {
+                int n = 0, w = 0;
+                double money = 0;
+                foreach (ReportTrade r in report)
+                    if (r.Month == m)
+                    {
+                        n++;
+                        if (r.Points > 0) w++;
+                        money += r.Money;
+                    }
+                Print(string.Format("  {0}: {1} trades, {2} wins, {3}", m, n, w, Money(money)));
+            }
+        }
+
+        private void BreakEven()
+        {
+            Side s = working;
+            if (BreakEvenPoints <= 0 || s == null || s.State != IT || s.BeDone || Position.MarketPosition == MarketPosition.Flat)
+                return;
+            if (CurrentBar < s.FillBar + 2)
+                return;
+            s.Best = s.Dir > 0 ? Math.Max(s.Best, High[0]) : Math.Min(s.Best, Low[0]);
+            double fav = (s.Best - s.FillPrice) * s.Dir;
+            double be = Instrument.MasterInstrument.RoundToTickSize(s.FillPrice + s.Dir * BreakEvenOffsetPoints);
+            if (fav < BreakEvenPoints - 1e-9 || (Close[0] - be) * s.Dir < TickSize - 1e-9)
+                return;
+            SetStopLoss(s.Signal, CalculationMode.Price, be, false);
+            s.Stop = be;
+            s.BeDone = true;
+            s.BeBar = CurrentBar;
+            Note(s.Name + ": +" + fav + " points, stop moved to break-even " + Px(be));
+        }
+
         /// <summary>Price the trade from the latest entry model: entry at the zone edge, stop and target.</summary>
         private bool PriceSetup(Side s)
         {
@@ -692,6 +822,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             s.CisdLevel = m.ModelCisdLevel;
             s.ReadyBar = CurrentBar;
             s.PricedBar = -1;
+            s.InitialStop = s.Stop;
+            s.BeDone = false;
+            s.BeBar = -1;
             s.State = RD;
             Note(string.Format("{0}: {1} [{2}-{3}] -> entry {4} stop {5} target {6}", s.Name, s.Model, m.ZoneBottom, m.ZoneTop,
                                s.Entry, s.Stop, s.Target));
@@ -1173,18 +1306,28 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
             int a = Ago(s.PricedBar);
             int mid = Ago((s.PricedBar + CurrentBar) / 2);
+            bool be = s.BeBar >= 0;
             string en = (s.Dir > 0 ? "Buy " : "Sell ") + Px(s.Entry);
-            string sl = "Stop " + Px(s.Stop);
+            string sl = "Stop " + Px(s.InitialStop);
+            string bt = "Break-even " + Px(s.Stop);
             string tp = "Target " + Px(s.Target);
             if (exitKind == 1) tp += "  hit";
+            else if (exitKind == 2 && be) bt += "  hit";
             else if (exitKind == 2) sl += "  hit";
             else if (exitKind == 3) en += "  flat at " + Px(exitPrice);
             Draw.Line(this, k + "en", false, a, s.Entry, 0, s.Entry, enBrush, DashStyleHelper.Solid, 1);
-            Draw.Line(this, k + "sl", false, a, s.Stop, 0, s.Stop, slBrush, DashStyleHelper.Solid, 1);
+            // the first stop runs until it was moved to break-even
+            int slEnd = be ? Ago(s.BeBar) : 0;
+            Draw.Line(this, k + "sl", false, a, s.InitialStop, slEnd, s.InitialStop, slBrush, DashStyleHelper.Solid, 1);
             Draw.Line(this, k + "tp", false, a, s.Target, 0, s.Target, tpBrush, DashStyleHelper.Solid, 1);
             LineText(k + "enT", en, mid, s.Entry, enBrush);
-            LineText(k + "slT", sl, mid, s.Stop, slBrush);
+            LineText(k + "slT", sl, Ago((s.PricedBar + (be ? s.BeBar : CurrentBar)) / 2), s.InitialStop, slBrush);
             LineText(k + "tpT", tp, mid, s.Target, tpBrush);
+            if (be)
+            {
+                Draw.Line(this, k + "be", false, Ago(s.BeBar), s.Stop, 0, s.Stop, slBrush, DashStyleHelper.Solid, 1);
+                LineText(k + "beT", bt, Ago((s.BeBar + CurrentBar) / 2), s.Stop, slBrush);
+            }
         }
 
         /// <summary>Remove the drawings of an attempt that did not become a trade.</summary>
@@ -1194,8 +1337,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
             string k = Key(s);
             string[] parts = includingMss
-                ? new[] { "mss", "mssT", "fvg", "brk", "brkT", "cisd", "cisdT", "zone", "zoneT", "en", "enT", "sl", "slT", "tp", "tpT" }
-                : new[] { "cisd", "cisdT", "zone", "zoneT", "en", "enT", "sl", "slT", "tp", "tpT" };
+                ? new[] { "mss", "mssT", "fvg", "brk", "brkT", "cisd", "cisdT", "zone", "zoneT", "en", "enT", "sl", "slT", "tp", "tpT", "be", "beT" }
+                : new[] { "cisd", "cisdT", "zone", "zoneT", "en", "enT", "sl", "slT", "tp", "tpT", "be", "beT" };
             foreach (string p in parts)
                 RemoveDrawObject(k + p);
             s.PricedBar = -1;
@@ -1309,6 +1452,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 tradesToday++;
                 working.State = IT;
                 working.FillPending = true;
+                working.FillBar = CurrentBar;
+                working.FillPrice = averageFillPrice;
+                working.Best = averageFillPrice;
+                working.BeDone = false;
+                working.BeBar = -1;
                 posSignal = working.Signal;
                 Note(working.Name + ": filled at " + averageFillPrice);
                 // a side in the same direction must not trade the same zone again: it needs a new entry model
@@ -1339,12 +1487,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 Side s = working;
                 working = null;
+                RecordTrade(s);
                 s.ClosePending = true;
                 s.CloseKey = Key(s);
                 s.TradeNo++;
                 if (s.IsFlip)
                     Finish(s, "trade closed");
-                else if (!s.IsCont && !s.IsNoSweep && lastExitKind == 2 && FlipAfterStop && tradesToday < MaxTradesPerDay && lastCloseMin < Hm(EntryEnd))
+                else if (!s.IsCont && !s.IsNoSweep && lastExitKind == 2 && !s.BeDone && FlipAfterStop && tradesToday < MaxTradesPerDay && lastCloseMin < Hm(EntryEnd))
                 {
                     // reversal trade stopped out: the second entry is the flip (opposite direction, own MSS)
                     Finish(s, "stopped out, flip to the " + (s.Dir < 0 ? "buy" : "sell") + " side");
@@ -1498,27 +1647,37 @@ namespace NinjaTrader.NinjaScript.Strategies
         public double StopBufferPoints { get; set; }
 
         [NinjaScriptProperty]
+        [Range(0, 10000)]
+        [Display(Name = "Break-even after (points)", Description = "When the trade is this many points in profit, its stop moves to the entry (+ offset). 0 = off.", Order = 16, GroupName = "1. Setup C")]
+        public double BreakEvenPoints { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 1000)]
+        [Display(Name = "Break-even offset (points)", Description = "The break-even stop is this many points beyond the entry, in profit (0 = exactly the entry).", Order = 17, GroupName = "1. Setup C")]
+        public double BreakEvenOffsetPoints { get; set; }
+
+        [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Contracts", Order = 16, GroupName = "1. Setup C")]
+        [Display(Name = "Contracts", Order = 18, GroupName = "1. Setup C")]
         public int Contracts { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "Swing strength (candles each side)", Order = 17, GroupName = "1. Setup C")]
+        [Display(Name = "Swing strength (candles each side)", Order = 19, GroupName = "1. Setup C")]
         public int SwingStrength { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 500)]
-        [Display(Name = "Bars to find an entry model after the MSS", Order = 18, GroupName = "1. Setup C")]
+        [Display(Name = "Bars to find an entry model after the MSS", Order = 20, GroupName = "1. Setup C")]
         public int EntrySearchBars { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Cancel order if target hit before fill", Order = 19, GroupName = "1. Setup C")]
+        [Display(Name = "Cancel order if target hit before fill", Order = 21, GroupName = "1. Setup C")]
         public bool CancelIfTargetFirst { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 20)]
-        [Display(Name = "Max trades per day", Order = 20, GroupName = "1. Setup C")]
+        [Display(Name = "Max trades per day", Order = 22, GroupName = "1. Setup C")]
         public int MaxTradesPerDay { get; set; }
 
         // ---------- Entry models ----------
@@ -1558,6 +1717,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         // ---------- Display ----------
         [Display(Name = "Print events to Output window", Order = 1, GroupName = "3. Display")]
         public bool PrintEvents { get; set; }
+
+        [Display(Name = "Print scenario report", Description = "At the end of a backtest (and when the chart goes live): trades, win rate, points, money, profit factor and drawdown per scenario and direction, and money per month.", Order = 7, GroupName = "3. Display")]
+        public bool PrintScenarioReport { get; set; }
 
         [Display(Name = "Show drawings", Order = 2, GroupName = "3. Display")]
         public bool ShowDrawings { get; set; }

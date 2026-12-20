@@ -19,7 +19,7 @@ Everything else from the earlier versions (order flow, sweep window, dealing ran
 
 ![Setup C entry](setup-c-entry.png)
 
-*A sell (top) and a buy (bottom) from the test data (made-up prices): price trades beyond the pre-10:00 high / low (solid line, 7:00–10:00), the liquidity sweep; a 1-minute candle closes through the last swing (MSS, aqua line); Inversion + CISD (sell, gold IFVG box) and CISD + Breaker (buy, grey box) give the limit order at the zone edge; both stops would sit 5 points beyond the sweep high / low but that is closer than 40 points, so they are widened to the 40-point minimum; the 100-point target is hit.*
+*A sell (top) and a buy (bottom) from the test data (made-up prices): price trades beyond the pre-10:00 high / low (solid line, 7:00–10:00), the liquidity sweep; a 1-minute candle closes through the last swing (MSS, aqua line); Inversion + CISD (sell, gold IFVG box) and CISD + Breaker (buy, grey box) give the limit order at the zone edge; both stops would sit 5 points beyond the sweep high / low but that is closer than 40 points, so they are widened to the 40-point minimum; after +50 points each stop moves to break-even (dashed), and the 100-point target is hit.*
 
 ### Continuation (break and hold)
 
@@ -36,7 +36,7 @@ If price does not reverse after taking the pre-10:00 high / low but keeps going,
 
 ![Continuation entry](continuation-entry.png)
 
-*A continuation buy from the test data (made-up prices): at 10:21 a candle closes above the pre-10:00 high 21655.50 (light-blue ▲ "Break above") and the break holds; after the pullback, Inversion + CISD gives a buy limit at 21667.75 (gold IFVG box); the stop would be 5 points below the pullback low 21656.75, which is closer than 40 points, so it is widened to 21627.75 (40 points); the 100-point target is hit at 11:07. An earlier break at 10:04 was cancelled when a candle closed back inside at 10:18.*
+*A continuation buy from the test data (made-up prices): at 10:21 a candle closes above the pre-10:00 high 21655.50 (light-blue ▲ "Break above") and the break holds; after the pullback, Inversion + CISD gives a buy limit at 21667.75 (gold IFVG box); the stop would be 5 points below the pullback low 21656.75, which is closer than 40 points, so it is widened to 21627.75 (40 points); at 10:56 (+50 points) the stop moves to break-even 21667.75; the 100-point target is hit at 11:07. An earlier break at 10:04 was cancelled when a candle closed back inside at 10:18.*
 
 ### Firm MSS without a sweep
 
@@ -51,7 +51,7 @@ If price does **not** sweep the pre-10:00 high / low but still gives a **firm MS
 
 ![Firm MSS entry](mss-entry.png)
 
-*A firm MSS sell without a sweep (test data, made-up prices): the 10:00 range high 20722.50 stays below the pre-10:00 high 20805.50; at 10:18 a candle closes below the swing at 20687.50 and the move leaves an FVG (small aqua box); CISD + Breaker gives the sell at 20692.25; 5 points above the 20722.50 high is closer than 40 points, so the stop is 20732.25 (40 points); the 100-point target is hit at 10:47.*
+*A firm MSS sell without a sweep (test data, made-up prices): the 10:00 range high 20722.50 stays below the pre-10:00 high 20805.50; at 10:18 a candle closes below the swing at 20687.50 and the move leaves an FVG (small aqua box); CISD + Breaker gives the sell at 20692.25; 5 points above the 20722.50 high is closer than 40 points, so the stop is 20732.25 (40 points); at 10:39 (+54.25 points) the stop moves to break-even 20692.25; the 100-point target is hit at 10:47.*
 
 ### Flip after a reversal stop
 
@@ -67,6 +67,30 @@ When a **reversal trade hits its stop loss** (before 11:00), the second entry is
 The stopped side does **not** trade again in its own direction that day: after a stop, the flip is the second entry. Continuation trades do not flip.
 
 With the 40-point minimum stop, a flip is rare: a reversal stop is usually hit too late to leave time for the flip's own MSS and entry model before 11:00, or another scenario has already taken the day's second trade.
+
+### Break-even stop
+
+Once a trade is **50 points in profit** ("Break-even after (points)"; 0 = off), its stop moves to the **entry price** ("Break-even offset (points)" adds a profit cushion; 0 by default). The profit is counted from the candle after the fill candle, and the stop only moves when a candle has closed at least a tick beyond the entry. A trade that turns around after going your way then ends at about zero instead of a 40+ point loss. A break-even exit is **not a stop loss**: it does not arm a flip, and the side can trade again as after a target. On the chart the first stop line ends where the stop moved, and a red **Break-even price** line continues to the exit.
+
+### Scenario report
+
+With "Print scenario report" on, the **NinjaScript Output** window shows a report at the end of a Strategy Analyzer backtest (and when a chart strategy switches to live): for each scenario and direction, the trades, wins, losses, break-even exits, win %, points, money, profit factor and maximum drawdown, then the money made each month. Figures are **gross, before commission**. Run a long MNQ backtest, keep the scenarios that make money and switch off the others ("Trade continuation", "Flip after a reversal stop", "Trade a firm MSS without a sweep").
+
+```
+=== TfsFlipperStrategy scenario report (whole run; gross, before commission) ===
+Scenario                   Trades  Wins Losses   BE   Win%    Points      Money     PF     Max DD
+Sweep reversal sell             1     1      0    0   100%     72.00      +$144    inf        -$0
+Sweep reversal buy              6     2      4    0    33%    -46.00       -$92   0.62      -$244
+Continuation sell               1     0      1    0     0%     -7.00       -$14   0.00       -$14
+Firm MSS, no sweep sell         5     4      1    0    80%     90.25      +$181   3.26       -$80
+Firm MSS, no sweep buy          5     1      3    1    20%    -20.00       -$40   0.83      -$240
+All                            18     8      9    1    44%     89.25      +$179   1.31      -$385
+By month:
+  2026-08: 11 trades, 3 wins, -$282
+  2026-09: 7 trades, 5 wins, +$460
+```
+
+*(A sample from the made-up test data: it shows the layout, not real results.)*
 
 **Trade rules:**
 
@@ -95,7 +119,8 @@ With **Show drawings** on, the strategy draws each step as it happens:
 | Violet line, *CISD* | The CISD level |
 | Silver box *Breaker* / gold box *IFVG* | The entry model's zone (the name is inside the zone) |
 | **Gold line** *Buy / Sell price* | Entry |
-| **Red line** *Stop price* | Stop loss |
+| **Red line** *Stop price* | Stop loss (until it is moved to break-even) |
+| **Red line** *Break-even price* | The stop after it moved to break-even, from that candle to the exit |
 | **Green line** *Target price* | Target |
 | Red ▼ / green ▲ arrow | The fill |
 | Status note, top left | The pre-10:00 high / low, the range high / low, the step of each side, sell / buy reversal, buy / sell continuation, sell / buy firm MSS without a sweep and, once armed, the flip (*waiting for a sweep of the pre-10:00 high*, *break held, waiting for a pullback and an entry model*, *ready, order at 10:10*, ...), trades today (n / 2) and the last event |
@@ -131,6 +156,7 @@ Test it in the **Strategy Analyzer** first, then on **Sim101**, before trading l
 | | Max stop (points) | 100 |
 | | Min stop (points) | 40 |
 | | Stop buffer beyond the high / low (points) | 5 |
+| | Break-even after (points) / offset (points) | 50 / 0 |
 | | Contracts | 1 |
 | | Swing strength (candles each side) | 2 |
 | | Bars to find an entry model after the MSS | 20 |
@@ -143,6 +169,7 @@ Test it in the **Strategy Analyzer** first, then on **Sim101**, before trading l
 | | Min FVG size (ticks) | 2 |
 | | Breaker = continuous candles / max candles | on / 10 |
 | 3. Display | Print events to Output window | on |
+| | Print scenario report | on |
 | | Show drawings | on |
 | | Label box opacity (%) | 30 |
 | | Entry / stop / target opacity (%) | 80 |
@@ -153,6 +180,6 @@ With **Print events** on, the NinjaScript Output window shows each step: sweep, 
 
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MNQ 1-minute data** (16 runs of 7 weeks, including setting variants) with no errors and no rule breaks: orders only working 10:10–11:00, no fill before 10:10, no entry whose price was reached before 10:10, a sweep of the pre-10:00 high (sell) / low (buy) and an MSS before every reversal order, a close beyond the pre-10:00 level that held until every continuation order, a stopped-out opposite reversal trade and its own MSS before every flip order, no sweep and a firm MSS (close through the swing, FVG in its move) before every no-sweep order, no same-direction reversal after a stop, stops 5 points beyond the sweep / pullback / flip extreme and between 40 and 100 points from the entry, at most 2 trades a day, stops no more than 100 points away, 100-point targets, flat by 11:59. The chart image above is drawn from the strategy's own drawing calls in that test run, so the layout is close to NinjaTrader's but not a NinjaTrader screenshot. Made-up prices say nothing about whether it makes money. If NinjaTrader reports a compile error, send the message.
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MNQ 1-minute data** (16 runs of 7 weeks, including setting variants) with no errors and no rule breaks: orders only working 10:10–11:00, no fill before 10:10, no entry whose price was reached before 10:10, a sweep of the pre-10:00 high (sell) / low (buy) and an MSS before every reversal order, a close beyond the pre-10:00 level that held until every continuation order, a stopped-out opposite reversal trade and its own MSS before every flip order, no sweep and a firm MSS (close through the swing, FVG in its move) before every no-sweep order, no same-direction reversal after a stop, stops 5 points beyond the sweep / pullback / flip extreme and between 40 and 100 points from the entry, break-even moves only after +50 points and a close beyond the entry (stop exits afterwards at the entry), scenario report totals equal to the trades, at most 2 trades a day, stops no more than 100 points away, 100-point targets, flat by 11:59. The chart image above is drawn from the strategy's own drawing calls in that test run, so the layout is close to NinjaTrader's but not a NinjaTrader screenshot. Made-up prices say nothing about whether it makes money. If NinjaTrader reports a compile error, send the message.
 
 *Trading futures carries substantial risk. This code is a tool for testing, not financial advice.*
