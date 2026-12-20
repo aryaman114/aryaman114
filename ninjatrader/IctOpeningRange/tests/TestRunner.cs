@@ -217,8 +217,74 @@ public static class TestRunner
         Trade t = s.SystemPerformance.AllTrades[0];
         Expect(Near(t.ProfitCurrency - t.Commission, 415), "P&L +415 $, got " + (t.ProfitCurrency - t.Commission));
         Expect(sub.Count == 1, "no second trade after the win, got " + sub.Count + " orders");
-        Expect(s.Drawings.ContainsKey("ictOR_20260302_AM_S0_fvg") && s.Drawings.ContainsKey("ictOR_20260302_AM_S0_mss")
+        Func<string, bool> note = txt => s.Drawings.Values.Any(c => c.Kind == "Text" && c.Text != null && c.Text.Contains(txt));
+        Expect(note("\U0001F53B AM low swept 20995.00"), "note: AM low swept");
+        Expect(!note("AM high swept"), "no note for the AM high (never taken after the range)");
+        Expect(note("\U0001F3AF AM -0.5 SD 20980.00") && note("\U0001F3AF AM -1.0 SD 20965.00"), "notes: -0.5 and -1.0 SD reached");
+        Expect(!note("AM -1.5 SD"), "no note for -1.5 SD (low of the day 20958)");
+        Expect(note("\u2705 AM sell target 20965.00  +415.00 $"), "note: trade result at the target");
+                Expect(s.Drawings.ContainsKey("ictOR_20260302_AM_S0_fvg") && s.Drawings.ContainsKey("ictOR_20260302_AM_S0_mss")
                && s.Drawings.ContainsKey("ictOR_20260302_AM_S0_en"), "trade drawings kept (FVG, MSS, entry)");
+    }
+
+    /// <summary>The chart settings: each one changes only its own drawing, and drawings never change the trading.</summary>
+    static void RunDrawingSettings()
+    {
+        Console.WriteLine();
+        Console.WriteLine("Chart settings on the scripted day");
+        Data d = Scripted();
+        Func<Action<IctOpeningRangeStrategy>, IctOpeningRangeStrategy> run = cfg =>
+        {
+            IctOpeningRangeStrategy x = NewStrategy("MNQ");
+            if (cfg != null) cfg(x);
+            x.Run(d.T, d.O, d.H, d.L, d.C);
+            return x;
+        };
+        Func<IctOpeningRangeStrategy, string, bool> has = (x, tagEnd) => x.Drawings.Keys.Any(t => t.EndsWith(tagEnd));
+        Func<IctOpeningRangeStrategy, string, bool> text = (x, txt) => x.Drawings.Values.Any(c => c.Text != null && c.Text.Contains(txt));
+        Func<IctOpeningRangeStrategy, double> pnl = x => x.SystemPerformance.AllTrades.List.Sum(t => t.ProfitCurrency - t.Commission);
+
+        IctOpeningRangeStrategy dflt = run(null);
+        Expect(has(dflt, "AM_box") && has(dflt, "AM_vS") && has(dflt, "AM_vE") && has(dflt, "AM_hT"), "defaults: range box, start / end lines, high / low prices");
+        Expect(!has(dflt, "AM_ce") && !has(dflt, "AM_d1.0"), "defaults: CE / quadrants and SD projections off");
+
+        IctOpeningRangeStrategy none = run(x => x.ShowDrawings = false);
+        Expect(none.Drawings.Count == 0, "Show drawings off: nothing drawn (" + none.Drawings.Count + ")");
+        Expect(Near(pnl(none), pnl(dflt)) && none.Events.Count == dflt.Events.Count, "drawings off: same orders and P&L");
+
+        IctOpeningRangeStrategy cs = run(x =>
+        {
+            x.RangeBoxColor = System.Windows.Media.Brushes.Violet; x.RangeBoxOpacity = 55; x.LineWidth = 3;
+            x.RangeVerticalColor = System.Windows.Media.Brushes.Silver; x.RangeVerticalStyle = NinjaTrader.NinjaScript.DrawingTools.DashStyleHelper.Dot;
+            x.EntryColor = System.Windows.Media.Brushes.Aqua; x.NoteSdColor = System.Windows.Media.Brushes.Violet;
+            x.ShowRangeLevels = true; x.CeColor = System.Windows.Media.Brushes.Silver;
+        });
+        NinjaTrader.NinjaScript.DrawingTools.DrawCall box = cs.Drawings.First(kv => kv.Key.EndsWith("AM_box")).Value;
+        Expect(box.Brush.ToString() == "Violet" && box.Opacity == 55, "range box colour / opacity");
+        NinjaTrader.NinjaScript.DrawingTools.DrawCall vs = cs.Drawings.First(kv => kv.Key.EndsWith("AM_vS")).Value;
+        Expect(vs.Brush.ToString() == "Silver" && vs.Width == 3, "range start line colour / width");
+        Expect(cs.Drawings.First(kv => kv.Key.EndsWith("AM_S0_en")).Value.Brush.ToString() == "Aqua", "entry line colour");
+        Expect(cs.Drawings.First(kv => kv.Key.EndsWith("AM_ce")).Value.Brush.ToString() == "Silver", "CE colour (CE turned on)");
+        Expect(cs.Drawings.First(kv => kv.Key.EndsWith("AM_n_d1.0")).Value.Brush.ToString() == "Violet", "SD note colour");
+        Expect(cs.Drawings.Values.Where(v => v.Kind.StartsWith("Line") || v.Kind == "VLine").All(v => v.Width == 3), "line width on every line");
+
+        IctOpeningRangeStrategy off = run(x =>
+        {
+            x.ShowRangeBox = false; x.ShowRangeVerticals = false; x.ShowLiquidity = false; x.ShowMidnightOpen = false;
+            x.ShowFirstPfvg = false; x.ShowRaid = false; x.ShowMss = false; x.ShowFvg = false; x.ShowOrderPrices = false; x.ShowWindowLines = false;
+            x.NoteSd = false; x.ShowStatus = false;
+        });
+        Expect(!has(off, "AM_box") && !has(off, "AM_vS") && !has(off, "AM_pH") && !has(off, "_mo") && !has(off, "AM_pf"), "range elements off");
+        Expect(!has(off, "S0_mss") && !has(off, "S0_fvg") && !has(off, "S0_enT") && has(off, "S0_en") && !has(off, "AM_w0"), "setup elements off, order lines kept");
+        Expect(!text(off, "\U0001F3AF") && text(off, "\U0001F53B AM low swept") && text(off, "\u2705"), "SD notes off, sweep and trade notes kept");
+        Expect(!off.Drawings.ContainsKey("ictOR_status"), "status note off");
+
+        IctOpeningRangeStrategy nn = run(x => x.ShowNotes = false);
+        Expect(!nn.Drawings.Keys.Any(t => t.Contains("_n_")), "notes off: no notes");
+
+        IctOpeningRangeStrategy ser = NewStrategy("MNQ");
+        ser.RangeBoxColorSerializable = "Violet";
+        Expect(ser.RangeBoxColor.ToString() == "Violet" && ser.NoteWinColorSerializable == "LimeGreen", "colours save and load as text");
     }
 
     static bool Near(double a, double b) { return Math.Abs(a - b) < 1e-6; }
@@ -367,6 +433,7 @@ public static class TestRunner
     {
         if (args.Length == 2 && args[0] == "--dump") dumpPath = args[1];
         RunScripted();
+        RunDrawingSettings();
 
         Console.WriteLine();
         Console.WriteLine("Made-up data, 8 weeks per run (P&L on random data means nothing; this checks the rules)");
@@ -388,6 +455,7 @@ public static class TestRunner
         add("MNQ PM only", "MNQ", x => { AllOff(x); x.PmRange = IctOrSwitch.On; });
         add("MGC AM + PM", "MGC", x => { x.KillZoneRange = IctOrSwitch.Off; x.AmRange = IctOrSwitch.On; x.PmRange = IctOrSwitch.On; });
         add("MNQ all off", "MNQ", AllOff);
+        add("MNQ AM on, others chart only", "MNQ", x => { x.AsiaRange = x.MidnightRange = x.LondonRange = x.KillZoneRange = x.PmRange = IctOrSwitch.ChartOnly; });
         add("MNQ AM buy only", "MNQ", x => x.AmDirection = IctOrDirection.BuyOnly);
         add("MNQ AM sell only", "MNQ", x => x.AmDirection = IctOrDirection.SellOnly);
         add("MNQ all 6, mixed directions", "MNQ", x => { AllOn(x); x.StopAfterWin = false; x.MaxTradesPerDay = 4;
@@ -411,6 +479,17 @@ public static class TestRunner
             for (int seed = 1; seed <= 3; seed++)
                 RunRandom(v.Key, v.Value.Key, seed * 7919 + v.Key.Length, 8, v.Value.Value, tot);
             if (v.Key == "MNQ all off" && tot.Trades != 0) Fail("all ranges off but " + tot.Trades + " trades");
+            if (v.Key == "MNQ AM on, others chart only")
+            {
+                // chart-only ranges must not change the trading: same data, AM alone
+                Totals plain = new Totals();
+                for (int seed = 1; seed <= 3; seed++)
+                    RunRandom("  same data, AM alone", "MNQ", seed * 7919 + v.Key.Length, 8, null, plain);
+                if (plain.Trades != tot.Trades || Math.Abs(plain.Pnl - tot.Pnl) > 1e-6)
+                    Fail("chart-only ranges changed the trading: " + tot.Trades + " trades / " + tot.Pnl + " $ vs " + plain.Trades + " / " + plain.Pnl);
+                else
+                    Console.WriteLine("    ok: chart-only ranges do not change the trading (" + tot.Trades + " trades, " + tot.Pnl.ToString("0.00") + " $ both ways)");
+            }
             if (tot.ByRange.Count > 1 || v.Key.Contains("all 6"))
                 Console.WriteLine("    trades by range: " + string.Join(", ", tot.ByRange.Select(kv => kv.Key + " " + kv.Value).ToArray()));
         }

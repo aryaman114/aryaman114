@@ -10,7 +10,7 @@
 //      AM session    09:30-10:00   orders 10:00-11:00   flat 12:00
 //      PM session    13:30-14:00   orders 14:00-15:10   flat 15:50
 //
-//  Each range can be switched Auto / On / Off, its times changed, and its direction set to
+//  Each range can be switched Auto / On / Off / Chart only, its times changed, and its direction set to
 //  both, buy only or sell only. Auto turns on the AM range for MNQ / NQ and the NY kill zone
 //  range for MGC / GC. Every range works on its own; risk rules and the one-position-at-a-time
 //  rule are shared by all of them.
@@ -30,6 +30,9 @@
 //    7. Risk     : contracts sized from the $ risk per trade, never more than the $ left before
 //                  the daily loss limit; max trades a day; stop for the day after a win;
 //                  flat at the range's flatten time. One position at a time.
+//
+//  Chart notes (emoji, each with its range's name): range high swept, range low swept, standard
+//  deviation projection reached, and each trade's result (target / stop / flatten, $).
 //
 //  Invalidations (cancel / reset): a new extreme beyond the raid, the FVG closed through, the
 //  target reached before the fill, no MSS or no displacement FVG in time, range too small or
@@ -64,9 +67,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 {
     public enum IctOrSwitch
     {
-        Auto,   // AM for MNQ / NQ (and other markets), NY kill zone for MGC / GC
+        Auto,       // AM for MNQ / NQ (and other markets), NY kill zone for MGC / GC
         On,
-        Off
+        Off,
+        ChartOnly   // drawn with its notes (sweeps, projections reached), never traded
     }
 
     public enum IctOrDirection
@@ -129,7 +133,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private class OrRange
         {
             public string Code, Name;
-            public bool On;
+            public bool On;                       // traded
+            public bool Tracked;                  // traded or chart only: levels, drawings and notes
             public IctOrDirection Direction;
             public int OrS, OrE, EnS, EnE, Flat;    // minutes after 18:00 (the start of the trading day)
             public double MinRange, MaxRange;
@@ -142,6 +147,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool Done, Ok;
             public double DayHi, DayLo;            // since the range started
             public Fvg FirstPfvg;
+            public bool HiSwept, LoSwept;
+            public int UpHits, DnHits;            // bit k: the (k + 1) x 0.5 SD projection was reached
 
             public void NewDay()
             {
@@ -150,6 +157,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DayHi = double.MinValue; DayLo = double.MaxValue;
                 Done = false; Ok = false;
                 FirstPfvg = null;
+                HiSwept = false; LoSwept = false; UpHits = 0; DnHits = 0;
             }
         }
 
@@ -207,7 +215,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // drawing
         private Brush textBrush;
-        private SimpleFont labelFont, statusFont;
+        private SimpleFont labelFont, statusFont, noteFont;
+        private int noteBar = -1, noteUp, noteDown;   // stacks notes made on the same candle
         private string lastNote = "";
         private int lastCloseMin;
         private int lastExitKind;      // 1 target, 2 stop, 3 flatten
@@ -293,14 +302,71 @@ namespace NinjaTrader.NinjaScript.Strategies
                 CommissionPerContract = 1.0;
                 SlippageTicks = 1;
 
-                // display
+                // display and chart drawings
                 PrintEvents = true;
                 ShowDrawings = true;
-                ShowProjections = false;
-                ShowRangeLevels = false;
-                BoxOpacity = 30;
+                LineWidth = 1;
                 LabelTextSize = 9;
+                BoxOpacity = 30;
+                LabelTextColor = Brushes.Transparent;
+                ShowStatus = true;
+                StatusPosition = TextPosition.TopLeft;
                 StatusTextSize = 10;
+                StatusTextColor = Brushes.Transparent;
+                ShowRangeBox = true;
+                RangeBoxColor = Brushes.Gray;
+                RangeBoxOpacity = 20;
+                ShowRangeVerticals = true;
+                RangeVerticalColor = Brushes.Gray;
+                RangeVerticalStyle = DashStyleHelper.Dash;
+                ShowRangeLabels = true;
+                RangeLabelColor = Brushes.Crimson;
+                ShowLiquidity = true;
+                LiquidityColor = Brushes.DodgerBlue;
+                LiquidityStyle = DashStyleHelper.Dash;
+                ShowMidnightOpen = true;
+                MidnightOpenColor = Brushes.Gray;
+                MidnightOpenStyle = DashStyleHelper.Dot;
+                ShowRangeLevels = false;
+                CeColor = Brushes.HotPink;
+                QuadrantColor = Brushes.DimGray;
+                OpenColor = Brushes.Goldenrod;
+                ShowProjections = false;
+                ProjectionColor = Brushes.SlateGray;
+                ProjectionStyle = DashStyleHelper.Dot;
+                ShowFirstPfvg = true;
+                FirstPfvgColor = Brushes.CornflowerBlue;
+                FirstPfvgOpacity = 20;
+                ShowRaid = true;
+                SellColor = Brushes.Orange;
+                BuyColor = Brushes.DodgerBlue;
+                ShowMss = true;
+                MssColor = Brushes.Aqua;
+                ShowFvg = true;
+                FvgColor = Brushes.Gold;
+                FvgOpacity = 25;
+                ShowOrderLines = true;
+                EntryColor = Brushes.Gold;
+                StopColor = Brushes.Red;
+                TargetColor = Brushes.LimeGreen;
+                ShowOrderPrices = true;
+                ShowWindowLines = true;
+                WindowColor = Brushes.LimeGreen;
+                FlattenColor = Brushes.Red;
+                ShowNotes = true;
+                NotesUntilEndOfDay = true;
+                NoteSweeps = true;
+                NoteHighColor = Brushes.Orange;
+                NoteLowColor = Brushes.DodgerBlue;
+                NoteSd = true;
+                NoteSdColor = Brushes.Gold;
+                NoteTrades = true;
+                NoteWinColor = Brushes.LimeGreen;
+                NoteLossColor = Brushes.Red;
+                NoteBoxOpacity = 35;
+                NoteTextSize = 9;
+                NoteTextColor = Brushes.Transparent;
+                NoteFont = "Segoe UI Emoji";
             }
             else if (State == State.Historical)
             {
@@ -312,6 +378,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 try { nyTz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time"); }
                 catch (Exception) { nyTz = Core.Globals.GeneralOptions.TimeZoneInfo; }
                 labelFont = new SimpleFont("Arial", LabelTextSize);
+                noteFont = new SimpleFont(string.IsNullOrEmpty(NoteFont) ? "Segoe UI Emoji" : NoteFont, NoteTextSize);
                 statusFont = new SimpleFont("Arial", StatusTextSize);
                 ResolveInstrument();
                 BuildRanges();
@@ -368,7 +435,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void UpdateRange(OrRange r, int sm, int cm)
         {
-            if (!r.On)
+            if (!r.Tracked)
                 return;
             // liquidity before the range
             if (sm >= r.OrS - LiquidityLookbackMinutes && sm < r.OrS)
@@ -384,7 +451,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     r.StartBar = CurrentBar;
                     r.Open = Open[0];
-                    if (!stoppedForDay)
+                    if (!stoppedForDay && r.On)
                     {
                         if (r.Direction != IctOrDirection.BuyOnly) Start(r.Sell);
                         if (r.Direction != IctOrDirection.SellOnly) Start(r.Buy);
@@ -412,6 +479,47 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     StopSide(r.Sell, "range size");
                     StopSide(r.Buy, "range size");
+                }
+            }
+            else if (r.Done && (NotesUntilEndOfDay || cm <= r.Flat))
+                MarkLevels(r);
+        }
+
+        /// <summary>Notes when price takes the range high / low or reaches a standard deviation projection (first time each, per day).</summary>
+        private void MarkLevels(OrRange r)
+        {
+            double size = r.Hi - r.Lo;
+            if (!r.HiSwept && High[0] > r.Hi)
+            {
+                r.HiSwept = true;
+                Note(r.Name + ": range high " + Px(r.Hi) + " swept");
+                if (NoteSweeps) ChartNote(r, "hs", "\U0001F53A " + r.Code + " high swept " + Px(r.Hi), true, NoteHighColor);
+            }
+            if (!r.LoSwept && Low[0] < r.Lo)
+            {
+                r.LoSwept = true;
+                Note(r.Name + ": range low " + Px(r.Lo) + " swept");
+                if (NoteSweeps) ChartNote(r, "ls", "\U0001F53B " + r.Code + " low swept " + Px(r.Lo), false, NoteLowColor);
+            }
+            if (size <= 0)
+                return;
+            int n = (int)Math.Round(MaxSd * 2);
+            for (int k = 0; k < n && k < 30; k++)
+            {
+                double sd = (k + 1) * 0.5;
+                string t = sd.ToString("0.0", CultureInfo.InvariantCulture);
+                double up = r.Hi + sd * size, dn = r.Lo - sd * size;
+                if ((r.UpHits & (1 << k)) == 0 && High[0] >= up)
+                {
+                    r.UpHits |= 1 << k;
+                    Note(r.Name + ": +" + t + " SD " + Px(up) + " reached");
+                    if (NoteSd) ChartNote(r, "u" + t, "\U0001F3AF " + r.Code + " +" + t + " SD " + Px(up), true, NoteSdColor);
+                }
+                if ((r.DnHits & (1 << k)) == 0 && Low[0] <= dn)
+                {
+                    r.DnHits |= 1 << k;
+                    Note(r.Name + ": -" + t + " SD " + Px(dn) + " reached");
+                    if (NoteSd) ChartNote(r, "d" + t, "\U0001F3AF " + r.Code + " -" + t + " SD " + Px(dn), false, NoteSdColor);
                 }
             }
         }
@@ -474,6 +582,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             lastExitKind = 0;
             Note(string.Format("{0}: trade closed at the {1} ({2}), {3}{4:0.00} $, day {5:0.00} $", s.Name, how, Px(lastExitPrice),
                                pnl >= 0 ? "+" : "", pnl, dayPnl));
+            string icon = how == "target" ? "\u2705" : how == "flatten" ? "\u23F9" : pnl > 0 ? "\u2705" : "\u274C";
+            if (NoteTrades)
+                ChartNote(s.R, "x" + (s.Dir < 0 ? "S" : "B") + s.TradeNo,
+                      icon + " " + s.R.Code + (s.Dir < 0 ? " sell " : " buy ") + how + " " + Px(lastExitPrice) + "  "
+                      + (pnl >= 0 ? "+" : "") + pnl.ToString("0.00", CultureInfo.InvariantCulture) + " $",
+                      (how == "target") == (s.Dir > 0), pnl > 0 ? NoteWinColor : NoteLossColor);
             s.State = DN;   // the trade's drawings keep their tags (TradeNo moves on)
             s.TradeNo++;
             if (pnl > 0 && StopAfterWin)
@@ -935,7 +1049,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // the first presented FVG of each range: a displacement FVG made inside the range
                 if (nf.Displaced)
                     foreach (OrRange r in ranges)
-                        if (r.On && r.FirstPfvg == null && r.StartBar >= 0 && nf.CreatedBar - 2 >= r.StartBar && !r.Done)
+                        if (r.Tracked && r.FirstPfvg == null && r.StartBar >= 0 && nf.CreatedBar - 2 >= r.StartBar && !r.Done)
                         {
                             r.FirstPfvg = nf;
                             Note(string.Format("{0}: 1st presented FVG ({1}) {2}-{3}", r.Name, nf.Dir > 0 ? "bullish" : "bearish",
@@ -1043,10 +1157,19 @@ namespace NinjaTrader.NinjaScript.Strategies
             return Math.Max(0, Math.Min(CurrentBar - bar, CurrentBar));
         }
 
+        /// <summary>A text colour setting: Transparent (or none) means the chart's own text colour.</summary>
+        private Brush TextColour(Brush b)
+        {
+            SolidColorBrush sb = b as SolidColorBrush;
+            if (b == null || (sb != null && sb.Color.A == 0))
+                return textBrush ?? Brushes.White;
+            return b;
+        }
+
         private void DrawLabel(string tag, string text, int barsAgo, double y, int row, Brush colour)
         {
             int off = Math.Sign(row) * (LabelTextSize + 3 + (Math.Abs(row) - 1) * (LabelTextSize + 7));
-            Draw.Text(this, tag, false, text, barsAgo, y, off, textBrush ?? Brushes.White, labelFont,
+            Draw.Text(this, tag, false, text, barsAgo, y, off, TextColour(LabelTextColor), labelFont,
                       System.Windows.TextAlignment.Center, Brushes.Transparent, colour, BoxOpacity);
         }
 
@@ -1056,23 +1179,45 @@ namespace NinjaTrader.NinjaScript.Strategies
                       System.Windows.TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
         }
 
+        private void HLine(string tag, int startAgo, double y, int endAgo, Brush colour, DashStyleHelper style)
+        {
+            Draw.Line(this, tag, false, startAgo, y, endAgo, y, colour, style, LineWidth);
+        }
+
+        /// <summary>A note with an emoji at this candle: above it (up) or below it, stacked if there are several.</summary>
+        private void ChartNote(OrRange r, string id, string text, bool up, Brush colour)
+        {
+            if (!ShowDrawings || !ShowNotes)
+                return;
+            if (noteBar != CurrentBar)
+            {
+                noteBar = CurrentBar;
+                noteUp = 0;
+                noteDown = 0;
+            }
+            int row = up ? 2 + noteUp++ : -(2 + noteDown++);
+            int off = Math.Sign(row) * (NoteTextSize + 3 + (Math.Abs(row) - 1) * (NoteTextSize + 9));
+            Draw.Text(this, RangeKey(r) + "n_" + id, false, text, 0, up ? High[0] : Low[0], off, TextColour(NoteTextColor), noteFont,
+                      System.Windows.TextAlignment.Center, Brushes.Transparent, colour, NoteBoxOpacity);
+        }
+
         private void DrawAll(int sm, int cm)
         {
             int lastFlat = 0;
             foreach (OrRange r in ranges)
-                if (r.On) lastFlat = Math.Max(lastFlat, r.Flat);
-            if (!double.IsNaN(midnightOpen) && midnightBar >= 0 && sm < lastFlat)
+                if (r.Tracked) lastFlat = Math.Max(lastFlat, r.Flat);
+            if (ShowMidnightOpen && !double.IsNaN(midnightOpen) && midnightBar >= 0 && sm < lastFlat)
             {
                 string k = "ictOR_" + dayKey + "_";
-                Draw.Line(this, k + "mo", false, Ago(midnightBar), midnightOpen, 0, midnightOpen, Brushes.Gray, DashStyleHelper.Dot, 1);
-                LineText(k + "moT", "Midnight open " + Px(midnightOpen), Ago(midnightBar), midnightOpen, Brushes.Gray);
+                HLine(k + "mo", Ago(midnightBar), midnightOpen, 0, MidnightOpenColor, MidnightOpenStyle);
+                LineText(k + "moT", "Midnight open " + Px(midnightOpen), Ago(midnightBar), midnightOpen, MidnightOpenColor);
             }
             foreach (OrRange r in ranges)
-                if (r.On)
+                if (r.Tracked)
                     DrawRange(r, sm, cm);
             foreach (Side s in sides)
                 DrawSide(s);
-            if (State == State.Realtime || CurrentBar >= Bars.Count - 2)
+            if (ShowStatus && (State == State.Realtime || CurrentBar >= Bars.Count - 2))
                 DrawStatus();
         }
 
@@ -1082,12 +1227,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             string n = r.Code + " ";
 
             // liquidity before the range
-            if (r.PreStartBar >= 0 && r.StartBar >= 0 && sm < r.EnE)
+            if (ShowLiquidity && r.PreStartBar >= 0 && r.StartBar >= 0 && sm < r.EnE)
             {
-                Draw.Line(this, k + "pH", false, Ago(r.PreStartBar), r.PreHi, 0, r.PreHi, Brushes.DodgerBlue, DashStyleHelper.Dash, 1);
-                Draw.Line(this, k + "pL", false, Ago(r.PreStartBar), r.PreLo, 0, r.PreLo, Brushes.DodgerBlue, DashStyleHelper.Dash, 1);
-                LineText(k + "pHT", n + "liquidity " + Px(r.PreHi), Ago(r.PreStartBar), r.PreHi, Brushes.DodgerBlue);
-                LineText(k + "pLT", n + "liquidity " + Px(r.PreLo), Ago(r.PreStartBar), r.PreLo, Brushes.DodgerBlue);
+                HLine(k + "pH", Ago(r.PreStartBar), r.PreHi, 0, LiquidityColor, LiquidityStyle);
+                HLine(k + "pL", Ago(r.PreStartBar), r.PreLo, 0, LiquidityColor, LiquidityStyle);
+                LineText(k + "pHT", n + "liquidity " + Px(r.PreHi), Ago(r.PreStartBar), r.PreHi, LiquidityColor);
+                LineText(k + "pLT", n + "liquidity " + Px(r.PreLo), Ago(r.PreStartBar), r.PreLo, LiquidityColor);
             }
 
             // the range: a box with no border from its high to its low, over the range candles only (not extended),
@@ -1098,23 +1243,30 @@ namespace NinjaTrader.NinjaScript.Strategies
                 int endBar = r.Done ? r.EndBar : CurrentBar;
                 int e = Ago(endBar);
                 int mid = Ago((r.StartBar + endBar) / 2);
-                Draw.Rectangle(this, k + "box", false, a, r.Hi, e, r.Lo, Brushes.Transparent, Brushes.Gray, 20);
-                LineText(k + "hT", n + "high " + Px(r.Hi), mid, r.Hi, Brushes.Crimson);
-                LineText(k + "lT", n + "low " + Px(r.Lo), mid, r.Lo, Brushes.Crimson);
-                // NinjaTrader stamps a bar with its close time: the bar before the first range candle closes at the range start
-                Draw.VerticalLine(this, k + "vS", Ago(r.StartBar - 1), Brushes.Gray, DashStyleHelper.Dash, 1);
-                if (r.Done)
-                    Draw.VerticalLine(this, k + "vE", e, Brushes.Gray, DashStyleHelper.Dash, 1);
+                if (ShowRangeBox)
+                    Draw.Rectangle(this, k + "box", false, a, r.Hi, e, r.Lo, Brushes.Transparent, RangeBoxColor, RangeBoxOpacity);
+                if (ShowRangeLabels)
+                {
+                    LineText(k + "hT", n + "high " + Px(r.Hi), mid, r.Hi, RangeLabelColor);
+                    LineText(k + "lT", n + "low " + Px(r.Lo), mid, r.Lo, RangeLabelColor);
+                }
+                if (ShowRangeVerticals)
+                {
+                    // NinjaTrader stamps a bar with its close time: the bar before the first range candle closes at the range start
+                    Draw.VerticalLine(this, k + "vS", Ago(r.StartBar - 1), RangeVerticalColor, RangeVerticalStyle, LineWidth);
+                    if (r.Done)
+                        Draw.VerticalLine(this, k + "vE", e, RangeVerticalColor, RangeVerticalStyle, LineWidth);
+                }
 
                 if (r.Done && ShowRangeLevels)
                 {
                     double size = r.Hi - r.Lo;
-                    Draw.Line(this, k + "ce", false, a, r.Lo + size / 2, 0, r.Lo + size / 2, Brushes.HotPink, DashStyleHelper.Dash, 1);
-                    Draw.Line(this, k + "q1", false, a, r.Lo + size / 4, 0, r.Lo + size / 4, Brushes.DimGray, DashStyleHelper.Dot, 1);
-                    Draw.Line(this, k + "q3", false, a, r.Lo + 3 * size / 4, 0, r.Lo + 3 * size / 4, Brushes.DimGray, DashStyleHelper.Dot, 1);
-                    Draw.Line(this, k + "op", false, a, r.Open, 0, r.Open, Brushes.Goldenrod, DashStyleHelper.Dot, 1);
-                    LineText(k + "ceT", n + "CE " + Px(r.Lo + size / 2), a, r.Lo + size / 2, Brushes.HotPink);
-                    LineText(k + "opT", n + "open " + Px(r.Open), a, r.Open, Brushes.Goldenrod);
+                    HLine(k + "ce", a, r.Lo + size / 2, 0, CeColor, DashStyleHelper.Dash);
+                    HLine(k + "q1", a, r.Lo + size / 4, 0, QuadrantColor, DashStyleHelper.Dot);
+                    HLine(k + "q3", a, r.Lo + 3 * size / 4, 0, QuadrantColor, DashStyleHelper.Dot);
+                    HLine(k + "op", a, r.Open, 0, OpenColor, DashStyleHelper.Dot);
+                    LineText(k + "ceT", n + "CE " + Px(r.Lo + size / 2), a, r.Lo + size / 2, CeColor);
+                    LineText(k + "opT", n + "open " + Px(r.Open), a, r.Open, OpenColor);
                 }
                 if (r.Done && ShowProjections && cm <= r.EnE)
                 {
@@ -1123,72 +1275,76 @@ namespace NinjaTrader.NinjaScript.Strategies
                     {
                         string t = sd.ToString("0.0", CultureInfo.InvariantCulture);
                         double up = r.Hi + sd * size, dn = r.Lo - sd * size;
-                        Draw.Line(this, k + "u" + t, false, a, up, 0, up, Brushes.SlateGray, DashStyleHelper.Dot, 1);
-                        Draw.Line(this, k + "d" + t, false, a, dn, 0, dn, Brushes.SlateGray, DashStyleHelper.Dot, 1);
-                        LineText(k + "u" + t + "T", n + "+" + t + " SD " + Px(up), a, up, Brushes.SlateGray);
-                        LineText(k + "d" + t + "T", n + "-" + t + " SD " + Px(dn), a, dn, Brushes.SlateGray);
+                        HLine(k + "u" + t, a, up, 0, ProjectionColor, ProjectionStyle);
+                        HLine(k + "d" + t, a, dn, 0, ProjectionColor, ProjectionStyle);
+                        LineText(k + "u" + t + "T", n + "+" + t + " SD " + Px(up), a, up, ProjectionColor);
+                        LineText(k + "d" + t + "T", n + "-" + t + " SD " + Px(dn), a, dn, ProjectionColor);
                     }
                 }
-                if (r.FirstPfvg != null && cm <= r.EnE)
+                if (ShowFirstPfvg && r.FirstPfvg != null && cm <= r.EnE)
                 {
                     Draw.Rectangle(this, k + "pf", false, Ago(r.FirstPfvg.CreatedBar - 2), r.FirstPfvg.Top, 0, r.FirstPfvg.Bottom,
-                                   Brushes.Transparent, Brushes.CornflowerBlue, 20);
-                    DrawLabel(k + "pfT", n + "1st P.FVG", Ago(r.FirstPfvg.CreatedBar - 2), r.FirstPfvg.Top, 1, Brushes.CornflowerBlue);
+                                   Brushes.Transparent, FirstPfvgColor, FirstPfvgOpacity);
+                    DrawLabel(k + "pfT", n + "1st P.FVG", Ago(r.FirstPfvg.CreatedBar - 2), r.FirstPfvg.Top, 1, FirstPfvgColor);
                 }
             }
 
+            if (!r.On || !ShowWindowLines)
+                return;   // chart only: no order window to mark
             double top = r.Hi > double.MinValue ? r.Hi : High[0];
             if (cm == r.EnS)
-                DrawLabel(k + "w0", n + "orders from " + SessText(r.EnS), 0, top, 3, Brushes.LimeGreen);
+                DrawLabel(k + "w0", n + "orders from " + SessText(r.EnS), 0, top, 3, WindowColor);
             if ((cm == r.EnS && r.EnS != r.OrE) || cm == r.EnE || cm == r.Flat)
-                Draw.VerticalLine(this, k + "v" + cm, 0, cm == r.Flat ? Brushes.Red : Brushes.LimeGreen, DashStyleHelper.Dash, 1);
+                Draw.VerticalLine(this, k + "v" + cm, 0, cm == r.Flat ? FlattenColor : WindowColor, DashStyleHelper.Dash, LineWidth);
             if (cm == r.EnE)
-                DrawLabel(k + "w1", n + "no new orders", 0, top, 3, Brushes.LimeGreen);
+                DrawLabel(k + "w1", n + "no new orders", 0, top, 3, WindowColor);
             if (cm == r.Flat)
-                DrawLabel(k + "fl", n + "flat " + SessText(r.Flat), 0, top, 3, Brushes.Red);
+                DrawLabel(k + "fl", n + "flat " + SessText(r.Flat), 0, top, 3, FlattenColor);
         }
 
         private void DrawSide(Side s)
         {
             string k = Key(s);
             int d = s.Dir;
-            Brush side = d < 0 ? Brushes.Orange : Brushes.DodgerBlue;
+            Brush side = d < 0 ? SellColor : BuyColor;
             if (s.State == DN || s.State == WK || s.ExtBar < 0)
                 return;
-            if (s.State != IT)
+            if (ShowRaid && s.State != IT)
             {
                 int a = Ago(s.ExtBar);
                 if (d < 0) Draw.TriangleDown(this, k + "sw", false, a, s.Ext + 2 * TickSize, side);
                 else Draw.TriangleUp(this, k + "sw", false, a, s.Ext - 2 * TickSize, side);
                 DrawLabel(k + "swT", s.R.Code + " raid " + Px(s.Ext), a, s.Ext, d < 0 ? 2 : -2, side);
             }
-            if (s.MssBar >= 0 && s.SwingBar >= 0)
+            if (ShowMss && s.MssBar >= 0 && s.SwingBar >= 0)
             {
-                Draw.Line(this, k + "mss", false, Ago(s.SwingBar), s.MssLevel, Ago(s.MssBar), s.MssLevel, Brushes.Aqua,
-                          DashStyleHelper.Solid, 1);
-                DrawLabel(k + "mssT", "MSS " + Px(s.MssLevel), Ago(s.SwingBar), s.MssLevel, d, Brushes.Aqua);
+                Draw.Line(this, k + "mss", false, Ago(s.SwingBar), s.MssLevel, Ago(s.MssBar), s.MssLevel, MssColor,
+                          DashStyleHelper.Solid, LineWidth);
+                DrawLabel(k + "mssT", "MSS " + Px(s.MssLevel), Ago(s.SwingBar), s.MssLevel, d, MssColor);
             }
-            if (s.F != null && (s.State == RD || s.State == IT))
+            if (ShowFvg && s.F != null && (s.State == RD || s.State == IT))
             {
                 Draw.Rectangle(this, k + "fvg", false, Ago(s.F.CreatedBar - 2), s.F.Top, s.State == IT ? Ago(Math.Max(s.PricedBar, s.F.CreatedBar)) : 0,
-                               s.F.Bottom, Brushes.Transparent, Brushes.Gold, 25);
-                DrawLabel(k + "fvgT", "FVG", Ago(s.F.CreatedBar - 2), (s.F.Top + s.F.Bottom) / 2, 0, Brushes.Gold);
+                               s.F.Bottom, Brushes.Transparent, FvgColor, FvgOpacity);
+                DrawLabel(k + "fvgT", "FVG", Ago(s.F.CreatedBar - 2), (s.F.Top + s.F.Bottom) / 2, 0, FvgColor);
             }
-            if (s.PricedBar >= 0 && (s.State == RD || s.State == IT))
+            if (ShowOrderLines && s.PricedBar >= 0 && (s.State == RD || s.State == IT))
                 DrawOrderLines(s, k);
         }
 
-        /// <summary>Entry, stop and target as 1-pixel lines from the bar the order went in to now.</summary>
+        /// <summary>Entry, stop and target lines from the bar the order went in to now.</summary>
         private void DrawOrderLines(Side s, string k)
         {
             int a = Ago(s.PricedBar);
             int mid = Ago((s.PricedBar + CurrentBar) / 2);
-            Draw.Line(this, k + "en", false, a, s.Entry, 0, s.Entry, Brushes.Gold, DashStyleHelper.Solid, 1);
-            Draw.Line(this, k + "sl", false, a, s.Stop, 0, s.Stop, Brushes.Red, DashStyleHelper.Solid, 1);
-            Draw.Line(this, k + "tp", false, a, s.Target, 0, s.Target, Brushes.LimeGreen, DashStyleHelper.Solid, 1);
-            LineText(k + "enT", s.R.Code + (s.Dir > 0 ? " buy " : " sell ") + Px(s.Entry) + " x" + s.Qty, mid, s.Entry, Brushes.Gold);
-            LineText(k + "slT", "Stop " + Px(s.Stop), mid, s.Stop, Brushes.Red);
-            LineText(k + "tpT", "Target " + Px(s.Target) + " (" + s.TargetName + ")", mid, s.Target, Brushes.LimeGreen);
+            HLine(k + "en", a, s.Entry, 0, EntryColor, DashStyleHelper.Solid);
+            HLine(k + "sl", a, s.Stop, 0, StopColor, DashStyleHelper.Solid);
+            HLine(k + "tp", a, s.Target, 0, TargetColor, DashStyleHelper.Solid);
+            if (!ShowOrderPrices)
+                return;
+            LineText(k + "enT", s.R.Code + (s.Dir > 0 ? " buy " : " sell ") + Px(s.Entry) + " x" + s.Qty, mid, s.Entry, EntryColor);
+            LineText(k + "slT", "Stop " + Px(s.Stop), mid, s.Stop, StopColor);
+            LineText(k + "tpT", "Target " + Px(s.Target) + " (" + s.TargetName + ")", mid, s.Target, TargetColor);
         }
 
         private void RemoveOrderLines(Side s)
@@ -1238,11 +1394,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                         + (stoppedForDay ? "\nStopped: " + stopReason : "");
             foreach (OrRange r in ranges)
             {
-                if (!r.On)
+                if (!r.Tracked)
                     continue;
                 string head = string.Format("\n{0} ({1}-{2}, orders {3}-{4}, flat {5}): ", r.Name, SessText(r.OrS), SessText(r.OrE),
                                             SessText(r.EnS), SessText(r.EnE), SessText(r.Flat));
-                if (r.StartBar < 0)
+                if (!r.On)
+                    text += head + "chart only" + (r.HiSwept ? ", high swept" : "") + (r.LoSwept ? ", low swept" : "");
+                else if (r.StartBar < 0)
                     text += head + "waiting for " + SessText(r.OrS);
                 else
                     text += head + (r.Direction != IctOrDirection.BuyOnly ? "sell " + StateText(r.Sell) : "")
@@ -1250,7 +1408,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                           + (r.Direction != IctOrDirection.SellOnly ? "buy " + StateText(r.Buy) : "");
             }
             text += "\nLast: " + lastNote;
-            Draw.TextFixed(this, "ictOR_status", text, TextPosition.TopLeft, textBrush ?? Brushes.White, statusFont,
+            Draw.TextFixed(this, "ictOR_status", text, StatusPosition, TextColour(StatusTextColor), statusFont,
                            Brushes.Transparent, Brushes.Transparent, 0);
         }
 
@@ -1286,12 +1444,14 @@ namespace NinjaTrader.NinjaScript.Strategies
             r.Name = name;
             r.Direction = dir;
             r.On = sw == IctOrSwitch.On || (sw == IctOrSwitch.Auto && autoOn);
+            r.Tracked = r.On || sw == IctOrSwitch.ChartOnly;
             r.OrS = SessionMinute(rs); r.OrE = SessionMinute(re);
             r.EnS = SessionMinute(es); r.EnE = SessionMinute(ee); r.Flat = SessionMinute(fl);
-            if (r.On && !(r.OrS < r.OrE && r.EnS < r.EnE && r.OrE <= r.EnE && r.EnE <= r.Flat))
+            if (r.Tracked && !(r.OrS < r.OrE && r.EnS < r.EnE && r.OrE <= r.EnE && r.EnE <= r.Flat))
             {
                 Print(name + " range: times out of order (range start < range end <= orders until <= flatten, orders from < until) - switched off");
                 r.On = false;
+                r.Tracked = false;
             }
             bool gold = IsGold(), nq = IsNasdaq();
             // auto range size limits: overnight ranges (Asia, Midnight, London) are quieter
@@ -1400,7 +1560,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ---------- 01. Asia range ----------
         [NinjaScriptProperty]
-        [Display(Name = "Asia range", Description = "The evening before (the trading day starts at 18:00). Auto = off. On / Off to choose.", Order = 1, GroupName = "01. Asia range")]
+        [Display(Name = "Asia range", Description = "The evening before (the trading day starts at 18:00). Auto = off. On: traded. Off. Chart only: drawn with notes, not traded.", Order = 1, GroupName = "01. Asia range")]
         public IctOrSwitch AsiaRange { get; set; }
 
         [NinjaScriptProperty]
@@ -1434,7 +1594,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ---------- 02. Midnight range ----------
         [NinjaScriptProperty]
-        [Display(Name = "Midnight range", Description = "Auto = off. On / Off to choose.", Order = 1, GroupName = "02. Midnight range")]
+        [Display(Name = "Midnight range", Description = "Auto = off. On: traded. Off. Chart only: drawn with notes, not traded.", Order = 1, GroupName = "02. Midnight range")]
         public IctOrSwitch MidnightRange { get; set; }
 
         [NinjaScriptProperty]
@@ -1468,7 +1628,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ---------- 03. London range ----------
         [NinjaScriptProperty]
-        [Display(Name = "London range", Description = "Auto = off. On / Off to choose.", Order = 1, GroupName = "03. London range")]
+        [Display(Name = "London range", Description = "Auto = off. On: traded. Off. Chart only: drawn with notes, not traded.", Order = 1, GroupName = "03. London range")]
         public IctOrSwitch LondonRange { get; set; }
 
         [NinjaScriptProperty]
@@ -1502,7 +1662,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ---------- 04. NY kill zone range ----------
         [NinjaScriptProperty]
-        [Display(Name = "NY kill zone range", Description = "Auto = on for MGC / GC, off otherwise.", Order = 1, GroupName = "04. NY kill zone range")]
+        [Display(Name = "NY kill zone range", Description = "Auto = on for MGC / GC, off otherwise. Chart only: drawn with notes, not traded.", Order = 1, GroupName = "04. NY kill zone range")]
         public IctOrSwitch KillZoneRange { get; set; }
 
         [NinjaScriptProperty]
@@ -1536,7 +1696,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ---------- 05. AM session range ----------
         [NinjaScriptProperty]
-        [Display(Name = "AM session range", Description = "Auto = on for MNQ / NQ and other markets, off for MGC / GC.", Order = 1, GroupName = "05. AM session range")]
+        [Display(Name = "AM session range", Description = "Auto = on for MNQ / NQ and other markets, off for MGC / GC. Chart only: drawn with notes, not traded.", Order = 1, GroupName = "05. AM session range")]
         public IctOrSwitch AmRange { get; set; }
 
         [NinjaScriptProperty]
@@ -1570,7 +1730,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ---------- 06. PM session range ----------
         [NinjaScriptProperty]
-        [Display(Name = "PM session range", Description = "Auto = off. On / Off to choose.", Order = 1, GroupName = "06. PM session range")]
+        [Display(Name = "PM session range", Description = "Auto = off. On: traded. Off. Chart only: drawn with notes, not traded.", Order = 1, GroupName = "06. PM session range")]
         public IctOrSwitch PmRange { get; set; }
 
         [NinjaScriptProperty]
@@ -1755,30 +1915,423 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Slippage allowance (ticks)", Description = "Used for sizing only.", Order = 9, GroupName = "10. Risk")]
         public int SlippageTicks { get; set; }
 
-        // ---------- 11. Display ----------
+        // ---------- 11-14. Display and chart drawings ----------
         [Display(Name = "Print events to Output window", Order = 1, GroupName = "11. Display")]
         public bool PrintEvents { get; set; }
 
-        [Display(Name = "Show drawings", Order = 2, GroupName = "11. Display")]
+        [Display(Name = "Show drawings (all)", Description = "Off: nothing is drawn.", Order = 2, GroupName = "11. Display")]
         public bool ShowDrawings { get; set; }
 
-        [Display(Name = "Show SD projections (extended)", Order = 3, GroupName = "11. Display")]
-        public bool ShowProjections { get; set; }
-
-        [Display(Name = "Show range CE / quadrants / open (extended)", Order = 7, GroupName = "11. Display")]
-        public bool ShowRangeLevels { get; set; }
-
-        [Range(0, 100)]
-        [Display(Name = "Label box opacity (%)", Order = 4, GroupName = "11. Display")]
-        public int BoxOpacity { get; set; }
+        [Range(1, 10)]
+        [Display(Name = "Line width (pixels)", Description = "All lines the strategy draws.", Order = 3, GroupName = "11. Display")]
+        public int LineWidth { get; set; }
 
         [Range(6, 30)]
-        [Display(Name = "Label text size", Order = 5, GroupName = "11. Display")]
+        [Display(Name = "Label text size", Order = 4, GroupName = "11. Display")]
         public int LabelTextSize { get; set; }
 
+        [Range(0, 100)]
+        [Display(Name = "Label box opacity (%)", Order = 5, GroupName = "11. Display")]
+        public int BoxOpacity { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Label text colour", Description = "Transparent = the chart's text colour.", Order = 6, GroupName = "11. Display")]
+        public Brush LabelTextColor { get; set; }
+
+        [Browsable(false)]
+        public string LabelTextColorSerializable
+        {
+            get { return Serialize.BrushToString(LabelTextColor); }
+            set { LabelTextColor = Serialize.StringToBrush(value); }
+        }
+
+        [Display(Name = "Show status note", Order = 7, GroupName = "11. Display")]
+        public bool ShowStatus { get; set; }
+
+        [Display(Name = "Status note position", Order = 8, GroupName = "11. Display")]
+        public TextPosition StatusPosition { get; set; }
+
         [Range(6, 30)]
-        [Display(Name = "Status note text size", Order = 6, GroupName = "11. Display")]
+        [Display(Name = "Status note text size", Order = 9, GroupName = "11. Display")]
         public int StatusTextSize { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Status note text colour", Description = "Transparent = the chart's text colour.", Order = 10, GroupName = "11. Display")]
+        public Brush StatusTextColor { get; set; }
+
+        [Browsable(false)]
+        public string StatusTextColorSerializable
+        {
+            get { return Serialize.BrushToString(StatusTextColor); }
+            set { StatusTextColor = Serialize.StringToBrush(value); }
+        }
+
+        [Display(Name = "Show range box", Description = "High to low, over the range candles only, no border.", Order = 1, GroupName = "12. Chart: ranges")]
+        public bool ShowRangeBox { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Range box colour", Order = 2, GroupName = "12. Chart: ranges")]
+        public Brush RangeBoxColor { get; set; }
+
+        [Browsable(false)]
+        public string RangeBoxColorSerializable
+        {
+            get { return Serialize.BrushToString(RangeBoxColor); }
+            set { RangeBoxColor = Serialize.StringToBrush(value); }
+        }
+
+        [Range(0, 100)]
+        [Display(Name = "Range box opacity (%)", Order = 3, GroupName = "12. Chart: ranges")]
+        public int RangeBoxOpacity { get; set; }
+
+        [Display(Name = "Show range start / end lines", Order = 4, GroupName = "12. Chart: ranges")]
+        public bool ShowRangeVerticals { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Range start / end line colour", Order = 5, GroupName = "12. Chart: ranges")]
+        public Brush RangeVerticalColor { get; set; }
+
+        [Browsable(false)]
+        public string RangeVerticalColorSerializable
+        {
+            get { return Serialize.BrushToString(RangeVerticalColor); }
+            set { RangeVerticalColor = Serialize.StringToBrush(value); }
+        }
+
+        [Display(Name = "Range start / end line style", Order = 6, GroupName = "12. Chart: ranges")]
+        public DashStyleHelper RangeVerticalStyle { get; set; }
+
+        [Display(Name = "Show range high / low prices", Order = 7, GroupName = "12. Chart: ranges")]
+        public bool ShowRangeLabels { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Range high / low price colour", Order = 8, GroupName = "12. Chart: ranges")]
+        public Brush RangeLabelColor { get; set; }
+
+        [Browsable(false)]
+        public string RangeLabelColorSerializable
+        {
+            get { return Serialize.BrushToString(RangeLabelColor); }
+            set { RangeLabelColor = Serialize.StringToBrush(value); }
+        }
+
+        [Display(Name = "Show liquidity before the range", Description = "High / low of the hour before the range.", Order = 9, GroupName = "12. Chart: ranges")]
+        public bool ShowLiquidity { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Liquidity line colour", Order = 10, GroupName = "12. Chart: ranges")]
+        public Brush LiquidityColor { get; set; }
+
+        [Browsable(false)]
+        public string LiquidityColorSerializable
+        {
+            get { return Serialize.BrushToString(LiquidityColor); }
+            set { LiquidityColor = Serialize.StringToBrush(value); }
+        }
+
+        [Display(Name = "Liquidity line style", Order = 11, GroupName = "12. Chart: ranges")]
+        public DashStyleHelper LiquidityStyle { get; set; }
+
+        [Display(Name = "Show midnight open", Order = 12, GroupName = "12. Chart: ranges")]
+        public bool ShowMidnightOpen { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Midnight open colour", Order = 13, GroupName = "12. Chart: ranges")]
+        public Brush MidnightOpenColor { get; set; }
+
+        [Browsable(false)]
+        public string MidnightOpenColorSerializable
+        {
+            get { return Serialize.BrushToString(MidnightOpenColor); }
+            set { MidnightOpenColor = Serialize.StringToBrush(value); }
+        }
+
+        [Display(Name = "Midnight open line style", Order = 14, GroupName = "12. Chart: ranges")]
+        public DashStyleHelper MidnightOpenStyle { get; set; }
+
+        [Display(Name = "Show range CE / quadrants / open (extended)", Order = 15, GroupName = "12. Chart: ranges")]
+        public bool ShowRangeLevels { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "CE colour", Order = 16, GroupName = "12. Chart: ranges")]
+        public Brush CeColor { get; set; }
+
+        [Browsable(false)]
+        public string CeColorSerializable
+        {
+            get { return Serialize.BrushToString(CeColor); }
+            set { CeColor = Serialize.StringToBrush(value); }
+        }
+
+        [XmlIgnore]
+        [Display(Name = "Quadrant colour", Order = 17, GroupName = "12. Chart: ranges")]
+        public Brush QuadrantColor { get; set; }
+
+        [Browsable(false)]
+        public string QuadrantColorSerializable
+        {
+            get { return Serialize.BrushToString(QuadrantColor); }
+            set { QuadrantColor = Serialize.StringToBrush(value); }
+        }
+
+        [XmlIgnore]
+        [Display(Name = "Range open colour", Order = 18, GroupName = "12. Chart: ranges")]
+        public Brush OpenColor { get; set; }
+
+        [Browsable(false)]
+        public string OpenColorSerializable
+        {
+            get { return Serialize.BrushToString(OpenColor); }
+            set { OpenColor = Serialize.StringToBrush(value); }
+        }
+
+        [Display(Name = "Show SD projections (extended)", Order = 19, GroupName = "12. Chart: ranges")]
+        public bool ShowProjections { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "SD projection colour", Order = 20, GroupName = "12. Chart: ranges")]
+        public Brush ProjectionColor { get; set; }
+
+        [Browsable(false)]
+        public string ProjectionColorSerializable
+        {
+            get { return Serialize.BrushToString(ProjectionColor); }
+            set { ProjectionColor = Serialize.StringToBrush(value); }
+        }
+
+        [Display(Name = "SD projection line style", Order = 21, GroupName = "12. Chart: ranges")]
+        public DashStyleHelper ProjectionStyle { get; set; }
+
+        [Display(Name = "Show 1st presented FVG", Order = 22, GroupName = "12. Chart: ranges")]
+        public bool ShowFirstPfvg { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "1st presented FVG colour", Order = 23, GroupName = "12. Chart: ranges")]
+        public Brush FirstPfvgColor { get; set; }
+
+        [Browsable(false)]
+        public string FirstPfvgColorSerializable
+        {
+            get { return Serialize.BrushToString(FirstPfvgColor); }
+            set { FirstPfvgColor = Serialize.StringToBrush(value); }
+        }
+
+        [Range(0, 100)]
+        [Display(Name = "1st presented FVG opacity (%)", Order = 24, GroupName = "12. Chart: ranges")]
+        public int FirstPfvgOpacity { get; set; }
+
+        [Display(Name = "Show raid markers", Order = 1, GroupName = "13. Chart: setups and trades")]
+        public bool ShowRaid { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Sell raid colour", Order = 2, GroupName = "13. Chart: setups and trades")]
+        public Brush SellColor { get; set; }
+
+        [Browsable(false)]
+        public string SellColorSerializable
+        {
+            get { return Serialize.BrushToString(SellColor); }
+            set { SellColor = Serialize.StringToBrush(value); }
+        }
+
+        [XmlIgnore]
+        [Display(Name = "Buy raid colour", Order = 3, GroupName = "13. Chart: setups and trades")]
+        public Brush BuyColor { get; set; }
+
+        [Browsable(false)]
+        public string BuyColorSerializable
+        {
+            get { return Serialize.BrushToString(BuyColor); }
+            set { BuyColor = Serialize.StringToBrush(value); }
+        }
+
+        [Display(Name = "Show MSS", Order = 4, GroupName = "13. Chart: setups and trades")]
+        public bool ShowMss { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "MSS colour", Order = 5, GroupName = "13. Chart: setups and trades")]
+        public Brush MssColor { get; set; }
+
+        [Browsable(false)]
+        public string MssColorSerializable
+        {
+            get { return Serialize.BrushToString(MssColor); }
+            set { MssColor = Serialize.StringToBrush(value); }
+        }
+
+        [Display(Name = "Show entry FVG", Order = 6, GroupName = "13. Chart: setups and trades")]
+        public bool ShowFvg { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Entry FVG colour", Order = 7, GroupName = "13. Chart: setups and trades")]
+        public Brush FvgColor { get; set; }
+
+        [Browsable(false)]
+        public string FvgColorSerializable
+        {
+            get { return Serialize.BrushToString(FvgColor); }
+            set { FvgColor = Serialize.StringToBrush(value); }
+        }
+
+        [Range(0, 100)]
+        [Display(Name = "Entry FVG opacity (%)", Order = 8, GroupName = "13. Chart: setups and trades")]
+        public int FvgOpacity { get; set; }
+
+        [Display(Name = "Show entry / stop / target lines", Order = 9, GroupName = "13. Chart: setups and trades")]
+        public bool ShowOrderLines { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Entry line colour", Order = 10, GroupName = "13. Chart: setups and trades")]
+        public Brush EntryColor { get; set; }
+
+        [Browsable(false)]
+        public string EntryColorSerializable
+        {
+            get { return Serialize.BrushToString(EntryColor); }
+            set { EntryColor = Serialize.StringToBrush(value); }
+        }
+
+        [XmlIgnore]
+        [Display(Name = "Stop line colour", Order = 11, GroupName = "13. Chart: setups and trades")]
+        public Brush StopColor { get; set; }
+
+        [Browsable(false)]
+        public string StopColorSerializable
+        {
+            get { return Serialize.BrushToString(StopColor); }
+            set { StopColor = Serialize.StringToBrush(value); }
+        }
+
+        [XmlIgnore]
+        [Display(Name = "Target line colour", Order = 12, GroupName = "13. Chart: setups and trades")]
+        public Brush TargetColor { get; set; }
+
+        [Browsable(false)]
+        public string TargetColorSerializable
+        {
+            get { return Serialize.BrushToString(TargetColor); }
+            set { TargetColor = Serialize.StringToBrush(value); }
+        }
+
+        [Display(Name = "Show prices on entry / stop / target lines", Order = 13, GroupName = "13. Chart: setups and trades")]
+        public bool ShowOrderPrices { get; set; }
+
+        [Display(Name = "Show order window / flatten lines", Order = 14, GroupName = "13. Chart: setups and trades")]
+        public bool ShowWindowLines { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Order window colour", Order = 15, GroupName = "13. Chart: setups and trades")]
+        public Brush WindowColor { get; set; }
+
+        [Browsable(false)]
+        public string WindowColorSerializable
+        {
+            get { return Serialize.BrushToString(WindowColor); }
+            set { WindowColor = Serialize.StringToBrush(value); }
+        }
+
+        [XmlIgnore]
+        [Display(Name = "Flatten time colour", Order = 16, GroupName = "13. Chart: setups and trades")]
+        public Brush FlattenColor { get; set; }
+
+        [Browsable(false)]
+        public string FlattenColorSerializable
+        {
+            get { return Serialize.BrushToString(FlattenColor); }
+            set { FlattenColor = Serialize.StringToBrush(value); }
+        }
+
+        [Display(Name = "Notes with emoji", Description = "Off: no notes at all.", Order = 1, GroupName = "14. Chart: notes")]
+        public bool ShowNotes { get; set; }
+
+        [Display(Name = "Notes until the end of the day", Description = "Off: only until the range's flatten time.", Order = 2, GroupName = "14. Chart: notes")]
+        public bool NotesUntilEndOfDay { get; set; }
+
+        [Display(Name = "Note: range high / low swept", Order = 3, GroupName = "14. Chart: notes")]
+        public bool NoteSweeps { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "High swept note colour", Order = 4, GroupName = "14. Chart: notes")]
+        public Brush NoteHighColor { get; set; }
+
+        [Browsable(false)]
+        public string NoteHighColorSerializable
+        {
+            get { return Serialize.BrushToString(NoteHighColor); }
+            set { NoteHighColor = Serialize.StringToBrush(value); }
+        }
+
+        [XmlIgnore]
+        [Display(Name = "Low swept note colour", Order = 5, GroupName = "14. Chart: notes")]
+        public Brush NoteLowColor { get; set; }
+
+        [Browsable(false)]
+        public string NoteLowColorSerializable
+        {
+            get { return Serialize.BrushToString(NoteLowColor); }
+            set { NoteLowColor = Serialize.StringToBrush(value); }
+        }
+
+        [Display(Name = "Note: SD projection reached", Order = 6, GroupName = "14. Chart: notes")]
+        public bool NoteSd { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "SD reached note colour", Order = 7, GroupName = "14. Chart: notes")]
+        public Brush NoteSdColor { get; set; }
+
+        [Browsable(false)]
+        public string NoteSdColorSerializable
+        {
+            get { return Serialize.BrushToString(NoteSdColor); }
+            set { NoteSdColor = Serialize.StringToBrush(value); }
+        }
+
+        [Display(Name = "Note: trade result", Order = 8, GroupName = "14. Chart: notes")]
+        public bool NoteTrades { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Winning trade note colour", Order = 9, GroupName = "14. Chart: notes")]
+        public Brush NoteWinColor { get; set; }
+
+        [Browsable(false)]
+        public string NoteWinColorSerializable
+        {
+            get { return Serialize.BrushToString(NoteWinColor); }
+            set { NoteWinColor = Serialize.StringToBrush(value); }
+        }
+
+        [XmlIgnore]
+        [Display(Name = "Losing trade note colour", Order = 10, GroupName = "14. Chart: notes")]
+        public Brush NoteLossColor { get; set; }
+
+        [Browsable(false)]
+        public string NoteLossColorSerializable
+        {
+            get { return Serialize.BrushToString(NoteLossColor); }
+            set { NoteLossColor = Serialize.StringToBrush(value); }
+        }
+
+        [Range(0, 100)]
+        [Display(Name = "Note box opacity (%)", Order = 11, GroupName = "14. Chart: notes")]
+        public int NoteBoxOpacity { get; set; }
+
+        [Range(6, 30)]
+        [Display(Name = "Note text size", Order = 12, GroupName = "14. Chart: notes")]
+        public int NoteTextSize { get; set; }
+
+        [XmlIgnore]
+        [Display(Name = "Note text colour", Description = "Transparent = the chart's text colour.", Order = 13, GroupName = "14. Chart: notes")]
+        public Brush NoteTextColor { get; set; }
+
+        [Browsable(false)]
+        public string NoteTextColorSerializable
+        {
+            get { return Serialize.BrushToString(NoteTextColor); }
+            set { NoteTextColor = Serialize.StringToBrush(value); }
+        }
+
+        [Display(Name = "Note font", Description = "A font with emoji, e.g. Segoe UI Emoji.", Order = 14, GroupName = "14. Chart: notes")]
+        public string NoteFont { get; set; }
 
         #endregion
     }

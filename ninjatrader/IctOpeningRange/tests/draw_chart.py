@@ -58,18 +58,22 @@ def main(src, out):
         elif k in ("TriUp", "TriDown"):
             ax.plot(clip(d["b1"]), d["y1"] + (-1.2 if k == "TriUp" else 1.2), marker="^" if k == "TriUp" else "v", color=c, markersize=9)
 
+    # matplotlib has no colour emoji: draw the note emoji as plain symbols
+    emoji = {"\U0001F53A": "\u25B2", "\U0001F53B": "\u25BC", "\U0001F3AF": "\u25CE", "\u2705": "\u2714", "\u274C": "\u2716", "\u23F9": "\u25A0"}
     for d in data["draw"]:
         if d["kind"] != "Text" or not d["text"]:
             continue
+        for e, rep in emoji.items():
+            d["text"] = d["text"].replace(e, rep)
         c = col(d["brush"])
         x = clip(d["b1"])
         y = d["y1"]
         off = d["y2"]
-        boxed = d["tag"].endswith(("swT", "mssT", "fvgT", "pfT", "w0", "w1", "fl"))
+        boxed = d["tag"].endswith(("swT", "mssT", "fvgT", "pfT", "w0", "w1", "fl")) or "_n_" in d["tag"]
         if d["tag"].endswith(("w0", "w1", "fl")):
             y = hi + 3
         txt_c = "#e6e6e6" if boxed else c
-        ax.annotate(d["text"], (x, y), xytext=(2, 3 + (off if boxed and abs(off) > 5 else 0) * 0.4), textcoords="offset points",
+        ax.annotate(d["text"], (x, y), xytext=(2, 3 + (off if boxed and abs(off) > 5 else 0) * (0.85 if "_n_" in d["tag"] else 0.4)), textcoords="offset points",
                     color=txt_c, fontsize=7.5, va="bottom",
                     bbox=dict(boxstyle="square,pad=0.2", fc=c, alpha=0.35, lw=0) if boxed else None)
 

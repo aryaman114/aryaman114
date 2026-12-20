@@ -23,7 +23,7 @@ So the bot does not buy the first break of the range high. It waits for that bre
 
 For **every** range you can set:
 
-* **On / Off / Auto.** Auto keeps your earlier choice: AM for MNQ, NY kill zone for MGC. Switch any range On or Off to choose for yourself.
+* **On / Off / Auto / Chart only.** Auto keeps your earlier choice: AM for MNQ, NY kill zone for MGC. **Chart only** draws the range and its notes (sweeps, projections reached) but never trades it: trade only AM and still see when it takes the London or Midnight high. Chart-only ranges do not change the trading.
 * **Direction:** **Both** (buys and sells), **Buy only** or **Sell only**.
 * **Range start, range end, orders from, orders until, flatten time** (HHMM, New York). Times must run in order: range start < range end ≤ orders until ≤ flatten. If not, that range switches itself off and says so in the Output window.
 
@@ -73,29 +73,47 @@ With several ranges on, **max 2 trades a day** and **stop after a win** mean the
 
 ![Setup example](setup-example.png)
 
-*A scripted MNQ sell day from the test bench (made-up prices; times are bar close times, as in NinjaTrader). The AM range is marked as a **box** (high to low, no border) between the **9:30 and 10:00 vertical lines**. Price **raids** the liquidity above the hour before the AM range and runs to 21025 (the range high). A **displacement** candle breaks the swing low at 21005 (**MSS**) and leaves an **FVG** (21007–21020). The range ends at 10:00: high 21025, low 20995, so −1 SD is 20965. Entry 21007 (FVG edge), stop 21026, risk 19 points, so the first projection paying 2R is **−1 SD 20965**. Five contracts risk $197.50. The order waits out the 10:00 news blackout, goes in at 10:02, fills at 10:06 and reaches the target at 10:30 (**+$415**); then the bot stops for the day. A buy is the mirror image: a raid of the low, an MSS up, a bullish FVG, targets above.*
+*A scripted MNQ sell day from the test bench (made-up prices; times are bar close times, as in NinjaTrader). The AM range is marked as a **box** (high to low, no border) between the **9:30 and 10:00 vertical lines**. The notes show the AM low being swept after the range, the −0.5 and −1.0 SD projections being reached, and the trade's result. Price **raids** the liquidity above the hour before the AM range and runs to 21025 (the range high). A **displacement** candle breaks the swing low at 21005 (**MSS**) and leaves an **FVG** (21007–21020). The range ends at 10:00: high 21025, low 20995, so −1 SD is 20965. Entry 21007 (FVG edge), stop 21026, risk 19 points, so the first projection paying 2R is **−1 SD 20965**. Five contracts risk $197.50. The order waits out the 10:00 news blackout, goes in at 10:02, fills at 10:06 and reaches the target at 10:30 (**+$415**); then the bot stops for the day. A buy is the mirror image: a raid of the low, an MSS up, a bullish FVG, targets above.*
+
+## Notes on the chart (emoji)
+
+Each note names its range (**ASIA**, **MOR**, **LOR**, **NYKZ**, **AM**, **PM**) and sits at the candle where it happened, above it for highs and below it for lows. Ranges set to **On** or **Chart only** get notes.
+
+| Note | When |
+|---|---|
+| 🔺 *AM high swept 21025.00* | Price trades above that range's high (first time, after the range is done) |
+| 🔻 *LOR low swept 20995.00* | Price trades below that range's low |
+| 🎯 *AM −1.0 SD 20965.00* | Price reaches one of that range's projections (±0.5 to ±2.5 SD), first time each |
+| ✅ *AM sell target 20965.00 +415.00 $* | A trade closed at its target (or in profit) |
+| ❌ *NYKZ buy stop …* | A trade closed at its stop with a loss |
+| ⏹ *PM buy flatten …* | A trade closed at the flatten time |
+
+By default notes run until the end of the trading day, so you see, for example, the AM session sweeping the London high. Turn *Notes until the end of the day* off to stop each range's notes at its flatten time.
+
+NinjaTrader charts draw emoji with the note font (*Segoe UI Emoji* by default); depending on your Windows and NinjaTrader version they can show in one colour rather than full colour. The box colour of each note type tells them apart either way. The image above shows the notes as plain symbols (▲ ▼ ◎ ✔) because the test bench cannot draw emoji.
 
 ## On the chart
 
-Every label starts with the range's short name: **ASIA**, **MOR** (Midnight), **LOR** (London), **NYKZ**, **AM**, **PM**.
+Every label starts with the range's short name: **ASIA**, **MOR** (Midnight), **LOR** (London), **NYKZ**, **AM**, **PM**. **Everything can be turned on or off and recoloured** in the settings groups 11–14 (below).
 
-| Drawing | What it shows |
-|---|---|
-| Grey box, **no border**, *high / low* labels | The range from its high to its low, **over the range candles only** (not extended); it grows live while the range forms |
-| Grey dashed verticals | **Range start** and **range end** |
-| Pink dashed *CE*, grey dotted quadrants, gold dotted *open* | Off by default (*Show range CE / quadrants / open*); when on, extended to the flatten time |
-| Grey dotted *±0.5 … ±2.5 SD* | Off by default (*Show SD projections*); when on, extended to the end of the order window. The target line always shows which projection it is |
-| Blue dashed *liquidity* | High / low of the hour before the range |
-| Grey dotted *Midnight open* | The midnight opening price |
-| Blue box *1st P.FVG* | The first displacement FVG made inside the range |
-| Orange ▼ / blue ▲ *raid* | The raid extreme of the sell / buy side |
-| Aqua line *MSS* | The swing the MSS closed through |
-| Gold box *FVG* | The entry FVG |
-| Gold / red / green lines | **Entry** (range, side, contracts), **stop**, **target** (with its SD name) |
-| Green / red dashed verticals | Order window start (when it is not the range end) / end, flatten time |
-| Status note, top left | Trades and P&L today, $ left before the loss limit, and one line per range that is on: its times and each side's step |
+| Drawing | What it shows | Settings |
+|---|---|---|
+| Grey box, **no border**, *high / low* labels | The range from its high to its low, **over the range candles only** (not extended); it grows live while the range forms | on / off, colour, opacity; labels on / off, colour |
+| Grey dashed verticals | **Range start** and **range end** | on / off, colour, line style |
+| Blue dashed *liquidity* | High / low of the hour before the range | on / off, colour, line style |
+| Grey dotted *Midnight open* | The midnight opening price | on / off, colour, line style |
+| Pink dashed *CE*, grey dotted quadrants, gold dotted *open* | **Off** by default; extended to the flatten time when on | on / off, a colour each |
+| Grey dotted *±0.5 … ±2.5 SD* | **Off** by default; extended to the end of the order window when on. The target line always shows which projection it is | on / off, colour, line style |
+| Blue box *1st P.FVG* | The first displacement FVG made inside the range | on / off, colour, opacity |
+| Orange ▼ / blue ▲ *raid* | The raid extreme of the sell / buy side | on / off, sell colour, buy colour |
+| Aqua line *MSS* | The swing the MSS closed through | on / off, colour |
+| Gold box *FVG* | The entry FVG | on / off, colour, opacity |
+| Gold / red / green lines | **Entry** (range, side, contracts), **stop**, **target** (with its SD name) | on / off, a colour each, prices on / off |
+| Green / red dashed verticals | Order window start (when it is not the range end) / end, flatten time | on / off, window colour, flatten colour |
+| Emoji notes | See above | on / off per type, a colour per type, box opacity, text size, text colour, font |
+| Status note | Trades and P&L today, $ left before the loss limit, one line per range: its times and each side's step (or *chart only*) | on / off, position, text size, colour |
 
-Attempts that never became a trade are removed; each trade's drawings stay.
+All lines share one **Line width** setting. Text colours set to **Transparent** use the chart's own text colour (readable on dark and light charts). Attempts that never became a trade are removed; each trade's drawings stay.
 
 ## Install
 
@@ -108,17 +126,17 @@ Attempts that never became a trade are removed; each trade's drawings stay.
 
 | Group | Setting | Default |
 |---|---|---|
-| 01. Asia range | On / Off / Auto, direction | Auto (off), Both |
+| 01. Asia range | On / Off / Auto / Chart only, direction | Auto (off), Both |
 | | Range, orders, flatten | 2000–2030, 2030–2200, 2300 |
-| 02. Midnight range | On / Off / Auto, direction | Auto (off), Both |
+| 02. Midnight range | On / Off / Auto / Chart only, direction | Auto (off), Both |
 | | Range, orders, flatten | 0000–0030, 0300–0500, 0600 |
-| 03. London range | On / Off / Auto, direction | Auto (off), Both |
+| 03. London range | On / Off / Auto / Chart only, direction | Auto (off), Both |
 | | Range, orders, flatten | 0130–0200, 0200–0400, 0500 |
-| 04. NY kill zone range | On / Off / Auto, direction | Auto (on for MGC / GC), Both |
+| 04. NY kill zone range | On / Off / Auto / Chart only, direction | Auto (on for MGC / GC), Both |
 | | Range, orders, flatten | 0700–0730, 0730–0930, 1030 |
-| 05. AM session range | On / Off / Auto, direction | Auto (on for MNQ / NQ), Both |
+| 05. AM session range | On / Off / Auto / Chart only, direction | Auto (on for MNQ / NQ), Both |
 | | Range, orders, flatten | 0930–1000, 1000–1100, 1200 |
-| 06. PM session range | On / Off / Auto, direction | Auto (off), Both |
+| 06. PM session range | On / Off / Auto / Chart only, direction | Auto (off), Both |
 | | Range, orders, flatten | 1330–1400, 1400–1510, 1550 |
 | 07. All ranges | Liquidity before the range (minutes) | 60 |
 | | News times / blackout (minutes each side) | 0830,1000 / 2 |
@@ -142,8 +160,27 @@ Attempts that never became a trade are removed; each trade's drawings stay.
 | | Max trades per day (all ranges) | 2 |
 | | Stop for the day after a win | on |
 | | Commission per contract (round trip) / slippage (ticks), for sizing | 1.00 / 1 |
-| 11. Display | Print events, show drawings | on |
-| | Show SD projections, show range CE / quadrants / open (both extended lines) | off |
+| 11. Display | Print events, show drawings (all), line width | on, on, 1 |
+| | Label text size / box opacity / text colour | 9 / 30 % / Transparent (= chart text) |
+| | Status note: show, position, text size, text colour | on, top left, 10, Transparent |
+| 12. Chart: ranges | Range box: show, colour, opacity | on, Gray, 20 % |
+| | Range start / end lines: show, colour, style | on, Gray, Dash |
+| | Range high / low prices: show, colour | on, Crimson |
+| | Liquidity before the range: show, colour, style | on, DodgerBlue, Dash |
+| | Midnight open: show, colour, style | on, Gray, Dot |
+| | CE / quadrants / open (extended): show, colours | off, HotPink / DimGray / Goldenrod |
+| | SD projections (extended): show, colour, style | off, SlateGray, Dot |
+| | 1st presented FVG: show, colour, opacity | on, CornflowerBlue, 20 % |
+| 13. Chart: setups and trades | Raid markers: show, sell colour, buy colour | on, Orange, DodgerBlue |
+| | MSS: show, colour | on, Aqua |
+| | Entry FVG: show, colour, opacity | on, Gold, 25 % |
+| | Entry / stop / target lines: show, colours, prices on lines | on, Gold / Red / LimeGreen, on |
+| | Order window / flatten lines: show, colours | on, LimeGreen / Red |
+| 14. Chart: notes | Notes: show, until the end of the day | on, on |
+| | Sweeps: show, high colour, low colour | on, Orange, DodgerBlue |
+| | SD reached: show, colour | on, Gold |
+| | Trade results: show, win colour, loss colour | on, LimeGreen, Red |
+| | Note box opacity / text size / text colour / font | 35 % / 9 / Transparent / Segoe UI Emoji |
 
 With **Print events** on, the NinjaScript Output window shows every step, with the range's name: range, raid, MSS, FVG, order, fill, exit with P&L, and the reason anything was skipped.
 
@@ -164,7 +201,8 @@ Avoid over-tuning: settings that look perfect on one year usually fail on the ne
 NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API (`tests/NtStub.cs`), and a bar-by-bar test engine (`tests/TestRunner.cs`) ran it:
 
 * **the scripted day above**, checking the exact entry, stop, target, contracts, order time, fill and P&L;
-* **81 runs of 8 weeks of made-up 1-minute data** (MNQ and MGC): each range alone (Asia included), all six together, all off, buy only, sell only, mixed directions, changed times and the other setting variants. Every order, fill and exit was checked: only from ranges that are on and in the allowed direction, inside that range's window and after its range, none in the news blackout, stop and target on the right side, target ≥ 2R, risk ≤ $200 and ≤ the $ left before the $400 limit, nothing after the loss limit or after a win, never two positions at once, at most the max trades a day, flat by the range's flatten time. All passed, and the default MNQ and MGC results are the same as before the extra ranges were added. Deliberately broken versions (no news blackout, a sell-only range that still buys, Auto treated as On) were caught.
+* **the chart settings**: each on / off, colour, opacity, line style and width changes only its own drawing, colours save and load, the notes appear where expected (AM low swept, −0.5 and −1.0 SD reached, the trade result; no note for levels never reached), and turning drawings off gives the same orders and P&L;
+* **87 runs of 8 weeks of made-up 1-minute data** (MNQ and MGC): each range alone (Asia included), all six together, AM with the others chart only (same trades as AM alone), all off, buy only, sell only, mixed directions, changed times and the other setting variants. Every order, fill and exit was checked: only from ranges that are on and in the allowed direction, inside that range's window and after its range, none in the news blackout, stop and target on the right side, target ≥ 2R, risk ≤ $200 and ≤ the $ left before the $400 limit, nothing after the loss limit or after a win, never two positions at once, at most the max trades a day, flat by the range's flatten time. All passed, and the default MNQ and MGC results are the same as before the extra ranges were added. Deliberately broken versions (no news blackout, a sell-only range that still buys, Auto treated as On) were caught.
 
 To rerun: install Mono, then from this folder
 `mcs -langversion:5 -r:System.Xml.dll -r:System.Core.dll -out:test.exe IctOpeningRangeStrategy.cs tests/NtStub.cs tests/TestRunner.cs && mono test.exe`

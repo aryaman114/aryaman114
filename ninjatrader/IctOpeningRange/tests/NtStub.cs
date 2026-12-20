@@ -33,6 +33,12 @@ namespace System.Windows
 
 namespace System.Windows.Media
 {
+    public struct Color
+    {
+        public byte A;
+        public static Color FromArgb(byte a) { Color c = new Color(); c.A = a; return c; }
+    }
+
     public class Brush
     {
         public string Name;
@@ -40,13 +46,28 @@ namespace System.Windows.Media
         public override string ToString() { return Name; }
     }
 
+    public class SolidColorBrush : Brush
+    {
+        public Color Color;
+        public SolidColorBrush(string n, byte alpha) : base(n) { Color = Color.FromArgb(alpha); }
+    }
+
     public static class Brushes
     {
-        public static readonly Brush White = new Brush("White"), Transparent = new Brush("Transparent"), Gray = new Brush("Gray"),
-            Orange = new Brush("Orange"), DodgerBlue = new Brush("DodgerBlue"), Aqua = new Brush("Aqua"), Gold = new Brush("Gold"),
-            Red = new Brush("Red"), LimeGreen = new Brush("LimeGreen"), Crimson = new Brush("Crimson"), HotPink = new Brush("HotPink"),
-            DimGray = new Brush("DimGray"), Goldenrod = new Brush("Goldenrod"), SlateGray = new Brush("SlateGray"),
-            CornflowerBlue = new Brush("CornflowerBlue"), Black = new Brush("Black"), Violet = new Brush("Violet"), Silver = new Brush("Silver");
+        private static SolidColorBrush B(string n) { return new SolidColorBrush(n, 255); }
+        public static readonly SolidColorBrush Transparent = new SolidColorBrush("Transparent", 0);
+        public static readonly SolidColorBrush White = B("White"), Gray = B("Gray"),
+            Orange = B("Orange"), DodgerBlue = B("DodgerBlue"), Aqua = B("Aqua"), Gold = B("Gold"),
+            Red = B("Red"), LimeGreen = B("LimeGreen"), Crimson = B("Crimson"), HotPink = B("HotPink"),
+            DimGray = B("DimGray"), Goldenrod = B("Goldenrod"), SlateGray = B("SlateGray"),
+            CornflowerBlue = B("CornflowerBlue"), Black = B("Black"), Violet = B("Violet"), Silver = B("Silver");
+
+        public static Brush ByName(string n)
+        {
+            foreach (System.Reflection.FieldInfo f in typeof(Brushes).GetFields())
+                if (f.Name == n) return (Brush)f.GetValue(null);
+            return null;
+        }
     }
 }
 
@@ -59,7 +80,15 @@ namespace NinjaTrader.Core
     }
 }
 
-namespace NinjaTrader.Gui { public class Placeholder { } }
+namespace NinjaTrader.Gui
+{
+    // NinjaTrader saves Brush settings as text through these two calls
+    public static class Serialize
+    {
+        public static string BrushToString(System.Windows.Media.Brush b) { return b == null ? "" : b.ToString(); }
+        public static System.Windows.Media.Brush StringToBrush(string s) { return System.Windows.Media.Brushes.ByName(s); }
+    }
+}
 
 namespace NinjaTrader.Gui.Tools
 {
@@ -165,7 +194,7 @@ namespace NinjaTrader.NinjaScript.DrawingTools
 
     public class DrawCall
     {
-        public string Kind, Tag, Text; public int Bar1, Bar2; public double Y1, Y2; public Brush Brush; public int Opacity;
+        public string Kind, Tag, Text; public int Bar1, Bar2; public double Y1, Y2; public Brush Brush; public int Opacity, Width;
     }
 
     public static class Draw
@@ -174,13 +203,13 @@ namespace NinjaTrader.NinjaScript.DrawingTools
         public static void Rectangle(NinjaTrader.NinjaScript.Strategies.Strategy o, string tag, bool auto, int a1, double y1, int a2, double y2, Brush outline, Brush area, int opacity)
         { DrawCall c = new DrawCall(); c.Kind = "Rectangle"; c.Tag = tag; c.Bar1 = o.CurrentBar - a1; c.Bar2 = o.CurrentBar - a2; c.Y1 = y1; c.Y2 = y2; c.Brush = area; c.Opacity = opacity; Put(o, c); }
         public static void Line(NinjaTrader.NinjaScript.Strategies.Strategy o, string tag, bool auto, int a1, double y1, int a2, double y2, Brush b, DashStyleHelper ds, int w)
-        { DrawCall c = new DrawCall(); c.Kind = "Line" + (ds == DashStyleHelper.Solid ? "" : ":" + ds); c.Tag = tag; c.Bar1 = o.CurrentBar - a1; c.Bar2 = o.CurrentBar - a2; c.Y1 = y1; c.Y2 = y2; c.Brush = b; Put(o, c); }
+        { DrawCall c = new DrawCall(); c.Kind = "Line" + (ds == DashStyleHelper.Solid ? "" : ":" + ds); c.Tag = tag; c.Bar1 = o.CurrentBar - a1; c.Bar2 = o.CurrentBar - a2; c.Y1 = y1; c.Y2 = y2; c.Brush = b; c.Width = w; Put(o, c); }
         public static void Text(NinjaTrader.NinjaScript.Strategies.Strategy o, string tag, bool auto, string text, int a, double y, int yOff, Brush tb, NinjaTrader.Gui.Tools.SimpleFont f, System.Windows.TextAlignment al, Brush outline, Brush area, int opacity)
         { DrawCall c = new DrawCall(); c.Kind = "Text"; c.Tag = tag; c.Text = text; c.Bar1 = o.CurrentBar - a; c.Y1 = y; c.Y2 = yOff; c.Brush = area == Brushes.Transparent ? tb : area; c.Opacity = opacity; Put(o, c); }
         public static void TextFixed(NinjaTrader.NinjaScript.Strategies.Strategy o, string tag, string text, TextPosition p, Brush tb, NinjaTrader.Gui.Tools.SimpleFont f, Brush outline, Brush area, int opacity)
         { DrawCall c = new DrawCall(); c.Kind = "TextFixed"; c.Tag = tag; c.Text = text; c.Brush = tb; Put(o, c); }
         public static void VerticalLine(NinjaTrader.NinjaScript.Strategies.Strategy o, string tag, int a, Brush b, DashStyleHelper ds, int w)
-        { DrawCall c = new DrawCall(); c.Kind = "VLine"; c.Tag = tag; c.Bar1 = o.CurrentBar - a; c.Brush = b; Put(o, c); }
+        { DrawCall c = new DrawCall(); c.Kind = "VLine"; c.Tag = tag; c.Bar1 = o.CurrentBar - a; c.Brush = b; c.Width = w; Put(o, c); }
         public static void TriangleUp(NinjaTrader.NinjaScript.Strategies.Strategy o, string tag, bool auto, int a, double y, Brush b)
         { DrawCall c = new DrawCall(); c.Kind = "TriUp"; c.Tag = tag; c.Bar1 = o.CurrentBar - a; c.Y1 = y; c.Brush = b; Put(o, c); }
         public static void TriangleDown(NinjaTrader.NinjaScript.Strategies.Strategy o, string tag, bool auto, int a, double y, Brush b)
