@@ -1,6 +1,6 @@
 # TfsFlipperStrategy: NinjaTrader 8 strategy
 
-**Setup C** (10:00–12:00 range reversal, copied from `MNQICTLiquiditySweepAryaV2`) with the **two TFS entry models** (Inversion + CISD and CISD + Breaker, from the *TFS Price Action Trading Blueprint*, p.49–50). It trades buys and sells on a **1-minute MNQ** chart. All times are New York time; the strategy converts bar times itself, so your PC time zone does not matter.
+**Setup C** (10:00–12:00, copied from `MNQICTLiquiditySweepAryaV2`): a **reversal** after a sweep of the pre-10:00 high / low, and a **continuation** when price breaks the pre-10:00 high / low and holds, both with the **two TFS entry models** (Inversion + CISD and CISD + Breaker, from the *TFS Price Action Trading Blueprint*, p.49–50). It trades buys and sells on a **1-minute MNQ** chart. All times are New York time; the strategy converts bar times itself, so your PC time zone does not matter.
 
 Everything else from the earlier versions (order flow, sweep window, dealing range, premium / discount, daily-open filter, zones, SMT) has been removed.
 
@@ -21,10 +21,27 @@ Everything else from the earlier versions (order flow, sweep window, dealing ran
 
 *A sell (top) and a buy (bottom) from the test data (made-up prices): price trades beyond the pre-10:00 high / low (dashed line), the liquidity sweep; a 1-minute candle closes through the last swing (MSS, aqua line); Inversion + CISD (sell, gold IFVG box) and CISD + Breaker (buy, grey box) give the limit order at the zone edge; the stop sits at the sweep high / low (within 100 points), and the 100-point target is hit.*
 
+### Continuation (break and hold)
+
+If price does not reverse after taking the pre-10:00 high / low but keeps going, the strategy also trades **with the break** ("Trade continuation", on by default):
+
+| Step | Rule |
+|---|---|
+| 1. Break | From 10:00, a 1-minute candle **closes above the pre-10:00 high** (buy) / **below the pre-10:00 low** (sell). |
+| 2. Hold | Every candle after the break must keep closing beyond the level. A **close back inside** cancels the continuation (and its order); a new close beyond starts it again. |
+| 3. Entry model | After a pullback, the next TFS entry model in the break direction (Inversion + CISD or CISD + Breaker), confirmed after the break candle. **Limit order at the edge of the IFVG / breaker.** |
+| 4. Order | Same as the reversal: orders work **10:10:00–11:00:00**, no entry before 10:10. No break by 11:00: done for the day. |
+| 5. Stop | The **pullback low** (buy) / **pullback high** (sell), the lowest low / highest high since the break candle, if it is **within 100 points** of the entry; otherwise **100 points**. |
+| 6. Target / exit | **100 points**; stop or target, or **flat at 11:59**. |
+
+![Continuation entry](continuation-entry.png)
+
+*A continuation buy from the test data (made-up prices): at 10:21 a candle closes above the pre-10:00 high 21655.50 (light-blue ▲ "Break above") and the break holds; after the pullback, Inversion + CISD gives a buy limit at 21667.75 (gold IFVG box); the stop is the pullback low 21656.75; the 100-point target is hit at 11:07. An earlier break at 10:04 was cancelled when a candle closed back inside at 10:18.*
+
 **Trade rules:**
 
-* **Max 2 trades a day.** After a trade closes, that side waits for a **new range high (sell) / low (buy)**, a new sweep, before it can trade again; the other side carries on. When the second trade fills, the other side is done for the day.
-* **One direction at a time:** while an order or position is open, the other side waits.
+* **Max 2 trades a day**, reversal and continuation together. After a trade closes, a reversal side waits for a **new range high (sell) / low (buy)**, a new sweep; a continuation side waits for a **close back inside and a new break**. The other sides carry on. When the second trade fills, every other side is done for the day.
+* **One direction at a time:** while an order or position is open, the other sides wait. When one side fills, another side in the same direction that already had an order ready needs a new entry model (no second trade off the same zone).
 * An order is **cancelled** if price reaches its target before it fills, at 11:00 if still unfilled, or if price makes a new extreme (back to the MSS step). If price closes through the far side of the IFVG / breaker, the order is cancelled and the strategy waits for a new entry model.
 * An order is **not sent** if price is already through its stop when it would go in.
 
@@ -40,7 +57,8 @@ With **Show drawings** on, the strategy draws each step as it happens:
 | Grey box | The 10:00–12:00 range, growing live |
 | Green dashed lines, *Orders from 10:10* / *No new orders* | The order window (10:10–11:00) |
 | Red dashed line, *Flat 11:59* | Flatten time |
-| Orange ▼ *Sell sweep* / blue ▲ *Buy sweep* | Each side's sweep extreme, with its price |
+| Orange ▼ *Sell sweep* / blue ▲ *Buy sweep* | Each reversal side's sweep extreme, with its price |
+| Light-blue ▲ *Break above* / red-orange ▼ *Break below* | A continuation's break candle, with the pre-10:00 level it closed beyond |
 | Aqua line, *MSS* | The swing the MSS closed through, with its price |
 | Violet line, *CISD* | The CISD level |
 | Silver box *Breaker* / gold box *IFVG* | The entry model's zone (the name is inside the zone) |
@@ -48,7 +66,7 @@ With **Show drawings** on, the strategy draws each step as it happens:
 | **Red line** *Stop price* | Stop loss |
 | **Green line** *Target price* | Target |
 | Red ▼ / green ▲ arrow | The fill |
-| Status note, top left | The pre-10:00 high / low, the range high / low, each side's step (*waiting for a sweep of the pre-10:00 high*, *ready, order at 10:10*, ...), trades today (n / 2) and the last event |
+| Status note, top left | The pre-10:00 high / low, the range high / low, the step of each side, sell / buy reversal and buy / sell continuation (*waiting for a sweep of the pre-10:00 high*, *break held, waiting for a pullback and an entry model*, *ready, order at 10:10*, ...), trades today (n / 2) and the last event |
 
 Entry, stop and target are **solid 1-pixel lines** from the candle the order was sent (10:10 or later) to the exit, with the **price written on the line** in the line's colour (no box). When the trade closes, the line that was hit says **hit** (*Target 20592.25  hit*, *Stop 20722.50  hit*); a trade closed at 11:59 shows *flat at price* on the entry line. **All lines are 1 pixel wide.** The status note is plain text with **no background**. The other labels sit in a box of their own colour, no border, 30% opacity. Attempts that never became a trade are removed from the chart; each trade's drawings stay.
 
@@ -72,6 +90,7 @@ Test it in the **Strategy Analyzer** first, then on **Sim101**, before trading l
 | 1. Setup C | Range start / end | 1000 / 1200 |
 | | Require sweep of the pre-10:00 high / low | on |
 | | Pre-10:00 range start / end | 700 / 1000 |
+| | Trade continuation (break and hold) | on |
 | | Entry window start / end | 1010 / 1100 |
 | | Flatten time | 1159 |
 | | Target (points) | 100 |
@@ -94,10 +113,10 @@ Test it in the **Strategy Analyzer** first, then on **Sim101**, before trading l
 | | Label text size | 9 |
 | | Status note text size | 10 |
 
-With **Print events** on, the NinjaScript Output window shows each step: range start, MSS, entry model, order, fill, cancel and the reason a side is done.
+With **Print events** on, the NinjaScript Output window shows each step: sweep, break, MSS, entry model, order, fill, cancel and the reason a side is done.
 
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MNQ 1-minute data** (16 runs of 7 weeks, including setting variants) with no errors and no rule breaks: orders only working 10:10–11:00, no fill before 10:10, no entry whose price was reached before 10:10, a sweep of the pre-10:00 high (sell) / low (buy) and an MSS before every order, at most 2 trades a day, stops no more than 100 points away, 100-point targets, flat by 11:59. The chart image above is drawn from the strategy's own drawing calls in that test run, so the layout is close to NinjaTrader's but not a NinjaTrader screenshot. Made-up prices say nothing about whether it makes money. If NinjaTrader reports a compile error, send the message.
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MNQ 1-minute data** (16 runs of 7 weeks, including setting variants) with no errors and no rule breaks: orders only working 10:10–11:00, no fill before 10:10, no entry whose price was reached before 10:10, a sweep of the pre-10:00 high (sell) / low (buy) and an MSS before every reversal order, a close beyond the pre-10:00 level that held until every continuation order, stops at the sweep / pullback extreme or 100 points, at most 2 trades a day, stops no more than 100 points away, 100-point targets, flat by 11:59. The chart image above is drawn from the strategy's own drawing calls in that test run, so the layout is close to NinjaTrader's but not a NinjaTrader screenshot. Made-up prices say nothing about whether it makes money. If NinjaTrader reports a compile error, send the message.
 
 *Trading futures carries substantial risk. This code is a tool for testing, not financial advice.*
