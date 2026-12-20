@@ -36,6 +36,16 @@ An unfilled limit order is cancelled after 10 minutes, and an armed setup is dro
 
 Trades go in from 10:05 to 11:30, only in that direction (between 10:05 and 10:10 the direction can still change; from 10:10 it is fixed). The CISD can happen at any time before 10:10, even overnight: the direction stays the same until the opposite CISD.
 
+## Liquidity sweep, MSS and entry
+
+![Liquidity sweep, 1-minute MSS and entry](sweep-mss-entry.png)
+
+Once the direction is known, a trade needs three things, all on the 1-minute chart:
+
+1. **Liquidity sweep (09:50–10:20):** price trades through an old low (for a buy) or an old high (for a sell): previous day / week / month, Asia, London, or an M15 / H1 swing. That arms the setup. Price can keep going a little further; the furthest point becomes the setup low (high), and the stop goes 4 ticks beyond it.
+2. **MSS:** a 1-minute candle **closes** back through the last 1-minute swing before that low (high), shown as the aqua line. That shows the move has turned.
+3. **Entry model with a CISD:** Inversion + CISD or CISD + Breaker confirms (on the same candle as the MSS in both examples above, or up to 10 bars before it). A limit order goes in at the edge of the IFVG or breaker, and fills when price comes back to it, between 10:05 and 11:30.
+
 ## Example setups
 
 Both charts use default settings: made-up 1-minute bars run through the strategy code. These are not real MNQ prices. The numbers on each chart match the step list under it. The **dealing range** is the one on the chart when the trade was taken: grey dashed high and low, a dotted EQ 0.5 line, red **premium** shading above EQ and green **discount** shading below it.
