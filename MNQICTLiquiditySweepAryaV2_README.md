@@ -41,12 +41,14 @@ extreme moves with it and the setup starts over from the MSS step.
 
 **MSS (market structure shift)** – a 1-minute candle whose **body closes** through the
 last swing that formed *before* the sweep extreme:
+
 - Sell: close below the last swing low.
 - Buy: close above the last swing high.
 
 A swing broken before the setup's MSS start time does not count.
 
 **Entry zone** (searched between the sweep extreme and the MSS candle):
+
 1. **FVG** – a 3-candle gap. The *last* FVG (nearest the MSS) is used by default;
    entry at its **midpoint**. The first and last FVGs are both drawn.
 2. **Breaker block** – the run of same-colour candles at the swing the MSS broke,
