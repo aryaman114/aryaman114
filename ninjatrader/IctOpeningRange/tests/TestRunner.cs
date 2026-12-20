@@ -217,13 +217,8 @@ public static class TestRunner
         Trade t = s.SystemPerformance.AllTrades[0];
         Expect(Near(t.ProfitCurrency - t.Commission, 415), "P&L +415 $, got " + (t.ProfitCurrency - t.Commission));
         Expect(sub.Count == 1, "no second trade after the win, got " + sub.Count + " orders");
-        Func<string, bool> note = txt => s.Drawings.Values.Any(c => c.Tag.Contains("_n_") && c.Text != null && c.Text.Contains(txt));
-        Func<string, string> noteAt = tagEnd => s.Drawings.Where(kv => kv.Key.EndsWith(tagEnd)).Select(kv => kv.Value.Text).FirstOrDefault();
-        Expect(noteAt("AM_n_ls") == "\U0001F53B", "emoji-only note: AM low swept is just the emoji");
-        Expect(noteAt("AM_n_hs") == null, "no note for the AM high (never taken after the range)");
-        Expect(noteAt("AM_n_d0.5") == "\U0001F3AF" && noteAt("AM_n_d1.0") == "\U0001F3AF", "emoji-only notes: -0.5 and -1.0 SD reached");
-        Expect(noteAt("AM_n_d1.5") == null, "no note for -1.5 SD (low of the day 20958)");
-        Expect(noteAt("AM_n_xS0") == "\u2705", "emoji-only note: trade result at the target");
+        Expect(!s.Drawings.Keys.Any(tg => tg.Contains("_n_")) && !s.Drawings.Values.Any(c => c.Text != null && (c.Text.Contains("\U0001F53B") || c.Text.Contains("\u2705"))),
+               "no notes on the chart (no emoji, no note boxes, no note lines)");
                 Expect(s.Drawings.ContainsKey("ictOR_20260302_AM_S0_fvg") && s.Drawings.ContainsKey("ictOR_20260302_AM_S0_mss")
                && s.Drawings.ContainsKey("ictOR_20260302_AM_S0_en"), "trade drawings kept (FVG, MSS, entry)");
     }
@@ -257,7 +252,7 @@ public static class TestRunner
         {
             x.RangeBoxColor = System.Windows.Media.Brushes.Violet; x.RangeBoxOpacity = 55; x.LineWidth = 3;
             x.RangeVerticalColor = System.Windows.Media.Brushes.Silver; x.RangeVerticalStyle = NinjaTrader.NinjaScript.DrawingTools.DashStyleHelper.Dot;
-            x.EntryColor = System.Windows.Media.Brushes.Aqua; x.NoteSdColor = System.Windows.Media.Brushes.Violet;
+            x.EntryColor = System.Windows.Media.Brushes.Aqua;
             x.ShowRangeLevels = true; x.CeColor = System.Windows.Media.Brushes.Silver;
         });
         NinjaTrader.NinjaScript.DrawingTools.DrawCall box = cs.Drawings.First(kv => kv.Key.EndsWith("AM_box")).Value;
@@ -266,53 +261,21 @@ public static class TestRunner
         Expect(vs.Brush.ToString() == "Silver" && vs.Width == 3, "range start line colour / width");
         Expect(cs.Drawings.First(kv => kv.Key.EndsWith("AM_S0_en")).Value.Brush.ToString() == "Aqua", "entry line colour");
         Expect(cs.Drawings.First(kv => kv.Key.EndsWith("AM_ce")).Value.Brush.ToString() == "Silver", "CE colour (CE turned on)");
-        Expect(cs.Drawings.First(kv => kv.Key.EndsWith("AM_n_d1.0")).Value.Brush.ToString() == "Violet", "SD note colour");
         Expect(cs.Drawings.Values.Where(v => v.Kind.StartsWith("Line") || v.Kind == "VLine").All(v => v.Width == 3), "line width on every line");
 
         IctOpeningRangeStrategy off = run(x =>
         {
             x.ShowRangeBox = false; x.ShowRangeVerticals = false; x.ShowLiquidity = false; x.ShowMidnightOpen = false;
             x.ShowFirstPfvg = false; x.ShowRaid = false; x.ShowMss = false; x.ShowFvg = false; x.ShowOrderPrices = false; x.ShowWindowLines = false;
-            x.NoteSd = false; x.ShowStatus = false;
+            x.ShowStatus = false;
         });
         Expect(!has(off, "AM_box") && !has(off, "AM_vS") && !has(off, "AM_pH") && !has(off, "_mo") && !has(off, "AM_pf"), "range elements off");
         Expect(!has(off, "S0_mss") && !has(off, "S0_fvg") && !has(off, "S0_enT") && has(off, "S0_en") && !has(off, "AM_w0"), "setup elements off, order lines kept");
-        Expect(!text(off, "\U0001F3AF") && text(off, "\U0001F53B") && text(off, "\u2705"), "SD notes off, sweep and trade notes kept");
-
-        // note position: at the price level (default) or at the candle
-        Func<IctOpeningRangeStrategy, string, NinjaTrader.NinjaScript.DrawingTools.DrawCall> get =
-            (x, tagEnd) => x.Drawings.Where(kv => kv.Key.EndsWith(tagEnd)).Select(kv => kv.Value).FirstOrDefault();
-        NinjaTrader.NinjaScript.DrawingTools.DrawCall low = get(dflt, "AM_n_ls"), sd1 = get(dflt, "AM_n_d1.0"), win = get(dflt, "AM_n_xS0");
-        Expect(low != null && Near(low.Y1, 20995) && low.Y2 == 0, "low swept note sits on the AM low 20995");
-        Expect(sd1 != null && Near(sd1.Y1, 20965), "-1.0 SD note sits on 20965");
-        Expect(win != null && Near(win.Y1, 20965) && win.Y2 < 0 && win.Bar1 == sd1.Bar1,
-               "trade note at its exit price 20965, stacked under the -1.0 SD note on the same candle");
-        NinjaTrader.NinjaScript.DrawingTools.DrawCall line = get(dflt, "AM_n_ls_line");
-        Expect(line != null && Near(line.Y1, 20995) && line.Bar1 == low.Bar1 - 6 && line.Bar2 == low.Bar1 + 6 && line.Kind == "Line:Dot",
-               "dotted level line, 6 candles each side of the note");
-        IctOpeningRangeStrategy atc = run(x => { x.NoteDisplay = IctOrNoteDisplay.AtCandle; });
-        NinjaTrader.NinjaScript.DrawingTools.DrawCall lowc = get(atc, "AM_n_ls");
-        Expect(lowc != null && Near(lowc.Y1, d.L[lowc.Bar1]) && lowc.Y2 < 0 && get(atc, "AM_n_ls_line") == null,
-               "at the candle: below the candle's low, no level line");
-        IctOpeningRangeStrategy noline = run(x => x.NoteLineBars = 0);
-        Expect(!noline.Drawings.Keys.Any(t => t.EndsWith("_line")), "level line off (0 candles)");
-
-                IctOpeningRangeStrategy cmp = run(x => x.NoteStyle = IctOrNoteStyle.Compact);
-        Expect(text(cmp, "\U0001F53BAM low") && text(cmp, "\U0001F3AFAM -0.5") && text(cmp, "\U0001F3AFAM -1.0") && text(cmp, "\u2705AM +415"),
-               "compact notes: emoji + range + what");
-        Expect(cmp.Drawings.Values.Where(v => v.Tag.Contains("_n_") && v.Kind == "Text").All(v => v.Text.Length <= 12), "compact notes are short (12 characters or less)");
-
-        IctOpeningRangeStrategy det = run(x => x.NoteStyle = IctOrNoteStyle.Detailed);
-        Expect(text(det, "\U0001F53B AM low swept 20995.00") && text(det, "\U0001F3AF AM -1.0 SD 20965.00")
-               && text(det, "\u2705 AM sell target 20965.00  +415.00 $"), "detailed notes: with prices");
         Expect(!off.Drawings.ContainsKey("ictOR_status"), "status note off");
-
-        IctOpeningRangeStrategy nn = run(x => x.ShowNotes = false);
-        Expect(!nn.Drawings.Keys.Any(t => t.Contains("_n_")), "notes off: no notes");
 
         IctOpeningRangeStrategy ser = NewStrategy("MNQ");
         ser.RangeBoxColorSerializable = "Violet";
-        Expect(ser.RangeBoxColor.ToString() == "Violet" && ser.NoteWinColorSerializable == "LimeGreen", "colours save and load as text");
+        Expect(ser.RangeBoxColor.ToString() == "Violet" && ser.StopColorSerializable == "Red", "colours save and load as text");
     }
 
     static bool Near(double a, double b) { return Math.Abs(a - b) < 1e-6; }
@@ -323,7 +286,6 @@ public static class TestRunner
         else Fail(what);
     }
 
-    // ------------------------------------------------------------------ rule checks on random data
     // ------------------------------------------------------------------ rule checks on random data
     class Times { public string Code; public bool On; public IctOrDirection Dir; public int OrS, OrE, EnS, EnE, Flat; }
 

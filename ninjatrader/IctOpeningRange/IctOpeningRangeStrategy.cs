@@ -31,9 +31,6 @@
 //                  the daily loss limit; max trades a day; stop for the day after a win;
 //                  flat at the range's flatten time. One position at a time.
 //
-//  Chart notes (emoji, each with its range's name): range high swept, range low swept, standard
-//  deviation projection reached, and each trade's result (target / stop / flatten, $).
-//
 //  Invalidations (cancel / reset): a new extreme beyond the raid, the FVG closed through, the
 //  target reached before the fill, no MSS or no displacement FVG in time, range too small or
 //  too large, against the midnight open (if that filter is on), news dates.
@@ -70,7 +67,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         Auto,       // AM for MNQ / NQ (and other markets), NY kill zone for MGC / GC
         On,
         Off,
-        ChartOnly   // drawn with its notes (sweeps, projections reached), never traded
+        ChartOnly   // drawn on the chart, never traded
     }
 
     public enum IctOrDirection
@@ -78,19 +75,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         Both,
         BuyOnly,
         SellOnly
-    }
-
-    public enum IctOrNoteDisplay
-    {
-        AtPriceLevel,   // the note box sits on the price that was taken / reached, with a short dotted line at that level
-        AtCandle        // the note box sits above the candle's high or below its low
-    }
-
-    public enum IctOrNoteStyle
-    {
-        Compact,    // short: emoji, range, what (no price), e.g. "AM high", "AM -1.0", "AM +415"
-        Detailed,   // long: with prices, e.g. "AM high swept 21025.00", "AM sell target 20965.00 +415.00 $"
-        EmojiOnly   // just the emoji, no text
     }
 
     public enum IctOrEntry
@@ -147,7 +131,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             public string Code, Name;
             public bool On;                       // traded
-            public bool Tracked;                  // traded or chart only: levels, drawings and notes
+            public bool Tracked;                  // traded or chart only: levels and drawings
             public IctOrDirection Direction;
             public int OrS, OrE, EnS, EnE, Flat;    // minutes after 18:00 (the start of the trading day)
             public double MinRange, MaxRange;
@@ -228,19 +212,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // drawing
         private Brush textBrush;
-        private SimpleFont labelFont, statusFont, noteFont;
-        private int noteBar = -1, noteUp, noteDown;   // stacks notes made on the same candle
-        private readonly List<double> notePrices = new List<double>();   // note levels already used on this candle
-
-        /// <summary>The dotted level line of a note at a price level, grown to the right as candles come.</summary>
-        private class NoteLine
-        {
-            public string Tag;
-            public double Price;
-            public int Bar;
-            public Brush Colour;
-        }
-        private readonly List<NoteLine> noteLines = new List<NoteLine>();
+        private SimpleFont labelFont, statusFont;
         private string lastNote = "";
         private int lastCloseMin;
         private int lastExitKind;      // 1 target, 2 stop, 3 flatten
@@ -377,23 +349,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowWindowLines = true;
                 WindowColor = Brushes.LimeGreen;
                 FlattenColor = Brushes.Red;
-                ShowNotes = true;
-                NotesUntilEndOfDay = true;
-                NoteDisplay = IctOrNoteDisplay.AtPriceLevel;
-                NoteLineBars = 6;
-                NoteStyle = IctOrNoteStyle.EmojiOnly;
-                NoteSweeps = true;
-                NoteHighColor = Brushes.Orange;
-                NoteLowColor = Brushes.DodgerBlue;
-                NoteSd = true;
-                NoteSdColor = Brushes.Gold;
-                NoteTrades = true;
-                NoteWinColor = Brushes.LimeGreen;
-                NoteLossColor = Brushes.Red;
-                NoteBoxOpacity = 25;
-                NoteTextSize = 8;
-                NoteTextColor = Brushes.Transparent;
-                NoteFont = "Segoe UI Emoji";
             }
             else if (State == State.Historical)
             {
@@ -405,7 +360,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 try { nyTz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time"); }
                 catch (Exception) { nyTz = Core.Globals.GeneralOptions.TimeZoneInfo; }
                 labelFont = new SimpleFont("Arial", LabelTextSize);
-                noteFont = new SimpleFont(string.IsNullOrEmpty(NoteFont) ? "Segoe UI Emoji" : NoteFont, NoteTextSize);
                 statusFont = new SimpleFont("Arial", StatusTextSize);
                 ResolveInstrument();
                 BuildRanges();
@@ -508,11 +462,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                     StopSide(r.Buy, "range size");
                 }
             }
-            else if (r.Done && (NotesUntilEndOfDay || cm <= r.Flat))
+            else if (r.Done)
                 MarkLevels(r);
         }
 
-        /// <summary>Notes when price takes the range high / low or reaches a standard deviation projection (first time each, per day).</summary>
+        /// <summary>Output window lines when price takes the range high / low or reaches a standard deviation projection (first time each, per day).</summary>
         private void MarkLevels(OrRange r)
         {
             double size = r.Hi - r.Lo;
@@ -520,13 +474,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 r.HiSwept = true;
                 Note(r.Name + ": range high " + Px(r.Hi) + " swept");
-                if (NoteSweeps) ChartNote(r, "hs", NoteText("\U0001F53A", r.Code + " high", r.Code + " high swept " + Px(r.Hi)), true, NoteHighColor, r.Hi);
             }
             if (!r.LoSwept && Low[0] < r.Lo)
             {
                 r.LoSwept = true;
                 Note(r.Name + ": range low " + Px(r.Lo) + " swept");
-                if (NoteSweeps) ChartNote(r, "ls", NoteText("\U0001F53B", r.Code + " low", r.Code + " low swept " + Px(r.Lo)), false, NoteLowColor, r.Lo);
             }
             if (size <= 0)
                 return;
@@ -540,13 +492,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     r.UpHits |= 1 << k;
                     Note(r.Name + ": +" + t + " SD " + Px(up) + " reached");
-                    if (NoteSd) ChartNote(r, "u" + t, NoteText("\U0001F3AF", r.Code + " +" + t, r.Code + " +" + t + " SD " + Px(up)), true, NoteSdColor, up);
                 }
                 if ((r.DnHits & (1 << k)) == 0 && Low[0] <= dn)
                 {
                     r.DnHits |= 1 << k;
                     Note(r.Name + ": -" + t + " SD " + Px(dn) + " reached");
-                    if (NoteSd) ChartNote(r, "d" + t, NoteText("\U0001F3AF", r.Code + " -" + t, r.Code + " -" + t + " SD " + Px(dn)), false, NoteSdColor, dn);
                 }
             }
         }
@@ -609,13 +559,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             lastExitKind = 0;
             Note(string.Format("{0}: trade closed at the {1} ({2}), {3}{4:0.00} $, day {5:0.00} $", s.Name, how, Px(lastExitPrice),
                                pnl >= 0 ? "+" : "", pnl, dayPnl));
-            string icon = how == "target" ? "\u2705" : how == "flatten" ? "\u23F9" : pnl > 0 ? "\u2705" : "\u274C";
-            if (NoteTrades)
-                ChartNote(s.R, "x" + (s.Dir < 0 ? "S" : "B") + s.TradeNo,
-                      NoteText(icon, s.R.Code + " " + (pnl >= 0 ? "+" : "") + pnl.ToString("0", CultureInfo.InvariantCulture),
-                               s.R.Code + (s.Dir < 0 ? " sell " : " buy ") + how + " " + Px(lastExitPrice) + "  "
-                               + (pnl >= 0 ? "+" : "") + pnl.ToString("0.00", CultureInfo.InvariantCulture) + " $"),
-                      (how == "target") == (s.Dir > 0), pnl > 0 ? NoteWinColor : NoteLossColor, lastExitPrice);
             s.State = DN;   // the trade's drawings keep their tags (TradeNo moves on)
             s.TradeNo++;
             if (pnl > 0 && StopAfterWin)
@@ -1212,75 +1155,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             Draw.Line(this, tag, false, startAgo, y, endAgo, y, colour, style, LineWidth);
         }
 
-        /// <summary>The note's text in the chosen style: emoji only, compact (no space after the emoji, no price) or detailed.</summary>
-        private string NoteText(string emoji, string compact, string detailed)
-        {
-            if (NoteStyle == IctOrNoteStyle.EmojiOnly)
-                return emoji;
-            return NoteStyle == IctOrNoteStyle.Compact ? emoji + compact : emoji + " " + detailed;
-        }
-
-        /// <summary>A note with an emoji. At the price level: the box sits on that price over this candle, with a short
-        /// dotted line at the level. At the candle: above its high (up) or below its low. Several on one candle stack.</summary>
-        private void ChartNote(OrRange r, string id, string text, bool up, Brush colour, double price)
-        {
-            if (!ShowDrawings || !ShowNotes)
-                return;
-            if (noteBar != CurrentBar)
-            {
-                noteBar = CurrentBar;
-                noteUp = 0;
-                noteDown = 0;
-                notePrices.Clear();
-            }
-            string tag = RangeKey(r) + "n_" + id;
-            int step = NoteTextSize + 8;
-            if (NoteDisplay == IctOrNoteDisplay.AtCandle)
-            {
-                int row = up ? 1 + noteUp++ : -(1 + noteDown++);
-                int off = Math.Sign(row) * (NoteTextSize + 4 + (Math.Abs(row) - 1) * step);
-                Draw.Text(this, tag, false, text, 0, up ? High[0] : Low[0], off, TextColour(NoteTextColor), noteFont,
-                          System.Windows.TextAlignment.Center, Brushes.Transparent, colour, NoteBoxOpacity);
-                return;
-            }
-            // at the price level: a second note at (nearly) the same price on this candle goes just below the first
-            double near = Math.Max(4 * TickSize, price * 0.0003);
-            int same = notePrices.Count(p => Math.Abs(p - price) <= near);
-            notePrices.Add(price);
-            Draw.Text(this, tag, false, text, 0, price, -same * step, TextColour(NoteTextColor), noteFont,
-                      System.Windows.TextAlignment.Center, Brushes.Transparent, colour, NoteBoxOpacity);
-            if (NoteLineBars > 0)
-            {
-                NoteLine nl = new NoteLine();
-                nl.Tag = tag + "_line";
-                nl.Price = price;
-                nl.Bar = CurrentBar;
-                nl.Colour = colour;
-                noteLines.Add(nl);
-                DrawNoteLine(nl);
-            }
-        }
-
-        private void DrawNoteLine(NoteLine nl)
-        {
-            Draw.Line(this, nl.Tag, false, Ago(nl.Bar - NoteLineBars), nl.Price, Ago(Math.Min(CurrentBar, nl.Bar + NoteLineBars)), nl.Price,
-                      nl.Colour, DashStyleHelper.Dot, LineWidth);
-        }
-
-        /// <summary>Grow the note level lines to the right until they are "Note level line" candles long on each side.</summary>
-        private void UpdateNoteLines()
-        {
-            for (int q = noteLines.Count - 1; q >= 0; q--)
-            {
-                NoteLine nl = noteLines[q];
-                if (nl.Bar == CurrentBar)
-                    continue;
-                DrawNoteLine(nl);
-                if (CurrentBar >= nl.Bar + NoteLineBars)
-                    noteLines.RemoveAt(q);
-            }
-        }
-
         private void DrawAll(int sm, int cm)
         {
             int lastFlat = 0;
@@ -1297,7 +1171,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                     DrawRange(r, sm, cm);
             foreach (Side s in sides)
                 DrawSide(s);
-            UpdateNoteLines();
             if (ShowStatus && (State == State.Realtime || CurrentBar >= Bars.Count - 2))
                 DrawStatus();
         }
@@ -1641,7 +1514,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ---------- 01. Asia range ----------
         [NinjaScriptProperty]
-        [Display(Name = "Asia range", Description = "The evening before (the trading day starts at 18:00). Auto = off. On: traded. Off. Chart only: drawn with notes, not traded.", Order = 1, GroupName = "01. Asia range")]
+        [Display(Name = "Asia range", Description = "The evening before (the trading day starts at 18:00). Auto = off. On: traded. Off. Chart only: drawn, not traded.", Order = 1, GroupName = "01. Asia range")]
         public IctOrSwitch AsiaRange { get; set; }
 
         [NinjaScriptProperty]
@@ -1675,7 +1548,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ---------- 02. Midnight range ----------
         [NinjaScriptProperty]
-        [Display(Name = "Midnight range", Description = "Auto = off. On: traded. Off. Chart only: drawn with notes, not traded.", Order = 1, GroupName = "02. Midnight range")]
+        [Display(Name = "Midnight range", Description = "Auto = off. On: traded. Off. Chart only: drawn, not traded.", Order = 1, GroupName = "02. Midnight range")]
         public IctOrSwitch MidnightRange { get; set; }
 
         [NinjaScriptProperty]
@@ -1709,7 +1582,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ---------- 03. London range ----------
         [NinjaScriptProperty]
-        [Display(Name = "London range", Description = "Auto = off. On: traded. Off. Chart only: drawn with notes, not traded.", Order = 1, GroupName = "03. London range")]
+        [Display(Name = "London range", Description = "Auto = off. On: traded. Off. Chart only: drawn, not traded.", Order = 1, GroupName = "03. London range")]
         public IctOrSwitch LondonRange { get; set; }
 
         [NinjaScriptProperty]
@@ -1743,7 +1616,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ---------- 04. NY kill zone range ----------
         [NinjaScriptProperty]
-        [Display(Name = "NY kill zone range", Description = "Auto = on for MGC / GC, off otherwise. Chart only: drawn with notes, not traded.", Order = 1, GroupName = "04. NY kill zone range")]
+        [Display(Name = "NY kill zone range", Description = "Auto = on for MGC / GC, off otherwise. Chart only: drawn, not traded.", Order = 1, GroupName = "04. NY kill zone range")]
         public IctOrSwitch KillZoneRange { get; set; }
 
         [NinjaScriptProperty]
@@ -1777,7 +1650,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ---------- 05. AM session range ----------
         [NinjaScriptProperty]
-        [Display(Name = "AM session range", Description = "Auto = on for MNQ / NQ and other markets, off for MGC / GC. Chart only: drawn with notes, not traded.", Order = 1, GroupName = "05. AM session range")]
+        [Display(Name = "AM session range", Description = "Auto = on for MNQ / NQ and other markets, off for MGC / GC. Chart only: drawn, not traded.", Order = 1, GroupName = "05. AM session range")]
         public IctOrSwitch AmRange { get; set; }
 
         [NinjaScriptProperty]
@@ -1811,7 +1684,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ---------- 06. PM session range ----------
         [NinjaScriptProperty]
-        [Display(Name = "PM session range", Description = "Auto = off. On: traded. Off. Chart only: drawn with notes, not traded.", Order = 1, GroupName = "06. PM session range")]
+        [Display(Name = "PM session range", Description = "Auto = off. On: traded. Off. Chart only: drawn, not traded.", Order = 1, GroupName = "06. PM session range")]
         public IctOrSwitch PmRange { get; set; }
 
         [NinjaScriptProperty]
@@ -1996,7 +1869,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Slippage allowance (ticks)", Description = "Used for sizing only.", Order = 9, GroupName = "10. Risk")]
         public int SlippageTicks { get; set; }
 
-        // ---------- 11-14. Display and chart drawings ----------
+        // ---------- 11-13. Display and chart drawings ----------
         [Display(Name = "Print events to Output window", Order = 1, GroupName = "11. Display")]
         public bool PrintEvents { get; set; }
 
@@ -2321,108 +2194,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             get { return Serialize.BrushToString(FlattenColor); }
             set { FlattenColor = Serialize.StringToBrush(value); }
         }
-
-        [Display(Name = "Notes with emoji", Description = "Off: no notes at all.", Order = 1, GroupName = "14. Chart: notes")]
-        public bool ShowNotes { get; set; }
-
-        [Display(Name = "Notes until the end of the day", Description = "Off: only until the range's flatten time.", Order = 2, GroupName = "14. Chart: notes")]
-        public bool NotesUntilEndOfDay { get; set; }
-
-        [Display(Name = "Note position", Description = "At the price level: the box sits on the price taken / reached. At the candle: above its high or below its low.", Order = 3, GroupName = "14. Chart: notes")]
-        public IctOrNoteDisplay NoteDisplay { get; set; }
-
-        [Range(0, 50)]
-        [Display(Name = "Note level line (candles each side, 0 = none)", Description = "Dotted line at the note's price, in the note's colour.", Order = 4, GroupName = "14. Chart: notes")]
-        public int NoteLineBars { get; set; }
-
-        [Display(Name = "Note style", Description = "Emoji only: just the emoji. Compact: emoji + range + what (AM high, AM -1.0, AM +415). Detailed: with prices.", Order = 5, GroupName = "14. Chart: notes")]
-        public IctOrNoteStyle NoteStyle { get; set; }
-
-        [Display(Name = "Note: range high / low swept", Order = 6, GroupName = "14. Chart: notes")]
-        public bool NoteSweeps { get; set; }
-
-        [XmlIgnore]
-        [Display(Name = "High swept note colour", Order = 7, GroupName = "14. Chart: notes")]
-        public Brush NoteHighColor { get; set; }
-
-        [Browsable(false)]
-        public string NoteHighColorSerializable
-        {
-            get { return Serialize.BrushToString(NoteHighColor); }
-            set { NoteHighColor = Serialize.StringToBrush(value); }
-        }
-
-        [XmlIgnore]
-        [Display(Name = "Low swept note colour", Order = 8, GroupName = "14. Chart: notes")]
-        public Brush NoteLowColor { get; set; }
-
-        [Browsable(false)]
-        public string NoteLowColorSerializable
-        {
-            get { return Serialize.BrushToString(NoteLowColor); }
-            set { NoteLowColor = Serialize.StringToBrush(value); }
-        }
-
-        [Display(Name = "Note: SD projection reached", Order = 9, GroupName = "14. Chart: notes")]
-        public bool NoteSd { get; set; }
-
-        [XmlIgnore]
-        [Display(Name = "SD reached note colour", Order = 10, GroupName = "14. Chart: notes")]
-        public Brush NoteSdColor { get; set; }
-
-        [Browsable(false)]
-        public string NoteSdColorSerializable
-        {
-            get { return Serialize.BrushToString(NoteSdColor); }
-            set { NoteSdColor = Serialize.StringToBrush(value); }
-        }
-
-        [Display(Name = "Note: trade result", Order = 11, GroupName = "14. Chart: notes")]
-        public bool NoteTrades { get; set; }
-
-        [XmlIgnore]
-        [Display(Name = "Winning trade note colour", Order = 12, GroupName = "14. Chart: notes")]
-        public Brush NoteWinColor { get; set; }
-
-        [Browsable(false)]
-        public string NoteWinColorSerializable
-        {
-            get { return Serialize.BrushToString(NoteWinColor); }
-            set { NoteWinColor = Serialize.StringToBrush(value); }
-        }
-
-        [XmlIgnore]
-        [Display(Name = "Losing trade note colour", Order = 13, GroupName = "14. Chart: notes")]
-        public Brush NoteLossColor { get; set; }
-
-        [Browsable(false)]
-        public string NoteLossColorSerializable
-        {
-            get { return Serialize.BrushToString(NoteLossColor); }
-            set { NoteLossColor = Serialize.StringToBrush(value); }
-        }
-
-        [Range(0, 100)]
-        [Display(Name = "Note box opacity (%)", Order = 14, GroupName = "14. Chart: notes")]
-        public int NoteBoxOpacity { get; set; }
-
-        [Range(6, 30)]
-        [Display(Name = "Note text size", Order = 15, GroupName = "14. Chart: notes")]
-        public int NoteTextSize { get; set; }
-
-        [XmlIgnore]
-        [Display(Name = "Note text colour", Description = "Transparent = the chart's text colour.", Order = 16, GroupName = "14. Chart: notes")]
-        public Brush NoteTextColor { get; set; }
-
-        [Browsable(false)]
-        public string NoteTextColorSerializable
-        {
-            get { return Serialize.BrushToString(NoteTextColor); }
-            set { NoteTextColor = Serialize.StringToBrush(value); }
-        }
-
-        [Display(Name = "Note font", Description = "A font with emoji, e.g. Segoe UI Emoji.", Order = 17, GroupName = "14. Chart: notes")]
-        public string NoteFont { get; set; }
 
         #endregion
     }

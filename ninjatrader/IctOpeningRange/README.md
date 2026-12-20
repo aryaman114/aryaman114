@@ -23,7 +23,7 @@ So the bot does not buy the first break of the range high. It waits for that bre
 
 For **every** range you can set:
 
-* **On / Off / Auto / Chart only.** Auto keeps your earlier choice: AM for MNQ, NY kill zone for MGC. **Chart only** draws the range and its notes (sweeps, projections reached) but never trades it: trade only AM and still see when it takes the London or Midnight high. Chart-only ranges do not change the trading.
+* **On / Off / Auto / Chart only.** Auto keeps your earlier choice: AM for MNQ, NY kill zone for MGC. **Chart only** draws the range but never trades it, so you can trade only AM and still see the London or Midnight range on the chart. Chart-only ranges do not change the trading.
 * **Direction:** **Both** (buys and sells), **Buy only** or **Sell only**.
 * **Range start, range end, orders from, orders until, flatten time** (HHMM, New York). Times must run in order: range start < range end ≤ orders until ≤ flatten. If not, that range switches itself off and says so in the Output window.
 
@@ -73,34 +73,11 @@ With several ranges on, **max 2 trades a day** and **stop after a win** mean the
 
 ![Setup example](setup-example.png)
 
-*A scripted MNQ sell day from the test bench (made-up prices; times are bar close times, as in NinjaTrader). The AM range is marked as a **box** (high to low, no border) between the **9:30 and 10:00 vertical lines**. The notes show the AM low being swept after the range, the −0.5 and −1.0 SD projections being reached, and the trade's result. Price **raids** the liquidity above the hour before the AM range and runs to 21025 (the range high). A **displacement** candle breaks the swing low at 21005 (**MSS**) and leaves an **FVG** (21007–21020). The range ends at 10:00: high 21025, low 20995, so −1 SD is 20965. Entry 21007 (FVG edge), stop 21026, risk 19 points, so the first projection paying 2R is **−1 SD 20965**. Five contracts risk $197.50. The order waits out the 10:00 news blackout, goes in at 10:02, fills at 10:06 and reaches the target at 10:30 (**+$415**); then the bot stops for the day. A buy is the mirror image: a raid of the low, an MSS up, a bullish FVG, targets above.*
-
-## Notes on the chart (emoji)
-
-Small emoji notes that mark where a range level was hit. Each note box sits **on the price level** that was taken or reached (the range high / low, the SD level, the trade's exit price), over the candle where it happened, with a short **dotted line in the note's colour** marking that level 6 candles each side. Two notes at the same price on one candle stack just below each other. Ranges set to **On** or **Chart only** get notes. By default they are **emoji only** (no text, small light box) so they do not get in the way of reading the chart; the level they sit on and the dotted line show which range's level it was. Switch to **Compact** to add the range name, or **Detailed** for prices too.
-
-| Emoji only (default) | Compact | Detailed | When |
-|---|---|---|---|
-| 🔺 | 🔺AM high | 🔺 AM high swept 21025.00 | Price trades above a range's high (first time, after the range is done) |
-| 🔻 | 🔻LOR low | 🔻 LOR low swept 20995.00 | Price trades below a range's low |
-| 🎯 | 🎯AM -1.0 | 🎯 AM -1.0 SD 20965.00 | Price reaches one of a range's projections (±0.5 to ±2.5 SD), first time each |
-| ✅ | ✅AM +415 | ✅ AM sell target 20965.00 +415.00 $ | A trade closed at its target (or in profit) |
-| ❌ | ❌PM -198 | ❌ PM buy stop 20988.50 -197.50 $ | A trade closed at its stop with a loss |
-| ⏹ | ⏹ASIA +42 | ⏹ ASIA buy flatten 21012.25 +42.00 $ | A trade closed at the flatten time |
-
-Range names: **ASIA**, **MOR** (Midnight), **LOR** (London), **NYKZ** (NY kill zone), **AM**, **PM**. In settings group 14: *Note position* **At the price level** (default) or **At the candle** (above its high / below its low, no level line); *Note level line* length (6 candles each side, 0 = none); *Note style* **Emoji only** (default), **Compact** or **Detailed** (with prices); each note type on / off (sweeps, SD reached, trade results); box opacity (25 %), text size (8) and colours.
-
-By default notes run until the end of the trading day, so you see, for example, the AM session sweeping the London high. Turn *Notes until the end of the day* off to stop each range's notes at its flatten time.
-
-NinjaTrader charts draw emoji with the note font (*Segoe UI Emoji* by default); depending on your Windows and NinjaTrader version they can show in one colour rather than full colour. The box colour of each note type tells them apart either way.
-
-![Note boxes](notes-example.png)
-
-*Left: the emoji-only notes on the scripted day (made-up prices), placed from the strategy's own drawing calls. Right: every note type in its default colour. Drawn in a browser with colour emoji, so close to NinjaTrader's look but not a NinjaTrader screenshot. The example chart further up shows the notes as plain symbols (▲ ▼ ◎ ✔) because that image is drawn without an emoji font.*
+*A scripted MNQ sell day from the test bench (made-up prices; times are bar close times, as in NinjaTrader). The AM range is marked as a **box** (high to low, no border) between the **9:30 and 10:00 vertical lines**. Price **raids** the liquidity above the hour before the AM range and runs to 21025 (the range high). A **displacement** candle breaks the swing low at 21005 (**MSS**) and leaves an **FVG** (21007–21020). The range ends at 10:00: high 21025, low 20995, so −1 SD is 20965. Entry 21007 (FVG edge), stop 21026, risk 19 points, so the first projection paying 2R is **−1 SD 20965**. Five contracts risk $197.50. The order waits out the 10:00 news blackout, goes in at 10:02, fills at 10:06 and reaches the target at 10:30 (**+$415**); then the bot stops for the day. A buy is the mirror image: a raid of the low, an MSS up, a bullish FVG, targets above.*
 
 ## On the chart
 
-Every label starts with the range's short name: **ASIA**, **MOR** (Midnight), **LOR** (London), **NYKZ**, **AM**, **PM**. **Everything can be turned on or off and recoloured** in the settings groups 11–14 (below).
+Every label starts with the range's short name: **ASIA**, **MOR** (Midnight), **LOR** (London), **NYKZ**, **AM**, **PM**. **Everything can be turned on or off and recoloured** in the settings groups 11–13 (below).
 
 | Drawing | What it shows | Settings |
 |---|---|---|
@@ -116,7 +93,6 @@ Every label starts with the range's short name: **ASIA**, **MOR** (Midnight), **
 | Gold box *FVG* | The entry FVG | on / off, colour, opacity |
 | Gold / red / green lines | **Entry** (range, side, contracts), **stop**, **target** (with its SD name) | on / off, a colour each, prices on / off |
 | Green / red dashed verticals | Order window start (when it is not the range end) / end, flatten time | on / off, window colour, flatten colour |
-| Emoji notes | See above | compact / detailed, on / off per type, a colour per type, box opacity, text size, text colour, font |
 | Status note | Trades and P&L today, $ left before the loss limit, one line per range: its times and each side's step (or *chart only*) | on / off, position, text size, colour |
 
 All lines share one **Line width** setting. Text colours set to **Transparent** use the chart's own text colour (readable on dark and light charts). Attempts that never became a trade are removed; each trade's drawings stay.
@@ -182,13 +158,6 @@ All lines share one **Line width** setting. Text colours set to **Transparent** 
 | | Entry FVG: show, colour, opacity | on, Gold, 25 % |
 | | Entry / stop / target lines: show, colours, prices on lines | on, Gold / Red / LimeGreen, on |
 | | Order window / flatten lines: show, colours | on, LimeGreen / Red |
-| 14. Chart: notes | Notes: show, until the end of the day | on, on |
-| | Sweeps: show, high colour, low colour | on, Orange, DodgerBlue |
-| | SD reached: show, colour | on, Gold |
-| | Trade results: show, win colour, loss colour | on, LimeGreen, Red |
-| | Note position / level line (candles each side) | At the price level (or At the candle) / 6 |
-| | Note style | Emoji only (or Compact with the range name, or Detailed with prices) |
-| | Note box opacity / text size / text colour / font | 25 % / 8 / Transparent / Segoe UI Emoji |
 
 With **Print events** on, the NinjaScript Output window shows every step, with the range's name: range, raid, MSS, FVG, order, fill, exit with P&L, and the reason anything was skipped.
 
@@ -209,12 +178,12 @@ Avoid over-tuning: settings that look perfect on one year usually fail on the ne
 NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API (`tests/NtStub.cs`), and a bar-by-bar test engine (`tests/TestRunner.cs`) ran it:
 
 * **the scripted day above**, checking the exact entry, stop, target, contracts, order time, fill and P&L;
-* **the chart settings**: each on / off, colour, opacity, line style and width changes only its own drawing, colours save and load, the notes appear where expected (AM low swept, −0.5 and −1.0 SD reached, the trade result; no note for levels never reached), each note sits on its price (AM low 20995, −1.0 SD 20965, the exit 20965 stacked under it) with its 6-candle level line, *At the candle* and a 0-candle line work, emoji-only notes have no text, compact notes stay short and the detailed style adds the prices, and turning drawings off gives the same orders and P&L;
+* **the chart settings**: each on / off, colour, opacity, line style and width changes only its own drawing, colours save and load, nothing note-like is drawn, and turning drawings off gives the same orders and P&L;
 * **87 runs of 8 weeks of made-up 1-minute data** (MNQ and MGC): each range alone (Asia included), all six together, AM with the others chart only (same trades as AM alone), all off, buy only, sell only, mixed directions, changed times and the other setting variants. Every order, fill and exit was checked: only from ranges that are on and in the allowed direction, inside that range's window and after its range, none in the news blackout, stop and target on the right side, target ≥ 2R, risk ≤ $200 and ≤ the $ left before the $400 limit, nothing after the loss limit or after a win, never two positions at once, at most the max trades a day, flat by the range's flatten time. All passed, and the default MNQ and MGC results are the same as before the extra ranges were added. Deliberately broken versions (no news blackout, a sell-only range that still buys, Auto treated as On) were caught.
 
 To rerun: install Mono, then from this folder
 `mcs -langversion:5 -r:System.Xml.dll -r:System.Core.dll -out:test.exe IctOpeningRangeStrategy.cs tests/NtStub.cs tests/TestRunner.cs && mono test.exe`
-(`mono test.exe --dump chart.json` then `python3 tests/draw_chart.py chart.json setup-example.png` redraws the example chart; `python3 tests/draw_notes.py chart.json notes.html` and `node tests/shoot.js notes.html notes-example.png` redraw the note boxes).
+(`mono test.exe --dump chart.json` then `python3 tests/draw_chart.py chart.json setup-example.png` redraws the example chart).
 
 Made-up prices say nothing about whether it makes money. If NinjaTrader reports a compile error, send the message.
 
