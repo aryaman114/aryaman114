@@ -51,7 +51,7 @@ def main(src, out):
             ax.plot([clip(d["b1"]), clip(d["b2"])], [d["y1"], d["y2"]], color=c, linestyle=style, linewidth=1)
         elif k == "Rectangle":
             x1, x2 = clip(d["b1"]), clip(d["b2"])
-            alpha = 0.15 if t.endswith("box") else 0.22
+            alpha = 0.2 if t.endswith("box") else 0.22
             ax.add_patch(Rectangle((x1, min(d["y1"], d["y2"])), max(x2 - x1, 0.5), abs(d["y1"] - d["y2"]), color=c, alpha=alpha, linewidth=0))
         elif k == "VLine":
             ax.axvline(clip(d["b1"]), color=c, linestyle="--", linewidth=1)

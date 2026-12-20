@@ -1090,16 +1090,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                 LineText(k + "pLT", n + "liquidity " + Px(r.PreLo), Ago(r.PreStartBar), r.PreLo, Brushes.DodgerBlue);
             }
 
-            // the range: its high and low lines over the range candles only (not extended), and a vertical line
-            // at the range start and at the range end
+            // the range: a box with no border from its high to its low, over the range candles only (not extended),
+            // and a vertical line at the range start and at the range end
             if (r.StartBar >= 0 && r.Hi > r.Lo && sm < r.Flat)
             {
                 int a = Ago(r.StartBar);
                 int endBar = r.Done ? r.EndBar : CurrentBar;
                 int e = Ago(endBar);
                 int mid = Ago((r.StartBar + endBar) / 2);
-                Draw.Line(this, k + "h", false, a, r.Hi, e, r.Hi, Brushes.Crimson, DashStyleHelper.Solid, 1);
-                Draw.Line(this, k + "l", false, a, r.Lo, e, r.Lo, Brushes.Crimson, DashStyleHelper.Solid, 1);
+                Draw.Rectangle(this, k + "box", false, a, r.Hi, e, r.Lo, Brushes.Transparent, Brushes.Gray, 20);
                 LineText(k + "hT", n + "high " + Px(r.Hi), mid, r.Hi, Brushes.Crimson);
                 LineText(k + "lT", n + "low " + Px(r.Lo), mid, r.Lo, Brushes.Crimson);
                 // NinjaTrader stamps a bar with its close time: the bar before the first range candle closes at the range start
