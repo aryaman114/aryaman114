@@ -223,7 +223,7 @@ public static class TestRunner
         Expect(note("\U0001F3AFAM -0.5") && note("\U0001F3AFAM -1.0"), "compact notes: -0.5 and -1.0 SD reached");
         Expect(!note("AM -1.5"), "no note for -1.5 SD (low of the day 20958)");
         Expect(note("\u2705AM +415"), "compact note: trade result at the target");
-        Expect(s.Drawings.Values.Where(c => c.Tag.Contains("_n_")).All(c => c.Text.Length <= 12), "compact notes are short (12 characters or less)");
+        Expect(s.Drawings.Values.Where(c => c.Tag.Contains("_n_") && c.Kind == "Text").All(c => c.Text.Length <= 12), "compact notes are short (12 characters or less)");
                 Expect(s.Drawings.ContainsKey("ictOR_20260302_AM_S0_fvg") && s.Drawings.ContainsKey("ictOR_20260302_AM_S0_mss")
                && s.Drawings.ContainsKey("ictOR_20260302_AM_S0_en"), "trade drawings kept (FVG, MSS, entry)");
     }
@@ -279,7 +279,25 @@ public static class TestRunner
         Expect(!has(off, "S0_mss") && !has(off, "S0_fvg") && !has(off, "S0_enT") && has(off, "S0_en") && !has(off, "AM_w0"), "setup elements off, order lines kept");
         Expect(!text(off, "\U0001F3AF") && text(off, "\U0001F53BAM low") && text(off, "\u2705"), "SD notes off, sweep and trade notes kept");
 
-        IctOpeningRangeStrategy det = run(x => x.NoteStyle = IctOrNoteStyle.Detailed);
+        // note position: at the price level (default) or at the candle
+        Func<IctOpeningRangeStrategy, string, NinjaTrader.NinjaScript.DrawingTools.DrawCall> get =
+            (x, tagEnd) => x.Drawings.Where(kv => kv.Key.EndsWith(tagEnd)).Select(kv => kv.Value).FirstOrDefault();
+        NinjaTrader.NinjaScript.DrawingTools.DrawCall low = get(dflt, "AM_n_ls"), sd1 = get(dflt, "AM_n_d1.0"), win = get(dflt, "AM_n_xS0");
+        Expect(low != null && Near(low.Y1, 20995) && low.Y2 == 0, "low swept note sits on the AM low 20995");
+        Expect(sd1 != null && Near(sd1.Y1, 20965), "-1.0 SD note sits on 20965");
+        Expect(win != null && Near(win.Y1, 20965) && win.Y2 < 0 && win.Bar1 == sd1.Bar1,
+               "trade note at its exit price 20965, stacked under the -1.0 SD note on the same candle");
+        NinjaTrader.NinjaScript.DrawingTools.DrawCall line = get(dflt, "AM_n_ls_line");
+        Expect(line != null && Near(line.Y1, 20995) && line.Bar1 == low.Bar1 - 6 && line.Bar2 == low.Bar1 + 6 && line.Kind == "Line:Dot",
+               "dotted level line, 6 candles each side of the note");
+        IctOpeningRangeStrategy atc = run(x => { x.NoteDisplay = IctOrNoteDisplay.AtCandle; });
+        NinjaTrader.NinjaScript.DrawingTools.DrawCall lowc = get(atc, "AM_n_ls");
+        Expect(lowc != null && Near(lowc.Y1, d.L[lowc.Bar1]) && lowc.Y2 < 0 && get(atc, "AM_n_ls_line") == null,
+               "at the candle: below the candle's low, no level line");
+        IctOpeningRangeStrategy noline = run(x => x.NoteLineBars = 0);
+        Expect(!noline.Drawings.Keys.Any(t => t.EndsWith("_line")), "level line off (0 candles)");
+
+                IctOpeningRangeStrategy det = run(x => x.NoteStyle = IctOrNoteStyle.Detailed);
         Expect(text(det, "\U0001F53B AM low swept 20995.00") && text(det, "\U0001F3AF AM -1.0 SD 20965.00")
                && text(det, "\u2705 AM sell target 20965.00  +415.00 $"), "detailed notes: with prices");
         Expect(!off.Drawings.ContainsKey("ictOR_status"), "status note off");

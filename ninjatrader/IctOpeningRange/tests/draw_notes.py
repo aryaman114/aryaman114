@@ -63,6 +63,14 @@ def main(src, out):
         svg.append('<text x="%.1f" y="%.1f" fill="%s" font-size="11" text-anchor="middle">%s</text>'
                    % ((x1 + x2) / 2, Y(d["y1"]) - 4, colour, label))
 
+    # note level lines (dotted, in the note's colour)
+    for d in draws:
+        if d["tag"].endswith("_line") and "_n_" in d["tag"]:
+            x1, x2 = X(max(d["b1"], first)) - xw / 2, X(min(d["b2"], last)) + xw / 2
+            if x2 > x1:
+                svg.append('<line x1="%.1f" x2="%.1f" y1="%.1f" y2="%.1f" stroke="%s" stroke-width="1.2" stroke-dasharray="2,3"/>'
+                           % (x1, x2, Y(d["y1"]), Y(d["y1"]), COLOURS.get(d["brush"], "#888")))
+
     # candles
     for i, _, o, h, l, c in bars:
         col = "#26a69a" if c >= o else "#ef5350"
@@ -108,9 +116,10 @@ h2{font-size:15px;margin:0 0 4px 0;font-weight:600}
 <div class="wrap">
 <div class="chart"><svg width="%d" height="%d">%s</svg>%s</div>
 <div class="panel"><h2>Note boxes</h2>
-<p class="sub">Compact notes (the default): emoji + range + what happened, no prices, small light box
-(25%% opacity, no border) right at the candle: highs above it, lows below. "Detailed" adds the prices.
-Everything is adjustable in settings group 14.</p>%s</div>
+<p class="sub">Each note box sits <b>on the price</b> that was taken or reached (the range high / low, the SD level,
+the exit price), over the candle where it happened, with a short dotted line at that level.
+Compact (the default): emoji + range + what, no prices, light box (25%% opacity, no border).
+"Detailed" adds the prices; "At the candle" puts the boxes above / below the candle instead (settings group 14).</p>%s</div>
 </div></body></html>""" % (FONT, W, H, W, H, "".join(svg), "".join(body), rows)
     open(out, "w", encoding="utf-8").write(page)
 
