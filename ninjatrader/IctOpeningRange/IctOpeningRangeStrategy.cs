@@ -25,9 +25,9 @@
 //                  (body >= 1.5 x the average body), after the raid extreme.
 //    5. Order    : limit at the FVG edge (or its midpoint), only inside that range's order
 //                  window and never in the news blackout. Stop beyond the raid extreme (+ buffer).
-//    6. Target   : 1:1 by default - as far from the entry as the stop (Fixed reward : risk = 1).
-//                  Or (Target = Standard deviation) the first projection of the range (range low /
-//                  high, then 0.5, 1, 1.5, 2, 2.5 SD) that pays at least the minimum reward : risk.
+//    6. Target   : the opening range's size by default - TP = entry +/- (range high - range low).
+//                  Or a fixed reward : risk (1:1), or the first standard deviation projection of the
+//                  range that pays at least the minimum reward : risk.
 //    7. Risk     : contracts sized from the $ risk per trade, never more than the $ left before
 //                  the daily loss limit; max trades a day; stop for the day after a win;
 //                  flat at the range's flatten time. One position at a time.
@@ -87,7 +87,8 @@ namespace NinjaTrader.NinjaScript.Strategies
     public enum IctOrTarget
     {
         StandardDeviation,  // first SD projection of the range that pays the minimum reward : risk
-        FixedRR             // a fixed multiple of the risk
+        FixedRR,            // a fixed multiple of the risk (1 = 1:1)
+        RangeSize           // the opening range's size (high - low) from the entry, times "Range-size target: x"
     }
 
     public enum IctOrBias
@@ -282,7 +283,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // exits
                 StopBufferPoints = 0;
                 MinStopPoints = 0;
-                TargetMode = IctOrTarget.FixedRR;
+                TargetMode = IctOrTarget.RangeSize;
+                RangeTargetMultiple = 1.0;
+                MinRrRangeTarget = 0;
                 MinRR = 2.0;
                 MaxSd = 2.5;
                 FixedRR = 1.0;
@@ -837,6 +840,20 @@ namespace NinjaTrader.NinjaScript.Strategies
                 target = entry + d * FixedRR * risk;
                 tname = FixedRR.ToString("0.#", CultureInfo.InvariantCulture) + "R";
             }
+            else if (TargetMode == IctOrTarget.RangeSize)
+            {
+                double size = r.Hi - r.Lo;
+                double dist = Instrument.MasterInstrument.RoundToTickSize(RangeTargetMultiple * size);
+                if (MinRrRangeTarget > 0 && dist < MinRrRangeTarget * risk - 1e-9)
+                {
+                    why = string.Format(CultureInfo.InvariantCulture, "range-size target {0} pts pays less than {1:0.#}R (risk {2} pts)",
+                                        Px(dist), MinRrRangeTarget, Px(risk));
+                    return false;
+                }
+                target = entry + d * dist;
+                tname = (Math.Abs(RangeTargetMultiple - 1) < 1e-9 ? "range size " : RangeTargetMultiple.ToString("0.##", CultureInfo.InvariantCulture)
+                         + " x range ") + Px(dist);
+            }
             else
             {
                 double size = r.Hi - r.Lo;
@@ -1311,7 +1328,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             LineText(k + "enT", s.R.Code + (s.Dir > 0 ? " BUY " : " SELL ") + Px(s.Entry) + " x" + s.Qty, mid, s.Entry, EntryColor);
             LineText(k + "slT", "SL " + Px(s.Stop) + "   -" + Px(riskPts) + " pts   -$" + Px(riskPts * pv), mid, s.Stop, StopColor);
             LineText(k + "tpT", "TP " + Px(s.Target) + "   +" + Px(rewardPts) + " pts   +$" + Px(rewardPts * pv) + "   " + rr
-                     + (s.TargetName != null && s.TargetName.Contains("SD") ? "  (" + s.TargetName + ")" : ""), mid, s.Target, TargetColor);
+                     + (s.TargetName != null && (s.TargetName.Contains("SD") || s.TargetName.Contains("range")) ? "  (" + s.TargetName + ")" : ""),
+                     mid, s.Target, TargetColor);
         }
 
         private void RemoveOrderLines(Side s)
@@ -1814,7 +1832,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public double MinStopPoints { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Target", Description = "Fixed RR: entry +/- (Fixed reward : risk x the risk), 1:1 by default. Standard deviation: the first range projection paying the min reward : risk.", Order = 3, GroupName = "09. Exits")]
+        [Display(Name = "Target", Description = "Range size (default): TP one range size (high - low) from the entry. Fixed RR: TP = Fixed reward : risk x the risk (1 = 1:1). Standard deviation: the first range projection paying the min reward : risk.", Order = 3, GroupName = "09. Exits")]
         public IctOrTarget TargetMode { get; set; }
 
         [NinjaScriptProperty]
@@ -1836,6 +1854,16 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(0, 20)]
         [Display(Name = "Stop to breakeven at R (0 = off)", Order = 7, GroupName = "09. Exits")]
         public double BreakevenAtR { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0.1, 10)]
+        [Display(Name = "Range-size target: x range size", Description = "TP distance = this x (range high - range low). 1 = one full range size.", Order = 8, GroupName = "09. Exits")]
+        public double RangeTargetMultiple { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 20)]
+        [Display(Name = "Range-size target: min reward : risk (0 = off)", Description = "Skip the trade when the range-size TP pays less than this x the risk.", Order = 9, GroupName = "09. Exits")]
+        public double MinRrRangeTarget { get; set; }
 
         // ---------- 10. Risk (prop firm) ----------
         [NinjaScriptProperty]

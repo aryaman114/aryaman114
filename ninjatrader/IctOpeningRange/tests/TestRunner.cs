@@ -1,5 +1,5 @@
 // Test bench for IctOpeningRangeStrategy (runs outside NinjaTrader with Mono / .NET).
-//   1. A scripted sell day with a known answer (raid, MSS, displacement FVG, fill, 1:1 target).
+//   1. A scripted sell day with a known answer (raid, MSS, displacement FVG, fill, range-size target).
 //   2. Many weeks of made-up MNQ and MGC 1-minute data for each session and setting variant,
 //      with rule checks on every order, fill and exit.
 // Made-up prices say nothing about whether the strategy makes money.
@@ -209,14 +209,29 @@ public static class TestRunner
         Expect(!o.IsLong, "first order is a sell");
         Expect(Near(o.Price, 21007), "entry 21007 (FVG edge), got " + o.Price);
         Expect(Near(o.Stop, 21026), "stop 21026 (raid 21025 + 1), got " + o.Stop);
-        Expect(Near(o.Target, 20988), "target 20988 (1:1, 19 points below the entry), got " + o.Target);
+        Expect(Near(o.Target, 20977), "TP 20977 (one range size, 30 points, below the entry), got " + o.Target);
         Expect(o.Qty == 5, "5 contracts for 200 $, got " + o.Qty);
         Expect(o.Time.Hour == 10 && o.Time.Minute == 2, "order sent at 10:02 (after the 10:00 news blackout), got " + o.Time.ToString("HH:mm"));
         Expect(fills.Count >= 1 && Near(fills[0].Price, 21007), "filled at 21007");
         Expect(exits.Count >= 1 && exits[0].Name == "Profit target", "closed at the target");
         Trade t = s.SystemPerformance.AllTrades[0];
-        Expect(Near(t.ProfitCurrency - t.Commission, 185), "P&L +185 $ (19 points x 5 x 2 $ - 5 $ commission), got " + (t.ProfitCurrency - t.Commission));
+        Expect(Near(t.ProfitCurrency - t.Commission, 295), "P&L +295 $ (30 points x 5 x 2 $ - 5 $ commission), got " + (t.ProfitCurrency - t.Commission));
         Expect(sub.Count == 1, "no second trade after the win, got " + sub.Count + " orders");
+        IctOpeningRangeStrategy one = NewStrategy("MNQ");
+        one.TargetMode = IctOrTarget.FixedRR;
+        one.FixedRR = 1.0;
+        one.Run(d.T, d.O, d.H, d.L, d.C);
+        Expect(Near(one.Events.First(e => e.Kind == "submit").Target, 20988)
+               && Near(one.SystemPerformance.AllTrades[0].ProfitCurrency - one.SystemPerformance.AllTrades[0].Commission, 185),
+               "Target = Fixed RR 1:1: TP 20988 (19 points), +185 $");
+        IctOpeningRangeStrategy two = NewStrategy("MNQ");
+        two.RangeTargetMultiple = 2.0;
+        two.Run(d.T, d.O, d.H, d.L, d.C);
+        Expect(Near(two.Events.First(e => e.Kind == "submit").Target, 20947), "Range-size target x2: TP 20947 (60 points)");
+        IctOpeningRangeStrategy minrr = NewStrategy("MNQ");
+        minrr.MinRrRangeTarget = 2.0;
+        minrr.Run(d.T, d.O, d.H, d.L, d.C);
+        Expect(!minrr.Events.Any(e => e.Kind == "submit"), "Range-size target with min 2R: 30 points < 2 x 19, no trade");
         IctOpeningRangeStrategy sd = NewStrategy("MNQ");
         sd.TargetMode = IctOrTarget.StandardDeviation;
         sd.MinRR = 2.0;
@@ -250,8 +265,8 @@ public static class TestRunner
         IctOpeningRangeStrategy dflt = run(null);
         Expect(has(dflt, "AM_box") && has(dflt, "AM_vS") && has(dflt, "AM_vE") && has(dflt, "AM_hT"), "defaults: range box, start / end lines, high / low prices");
         Expect(!has(dflt, "AM_ce") && !has(dflt, "AM_d1.0"), "defaults: CE / quadrants and SD projections off");
-        Expect(text(dflt, "SL 21026.00   -19.00 pts   -$190.00") && text(dflt, "TP 20988.00   +19.00 pts   +$190.00   1:1"),
-               "SL / TP labels: price, points, $ and 1:1");
+        Expect(text(dflt, "SL 21026.00   -19.00 pts   -$190.00") && text(dflt, "TP 20977.00   +30.00 pts   +$300.00   1:1.6  (range size 30.00)"),
+               "SL / TP labels: price, points, $, risk : reward and the range size");
         Expect(has(dflt, "AM_S0_rz") && has(dflt, "AM_S0_tz"), "risk zone (entry to SL) and reward zone (entry to TP) drawn");
         IctOpeningRangeStrategy nz = run(x => x.ShowRiskZones = false);
         Expect(!has(nz, "AM_S0_rz") && !has(nz, "AM_S0_tz") && has(nz, "AM_S0_sl"), "zones off: SL / TP lines kept");
@@ -375,6 +390,21 @@ public static class TestRunner
             if (risk <= 0 || reward <= 0) Fail(label + ": stop / target on the wrong side at " + o.Time);
             if (s.TargetMode == IctOrTarget.StandardDeviation && reward < s.MinRR * risk - 1e-6)
                 Fail(label + ": reward " + reward + " < " + s.MinRR + " x risk " + risk + " at " + o.Time);
+            if (s.TargetMode == IctOrTarget.RangeSize)
+            {
+                Times rt = rg[o.Name.Split(' ')[1]];
+                double rhi = double.MinValue, rlo = double.MaxValue;
+                for (int i = 0; i < d.T.Count; i++)
+                {
+                    int st0 = (Tod(d.T[i]) - 1 + 1440) % 1440;
+                    if (TradingDay(d.T[i]) == day && st0 >= rt.OrS && st0 < rt.OrE) { rhi = Math.Max(rhi, d.H[i]); rlo = Math.Min(rlo, d.L[i]); }
+                }
+                double dist = Math.Round(s.RangeTargetMultiple * (rhi - rlo) / tick) * tick;
+                if (!o.Market && Math.Abs(reward - dist) > tick + 1e-6)
+                    Fail(label + ": TP " + reward + " pts is not " + s.RangeTargetMultiple + " x the range size " + (rhi - rlo) + " at " + o.Time);
+                if (s.MinRrRangeTarget > 0 && !o.Market && reward < s.MinRrRangeTarget * risk - 1e-6)
+                    Fail(label + ": range-size TP below the min reward : risk at " + o.Time);
+            }
             if (s.TargetMode == IctOrTarget.FixedRR)
             {
                 // the planned entry sits between SL and TP so that TP is FixedRR x the risk away
@@ -476,7 +506,10 @@ public static class TestRunner
             x.LondonOrdersUntil = 430; x.LondonFlatten = 530; });
         add("MNQ FVG midpoint entry", "MNQ", x => x.EntryAt = IctOrEntry.FvgMidpoint);
         add("MNQ SD target (min 2R)", "MNQ", x => { x.TargetMode = IctOrTarget.StandardDeviation; x.MinRR = 2.0; });
-        add("MNQ fixed 2R target", "MNQ", x => x.FixedRR = 2.0);
+        add("MNQ 1:1 target", "MNQ", x => { x.TargetMode = IctOrTarget.FixedRR; x.FixedRR = 1.0; });
+        add("MNQ fixed 2R target", "MNQ", x => { x.TargetMode = IctOrTarget.FixedRR; x.FixedRR = 2.0; });
+        add("MNQ 2 x range-size target", "MNQ", x => x.RangeTargetMultiple = 2.0);
+        add("MGC range target, min 1R", "MGC", x => x.MinRrRangeTarget = 1.0);
         add("MNQ midnight-open bias", "MNQ", x => x.Bias = IctOrBias.MidnightOpen);
         add("MNQ breakeven at 1R", "MNQ", x => x.BreakevenAtR = 1);
         add("MNQ 1 fixed contract", "MNQ", x => x.RiskPerTrade = 0);
