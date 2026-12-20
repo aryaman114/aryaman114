@@ -14,7 +14,7 @@ An automated version of the **TFS Price Action Trading Blueprint** ("The Flipper
 2. **Bullish** (right) is the mirror image: price drops on red candles to a new low, and a 5-minute candle **closes above** the open of the first red candle (21317.5) at 10:05.
 3. **Locked at 10:10:** before 10:10 the direction follows every new 5-minute CISD. Whatever it is at 10:10 (a CISD on the candle that closes at 10:10 still counts) is kept for the rest of the day; later CISDs are ignored until the next day.
 
-Trades go in from 10:05 to 11:30, only in that direction. The CISD can happen at any time before 10:10, even overnight: the direction stays the same until the opposite CISD.
+Trades go in from 10:00 to 11:30, only in that direction (between 10:00 and 10:10 the direction can still change; from 10:10 it is fixed). The CISD can happen at any time before 10:10, even overnight: the direction stays the same until the opposite CISD.
 
 ## Example setups
 
@@ -52,7 +52,7 @@ Both charts use default settings: made-up 1-minute bars run through the strategy
 | 4. Order | A limit order on the **retest** of the IFVG top or breaker top, cancelled after 10 bars, at 11:30, or if price reaches the target first. You can switch to a market order instead. Buys only in **discount** and sells only in **premium** of the M15 dealing range. | Interpretation; premium / discount: PDF p.11 |
 | 5. Stop | Beyond the setup low (long) or high (short), plus 4 ticks. | Interpretation (PDF p.60: "If I lose, I lose 1R") |
 | 6. Target | **External range liquidity**: the nearest old high (long) or old low (short) that pays **at least 2R**. If there is none, a fixed 2R target. | PDF p.14–15, 60: "If I win, I win 2R +" |
-| 7. Daily rules | Buys and sells only from **10:05 to 11:30 New York**. **Max 2 trades a day**, and it **stops for the day after a win**. | PDF p.46, 59 (the PDF's window starts at 9:30; 10:05 is your choice) |
+| 7. Daily rules | Buys and sells only from **10:00 to 11:30 New York**. **Max 2 trades a day**, and it **stops for the day after a win**. | PDF p.46, 59 (the PDF's window starts at 9:30; 10:00 is your choice) |
 | 8. Risk | **0.5% of the account** per trade (the PDF says 0.5–1%); contracts are sized from the stop distance. | PDF p.57 |
 | 9. Daily open | Buys only **below the daily open** and sells only **above it**, in the manipulation leg of the candle (OLHC / OHLC). | PDF p.44–46 |
 | 10. SMT (optional) | Off by default. Enter a second market such as `MES 03-27` and every entry then needs **SMT divergence**: in the setup leg, one market makes a new low and the other does not. | PDF p.37–40 |
@@ -71,7 +71,7 @@ Both charts use default settings: made-up 1-minute bars run through the strategy
 ### Interpretation: rules the PDF does not spell out
 
 * The PDF says "If the first trade wins, I'm …", but the text is cut off. The strategy reads it as "done for the day", which is the usual rule. Turn off *Stop for the day after a win* if that is wrong.
-* Setups can **arm from 08:30**, so a sweep or tap before 10:05 can still be traded, but **orders only go in from 10:05 to 11:30**, for buys and sells alike. The first order can go in at the close of the 10:05 candle. Set *Setup arming start* to `1005` to arm only inside the window.
+* Setups can **arm from 08:30**, so a sweep or tap before 10:00 can still be traded, but **orders only go in from 10:00 to 11:30**, for buys and sells alike. The first order can go in at the close of the 10:00 candle. Set *Setup arming start* to `1000` to arm only inside the window.
 * Open trades are **flattened at 15:55** (*Flatten time*). The PDF gives an entry window but no exit time.
 * Order flow uses **5-minute** candles (*Order flow timeframe*) and is **locked at 10:10** (*Lock order flow*, *Order flow lock time*). The PDF uses 15-minute candles and has no lock.
 * "Neutral order flow, no trade" (p.32) only happens before the first order-flow CISD unless you set *Bias max age* or *Also require M15 structure break*.
@@ -91,7 +91,7 @@ Test it in the **Strategy Analyzer** first: 1-minute bars, a few months of data,
 | Group | Setting | Default | Notes |
 |---|---|---|---|
 | Instrument | Trade only this instrument | MNQ | On any other instrument: no orders. Blank = any instrument |
-| Sessions | Trading window | 1005–1130 | Buys and sells; the PDF uses 0930–1130 |
+| Sessions | Trading window | 1000–1130 | Buys and sells; the PDF uses 0930–1130 |
 | | Setup arming start | 0830 | Taps / sweeps from here can arm a setup |
 | | Flatten time | 1555 | Close any open trade |
 | | Daily open time | 1800 | 1800 = futures daily candle; 0000 = midnight open |
@@ -126,7 +126,7 @@ The chart shows a status note in the top-left (order flow, setup state, trades t
 NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It was checked as follows:
 
 * It **compiles as C# 5**, the oldest language version NinjaTrader 8 uses, against a stand-in for the NinjaTrader API.
-* A small bar-by-bar engine ran it on **made-up 1-minute data** (17 runs, 7 weeks each, plus variants of the main settings). There were no errors and no rule breaks: never more than 2 trades a day, no trade after a win, entries only in the 10:05–11:30 window, no day with both a buy and a sell after the 10:10 lock, stops and targets on the correct side, R:R at least 2.
+* A small bar-by-bar engine ran it on **made-up 1-minute data** (17 runs, 7 weeks each, plus variants of the main settings). There were no errors and no rule breaks: never more than 2 trades a day, no trade after a win, entries only in the 10:00–11:30 window, no day with both a buy and a sell after the 10:10 lock, stops and targets on the correct side, R:R at least 2.
 
 Made-up prices say nothing about whether the model makes money. Judge that from Strategy Analyzer results on real data. If NinjaTrader reports a compile error, send the message and it can be fixed quickly.
 

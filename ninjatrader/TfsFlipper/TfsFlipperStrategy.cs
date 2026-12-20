@@ -21,7 +21,7 @@
 //                            only in discount: at or below the 0.5 of the M15 dealing range.
 //                            Stop below the setup low. Target = the nearest external range
 //                            liquidity (ERL: old high) that pays at least 2R.
-//    5. RULES              - Entries 10:05-11:30 New York only. Max 2 trades a day; stop for
+//    5. RULES              - Entries 10:00-11:30 New York only. Max 2 trades a day; stop for
 //                            the day after a win. Risk 0.5% of the account per trade.
 //
 //  Trades MNQ (Micro E-mini Nasdaq-100): run it on a 1-minute MNQ chart. On any other
@@ -335,7 +335,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 // 1. Sessions
                 TimeZoneId        = "Eastern Standard Time";
-                TradeStart        = 1005;
+                TradeStart        = 1000;
                 TradeEnd          = 1130;
                 SetupStart        = 830;
                 UseFlattenTime    = true;
@@ -1692,7 +1692,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Trading window start", Description = "No buys or sells before this. Default 10:05 (the PDF uses 9:30).", Order = 2, GroupName = "1. Sessions (HHMM)")]
+        [Display(Name = "Trading window start", Description = "No buys or sells before this. Default 10:00 (the PDF uses 9:30).", Order = 2, GroupName = "1. Sessions (HHMM)")]
         public int TradeStart { get; set; }
 
         [NinjaScriptProperty]
