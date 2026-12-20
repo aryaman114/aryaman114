@@ -1,0 +1,360 @@
+// Test bench for IctOpeningRangeStrategy (runs outside NinjaTrader with Mono / .NET).
+//   1. A scripted sell day with a known answer (raid, MSS, displacement FVG, fill, -1 SD target).
+//   2. Many weeks of made-up MNQ and MGC 1-minute data for each session and setting variant,
+//      with rule checks on every order, fill and exit.
+// Made-up prices say nothing about whether the strategy makes money.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using NinjaTrader.Cbi;
+using NinjaTrader.NinjaScript;
+using NinjaTrader.NinjaScript.Strategies;
+
+public static class TestRunner
+{
+    static int failures;
+
+    static void Fail(string msg)
+    {
+        failures++;
+        Console.WriteLine("  FAIL: " + msg);
+    }
+
+    static Instrument Make(string name)
+    {
+        Instrument i = new Instrument();
+        i.MasterInstrument = new MasterInstrument();
+        i.MasterInstrument.Name = name;
+        i.MasterInstrument.TickSize = name == "MGC" ? 0.1 : 0.25;
+        i.MasterInstrument.PointValue = name == "MGC" ? 10 : 2;
+        return i;
+    }
+
+    static IctOpeningRangeStrategy NewStrategy(string sym)
+    {
+        NinjaTrader.Core.Globals.GeneralOptions.TimeZoneInfo = NyZone();
+        IctOpeningRangeStrategy s = new IctOpeningRangeStrategy();
+        s.Instrument = Make(sym);
+        s.Defaults();
+        s.Quiet = true;
+        return s;
+    }
+
+    static TimeZoneInfo NyZone()
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById("America/New_York"); }
+        catch (Exception) { return TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time"); }
+    }
+
+    // ------------------------------------------------------------------ data
+    class Data
+    {
+        public List<DateTime> T = new List<DateTime>();
+        public List<double> O = new List<double>(), H = new List<double>(), L = new List<double>(), C = new List<double>();
+        public void Add(DateTime close, double o, double h, double l, double c)
+        {
+            T.Add(close); O.Add(o); H.Add(Math.Max(h, Math.Max(o, c))); L.Add(Math.Min(l, Math.Min(o, c))); C.Add(c);
+        }
+    }
+
+    static double Round(double p, double tick) { return Math.Round(p / tick) * tick; }
+
+    /// <summary>Random 1-minute bars, Sunday 18:00 to Friday 17:00 NY, with a daily 17:00-18:00 break,
+    /// time-of-day volatility and short trending bursts (so raids, MSS and FVGs happen).</summary>
+    static Data Random(string sym, int weeks, int seed)
+    {
+        Random rnd = new Random(seed);
+        double tick = sym == "MGC" ? 0.1 : 0.25;
+        double px = sym == "MGC" ? 4200 : 21000;
+        double baseSd = sym == "MGC" ? 0.55 : 4.0;
+        Data d = new Data();
+        DateTime day = new DateTime(2026, 1, 4);   // a Sunday
+        double drift = 0; int driftLeft = 0;
+        for (int w = 0; w < weeks; w++)
+        {
+            for (int dd = 0; dd < 5; dd++)
+            {
+                DateTime sessionStart = day.AddDays(w * 7 + dd).AddHours(18);   // 18:00 the day before
+                for (int m = 0; m < 23 * 60; m++)
+                {
+                    DateTime start = sessionStart.AddMinutes(m);
+                    int tod = start.Hour * 60 + start.Minute;
+                    double vol = tod >= 570 && tod < 690 ? 2.0 : tod >= 690 && tod < 960 ? 1.3 : tod >= 420 && tod < 570 ? 1.2
+                               : tod >= 120 && tod < 300 ? 1.0 : 0.5;
+                    if (tod == 510 || tod == 600) vol *= 3;   // 8:30 / 10:00 data
+                    if (driftLeft <= 0)
+                    {
+                        driftLeft = rnd.Next(5, 40);
+                        drift = rnd.NextDouble() < 0.35 ? (rnd.NextDouble() - 0.5) * 2.4 * baseSd : 0;
+                    }
+                    driftLeft--;
+                    double o = px, h = px, l = px, c = px;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        c += (drift * vol) / 4 + Gauss(rnd) * baseSd * vol / 2;
+                        h = Math.Max(h, c); l = Math.Min(l, c);
+                    }
+                    h += Math.Abs(Gauss(rnd)) * baseSd * vol * 0.25;
+                    l -= Math.Abs(Gauss(rnd)) * baseSd * vol * 0.25;
+                    o = Round(o, tick); h = Round(h, tick); l = Round(l, tick); c = Round(c, tick);
+                    d.Add(start.AddMinutes(1), o, h, l, c);
+                    px = c;
+                }
+            }
+        }
+        return d;
+    }
+
+    static double Gauss(Random r)
+    {
+        double u1 = 1.0 - r.NextDouble(), u2 = r.NextDouble();
+        return Math.Sqrt(-2 * Math.Log(u1)) * Math.Sin(2 * Math.PI * u2);
+    }
+
+    // ------------------------------------------------------------------ scripted day
+    static Data Scripted()
+    {
+        Data d = new Data();
+        DateTime start = new DateTime(2026, 3, 2, 18, 0, 0).AddDays(-1);   // Sunday 18:00 -> Monday
+        double p = 21000;
+        int i = 0;
+        // quiet: alternating small candles around 21000, overlapping, so no gaps
+        while (true)
+        {
+            DateTime s = start.AddMinutes(i);
+            if (s.Hour == 9 && s.Minute == 30) break;
+            double c = i % 2 == 0 ? p + 0.25 : p - 0.25;
+            d.Add(s.AddMinutes(1), p, Math.Max(p, c) + 0.5, Math.Min(p, c) - 0.5, c);
+            i++;
+        }
+        DateTime t930 = start.AddMinutes(i);
+        double[,] k = {
+            // o, h, l, c  from 9:30
+            {21000,21003,20999,21002},{21002,21005,21001,21004},{21004,21007,21003,21006},{21006,21009,21005,21008},
+            {21008,21011,21007,21010},{21010,21012,21008,21009},{21009,21010,21006,21007},{21007,21008,21005,21006},
+            {21006,21009,21005.5,21008},{21008,21013,21007,21012},{21012,21017,21011,21016},{21016,21020,21015,21019},
+            {21019,21023,21018,21022},{21022,21025,21021,21023},{21023,21024,21020,21021},
+            {21021,21021.5,21004,21005},          // 9:45 displacement
+            {21005,21007,21001,21002},            // 9:46 MSS, FVG 21007-21020
+            {21002,21003,20999,21000},{21000,21001,20997,20998},{20998,21000,20996,20999},{20999,21000,20997,20998},
+            {20998,20999,20996,20997},{20997,20998,20995,20996},{20996,20999,20995.5,20998},{20998,21000,20996,20999},
+            {20999,21001,20997,21000},{21000,21001,20998,20999},{20999,21000,20997,20998},{20998,21000,20997,20999},
+            {20999,21000,20997,20998},            // 9:59
+            {20998,21000,20996,20999},{20999,21001,20997,21000},{21000,21002,20998,21001},   // 10:00-10:02 (blackout)
+            {21001,21004,21000,21003},{21003,21006,21002,21005},{21005,21008,21004,21006},   // 10:03-10:05: fills at 21007
+            {21006,21007,21001,21002},{21002,21003,20996,20997},{20997,20998,20990,20991},
+        };
+        int n = k.GetLength(0);
+        for (int j = 0; j < n; j++)
+            d.Add(t930.AddMinutes(j + 1), k[j, 0], k[j, 1], k[j, 2], k[j, 3]);
+        // steady decline to 20958, then quiet to 12:30
+        p = k[n - 1, 3];
+        int m = n;
+        while (p > 20958)
+        {
+            double c = p - 1.25;
+            d.Add(t930.AddMinutes(++m), p, p + 0.75, c - 0.75, c);
+            p = c;
+        }
+        while (t930.AddMinutes(m).Hour < 12 || t930.AddMinutes(m).Minute < 30)
+        {
+            double c = m % 2 == 0 ? p + 0.25 : p - 0.25;
+            d.Add(t930.AddMinutes(++m), p, Math.Max(p, c) + 0.5, Math.Min(p, c) - 0.5, c);
+        }
+        return d;
+    }
+
+    static string dumpPath;
+
+    /// <summary>Bars from 9:00 to 11:15 and the strategy's drawings, for tests/draw_chart.py.</summary>
+    static void Dump(IctOpeningRangeStrategy s, Data d)
+    {
+        System.Text.StringBuilder sb = new System.Text.StringBuilder();
+        System.Globalization.CultureInfo ci = System.Globalization.CultureInfo.InvariantCulture;
+        sb.Append("{\"bars\":[");
+        bool first = true;
+        for (int i = 0; i < d.T.Count; i++)
+        {
+            int tod = Tod(d.T[i]) - 1;
+            if (d.T[i].Day != 2 || tod < 540 || tod > 675) continue;
+            sb.Append(first ? "" : ",").Append(string.Format(ci, "[{0},\"{1}\",{2},{3},{4},{5}]", i, d.T[i].ToString("HH:mm"), d.O[i], d.H[i], d.L[i], d.C[i]));
+            first = false;
+        }
+        sb.Append("],\"draw\":[");
+        first = true;
+        foreach (NinjaTrader.NinjaScript.DrawingTools.DrawCall c in s.Drawings.Values)
+        {
+            sb.Append(first ? "" : ",").Append(string.Format(ci, "{{\"kind\":\"{0}\",\"tag\":\"{1}\",\"text\":\"{2}\",\"b1\":{3},\"b2\":{4},\"y1\":{5},\"y2\":{6},\"brush\":\"{7}\"}}",
+                c.Kind, c.Tag, (c.Text ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n"), c.Bar1, c.Bar2, c.Y1, c.Y2, c.Brush));
+            first = false;
+        }
+        sb.Append("]}");
+        System.IO.File.WriteAllText(dumpPath, sb.ToString());
+        Console.WriteLine("  chart data written to " + dumpPath);
+    }
+
+    static void RunScripted()
+    {
+        Console.WriteLine("Scripted MNQ sell day (AM range)");
+        IctOpeningRangeStrategy s = NewStrategy("MNQ");
+        Data d = Scripted();
+        s.Run(d.T, d.O, d.H, d.L, d.C);
+        if (dumpPath != null) Dump(s, d);
+        foreach (string line in s.Log) Console.WriteLine("    " + line);
+        List<EngineEvent> sub = s.Events.Where(e => e.Kind == "submit").ToList();
+        List<EngineEvent> fills = s.Events.Where(e => e.Kind == "fill").ToList();
+        List<EngineEvent> exits = s.Events.Where(e => e.Kind == "exit").ToList();
+        if (sub.Count < 1) { Fail("no order"); return; }
+        EngineEvent o = sub[0];
+        Expect(!o.IsLong, "first order is a sell");
+        Expect(Near(o.Price, 21007), "entry 21007 (FVG edge), got " + o.Price);
+        Expect(Near(o.Stop, 21026), "stop 21026 (raid 21025 + 1), got " + o.Stop);
+        Expect(Near(o.Target, 20965), "target 20965 (-1 SD), got " + o.Target);
+        Expect(o.Qty == 5, "5 contracts for 200 $, got " + o.Qty);
+        Expect(o.Time.Hour == 10 && o.Time.Minute == 2, "order sent at 10:02 (after the 10:00 news blackout), got " + o.Time.ToString("HH:mm"));
+        Expect(fills.Count >= 1 && Near(fills[0].Price, 21007), "filled at 21007");
+        Expect(exits.Count >= 1 && exits[0].Name == "Profit target", "closed at the target");
+        Trade t = s.SystemPerformance.AllTrades[0];
+        Expect(Near(t.ProfitCurrency - t.Commission, 415), "P&L +415 $, got " + (t.ProfitCurrency - t.Commission));
+        Expect(sub.Count == 1, "no second trade after the win, got " + sub.Count + " orders");
+        Expect(s.Drawings.ContainsKey("ictOR_20260302_S0_fvg") && s.Drawings.ContainsKey("ictOR_20260302_S0_mss")
+               && s.Drawings.ContainsKey("ictOR_20260302_S0_en"), "trade drawings kept (FVG, MSS, entry)");
+    }
+
+    static bool Near(double a, double b) { return Math.Abs(a - b) < 1e-6; }
+
+    static void Expect(bool ok, string what)
+    {
+        if (ok) Console.WriteLine("  ok: " + what);
+        else Fail(what);
+    }
+
+    // ------------------------------------------------------------------ rule checks on random data
+    class Times { public int OrS, OrE, EnS, EnE, Flat; }
+
+    static Times TimesFor(IctOrSession s, string sym)
+    {
+        if (s == IctOrSession.Auto) s = sym == "MGC" ? IctOrSession.NyKillZone : IctOrSession.AmSession;
+        Times t = new Times();
+        switch (s)
+        {
+            case IctOrSession.London: t.OrS = 90; t.OrE = 120; t.EnS = 120; t.EnE = 240; t.Flat = 300; break;
+            case IctOrSession.NyKillZone: t.OrS = 420; t.OrE = 450; t.EnS = 450; t.EnE = 570; t.Flat = 630; break;
+            case IctOrSession.PmSession: t.OrS = 810; t.OrE = 840; t.EnS = 840; t.EnE = 910; t.Flat = 950; break;
+            default: t.OrS = 570; t.OrE = 600; t.EnS = 600; t.EnE = 660; t.Flat = 720; break;
+        }
+        return t;
+    }
+
+    static int Tod(DateTime t) { return t.Hour * 60 + t.Minute; }
+
+    class Totals { public int Trades, Wins; public double Pnl; }
+
+    static void RunRandom(string label, string sym, int seed, int weeks, Action<IctOpeningRangeStrategy> cfg, Totals tot)
+    {
+        IctOpeningRangeStrategy s = NewStrategy(sym);
+        if (cfg != null) cfg(s);
+        Data d = Random(sym, weeks, seed);
+        try { s.Run(d.T, d.O, d.H, d.L, d.C); }
+        catch (Exception ex) { Fail(label + " seed " + seed + ": exception " + ex); return; }
+
+        Times tm = TimesFor(s.OpeningRange, sym);
+        double tick = sym == "MGC" ? 0.1 : 0.25, pv = sym == "MGC" ? 10 : 2;
+        int[] news = { 510, 600 };
+        int bad0 = failures;
+
+        // fills: inside the window, after the range, not in a news blackout
+        foreach (EngineEvent f in s.Events.Where(e => e.Kind == "fill"))
+        {
+            int st = Tod(f.Time) - 1;
+            if (st < tm.EnS || st >= tm.EnE) Fail(label + ": fill outside the entry window at " + f.Time);
+            if (st < tm.OrE) Fail(label + ": fill before the range ended at " + f.Time);
+            foreach (int n in news)
+                if (st >= n - s.NewsBlackoutMinutes && st < n + s.NewsBlackoutMinutes) Fail(label + ": fill in the news blackout at " + f.Time);
+        }
+
+        // orders: geometry, reward : risk, $ risk, daily limits, trades a day, stop after a win
+        Dictionary<DateTime, double> dayPnl = new Dictionary<DateTime, double>();
+        Dictionary<DateTime, int> dayTrades = new Dictionary<DateTime, int>();
+        Dictionary<DateTime, bool> dayWon = new Dictionary<DateTime, bool>();
+        List<Trade> trades = s.SystemPerformance.AllTrades.List;
+        foreach (EngineEvent o in s.Events.Where(e => e.Kind == "submit"))
+        {
+            DateTime day = o.Time.AddMinutes(-1).Date;
+            int st = Tod(o.Time);   // the order works from the next bar, which starts at this close time
+            if (st < tm.EnS || st >= tm.EnE) Fail(label + ": order sent outside the window at " + o.Time);
+            foreach (int n in news)
+                if (st >= n - s.NewsBlackoutMinutes && st < n + s.NewsBlackoutMinutes) Fail(label + ": order sent into the news blackout at " + o.Time);
+            double risk = (o.Stop - o.Price) * (o.IsLong ? -1 : 1);
+            double reward = (o.Target - o.Price) * (o.IsLong ? 1 : -1);
+            if (risk <= 0 || reward <= 0) Fail(label + ": stop / target on the wrong side at " + o.Time);
+            if (s.TargetMode == IctOrTarget.StandardDeviation && reward < s.MinRR * risk - 1e-6)
+                Fail(label + ": reward " + reward + " < " + s.MinRR + " x risk " + risk + " at " + o.Time);
+            if (s.TargetMode == IctOrTarget.FixedRR && Math.Abs(reward - s.FixedRR * risk) > tick + 1e-6)
+                Fail(label + ": fixed target not " + s.FixedRR + "R at " + o.Time);
+            double closed = trades.Where(t => t.ExitTime.AddMinutes(-1).Date == day && t.ExitTime <= o.Time).Sum(t => t.ProfitCurrency - t.Commission);
+            double perC = (risk + s.SlippageTicks * tick) * pv + s.CommissionPerContract;
+            double allowed = Math.Min(s.RiskPerTrade > 0 ? s.RiskPerTrade : double.MaxValue, s.DailyLossLimit > 0 ? s.DailyLossLimit + closed : double.MaxValue);
+            if (o.Qty * perC > allowed + 1e-6) Fail(label + ": risk " + (o.Qty * perC) + " $ > allowed " + allowed + " $ at " + o.Time);
+            if (o.Qty > s.MaxContracts || o.Qty < 1) Fail(label + ": contracts " + o.Qty);
+            if (s.DailyLossLimit > 0 && closed <= -s.DailyLossLimit) Fail(label + ": order after the daily loss limit at " + o.Time);
+            bool wonBefore = trades.Any(t => t.ExitTime.AddMinutes(-1).Date == day && t.ExitTime <= o.Time && t.ProfitCurrency - t.Commission > 0);
+            if (s.StopAfterWin && wonBefore) Fail(label + ": order after a winning trade at " + o.Time);
+        }
+        foreach (Trade t in trades)
+        {
+            DateTime day = t.EntryTime.AddMinutes(-1).Date;
+            dayTrades[day] = (dayTrades.ContainsKey(day) ? dayTrades[day] : 0) + 1;
+            dayPnl[day] = (dayPnl.ContainsKey(day) ? dayPnl[day] : 0) + t.ProfitCurrency - t.Commission;
+            if (Tod(t.ExitTime) - 1 > tm.Flat) Fail(label + ": still in a trade after the flatten time, exit " + t.ExitTime);
+        }
+        foreach (KeyValuePair<DateTime, int> kv in dayTrades)
+            if (kv.Value > s.MaxTradesPerDay) Fail(label + ": " + kv.Value + " trades on " + kv.Key.ToString("yyyy-MM-dd"));
+        // a stop can slip on a gap; allow a little beyond the daily limit
+        foreach (KeyValuePair<DateTime, double> kv in dayPnl)
+            if (s.DailyLossLimit > 0 && kv.Value < -s.DailyLossLimit * 1.15) Fail(label + ": day loss " + kv.Value + " on " + kv.Key.ToString("yyyy-MM-dd"));
+        if (s.Position.MarketPosition != MarketPosition.Flat) Fail(label + ": not flat at the end");
+
+        int wins = trades.Count(t => t.ProfitCurrency - t.Commission > 0);
+        double pnl = trades.Sum(t => t.ProfitCurrency - t.Commission);
+        tot.Trades += trades.Count; tot.Wins += wins; tot.Pnl += pnl;
+        Console.WriteLine(string.Format("  {0,-34} seed {1}: {2,3} trades, {3,3} wins, {4,9:0.00} $ {5}", label, seed, trades.Count, wins, pnl,
+                                        failures == bad0 ? "rules ok" : "RULE BREAKS"));
+    }
+
+    public static int Main(string[] args)
+    {
+        if (args.Length == 2 && args[0] == "--dump") dumpPath = args[1];
+        RunScripted();
+
+        Console.WriteLine();
+        Console.WriteLine("Made-up data, 8 weeks per run (P&L on random data means nothing; this checks the rules)");
+        var variants = new List<KeyValuePair<string, KeyValuePair<string, Action<IctOpeningRangeStrategy>>>>();
+        Action<string, string, Action<IctOpeningRangeStrategy>> add = (l, sym, a) =>
+            variants.Add(new KeyValuePair<string, KeyValuePair<string, Action<IctOpeningRangeStrategy>>>(l, new KeyValuePair<string, Action<IctOpeningRangeStrategy>>(sym, a)));
+        add("MNQ auto (AM)", "MNQ", null);
+        add("MGC auto (NY kill zone)", "MGC", null);
+        add("MNQ PM session", "MNQ", x => x.OpeningRange = IctOrSession.PmSession);
+        add("MNQ London", "MNQ", x => x.OpeningRange = IctOrSession.London);
+        add("MGC AM session", "MGC", x => x.OpeningRange = IctOrSession.AmSession);
+        add("MNQ FVG midpoint entry", "MNQ", x => x.EntryAt = IctOrEntry.FvgMidpoint);
+        add("MNQ fixed 2R target", "MNQ", x => x.TargetMode = IctOrTarget.FixedRR);
+        add("MNQ midnight-open bias", "MNQ", x => x.Bias = IctOrBias.MidnightOpen);
+        add("MNQ breakeven at 1R", "MNQ", x => x.BreakevenAtR = 1);
+        add("MNQ 1 fixed contract", "MNQ", x => x.RiskPerTrade = 0);
+        add("MNQ keep trading after a win", "MNQ", x => x.StopAfterWin = false);
+        add("MGC keep trading, 3 trades", "MGC", x => { x.StopAfterWin = false; x.MaxTradesPerDay = 3; });
+        add("MNQ min RR 1.5", "MNQ", x => x.MinRR = 1.5);
+
+        foreach (var v in variants)
+        {
+            Totals tot = new Totals();
+            for (int seed = 1; seed <= 3; seed++)
+                RunRandom(v.Key, v.Value.Key, seed * 7919 + v.Key.Length, 8, v.Value.Value, tot);
+        }
+
+        Console.WriteLine();
+        Console.WriteLine(failures == 0 ? "ALL CHECKS PASSED" : failures + " CHECK(S) FAILED");
+        return failures == 0 ? 0 : 1;
+    }
+}
