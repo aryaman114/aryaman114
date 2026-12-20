@@ -12,7 +12,7 @@ import sys
 
 COLOURS = {"Orange": "#FFA500", "DodgerBlue": "#1E90FF", "Gold": "#FFD700", "LimeGreen": "#32CD32", "Red": "#FF0000",
            "Gray": "#808080", "Crimson": "#DC143C", "Aqua": "#00FFFF", "White": "#E6E6E6"}
-OPACITY = 0.35
+OPACITY = 0.25
 # text font first, emoji font only for the emoji (otherwise digits and spaces come from the emoji font)
 FONT = "'Segoe UI', 'DejaVu Sans', Arial, sans-serif, 'Segoe UI Emoji', 'Noto Color Emoji'"
 
@@ -76,16 +76,16 @@ def main(src, out):
         if not first <= d["b1"] <= last:
             continue
         off = d["y2"]
-        cy = Y(d["y1"]) - off * 1.45   # 1.45: the 9 pt NinjaTrader text is drawn at 13 px here
+        cy = Y(d["y1"]) - off * 1.3   # 1.3: the 8 pt NinjaTrader text is drawn at 11 px here
         body.append(note_div(X(d["b1"]), cy, d["text"], COLOURS.get(d["brush"], "#888")))
 
     legend = [
-        ("\U0001F53A AM high swept 21025.00", "Orange", "range high taken"),
-        ("\U0001F53B LOR low swept 20995.00", "DodgerBlue", "range low taken"),
-        ("\U0001F3AF NYKZ +1.0 SD 21055.00", "Gold", "projection reached"),
-        ("\u2705 AM sell target 20965.00  +415.00 $", "LimeGreen", "trade won"),
-        ("\u274C PM buy stop 20988.50  -197.50 $", "Red", "trade lost"),
-        ("\u23F9 ASIA buy flatten 21012.25  +42.00 $", "LimeGreen", "closed at the flatten time"),
+        ("\U0001F53AAM high", "Orange", "AM range high swept"),
+        ("\U0001F53BLOR low", "DodgerBlue", "London range low swept"),
+        ("\U0001F3AFNYKZ +1.0", "Gold", "NY kill zone +1.0 SD reached"),
+        ("\u2705AM +415", "LimeGreen", "AM trade won (+$415)"),
+        ("\u274CPM -198", "Red", "PM trade lost (-$198)"),
+        ("\u23F9ASIA +42", "LimeGreen", "Asia trade closed at flatten"),
     ]
     rows = "".join('<div class="row"><span class="nb" style="background:%s">%s</span><span class="what">%s</span></div>'
                    % (rgba(COLOURS[c]), html.escape(t), html.escape(w)) for t, c, w in legend)
@@ -95,22 +95,22 @@ body{margin:0;background:#141414;font-family:%s;color:#e6e6e6}
 .wrap{display:flex;gap:18px;padding:16px}
 .chart{position:relative;width:%dpx;height:%dpx;background:#141414;border:1px solid #333}
 .chart svg{position:absolute;left:0;top:0}
-.n{position:absolute;transform:translate(-50%%,-50%%);white-space:nowrap;font-size:13px;padding:2px 5px;color:#e6e6e6}
+.n{position:absolute;transform:translate(-50%%,-50%%);white-space:nowrap;font-size:11px;padding:1px 3px;color:#e6e6e6}
 .panel{width:440px;border:1px solid #333;padding:14px 16px;background:#181818}
 h2{font-size:15px;margin:0 0 4px 0;font-weight:600}
 .sub{font-size:12px;color:#9a9a9a;margin:0 0 14px 0;line-height:1.4}
 .row{display:flex;align-items:center;justify-content:space-between;margin:9px 0}
-.nb{font-size:13px;padding:2px 5px;white-space:nowrap}
+.nb{font-size:11px;padding:1px 3px;white-space:nowrap}
 .what{font-size:12px;color:#9a9a9a;margin-left:10px;text-align:right}
 .title{font-size:13px;color:#cfcfcf;padding:0 16px;margin-top:12px}
 </style></head><body>
-<div class="title">IctOpeningRangeStrategy - note boxes (scripted MNQ day, made-up prices, New York time)</div>
+<div class="title">IctOpeningRangeStrategy - compact note boxes (scripted MNQ day, made-up prices, New York time)</div>
 <div class="wrap">
 <div class="chart"><svg width="%d" height="%d">%s</svg>%s</div>
 <div class="panel"><h2>Note boxes</h2>
-<p class="sub">Each note starts with its range's name and sits at the candle where it happened:
-highs above the candle, lows below; several notes on one candle stack. Box: the note type's colour
-at 35%% opacity, no border (all adjustable in settings group 14).</p>%s</div>
+<p class="sub">Compact notes (the default): emoji + range + what happened, no prices, small light box
+(25%% opacity, no border) right at the candle: highs above it, lows below. "Detailed" adds the prices.
+Everything is adjustable in settings group 14.</p>%s</div>
 </div></body></html>""" % (FONT, W, H, W, H, "".join(svg), "".join(body), rows)
     open(out, "w", encoding="utf-8").write(page)
 

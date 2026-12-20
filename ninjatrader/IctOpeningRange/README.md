@@ -77,16 +77,18 @@ With several ranges on, **max 2 trades a day** and **stop after a win** mean the
 
 ## Notes on the chart (emoji)
 
-Each note names its range (**ASIA**, **MOR**, **LOR**, **NYKZ**, **AM**, **PM**) and sits at the candle where it happened, above it for highs and below it for lows. Ranges set to **On** or **Chart only** get notes.
+Small notes that say **which opening range** was hit, right at the candle where it happened: highs above the candle, lows below. Ranges set to **On** or **Chart only** get notes. They are **compact** by default (emoji + range + what, no prices, small light box) so they do not get in the way of reading the chart.
 
-| Note | When |
-|---|---|
-| 🔺 *AM high swept 21025.00* | Price trades above that range's high (first time, after the range is done) |
-| 🔻 *LOR low swept 20995.00* | Price trades below that range's low |
-| 🎯 *AM −1.0 SD 20965.00* | Price reaches one of that range's projections (±0.5 to ±2.5 SD), first time each |
-| ✅ *AM sell target 20965.00 +415.00 $* | A trade closed at its target (or in profit) |
-| ❌ *NYKZ buy stop …* | A trade closed at its stop with a loss |
-| ⏹ *PM buy flatten …* | A trade closed at the flatten time |
+| Compact (default) | Detailed | When |
+|---|---|---|
+| 🔺AM high | 🔺 AM high swept 21025.00 | Price trades above that range's high (first time, after the range is done) |
+| 🔻LOR low | 🔻 LOR low swept 20995.00 | Price trades below that range's low |
+| 🎯AM -1.0 | 🎯 AM -1.0 SD 20965.00 | Price reaches one of that range's projections (±0.5 to ±2.5 SD), first time each |
+| ✅AM +415 | ✅ AM sell target 20965.00 +415.00 $ | A trade closed at its target (or in profit) |
+| ❌PM -198 | ❌ PM buy stop 20988.50 -197.50 $ | A trade closed at its stop with a loss |
+| ⏹ASIA +42 | ⏹ ASIA buy flatten 21012.25 +42.00 $ | A trade closed at the flatten time |
+
+Range names: **ASIA**, **MOR** (Midnight), **LOR** (London), **NYKZ** (NY kill zone), **AM**, **PM**. Switch *Note style* to **Detailed** for the prices, turn any note type off (sweeps, SD reached, trade results), or change the box opacity (25 %), text size (8) and colours in settings group 14.
 
 By default notes run until the end of the trading day, so you see, for example, the AM session sweeping the London high. Turn *Notes until the end of the day* off to stop each range's notes at its flatten time.
 
@@ -94,7 +96,7 @@ NinjaTrader charts draw emoji with the note font (*Segoe UI Emoji* by default); 
 
 ![Note boxes](notes-example.png)
 
-*Left: the notes on the scripted day (made-up prices), placed from the strategy's own drawing calls. Right: every note type in its default colour (example prices). Drawn in a browser with colour emoji, so close to NinjaTrader's look but not a NinjaTrader screenshot. The example chart further up shows the notes as plain symbols (▲ ▼ ◎ ✔) because that image is drawn without an emoji font.*
+*Left: the compact notes on the scripted day (made-up prices), placed from the strategy's own drawing calls. Right: every note type in its default colour. Drawn in a browser with colour emoji, so close to NinjaTrader's look but not a NinjaTrader screenshot. The example chart further up shows the notes as plain symbols (▲ ▼ ◎ ✔) because that image is drawn without an emoji font.*
 
 ## On the chart
 
@@ -114,7 +116,7 @@ Every label starts with the range's short name: **ASIA**, **MOR** (Midnight), **
 | Gold box *FVG* | The entry FVG | on / off, colour, opacity |
 | Gold / red / green lines | **Entry** (range, side, contracts), **stop**, **target** (with its SD name) | on / off, a colour each, prices on / off |
 | Green / red dashed verticals | Order window start (when it is not the range end) / end, flatten time | on / off, window colour, flatten colour |
-| Emoji notes | See above | on / off per type, a colour per type, box opacity, text size, text colour, font |
+| Emoji notes | See above | compact / detailed, on / off per type, a colour per type, box opacity, text size, text colour, font |
 | Status note | Trades and P&L today, $ left before the loss limit, one line per range: its times and each side's step (or *chart only*) | on / off, position, text size, colour |
 
 All lines share one **Line width** setting. Text colours set to **Transparent** use the chart's own text colour (readable on dark and light charts). Attempts that never became a trade are removed; each trade's drawings stay.
@@ -184,7 +186,8 @@ All lines share one **Line width** setting. Text colours set to **Transparent** 
 | | Sweeps: show, high colour, low colour | on, Orange, DodgerBlue |
 | | SD reached: show, colour | on, Gold |
 | | Trade results: show, win colour, loss colour | on, LimeGreen, Red |
-| | Note box opacity / text size / text colour / font | 35 % / 9 / Transparent / Segoe UI Emoji |
+| | Note style | Compact (or Detailed, with prices) |
+| | Note box opacity / text size / text colour / font | 25 % / 8 / Transparent / Segoe UI Emoji |
 
 With **Print events** on, the NinjaScript Output window shows every step, with the range's name: range, raid, MSS, FVG, order, fill, exit with P&L, and the reason anything was skipped.
 
@@ -205,7 +208,7 @@ Avoid over-tuning: settings that look perfect on one year usually fail on the ne
 NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API (`tests/NtStub.cs`), and a bar-by-bar test engine (`tests/TestRunner.cs`) ran it:
 
 * **the scripted day above**, checking the exact entry, stop, target, contracts, order time, fill and P&L;
-* **the chart settings**: each on / off, colour, opacity, line style and width changes only its own drawing, colours save and load, the notes appear where expected (AM low swept, −0.5 and −1.0 SD reached, the trade result; no note for levels never reached), and turning drawings off gives the same orders and P&L;
+* **the chart settings**: each on / off, colour, opacity, line style and width changes only its own drawing, colours save and load, the notes appear where expected (AM low swept, −0.5 and −1.0 SD reached, the trade result; no note for levels never reached), compact notes stay short and the detailed style adds the prices, and turning drawings off gives the same orders and P&L;
 * **87 runs of 8 weeks of made-up 1-minute data** (MNQ and MGC): each range alone (Asia included), all six together, AM with the others chart only (same trades as AM alone), all off, buy only, sell only, mixed directions, changed times and the other setting variants. Every order, fill and exit was checked: only from ranges that are on and in the allowed direction, inside that range's window and after its range, none in the news blackout, stop and target on the right side, target ≥ 2R, risk ≤ $200 and ≤ the $ left before the $400 limit, nothing after the loss limit or after a win, never two positions at once, at most the max trades a day, flat by the range's flatten time. All passed, and the default MNQ and MGC results are the same as before the extra ranges were added. Deliberately broken versions (no news blackout, a sell-only range that still buys, Auto treated as On) were caught.
 
 To rerun: install Mono, then from this folder

@@ -217,12 +217,13 @@ public static class TestRunner
         Trade t = s.SystemPerformance.AllTrades[0];
         Expect(Near(t.ProfitCurrency - t.Commission, 415), "P&L +415 $, got " + (t.ProfitCurrency - t.Commission));
         Expect(sub.Count == 1, "no second trade after the win, got " + sub.Count + " orders");
-        Func<string, bool> note = txt => s.Drawings.Values.Any(c => c.Kind == "Text" && c.Text != null && c.Text.Contains(txt));
-        Expect(note("\U0001F53B AM low swept 20995.00"), "note: AM low swept");
-        Expect(!note("AM high swept"), "no note for the AM high (never taken after the range)");
-        Expect(note("\U0001F3AF AM -0.5 SD 20980.00") && note("\U0001F3AF AM -1.0 SD 20965.00"), "notes: -0.5 and -1.0 SD reached");
-        Expect(!note("AM -1.5 SD"), "no note for -1.5 SD (low of the day 20958)");
-        Expect(note("\u2705 AM sell target 20965.00  +415.00 $"), "note: trade result at the target");
+        Func<string, bool> note = txt => s.Drawings.Values.Any(c => c.Tag.Contains("_n_") && c.Text != null && c.Text.Contains(txt));
+        Expect(note("\U0001F53BAM low"), "compact note: AM low swept");
+        Expect(!note("AM high"), "no note for the AM high (never taken after the range)");
+        Expect(note("\U0001F3AFAM -0.5") && note("\U0001F3AFAM -1.0"), "compact notes: -0.5 and -1.0 SD reached");
+        Expect(!note("AM -1.5"), "no note for -1.5 SD (low of the day 20958)");
+        Expect(note("\u2705AM +415"), "compact note: trade result at the target");
+        Expect(s.Drawings.Values.Where(c => c.Tag.Contains("_n_")).All(c => c.Text.Length <= 12), "compact notes are short (12 characters or less)");
                 Expect(s.Drawings.ContainsKey("ictOR_20260302_AM_S0_fvg") && s.Drawings.ContainsKey("ictOR_20260302_AM_S0_mss")
                && s.Drawings.ContainsKey("ictOR_20260302_AM_S0_en"), "trade drawings kept (FVG, MSS, entry)");
     }
@@ -276,7 +277,11 @@ public static class TestRunner
         });
         Expect(!has(off, "AM_box") && !has(off, "AM_vS") && !has(off, "AM_pH") && !has(off, "_mo") && !has(off, "AM_pf"), "range elements off");
         Expect(!has(off, "S0_mss") && !has(off, "S0_fvg") && !has(off, "S0_enT") && has(off, "S0_en") && !has(off, "AM_w0"), "setup elements off, order lines kept");
-        Expect(!text(off, "\U0001F3AF") && text(off, "\U0001F53B AM low swept") && text(off, "\u2705"), "SD notes off, sweep and trade notes kept");
+        Expect(!text(off, "\U0001F3AF") && text(off, "\U0001F53BAM low") && text(off, "\u2705"), "SD notes off, sweep and trade notes kept");
+
+        IctOpeningRangeStrategy det = run(x => x.NoteStyle = IctOrNoteStyle.Detailed);
+        Expect(text(det, "\U0001F53B AM low swept 20995.00") && text(det, "\U0001F3AF AM -1.0 SD 20965.00")
+               && text(det, "\u2705 AM sell target 20965.00  +415.00 $"), "detailed notes: with prices");
         Expect(!off.Drawings.ContainsKey("ictOR_status"), "status note off");
 
         IctOpeningRangeStrategy nn = run(x => x.ShowNotes = false);
