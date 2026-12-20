@@ -38,6 +38,21 @@ If price does not reverse after taking the pre-10:00 high / low but keeps going,
 
 *A continuation buy from the test data (made-up prices): at 10:21 a candle closes above the pre-10:00 high 21655.50 (light-blue ▲ "Break above") and the break holds; after the pullback, Inversion + CISD gives a buy limit at 21667.75 (gold IFVG box); the stop is the pullback low 21656.75; the 100-point target is hit at 11:07. An earlier break at 10:04 was cancelled when a candle closed back inside at 10:18.*
 
+### Firm MSS without a sweep
+
+If price does **not** sweep the pre-10:00 high / low but still gives a **firm MSS** and an entry model, the strategy also takes the trade ("Trade a firm MSS without a sweep", on by default):
+
+| Step | Rule |
+|---|---|
+| 1. Extreme | From 10:00, the sell side follows the **range high**, the buy side the **range low**, as long as the pre-10:00 high (sell) / low (buy) is **not swept**. Once it is swept, this side is done and the sweep setup takes over. |
+| 2. Firm MSS | A 1-minute candle **closes through the last swing** before that high / low **and** the move from the high / low to that close **leaves an FVG** in the MSS direction (at least the min FVG size). |
+| 3. Entry model | The next TFS entry model in the same direction; limit order at the edge of the IFVG / breaker; orders 10:10–11:00, no entry before 10:10. |
+| 4. Stop / target | Stop at that **high (sell) / low (buy) since 10:00** if within 100 points, otherwise 100 points; target 100 points; flat at 11:59. |
+
+![Firm MSS entry](mss-entry.png)
+
+*A firm MSS sell without a sweep (test data, made-up prices): the 10:00 range high 20722.50 stays below the pre-10:00 high 20805.50; at 10:18 a candle closes below the swing at 20687.50 and the move leaves an FVG (small aqua box); CISD + Breaker gives the sell at 20692.25 with the stop at 20722.50; the 100-point target is hit at 10:47.*
+
 ### Flip after a reversal stop
 
 When a **reversal trade hits its stop loss** (before 11:00), the second entry is the **opposite direction** ("Flip after a reversal stop", on by default):
@@ -77,6 +92,7 @@ With **Show drawings** on, the strategy draws each step as it happens:
 | Orange ▼ *Sell sweep* / blue ▲ *Buy sweep* | Each reversal side's sweep extreme, with its price |
 | Light-blue ▲ *Break above* / red-orange ▼ *Break below* | A continuation's break candle, with the pre-10:00 level it closed beyond |
 | ▼ *Flip sell, high* / ▲ *Flip buy, low* | A flip's high / low after the stop-out (its stop) |
+| ▼ *High (no sweep)* / ▲ *Low (no sweep)*, *Firm MSS*, small aqua box | A no-sweep MSS side's high / low since 10:00 (its stop), its MSS and the FVG that makes it firm |
 | Aqua line, *MSS* | The swing the MSS closed through, with its price |
 | Violet line, *CISD* | The CISD level |
 | Silver box *Breaker* / gold box *IFVG* | The entry model's zone (the name is inside the zone) |
@@ -84,7 +100,7 @@ With **Show drawings** on, the strategy draws each step as it happens:
 | **Red line** *Stop price* | Stop loss |
 | **Green line** *Target price* | Target |
 | Red ▼ / green ▲ arrow | The fill |
-| Status note, top left | The pre-10:00 high / low, the range high / low, the step of each side, sell / buy reversal, buy / sell continuation and, once armed, the flip (*waiting for a sweep of the pre-10:00 high*, *break held, waiting for a pullback and an entry model*, *ready, order at 10:10*, ...), trades today (n / 2) and the last event |
+| Status note, top left | The pre-10:00 high / low, the range high / low, the step of each side, sell / buy reversal, buy / sell continuation, sell / buy firm MSS without a sweep and, once armed, the flip (*waiting for a sweep of the pre-10:00 high*, *break held, waiting for a pullback and an entry model*, *ready, order at 10:10*, ...), trades today (n / 2) and the last event |
 
 Entry, stop and target are **solid 1-pixel lines** from the candle the order was sent (10:10 or later) to the exit, with the **price written on the line** in the line's colour: **no box, 80% opacity** (setting *Entry / stop / target opacity*). When the trade closes, the line that was hit says **hit** (*Target 20592.25  hit*, *Stop 20722.50  hit*); a trade closed at 11:59 shows *flat at price* on the entry line. **All lines are 1 pixel wide.** The status note is plain text with **no background**. The other labels sit in a box of their own colour, no border, 30% opacity. Attempts that never became a trade are removed from the chart; each trade's drawings stay.
 
@@ -110,6 +126,7 @@ Test it in the **Strategy Analyzer** first, then on **Sim101**, before trading l
 | | Pre-10:00 range start / end | 700 / 1000 |
 | | Trade continuation (break and hold) | on |
 | | Flip after a reversal stop | on |
+| | Trade a firm MSS without a sweep | on |
 | | Entry window start / end | 1010 / 1100 |
 | | Flatten time | 1159 |
 | | Target (points) | 100 |
@@ -137,6 +154,6 @@ With **Print events** on, the NinjaScript Output window shows each step: sweep, 
 
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MNQ 1-minute data** (16 runs of 7 weeks, including setting variants) with no errors and no rule breaks: orders only working 10:10–11:00, no fill before 10:10, no entry whose price was reached before 10:10, a sweep of the pre-10:00 high (sell) / low (buy) and an MSS before every reversal order, a close beyond the pre-10:00 level that held until every continuation order, a stopped-out opposite reversal trade and its own MSS before every flip order, no same-direction reversal after a stop, stops at the sweep / pullback extreme or 100 points, at most 2 trades a day, stops no more than 100 points away, 100-point targets, flat by 11:59. The chart image above is drawn from the strategy's own drawing calls in that test run, so the layout is close to NinjaTrader's but not a NinjaTrader screenshot. Made-up prices say nothing about whether it makes money. If NinjaTrader reports a compile error, send the message.
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MNQ 1-minute data** (16 runs of 7 weeks, including setting variants) with no errors and no rule breaks: orders only working 10:10–11:00, no fill before 10:10, no entry whose price was reached before 10:10, a sweep of the pre-10:00 high (sell) / low (buy) and an MSS before every reversal order, a close beyond the pre-10:00 level that held until every continuation order, a stopped-out opposite reversal trade and its own MSS before every flip order, no sweep and a firm MSS (close through the swing, FVG in its move) before every no-sweep order, no same-direction reversal after a stop, stops at the sweep / pullback extreme or 100 points, at most 2 trades a day, stops no more than 100 points away, 100-point targets, flat by 11:59. The chart image above is drawn from the strategy's own drawing calls in that test run, so the layout is close to NinjaTrader's but not a NinjaTrader screenshot. Made-up prices say nothing about whether it makes money. If NinjaTrader reports a compile error, send the message.
 
 *Trading futures carries substantial risk. This code is a tool for testing, not financial advice.*

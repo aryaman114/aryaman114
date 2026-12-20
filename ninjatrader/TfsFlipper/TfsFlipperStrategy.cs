@@ -28,6 +28,11 @@
 //              inside cancels it). After a pullback, the next TFS entry model in the break direction
 //              gives the limit order; stop = the pullback low / high since the break (max 100
 //              points), target 100 points. Same order window and rules as the reversal.
+//    No sweep("Trade a firm MSS without a sweep", on): from 10:00 a side follows the range high
+//              (sell) / low (buy) while the pre-10:00 level is not swept; a 1-minute MSS whose move
+//              from that high / low leaves an FVG (firm MSS), then a TFS entry model; stop = that
+//              high / low (max 100 points), target 100 points. Once the level is swept, the sweep
+//              setup takes over and this side is done.
 //    Flip    ("Flip after a reversal stop", on): when a reversal trade hits its stop (before
 //              11:00), the second entry is the opposite direction: from the stop-out candle it
 //              follows the low (flip buy) / high (flip sell), then needs its own 1-minute MSS and
@@ -87,6 +92,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private const string ContShortSignal = "TFS Cont Short";
         private const string FlipLongSignal  = "TFS Flip Long";
         private const string FlipShortSignal = "TFS Flip Short";
+        private const string MssLongSignal  = "TFS MSS Long";
+        private const string MssShortSignal = "TFS MSS Short";
 
         // Setup C states (as in MNQICTLiquiditySweepAryaV2)
         private const int WS = 0;   // waiting for the range to start
@@ -193,6 +200,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             public string Signal;             // entry signal name
             public bool IsCont;               // continuation side
             public bool IsFlip;               // flip side: opposite direction after a reversal trade's stop
+            public bool IsNoSweep;            // firm MSS without a sweep of the pre-10:00 level
+            public int FvgFirst = -1, FvgThird = -1;   // no-sweep: the FVG that makes the MSS firm
+            public double FvgTop, FvgBottom;
             public int BreakBar = -1;         // continuation: candle that closed beyond the pre-10:00 level
             public double BreakLevel, BreakHigh, BreakLow;
             public bool NeedInside;           // continuation after a trade: a close back inside comes first
@@ -223,7 +233,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private readonly List<EntryFvg> invertedThisBar = new List<EntryFvg>();
         private readonly List<Swing> swingHighs = new List<Swing>();
         private readonly List<Swing> swingLows = new List<Swing>();
-        private Side sell, buy, contBuy, contSell, flipBuy, flipSell;
+        private Side sell, buy, contBuy, contSell, flipBuy, flipSell, nsSell, nsBuy;
         private Side flipPending;             // flip side to arm on the next bar (a reversal trade was stopped out)
         private Brush enBrush, slBrush, tpBrush;
         private Side[] sides;
@@ -253,7 +263,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (State == State.SetDefaults)
             {
                 Description = "Setup C (10:00-12:00): reversal after a sweep of the pre-10:00 high / low (1-minute MSS), continuation "
-                            + "after a break that holds, and a flip after a reversal stop, with the two TFS entry models (Inversion + CISD, CISD + Breaker). "
+                            + "after a break that holds, a firm MSS without a sweep, and a flip after a reversal stop, with the two TFS entry models (Inversion + CISD, CISD + Breaker). "
                             + "Stop = sweep / pullback extreme max 100 pts, target 100 pts, flat 11:59.";
                 Name = "TfsFlipperStrategy";
                 Calculate = Calculate.OnBarClose;
@@ -281,6 +291,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 PreRangeEnd = 1000;
                 TradeContinuation = true;
                 FlipAfterStop = true;
+                TradeNoSweepMss = true;
                 EntryStart = 1010;
                 EntryEnd = 1100;
                 FlattenTime = 1159;
@@ -329,7 +340,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 contSell = new Side(); contSell.Dir = -1; contSell.Name = "Cont sell"; contSell.Signal = ContShortSignal; contSell.IsCont = true;
                 flipBuy = new Side(); flipBuy.Dir = 1; flipBuy.Name = "Flip buy"; flipBuy.Signal = FlipLongSignal; flipBuy.IsFlip = true;
                 flipSell = new Side(); flipSell.Dir = -1; flipSell.Name = "Flip sell"; flipSell.Signal = FlipShortSignal; flipSell.IsFlip = true;
-                sides = new[] { sell, buy, contBuy, contSell, flipBuy, flipSell };
+                nsSell = new Side(); nsSell.Dir = -1; nsSell.Name = "MSS sell"; nsSell.Signal = MssShortSignal; nsSell.IsNoSweep = true;
+                nsBuy = new Side(); nsBuy.Dir = 1; nsBuy.Name = "MSS buy"; nsBuy.Signal = MssLongSignal; nsBuy.IsNoSweep = true;
+                sides = new[] { sell, buy, contBuy, contSell, flipBuy, flipSell, nsSell, nsBuy };
                 // entry / stop / target: text and line at "Entry / stop / target opacity"
                 enBrush = Fade(Brushes.Gold, OrderOpacity);
                 slBrush = Fade(Brushes.Red, OrderOpacity);
@@ -374,6 +387,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     StartSide(sell, High[0]);
                     StartSide(buy, Low[0]);
+                    StartSide(nsSell, High[0]);
+                    StartSide(nsBuy, Low[0]);
                 }
             }
 
@@ -397,6 +412,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             Step(buy, startMin, closeMin);
             Step(flipBuy, startMin, closeMin);
             Step(flipSell, startMin, closeMin);
+            Step(nsSell, startMin, closeMin);
+            Step(nsBuy, startMin, closeMin);
             if (TradeContinuation)
             {
                 StepCont(contBuy, startMin, closeMin);
@@ -436,7 +453,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             flipPending = null;
             foreach (Side s in sides)
             {
-                s.State = s.IsCont ? (TradeContinuation ? WB : DN) : s.IsFlip ? DN : WS;
+                s.State = s.IsCont ? (TradeContinuation ? WB : DN) : s.IsFlip ? DN
+                        : s.IsNoSweep ? (TradeNoSweepMss && RequirePreSweep ? WS : DN) : WS;
+                s.FvgFirst = -1;
+                s.FvgThird = -1;
                 s.BreakBar = -1;
                 s.NeedInside = false;
                 s.ExtBar = -1;
@@ -457,6 +477,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (s.State != WS)
                 return;
+            if (s.IsNoSweep)
+            {
+                // no sweep needed: from the first range candle it follows the range high (sell) / low (buy)
+                s.State = WM;
+                s.Ext = ext;
+                s.ExtBar = CurrentBar;
+                Note(s.Name + ": range started, " + (s.Dir < 0 ? "high " : "low ") + ext + " (no sweep), waiting for a firm MSS");
+                return;
+            }
             if (RequirePreSweep)
             {
                 int levelBar = s.Dir < 0 ? pHiBar : pLoBar;
@@ -478,6 +507,25 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void Step(Side s, int startMin, int closeMin)
         {
+            // no-sweep side: once price sweeps the pre-10:00 level, the sweep setup takes over
+            if (s.IsNoSweep && (s.State == WM || s.State == SZ || s.State == RD || s.State == WR)
+                && startMin >= Hm(RangeStart) && startMin < Hm(RangeEnd))
+            {
+                int lb = s.Dir < 0 ? pHiBar : pLoBar;
+                double lv = s.Dir < 0 ? pHi : pLo;
+                if (lb >= 0 && (s.Dir < 0 ? High[0] > lv : Low[0] < lv))
+                {
+                    CancelSide(s, "pre-10:00 level swept");
+                    RemoveDrawings(s, true);
+                    if (ShowDrawings)
+                    {
+                        RemoveDrawObject(Key(s) + "sw");
+                        RemoveDrawObject(Key(s) + "swT");
+                    }
+                    Finish(s, "pre-" + HhmmText(PreRangeEnd) + (s.Dir < 0 ? " high " : " low ") + lv + " swept, the sweep setup takes over");
+                    return;
+                }
+            }
             if (s.State == WR)
             {
                 // after a trade: start again only from a new range high (sell) / low (buy)
@@ -534,11 +582,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                 bool broke = rf != null && (s.Dir < 0 ? Close[0] < rf.Price : Close[0] > rf.Price);
                 if (!broke)
                     return;
+                // no sweep: the MSS must be firm, its move from the extreme leaves an FVG in its direction
+                if (s.IsNoSweep && !FindLegFvg(s))
+                    return;
                 s.MssBar = CurrentBar;
                 s.MssLevel = rf.Price;
                 s.SwingBar = rf.Bar;
                 s.State = SZ;
-                Note(s.Name + ": MSS close " + Close[0] + " through swing " + rf.Price);
+                Note(s.Name + ": MSS close " + Close[0] + " through swing " + rf.Price
+                     + (s.IsNoSweep ? ", firm: FVG " + s.FvgBottom + "-" + s.FvgTop + " at " + Time[CurrentBar - s.FvgThird].ToString("HH:mm") : ""));
             }
 
             if (s.State == SZ)
@@ -587,6 +639,27 @@ namespace NinjaTrader.NinjaScript.Strategies
                     s.State = SZ;
                 }
             }
+        }
+
+        /// <summary>No-sweep MSS: the newest FVG in the MSS direction inside the move from the extreme candle to now
+        /// (bearish for a sell: candle 1 low above candle 3 high), at least "Min FVG size" ticks.</summary>
+        private bool FindLegFvg(Side s)
+        {
+            double min = Math.Max(MinFvgTicks, 1) * TickSize - 1e-9;
+            for (int k = CurrentBar; k >= s.ExtBar + 2; k--)
+            {
+                int a3 = CurrentBar - k, a1 = a3 + 2;
+                double gap = s.Dir < 0 ? Low[a1] - High[a3] : Low[a3] - High[a1];
+                if (gap >= min)
+                {
+                    s.FvgFirst = k - 2;
+                    s.FvgThird = k;
+                    s.FvgTop = s.Dir < 0 ? Low[a1] : Low[a3];
+                    s.FvgBottom = s.Dir < 0 ? High[a3] : High[a1];
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>Price the trade from the latest entry model: entry at the zone edge, stop and target.</summary>
@@ -751,6 +824,13 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (s.State != DN)
                 Note(s.Name + ": done (" + reason + ")");
+            // a no-sweep attempt that did not become a trade leaves nothing on the chart
+            if (s.IsNoSweep && s.State != DN && s.State != IT && ShowDrawings)
+            {
+                RemoveDrawings(s, true);
+                RemoveDrawObject(Key(s) + "sw");
+                RemoveDrawObject(Key(s) + "swT");
+            }
             s.State = DN;
         }
 
@@ -893,7 +973,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private string Key(Side s)
         {
-            return "tfsC_" + dayKey + "_" + (s.IsCont ? "K" : s.IsFlip ? "F" : "") + (s.Dir < 0 ? "S" : "B") + s.TradeNo + "_";
+            return "tfsC_" + dayKey + "_" + (s.IsCont ? "K" : s.IsFlip ? "F" : s.IsNoSweep ? "M" : "") + (s.Dir < 0 ? "S" : "B") + s.TradeNo + "_";
         }
 
         private int Ago(int bar)
@@ -1029,7 +1109,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 int a = Ago(s.ExtBar);
                 if (d < 0) Draw.TriangleDown(this, k + "sw", false, a, s.Ext + 2 * TickSize, side);
                 else Draw.TriangleUp(this, k + "sw", false, a, s.Ext - 2 * TickSize, side);
-                string what = s.IsFlip ? (d < 0 ? "Flip sell, high " : "Flip buy, low ") : (d < 0 ? "Sell sweep " : "Buy sweep ");
+                string what = s.IsFlip ? (d < 0 ? "Flip sell, high " : "Flip buy, low ")
+                            : s.IsNoSweep ? (d < 0 ? "High (no sweep) " : "Low (no sweep) ")
+                            : (d < 0 ? "Sell sweep " : "Buy sweep ");
                 DrawLabel(k + "swT", what + Px(s.Ext), a, s.Ext, d < 0 ? 2 : -2, side);
             }
 
@@ -1038,7 +1120,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 Draw.Line(this, k + "mss", false, Ago(s.SwingBar), s.MssLevel, Ago(s.MssBar), s.MssLevel, Brushes.Aqua,
                           DashStyleHelper.Solid, 1);
-                DrawLabel(k + "mssT", "MSS " + Px(s.MssLevel), Ago(s.SwingBar), s.MssLevel, d, Brushes.Aqua);
+                DrawLabel(k + "mssT", (s.IsNoSweep ? "Firm MSS " : "MSS ") + Px(s.MssLevel), Ago(s.SwingBar), s.MssLevel, d, Brushes.Aqua);
+                // no sweep: the FVG that makes the MSS firm
+                if (s.IsNoSweep && s.FvgFirst >= 0)
+                    Draw.Rectangle(this, k + "fvg", false, Ago(s.FvgFirst), s.FvgTop, Ago(s.FvgThird), s.FvgBottom,
+                                   Brushes.Transparent, Brushes.Aqua, 30);
             }
 
             if (s.State != RD && !(s.State == IT && s.FillPending))
@@ -1103,7 +1189,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
             string k = Key(s);
             string[] parts = includingMss
-                ? new[] { "mss", "mssT", "brk", "brkT", "cisd", "cisdT", "zone", "zoneT", "en", "enT", "sl", "slT", "tp", "tpT" }
+                ? new[] { "mss", "mssT", "fvg", "brk", "brkT", "cisd", "cisdT", "zone", "zoneT", "en", "enT", "sl", "slT", "tp", "tpT" }
                 : new[] { "cisd", "cisdT", "zone", "zoneT", "en", "enT", "sl", "slT", "tp", "tpT" };
             foreach (string p in parts)
                 RemoveDrawObject(k + p);
@@ -1121,6 +1207,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         return "waiting for the pre-" + HhmmText(PreRangeEnd) + " range";
                     return "waiting for a sweep of the pre-" + HhmmText(PreRangeEnd) + " " + (s.Dir < 0 ? "high " + Px(pHi) : "low " + Px(pLo));
                 case WM: return s.IsFlip ? (s.Dir > 0 ? "low " : "high ") + Px(s.Ext) + " after the stop, waiting for the MSS"
+                              : s.IsNoSweep ? (s.Dir > 0 ? "low " : "high ") + Px(s.Ext) + " since " + HhmmText(RangeStart) + " (no sweep), waiting for a firm MSS"
                                          : "sweep " + Px(s.Ext) + ", waiting for the MSS";
                 case SZ: return s.IsCont ? "break held, waiting for a pullback and an entry model" : "MSS done, waiting for an entry model";
                 case RD: return (working == s ? "order working: " : s.PricedBar < 0 && lastCloseMin < Hm(EntryStart)
@@ -1148,6 +1235,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                         + "Buy (reversal): " + StateText(buy) + "\n"
                         + (TradeContinuation ? "Buy (continuation): " + StateText(contBuy) + "\n"
                                              + "Sell (continuation): " + StateText(contSell) + "\n" : "")
+                        + (TradeNoSweepMss && RequirePreSweep ? "Sell (firm MSS, no sweep): " + StateText(nsSell) + "\n"
+                                                              + "Buy (firm MSS, no sweep): " + StateText(nsBuy) + "\n" : "")
                         + (flipBuy.State != DN || flipBuy.TradeNo > 0 ? "Buy (flip after the sell stop): " + StateText(flipBuy) + "\n" : "")
                         + (flipSell.State != DN || flipSell.TradeNo > 0 ? "Sell (flip after the buy stop): " + StateText(flipSell) + "\n" : "")
                         + "Trades today: " + tradesToday + " / " + MaxTradesPerDay + "\n"
@@ -1250,7 +1339,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 s.TradeNo++;
                 if (s.IsFlip)
                     Finish(s, "trade closed");
-                else if (!s.IsCont && lastExitKind == 2 && FlipAfterStop && tradesToday < MaxTradesPerDay && lastCloseMin < Hm(EntryEnd))
+                else if (!s.IsCont && !s.IsNoSweep && lastExitKind == 2 && FlipAfterStop && tradesToday < MaxTradesPerDay && lastCloseMin < Hm(EntryEnd))
                 {
                     // reversal trade stopped out: the second entry is the flip (opposite direction, own MSS)
                     Finish(s, "stopped out, flip to the " + (s.Dir < 0 ? "buy" : "sell") + " side");
@@ -1365,57 +1454,61 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool FlipAfterStop { get; set; }
 
         [NinjaScriptProperty]
+        [Display(Name = "Trade a firm MSS without a sweep", Description = "Also trade when the pre-10:00 level is not swept: from 10:00 follow the range high (sell) / low (buy); a 1-minute MSS whose move leaves an FVG, then a TFS entry model; stop = that high / low (max stop points). Ends once the level is swept. Needs Require sweep on.", Order = 8, GroupName = "1. Setup C")]
+        public bool TradeNoSweepMss { get; set; }
+
+        [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Entry window start", Order = 8, GroupName = "1. Setup C")]
+        [Display(Name = "Entry window start", Order = 9, GroupName = "1. Setup C")]
         public int EntryStart { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Entry window end", Order = 9, GroupName = "1. Setup C")]
+        [Display(Name = "Entry window end", Order = 10, GroupName = "1. Setup C")]
         public int EntryEnd { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Flatten time", Order = 10, GroupName = "1. Setup C")]
+        [Display(Name = "Flatten time", Order = 11, GroupName = "1. Setup C")]
         public int FlattenTime { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10000)]
-        [Display(Name = "Target (points)", Order = 11, GroupName = "1. Setup C")]
+        [Display(Name = "Target (points)", Order = 12, GroupName = "1. Setup C")]
         public double TargetPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10000)]
-        [Display(Name = "Max stop (points)", Description = "Stop = sweep extreme, but never more than this from the entry.", Order = 12, GroupName = "1. Setup C")]
+        [Display(Name = "Max stop (points)", Description = "Stop = sweep extreme, but never more than this from the entry.", Order = 13, GroupName = "1. Setup C")]
         public double MaxStopPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 1000)]
-        [Display(Name = "Stop buffer (ticks)", Order = 13, GroupName = "1. Setup C")]
+        [Display(Name = "Stop buffer (ticks)", Order = 14, GroupName = "1. Setup C")]
         public int StopBufferTicks { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Contracts", Order = 14, GroupName = "1. Setup C")]
+        [Display(Name = "Contracts", Order = 15, GroupName = "1. Setup C")]
         public int Contracts { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "Swing strength (candles each side)", Order = 15, GroupName = "1. Setup C")]
+        [Display(Name = "Swing strength (candles each side)", Order = 16, GroupName = "1. Setup C")]
         public int SwingStrength { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 500)]
-        [Display(Name = "Bars to find an entry model after the MSS", Order = 16, GroupName = "1. Setup C")]
+        [Display(Name = "Bars to find an entry model after the MSS", Order = 17, GroupName = "1. Setup C")]
         public int EntrySearchBars { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Cancel order if target hit before fill", Order = 17, GroupName = "1. Setup C")]
+        [Display(Name = "Cancel order if target hit before fill", Order = 18, GroupName = "1. Setup C")]
         public bool CancelIfTargetFirst { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 20)]
-        [Display(Name = "Max trades per day", Order = 18, GroupName = "1. Setup C")]
+        [Display(Name = "Max trades per day", Order = 19, GroupName = "1. Setup C")]
         public int MaxTradesPerDay { get; set; }
 
         // ---------- Entry models ----------
