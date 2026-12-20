@@ -25,8 +25,9 @@
 //                  (body >= 1.5 x the average body), after the raid extreme.
 //    5. Order    : limit at the FVG edge (or its midpoint), only inside that range's order
 //                  window and never in the news blackout. Stop beyond the raid extreme (+ buffer).
-//    6. Target   : the first standard deviation projection of the range (range low / high,
-//                  then 0.5, 1, 1.5, 2, 2.5 SD) that pays at least the minimum reward : risk.
+//    6. Target   : 1:1 by default - as far from the entry as the stop (Fixed reward : risk = 1).
+//                  Or (Target = Standard deviation) the first projection of the range (range low /
+//                  high, then 0.5, 1, 1.5, 2, 2.5 SD) that pays at least the minimum reward : risk.
 //    7. Risk     : contracts sized from the $ risk per trade, never more than the $ left before
 //                  the daily loss limit; max trades a day; stop for the day after a win;
 //                  flat at the range's flatten time. One position at a time.
@@ -281,10 +282,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // exits
                 StopBufferPoints = 0;
                 MinStopPoints = 0;
-                TargetMode = IctOrTarget.StandardDeviation;
+                TargetMode = IctOrTarget.FixedRR;
                 MinRR = 2.0;
                 MaxSd = 2.5;
-                FixedRR = 2.0;
+                FixedRR = 1.0;
                 BreakevenAtR = 0;
 
                 // risk (prop firm)
@@ -346,6 +347,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 StopColor = Brushes.Red;
                 TargetColor = Brushes.LimeGreen;
                 ShowOrderPrices = true;
+                ShowRiskZones = true;
+                RiskZoneOpacity = 15;
                 ShowWindowLines = true;
                 WindowColor = Brushes.LimeGreen;
                 FlattenColor = Brushes.Red;
@@ -1291,14 +1294,24 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             int a = Ago(s.PricedBar);
             int mid = Ago((s.PricedBar + CurrentBar) / 2);
+            if (ShowRiskZones)
+            {
+                // position tool: red risk zone entry -> SL, green reward zone entry -> TP
+                Draw.Rectangle(this, k + "rz", false, a, s.Entry, 0, s.Stop, Brushes.Transparent, StopColor, RiskZoneOpacity);
+                Draw.Rectangle(this, k + "tz", false, a, s.Entry, 0, s.Target, Brushes.Transparent, TargetColor, RiskZoneOpacity);
+            }
             HLine(k + "en", a, s.Entry, 0, EntryColor, DashStyleHelper.Solid);
             HLine(k + "sl", a, s.Stop, 0, StopColor, DashStyleHelper.Solid);
             HLine(k + "tp", a, s.Target, 0, TargetColor, DashStyleHelper.Solid);
             if (!ShowOrderPrices)
                 return;
-            LineText(k + "enT", s.R.Code + (s.Dir > 0 ? " buy " : " sell ") + Px(s.Entry) + " x" + s.Qty, mid, s.Entry, EntryColor);
-            LineText(k + "slT", "Stop " + Px(s.Stop), mid, s.Stop, StopColor);
-            LineText(k + "tpT", "Target " + Px(s.Target) + " (" + s.TargetName + ")", mid, s.Target, TargetColor);
+            double pv = Instrument.MasterInstrument.PointValue * Math.Max(s.Qty, 1);
+            double riskPts = Math.Abs(s.Entry - s.Stop), rewardPts = Math.Abs(s.Target - s.Entry);
+            string rr = riskPts > 0 ? "1:" + (rewardPts / riskPts).ToString("0.#", CultureInfo.InvariantCulture) : "";
+            LineText(k + "enT", s.R.Code + (s.Dir > 0 ? " BUY " : " SELL ") + Px(s.Entry) + " x" + s.Qty, mid, s.Entry, EntryColor);
+            LineText(k + "slT", "SL " + Px(s.Stop) + "   -" + Px(riskPts) + " pts   -$" + Px(riskPts * pv), mid, s.Stop, StopColor);
+            LineText(k + "tpT", "TP " + Px(s.Target) + "   +" + Px(rewardPts) + " pts   +$" + Px(rewardPts * pv) + "   " + rr
+                     + (s.TargetName != null && s.TargetName.Contains("SD") ? "  (" + s.TargetName + ")" : ""), mid, s.Target, TargetColor);
         }
 
         private void RemoveOrderLines(Side s)
@@ -1306,7 +1319,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (!ShowDrawings)
                 return;
             string k = Key(s);
-            foreach (string p in new[] { "en", "enT", "sl", "slT", "tp", "tpT" })
+            foreach (string p in new[] { "en", "enT", "sl", "slT", "tp", "tpT", "rz", "tz" })
                 RemoveDrawObject(k + p);
         }
 
@@ -1316,7 +1329,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (!ShowDrawings || s.State == IT)
                 return;
             string k = Key(s);
-            foreach (string p in new[] { "sw", "swT", "mss", "mssT", "fvg", "fvgT", "en", "enT", "sl", "slT", "tp", "tpT" })
+            foreach (string p in new[] { "sw", "swT", "mss", "mssT", "fvg", "fvgT", "en", "enT", "sl", "slT", "tp", "tpT", "rz", "tz" })
                 RemoveDrawObject(k + p);
         }
 
@@ -1801,7 +1814,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public double MinStopPoints { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Target", Order = 3, GroupName = "09. Exits")]
+        [Display(Name = "Target", Description = "Fixed RR: entry +/- (Fixed reward : risk x the risk), 1:1 by default. Standard deviation: the first range projection paying the min reward : risk.", Order = 3, GroupName = "09. Exits")]
         public IctOrTarget TargetMode { get; set; }
 
         [NinjaScriptProperty]
@@ -2131,7 +2144,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Entry FVG opacity (%)", Order = 8, GroupName = "13. Chart: setups and trades")]
         public int FvgOpacity { get; set; }
 
-        [Display(Name = "Show entry / stop / target lines", Order = 9, GroupName = "13. Chart: setups and trades")]
+        [Display(Name = "Show entry / SL / TP lines", Order = 9, GroupName = "13. Chart: setups and trades")]
         public bool ShowOrderLines { get; set; }
 
         [XmlIgnore]
@@ -2146,7 +2159,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         [XmlIgnore]
-        [Display(Name = "Stop line colour", Order = 11, GroupName = "13. Chart: setups and trades")]
+        [Display(Name = "SL (stop loss) colour", Description = "Line and risk zone.", Order = 11, GroupName = "13. Chart: setups and trades")]
         public Brush StopColor { get; set; }
 
         [Browsable(false)]
@@ -2157,7 +2170,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         [XmlIgnore]
-        [Display(Name = "Target line colour", Order = 12, GroupName = "13. Chart: setups and trades")]
+        [Display(Name = "TP (take profit) colour", Description = "Line and reward zone.", Order = 12, GroupName = "13. Chart: setups and trades")]
         public Brush TargetColor { get; set; }
 
         [Browsable(false)]
@@ -2167,14 +2180,21 @@ namespace NinjaTrader.NinjaScript.Strategies
             set { TargetColor = Serialize.StringToBrush(value); }
         }
 
-        [Display(Name = "Show prices on entry / stop / target lines", Order = 13, GroupName = "13. Chart: setups and trades")]
+        [Display(Name = "Show SL / TP labels (price, points, $, risk : reward)", Order = 13, GroupName = "13. Chart: setups and trades")]
         public bool ShowOrderPrices { get; set; }
 
-        [Display(Name = "Show order window / flatten lines", Order = 14, GroupName = "13. Chart: setups and trades")]
+        [Display(Name = "Show risk / reward zones", Description = "Red box entry to SL, green box entry to TP.", Order = 14, GroupName = "13. Chart: setups and trades")]
+        public bool ShowRiskZones { get; set; }
+
+        [Range(0, 100)]
+        [Display(Name = "Risk / reward zone opacity (%)", Order = 15, GroupName = "13. Chart: setups and trades")]
+        public int RiskZoneOpacity { get; set; }
+
+        [Display(Name = "Show order window / flatten lines", Order = 16, GroupName = "13. Chart: setups and trades")]
         public bool ShowWindowLines { get; set; }
 
         [XmlIgnore]
-        [Display(Name = "Order window colour", Order = 15, GroupName = "13. Chart: setups and trades")]
+        [Display(Name = "Order window colour", Order = 17, GroupName = "13. Chart: setups and trades")]
         public Brush WindowColor { get; set; }
 
         [Browsable(false)]
@@ -2185,7 +2205,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         [XmlIgnore]
-        [Display(Name = "Flatten time colour", Order = 16, GroupName = "13. Chart: setups and trades")]
+        [Display(Name = "Flatten time colour", Order = 18, GroupName = "13. Chart: setups and trades")]
         public Brush FlattenColor { get; set; }
 
         [Browsable(false)]

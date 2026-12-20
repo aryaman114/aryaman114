@@ -1,5 +1,5 @@
 // Test bench for IctOpeningRangeStrategy (runs outside NinjaTrader with Mono / .NET).
-//   1. A scripted sell day with a known answer (raid, MSS, displacement FVG, fill, -1 SD target).
+//   1. A scripted sell day with a known answer (raid, MSS, displacement FVG, fill, 1:1 target).
 //   2. Many weeks of made-up MNQ and MGC 1-minute data for each session and setting variant,
 //      with rule checks on every order, fill and exit.
 // Made-up prices say nothing about whether the strategy makes money.
@@ -209,14 +209,21 @@ public static class TestRunner
         Expect(!o.IsLong, "first order is a sell");
         Expect(Near(o.Price, 21007), "entry 21007 (FVG edge), got " + o.Price);
         Expect(Near(o.Stop, 21026), "stop 21026 (raid 21025 + 1), got " + o.Stop);
-        Expect(Near(o.Target, 20965), "target 20965 (-1 SD), got " + o.Target);
+        Expect(Near(o.Target, 20988), "target 20988 (1:1, 19 points below the entry), got " + o.Target);
         Expect(o.Qty == 5, "5 contracts for 200 $, got " + o.Qty);
         Expect(o.Time.Hour == 10 && o.Time.Minute == 2, "order sent at 10:02 (after the 10:00 news blackout), got " + o.Time.ToString("HH:mm"));
         Expect(fills.Count >= 1 && Near(fills[0].Price, 21007), "filled at 21007");
         Expect(exits.Count >= 1 && exits[0].Name == "Profit target", "closed at the target");
         Trade t = s.SystemPerformance.AllTrades[0];
-        Expect(Near(t.ProfitCurrency - t.Commission, 415), "P&L +415 $, got " + (t.ProfitCurrency - t.Commission));
+        Expect(Near(t.ProfitCurrency - t.Commission, 185), "P&L +185 $ (19 points x 5 x 2 $ - 5 $ commission), got " + (t.ProfitCurrency - t.Commission));
         Expect(sub.Count == 1, "no second trade after the win, got " + sub.Count + " orders");
+        IctOpeningRangeStrategy sd = NewStrategy("MNQ");
+        sd.TargetMode = IctOrTarget.StandardDeviation;
+        sd.MinRR = 2.0;
+        sd.Run(d.T, d.O, d.H, d.L, d.C);
+        EngineEvent osd = sd.Events.First(e => e.Kind == "submit");
+        Expect(Near(osd.Target, 20965) && Near(sd.SystemPerformance.AllTrades[0].ProfitCurrency - sd.SystemPerformance.AllTrades[0].Commission, 415),
+               "Target = Standard deviation, min 2R: -1 SD 20965, +415 $");
         Expect(!s.Drawings.Keys.Any(tg => tg.Contains("_n_")) && !s.Drawings.Values.Any(c => c.Text != null && (c.Text.Contains("\U0001F53B") || c.Text.Contains("\u2705"))),
                "no notes on the chart (no emoji, no note boxes, no note lines)");
                 Expect(s.Drawings.ContainsKey("ictOR_20260302_AM_S0_fvg") && s.Drawings.ContainsKey("ictOR_20260302_AM_S0_mss")
@@ -243,6 +250,11 @@ public static class TestRunner
         IctOpeningRangeStrategy dflt = run(null);
         Expect(has(dflt, "AM_box") && has(dflt, "AM_vS") && has(dflt, "AM_vE") && has(dflt, "AM_hT"), "defaults: range box, start / end lines, high / low prices");
         Expect(!has(dflt, "AM_ce") && !has(dflt, "AM_d1.0"), "defaults: CE / quadrants and SD projections off");
+        Expect(text(dflt, "SL 21026.00   -19.00 pts   -$190.00") && text(dflt, "TP 20988.00   +19.00 pts   +$190.00   1:1"),
+               "SL / TP labels: price, points, $ and 1:1");
+        Expect(has(dflt, "AM_S0_rz") && has(dflt, "AM_S0_tz"), "risk zone (entry to SL) and reward zone (entry to TP) drawn");
+        IctOpeningRangeStrategy nz = run(x => x.ShowRiskZones = false);
+        Expect(!has(nz, "AM_S0_rz") && !has(nz, "AM_S0_tz") && has(nz, "AM_S0_sl"), "zones off: SL / TP lines kept");
 
         IctOpeningRangeStrategy none = run(x => x.ShowDrawings = false);
         Expect(none.Drawings.Count == 0, "Show drawings off: nothing drawn (" + none.Drawings.Count + ")");
@@ -363,8 +375,15 @@ public static class TestRunner
             if (risk <= 0 || reward <= 0) Fail(label + ": stop / target on the wrong side at " + o.Time);
             if (s.TargetMode == IctOrTarget.StandardDeviation && reward < s.MinRR * risk - 1e-6)
                 Fail(label + ": reward " + reward + " < " + s.MinRR + " x risk " + risk + " at " + o.Time);
-            if (s.TargetMode == IctOrTarget.FixedRR && Math.Abs(reward - s.FixedRR * risk) > tick + 1e-6)
-                Fail(label + ": fixed target not " + s.FixedRR + "R at " + o.Time);
+            if (s.TargetMode == IctOrTarget.FixedRR)
+            {
+                // the planned entry sits between SL and TP so that TP is FixedRR x the risk away
+                double planned = (o.Target + s.FixedRR * o.Stop) / (1 + s.FixedRR);
+                if (!o.Market && Math.Abs(planned - o.Price) > tick + 1e-6)
+                    Fail(label + ": fixed target not " + s.FixedRR + "R at " + o.Time);
+                if (o.Market && (o.IsLong ? o.Price > planned + tick : o.Price < planned - tick))
+                    Fail(label + ": market order worse than the planned entry at " + o.Time);
+            }
             double closed = trades.Where(t => TradingDay(t.ExitTime) == day && t.ExitTime <= o.Time).Sum(t => t.ProfitCurrency - t.Commission);
             double perC = (risk + s.SlippageTicks * tick) * pv + s.CommissionPerContract;
             double allowed = Math.Min(s.RiskPerTrade > 0 ? s.RiskPerTrade : double.MaxValue, s.DailyLossLimit > 0 ? s.DailyLossLimit + closed : double.MaxValue);
@@ -456,12 +475,13 @@ public static class TestRunner
         add("MNQ London changed: orders 3:00-4:30", "MNQ", x => { AllOff(x); x.LondonRange = IctOrSwitch.On; x.LondonOrdersFrom = 300;
             x.LondonOrdersUntil = 430; x.LondonFlatten = 530; });
         add("MNQ FVG midpoint entry", "MNQ", x => x.EntryAt = IctOrEntry.FvgMidpoint);
-        add("MNQ fixed 2R target", "MNQ", x => x.TargetMode = IctOrTarget.FixedRR);
+        add("MNQ SD target (min 2R)", "MNQ", x => { x.TargetMode = IctOrTarget.StandardDeviation; x.MinRR = 2.0; });
+        add("MNQ fixed 2R target", "MNQ", x => x.FixedRR = 2.0);
         add("MNQ midnight-open bias", "MNQ", x => x.Bias = IctOrBias.MidnightOpen);
         add("MNQ breakeven at 1R", "MNQ", x => x.BreakevenAtR = 1);
         add("MNQ 1 fixed contract", "MNQ", x => x.RiskPerTrade = 0);
         add("MNQ keep trading after a win", "MNQ", x => x.StopAfterWin = false);
-        add("MNQ min RR 1.5", "MNQ", x => x.MinRR = 1.5);
+        add("MNQ SD target, min RR 1.5", "MNQ", x => { x.TargetMode = IctOrTarget.StandardDeviation; x.MinRR = 1.5; });
 
         foreach (var v in variants)
         {

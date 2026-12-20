@@ -232,7 +232,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     {
         public string Kind;          // submit, cancel, fill, exit, modify
         public int Bar; public DateTime Time; public bool IsLong; public double Price; public int Qty;
-        public double Stop, Target; public string Name;
+        public double Stop, Target; public string Name; public bool Market;
     }
 
     public abstract class Strategy
@@ -318,6 +318,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             o.OrderState = OrderState.Working;
             entry = o;
             EngineEvent e = Ev("submit", isLong, market ? Close[0] : price, qty, signal);
+            e.Market = market;
             e.Stop = stops.ContainsKey(signal) ? stops[signal] : double.NaN;
             e.Target = targets.ContainsKey(signal) ? targets[signal] : double.NaN;
             OnOrderUpdate(o, price, 0, qty, 0, 0, OrderState.Working, Time[0], ErrorCode.NoError, "");

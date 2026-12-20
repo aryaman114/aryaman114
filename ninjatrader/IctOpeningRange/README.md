@@ -41,8 +41,8 @@ The trading day starts at **18:00 New York** (the CME open), as at most prop fir
 | 4. Displacement FVG | A **fair value gap in the trade direction** made by a **displacement candle** (body ≥ 1.5 × the average body of the last 20 candles), formed after the raid extreme, found by 3 bars after the MSS. No such FVG → reset (*no displacement / weak FVG*). |
 | 5. Entry | **Limit order at the FVG edge** price reaches first on the retrace (or at its midpoint, a setting). It is sent only inside that range's order window and **not in a news blackout** (2 minutes either side of 8:30 and 10:00 by default). |
 | 6. Stop | Beyond the **raid extreme** + a buffer (auto: MNQ 1 point, MGC 0.3), at least the minimum stop (auto: MNQ 8 points, MGC 1.5). |
-| 7. Target | The **first projection of that range that pays at least 2R**, in order: range low / high, then −0.5, −1, −1.5, −2, −2.5 SD for a sell (+ for a buy). If none within 2.5 SD pays 2R, the trade is skipped. A fixed-R target is also available. |
-| 8. Exit | Target or stop, or **flat** at that range's flatten time. Optional: stop to breakeven at 1R (off by default). |
+| 7. Target (TP) | **1:1** by default: the TP is as far from the entry as the SL (stop 19 points away → TP 19 points the other way). Or set *Target* to **Standard deviation**: the first projection of that range that pays at least the *Min reward : risk*, in order range low / high, then −0.5, −1, −1.5, −2, −2.5 SD for a sell (+ for a buy); if none within 2.5 SD pays it, the trade is skipped. |
+| 8. Exit | TP or SL, or **flat** at that range's flatten time. Optional: SL to breakeven at a chosen R (off by default). |
 
 **Cancelled / reset** (the side waits for a new raid beyond the range's extreme):
 
@@ -73,7 +73,7 @@ With several ranges on, **max 2 trades a day** and **stop after a win** mean the
 
 ![Setup example](setup-example.png)
 
-*A scripted MNQ sell day from the test bench (made-up prices; times are bar close times, as in NinjaTrader). The AM range is marked as a **box** (high to low, no border) between the **9:30 and 10:00 vertical lines**. Price **raids** the liquidity above the hour before the AM range and runs to 21025 (the range high). A **displacement** candle breaks the swing low at 21005 (**MSS**) and leaves an **FVG** (21007–21020). The range ends at 10:00: high 21025, low 20995, so −1 SD is 20965. Entry 21007 (FVG edge), stop 21026, risk 19 points, so the first projection paying 2R is **−1 SD 20965**. Five contracts risk $197.50. The order waits out the 10:00 news blackout, goes in at 10:02, fills at 10:06 and reaches the target at 10:30 (**+$415**); then the bot stops for the day. A buy is the mirror image: a raid of the low, an MSS up, a bullish FVG, targets above.*
+*A scripted MNQ sell day from the test bench (made-up prices; times are bar close times, as in NinjaTrader). The AM range is marked as a **box** (high to low, no border) between the **9:30 and 10:00 vertical lines**. Price **raids** the liquidity above the hour before the AM range and runs to 21025 (the range high). A **displacement** candle breaks the swing low at 21005 (**MSS**) and leaves an **FVG** (21007–21020). The range ends at 10:00: high 21025, low 20995, so −1 SD is 20965. Entry 21007 (FVG edge), **SL 21026** (19 points), so the 1:1 **TP is 20988** (19 points below). Five contracts risk $197.50 with slippage and fees. The red box is the risk (entry to SL), the green box the reward (entry to TP); the SL and TP labels show the price, points, $ and 1:1. The order waits out the 10:00 news blackout, goes in at 10:02, fills at 10:06 and reaches the TP a few minutes later (**+$185** after fees); then the bot stops for the day. A buy is the mirror image: a raid of the low, an MSS up, a bullish FVG, SL below and TP above.*
 
 ## On the chart
 
@@ -91,7 +91,7 @@ Every label starts with the range's short name: **ASIA**, **MOR** (Midnight), **
 | Orange ▼ / blue ▲ *raid* | The raid extreme of the sell / buy side | on / off, sell colour, buy colour |
 | Aqua line *MSS* | The swing the MSS closed through | on / off, colour |
 | Gold box *FVG* | The entry FVG | on / off, colour, opacity |
-| Gold / red / green lines | **Entry** (range, side, contracts), **stop**, **target** (with its SD name) | on / off, a colour each, prices on / off |
+| Gold / red / green lines, **red and green boxes** | **Entry** (range, BUY / SELL, contracts), **SL** and **TP** with price, points, $ and risk : reward (e.g. *SL 21026.00 −19.00 pts −$190.00*, *TP 20988.00 +19.00 pts +$190.00 1:1*); red box = risk (entry to SL), green box = reward (entry to TP) | on / off, a colour each, labels on / off, boxes on / off, box opacity |
 | Green / red dashed verticals | Order window start (when it is not the range end) / end, flatten time | on / off, window colour, flatten colour |
 | Status note | Trades and P&L today, $ left before the loss limit, one line per range: its times and each side's step (or *chart only*) | on / off, position, text size, colour |
 
@@ -133,8 +133,8 @@ All lines share one **Line width** setting. Text colours set to **Transparent** 
 | | Entry at | FVG edge (or FVG midpoint) |
 | | Bias filter | Off (or Midnight open) |
 | 09. Exits | Stop buffer / min stop (points, 0 = auto) | 0 / 0 |
-| | Target | Standard deviation (or Fixed RR) |
-| | Min reward : risk / furthest SD / fixed RR | 2.0 / 2.5 / 2.0 |
+| | Target | Fixed RR (1:1) (or Standard deviation) |
+| | Fixed reward : risk / min reward : risk (SD target) / furthest SD | 1.0 / 2.0 / 2.5 |
 | | Stop to breakeven at R (0 = off) | 0 |
 | 10. Risk | Risk per trade ($, 0 = fixed contracts) | 200 |
 | | Fixed contracts / max contracts | 1 / 10 |
@@ -156,7 +156,8 @@ All lines share one **Line width** setting. Text colours set to **Transparent** 
 | 13. Chart: setups and trades | Raid markers: show, sell colour, buy colour | on, Orange, DodgerBlue |
 | | MSS: show, colour | on, Aqua |
 | | Entry FVG: show, colour, opacity | on, Gold, 25 % |
-| | Entry / stop / target lines: show, colours, prices on lines | on, Gold / Red / LimeGreen, on |
+| | Entry / SL / TP lines: show, colours, labels (price, points, $, R : R) | on, Gold / Red / LimeGreen, on |
+| | Risk / reward boxes: show, opacity | on, 15 % |
 | | Order window / flatten lines: show, colours | on, LimeGreen / Red |
 
 With **Print events** on, the NinjaScript Output window shows every step, with the range's name: range, raid, MSS, FVG, order, fill, exit with P&L, and the reason anything was skipped.
@@ -177,9 +178,9 @@ Avoid over-tuning: settings that look perfect on one year usually fail on the ne
 
 NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API (`tests/NtStub.cs`), and a bar-by-bar test engine (`tests/TestRunner.cs`) ran it:
 
-* **the scripted day above**, checking the exact entry, stop, target, contracts, order time, fill and P&L;
+* **the scripted day above**, checking the exact entry, SL, 1:1 TP, contracts, order time, fill and P&L (and, with *Target = Standard deviation*, the −1 SD target and +$415);
 * **the chart settings**: each on / off, colour, opacity, line style and width changes only its own drawing, colours save and load, nothing note-like is drawn, and turning drawings off gives the same orders and P&L;
-* **87 runs of 8 weeks of made-up 1-minute data** (MNQ and MGC): each range alone (Asia included), all six together, AM with the others chart only (same trades as AM alone), all off, buy only, sell only, mixed directions, changed times and the other setting variants. Every order, fill and exit was checked: only from ranges that are on and in the allowed direction, inside that range's window and after its range, none in the news blackout, stop and target on the right side, target ≥ 2R, risk ≤ $200 and ≤ the $ left before the $400 limit, nothing after the loss limit or after a win, never two positions at once, at most the max trades a day, flat by the range's flatten time. All passed, and the default MNQ and MGC results are the same as before the extra ranges were added. Deliberately broken versions (no news blackout, a sell-only range that still buys, Auto treated as On) were caught.
+* **90 runs of 8 weeks of made-up 1-minute data** (MNQ and MGC): each range alone (Asia included), all six together, AM with the others chart only (same trades as AM alone), all off, buy only, sell only, mixed directions, changed times and the other setting variants. Every order, fill and exit was checked: only from ranges that are on and in the allowed direction, inside that range's window and after its range, none in the news blackout, SL and TP on the right side, TP exactly 1:1 from the planned entry (or ≥ the min reward : risk with SD targets), risk ≤ $200 and ≤ the $ left before the $400 limit, nothing after the loss limit or after a win, never two positions at once, at most the max trades a day, flat by the range's flatten time. All passed, and the SL / TP labels and risk / reward boxes are drawn and can be turned off. Deliberately broken versions (no news blackout, a sell-only range that still buys, Auto treated as On) were caught.
 
 To rerun: install Mono, then from this folder
 `mcs -langversion:5 -r:System.Xml.dll -r:System.Core.dll -out:test.exe IctOpeningRangeStrategy.cs tests/NtStub.cs tests/TestRunner.cs && mono test.exe`
