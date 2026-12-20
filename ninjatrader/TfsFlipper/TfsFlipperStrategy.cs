@@ -17,8 +17,8 @@
 //                                      (the continuous opposite-close candles before the run).
 //              Limit order at the edge of the IFVG / breaker, sent only 10:10-11:00. No entry
 //              model within 20 bars of the MSS -> that side is done for the day.
-//    Exit    : stop = the sweep extreme (range high for a sell, range low for a buy), never
-//              more than 100 points from the entry; target = 100 points. Flat at 11:59.
+//    Exit    : stop = the sweep low (buy) / sweep high (sell) if it is within 100 points of the
+//              entry, otherwise 100 points from the entry; target = 100 points. Flat at 11:59.
 //    Rules   : 1 trade a day; one direction at a time; an order is cancelled if price reaches
 //              its target before it fills, and not sent if price is already through its stop.
 //

@@ -12,7 +12,7 @@ Everything else from the earlier versions (order flow, sweep window, dealing ran
 | 2. MSS | A 1-minute candle **closes** through the last swing that formed before the sweep extreme: below a swing low for a sell, above a swing high for a buy. A swing is a candle whose high (low) is beyond the 2 candles before it (strictly) and the 2 after it (or equal). If price makes a new extreme, the setup goes back to this step. |
 | 3. Entry model | After the sweep extreme, one of the two TFS entry models confirms in the same direction:<br>**Inversion + CISD:** an opposite FVG is closed through (it becomes an IFVG) and a CISD prints within 3 bars.<br>**CISD + Breaker:** a CISD prints, then within 3 bars a candle closes through the breaker (the continuous opposite-close candles right before the run the CISD flipped). |
 | 4. Order | A **limit order at the edge of the IFVG / breaker** (the edge price reaches first on the retest), sent only **10:10–11:00**. If no entry model appears within 20 bars of the MSS, that side is done for the day. |
-| 5. Stop | The **sweep extreme** (range high for a sell, range low for a buy), but never more than **100 points** from the entry. |
+| 5. Stop | Set by the situation: if the **sweep low** (buy) / **sweep high** (sell) is **within 100 points** of the entry, the stop goes **there**; otherwise the stop is **100 points** from the entry. |
 | 6. Target | **100 points**. |
 | 7. Exit | Stop or target, or **flat at 11:59**. |
 
