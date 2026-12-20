@@ -90,7 +90,11 @@ Each note names its range (**ASIA**, **MOR**, **LOR**, **NYKZ**, **AM**, **PM**)
 
 By default notes run until the end of the trading day, so you see, for example, the AM session sweeping the London high. Turn *Notes until the end of the day* off to stop each range's notes at its flatten time.
 
-NinjaTrader charts draw emoji with the note font (*Segoe UI Emoji* by default); depending on your Windows and NinjaTrader version they can show in one colour rather than full colour. The box colour of each note type tells them apart either way. The image above shows the notes as plain symbols (▲ ▼ ◎ ✔) because the test bench cannot draw emoji.
+NinjaTrader charts draw emoji with the note font (*Segoe UI Emoji* by default); depending on your Windows and NinjaTrader version they can show in one colour rather than full colour. The box colour of each note type tells them apart either way.
+
+![Note boxes](notes-example.png)
+
+*Left: the notes on the scripted day (made-up prices), placed from the strategy's own drawing calls. Right: every note type in its default colour (example prices). Drawn in a browser with colour emoji, so close to NinjaTrader's look but not a NinjaTrader screenshot. The example chart further up shows the notes as plain symbols (▲ ▼ ◎ ✔) because that image is drawn without an emoji font.*
 
 ## On the chart
 
@@ -206,7 +210,7 @@ NinjaTrader only runs on Windows, so this file has **not been compiled inside Ni
 
 To rerun: install Mono, then from this folder
 `mcs -langversion:5 -r:System.Xml.dll -r:System.Core.dll -out:test.exe IctOpeningRangeStrategy.cs tests/NtStub.cs tests/TestRunner.cs && mono test.exe`
-(`mono test.exe --dump chart.json` then `python3 tests/draw_chart.py chart.json setup-example.png` redraws the image).
+(`mono test.exe --dump chart.json` then `python3 tests/draw_chart.py chart.json setup-example.png` redraws the example chart; `python3 tests/draw_notes.py chart.json notes.html` and `node tests/shoot.js notes.html notes-example.png` redraw the note boxes).
 
 Made-up prices say nothing about whether it makes money. If NinjaTrader reports a compile error, send the message.
 
