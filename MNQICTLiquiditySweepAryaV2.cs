@@ -5,7 +5,7 @@
 //   Setup B : 8am 1h candle is the range, 9am 1h candle sweeps it, MSS from 9:30
 //   Setup C : 10:00-12:00 range built live. SELL: after the range high, the 1m MSS and its
 //             FVG (same zone rules as A). BUY: mirror from the range low.
-//             Orders 10:20-11:00, SL = range high / low (max 130), TP 130. Breaker block marked.
+//             Orders 10:10-11:00, SL = range high / low (max 100), TP 100. Breaker block marked.
 //   MSS     : a 1m candle BODY-closes through the last swing (2 candles before & after)
 //             that formed before the sweep extreme
 //   Zone    : FVGs between the swing and the MSS candle - first & last are marked,
@@ -286,10 +286,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // Setup C
                 EnableSetupC = true;
                 CRangeStart = 1000; CRangeEnd = 1200;
-                CEntryStart = 1020; CEntryEnd = 1100;
+                CEntryStart = 1010; CEntryEnd = 1100;
                 CFlattenTime = 1159;
-                CTargetPoints = 130;
-                CMaxStopPoints = 130;
+                CTargetPoints = 100;
+                CMaxStopPoints = 100;
                 CContracts = 1;
                 CFollowNewFvg = true;
                 CFollowNewIfvg = true;

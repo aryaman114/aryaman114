@@ -96,9 +96,9 @@ new stop and target computed the same way).
 |---|---|
 | Range | Built live from 10:00; the sell side follows each new range high, the buy side each new range low |
 | MSS | From 10:00, after the range high (sell) / low (buy) |
-| Entry window | 10:20–11:00 |
-| Stop | Range high (sell) / range low (buy), capped at **130 pts** |
-| Target | **130 pts** |
+| Entry window | 10:10–11:00 |
+| Stop | Range high (sell) / range low (buy), capped at **100 pts** |
+| Target | **100 pts** |
 | Breaker | Marked on the chart even when the entry is an FVG |
 
 ---
@@ -132,8 +132,8 @@ Cancel if 9 am candle closes outside: on · Trade only after 9 am candle closed 
 on · Disable B for the day if target hit before entry: on · SL / TP from the hourly
 candles: on · Max stop: 130 · Contracts: 1
 
-**2b. Setup C** – Enable: on · Range 1000–1200 · Entry window 1020–1100 · Flatten 1159 ·
-Target 130 · Max stop 130 · Contracts 1 · Move entry to a 2nd/new FVG: on · Move to a
+**2b. Setup C** – Enable: on · Range 1000–1200 · Entry window 1010–1100 · Flatten 1159 ·
+Target 100 · Max stop 100 · Contracts 1 · Move entry to a 2nd/new FVG: on · Move to a
 new IFVG: on · New FVG min / max distance: 0 / 0
 
 **3. Trade rules** – Contracts (A): 1 · Target (A): 130 · Max stop (A, FVG/breaker): 130
@@ -206,5 +206,8 @@ Times are entered as HHMM (e.g. 1030 = 10:30).
 6. A position still open on a later day is closed at the next bar.
 7. Renamed to `MNQICTLiquiditySweepAryaV2` (class and option lists) so it compiles next
    to an older copy. Saved settings of the old strategy do not carry over.
+8. Setup C defaults: entry window now **10:10–11:00** (was 10:20–11:00), target and
+   max stop now **100 pts** (were 130).
 
-The setup rules themselves (ranges, sweeps, MSS, zones, stops, targets) are unchanged.
+Apart from these Setup C defaults, the setup rules (ranges, sweeps, MSS, zones, stops,
+targets) are unchanged.
