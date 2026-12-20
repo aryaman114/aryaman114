@@ -70,7 +70,7 @@ With **Show drawings** on, the strategy draws each step as it happens:
 
 | Drawing | What it shows |
 |---|---|
-| Orange / blue **solid 1-pixel line from 7:00 to 10:00**, *Pre-10:00 high / low price* | The 7:00–10:00 high and low (the liquidity); the label sits at the candle that made it and adds *swept* once price trades beyond it |
+| Light box from 7:00 to 10:00, edged by an orange / blue **solid 1-pixel line**, *Pre-10:00 high / low price* | The 7:00–10:00 range and its high and low (the liquidity); each label sits at the candle that made the level and adds *swept* once price trades beyond it |
 | Grey box | The 10:00–12:00 range, growing live |
 | Green dashed lines, *Orders from 10:10* / *No new orders* | The order window (10:10–11:00) |
 | Red dashed line, *Flat 11:59* | Flatten time |

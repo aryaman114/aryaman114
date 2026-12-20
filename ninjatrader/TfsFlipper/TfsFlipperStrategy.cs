@@ -39,7 +39,7 @@
 //              again. One direction at a time; an order is cancelled if price reaches its target
 //              before it fills, and not sent if price is already through its stop.
 //
-//  Chart  : draws the range, the pre-10:00 high / low (solid 1-pixel lines from 7:00 to 10:00),
+//  Chart  : draws the range, the 7:00-10:00 range (light box, its high / low as solid 1-pixel lines),
 //           each side's sweep or break, the MSS,
 //           the CISD and IFVG / breaker, the entry,
 //           stop and target (solid 1-pixel lines, price written on the line, no box, 80% opacity,
@@ -944,6 +944,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             // pre-10:00 high / low: solid 1-pixel lines from 7:00 to 10:00 (labels say "swept" once taken, until 12:00)
             if ((RequirePreSweep || TradeContinuation) && startMin >= Hm(PreRangeStart) && startMin < Hm(RangeEnd))
             {
+                // the 7:00-10:00 range as a light box, its high / low lines as the edges
+                if (pHiBar >= 0 && pLoBar >= 0)
+                    Draw.Rectangle(this, "tfsC_" + dayKey + "_preBox", false, Ago(preStartBar), pHi, Ago(preEndBar), pLo,
+                                   Brushes.Transparent, Brushes.Gray, 8);
                 DrawPreLevel(-1, pHiBar, pHi);
                 DrawPreLevel(1, pLoBar, pLo);
             }
