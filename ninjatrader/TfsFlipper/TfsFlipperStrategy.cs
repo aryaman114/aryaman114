@@ -15,8 +15,10 @@
 //                                      prints within "Confluence window" bars of it.
 //                b) CISD + Breaker   : a CISD prints, then a candle closes through the breaker
 //                                      (the continuous opposite-close candles before the run).
-//              Limit order at the edge of the IFVG / breaker, sent only 10:10-11:00. No entry
-//              model within 20 bars of the MSS -> that side is done for the day.
+//              Limit order at the edge of the IFVG / breaker, working only 10:10:00-11:00:00
+//              (nothing fills before 10:10). If price reaches the entry before 10:10, that entry
+//              is not taken late: wait for a new entry model. No entry model within 20 bars of
+//              the MSS -> that side is done for the day.
 //    Exit    : stop = the sweep low (buy) / sweep high (sell) if it is within 100 points of the
 //              entry, otherwise 100 points from the entry; target = 100 points. Flat at 11:59.
 //    Rules   : max 2 trades a day. After a trade closes, that side waits for a new range high /
@@ -179,7 +181,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             public ModelState M = new ModelState();
             // drawing
             public int SwingBar = -1;         // swing the MSS broke
-            public int PricedBar = -1;        // bar the entry / stop / target were set
+            public int ReadyBar = -1;         // bar the entry / stop / target were worked out
+            public int PricedBar = -1;        // bar the order was sent (entry / stop / target lines start here)
             public int TradeNo;               // trades taken by this side today (keeps each trade's drawings)
             public int ZoneStart = -1, CisdRun = -1, CisdBar = -1;
             public double CisdLevel;
@@ -205,6 +208,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private Brush textBrush;
         private SimpleFont labelFont, statusFont;
         private string lastNote = "";
+        private int lastCloseMin;
         private int lastExitKind;             // 1 target, 2 stop, 3 flatten
         private double lastExitPrice;
 
@@ -291,6 +295,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             DateTime ny = ToNy(Time[0]);
             int startMin = MinuteOfDay(ny.AddMinutes(-BarMinutes()));   // bar START time (minutes after midnight)
             int closeMin = MinuteOfDay(ny);
+            lastCloseMin = closeMin;
             NewDayCheck(ny.AddMinutes(-BarMinutes()).Date);
 
             UpdateSwings();
@@ -308,9 +313,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 StartSide(buy, Low[0]);
             }
 
-            Step(sell, startMin);
-            Step(buy, startMin);
-            ManageOrders(startMin);
+            Step(sell, startMin, closeMin);
+            Step(buy, startMin, closeMin);
+            ManageOrders(closeMin);
 
             if (closeMin >= Hm(FlattenTime) && closeMin < Hm(FlattenTime) + 60 && Position.MarketPosition != MarketPosition.Flat)
             {
@@ -341,6 +346,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 s.ExtBar = -1;
                 s.MssBar = -1;
                 s.TradeNo = 0;
+                s.ReadyBar = -1;
                 s.PricedBar = -1;
                 s.FillPending = false;
                 s.ClosePending = false;
@@ -361,12 +367,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             Note(s.Name + ": range started, sweep extreme " + ext);
         }
 
-        private void Step(Side s, int startMin)
+        private void Step(Side s, int startMin, int closeMin)
         {
             if (s.State == WR)
             {
                 // after a trade: start again only from a new range high (sell) / low (buy)
-                if (startMin >= Hm(EntryEnd))
+                if (closeMin >= Hm(EntryEnd))
                 {
                     Finish(s, "entry window over");
                     return;
@@ -383,7 +389,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (s.State == WS || s.State == IT || s.State == DN)
                 return;
 
-            if (startMin >= Hm(EntryEnd) && s.State <= RD)
+            // orders work from 10:10:00 to 11:00:00: at 11:00 an unfilled order is cancelled
+            if (closeMin >= Hm(EntryEnd) && s.State <= RD)
             {
                 CancelSide(s, "entry window over");
                 RemoveDrawings(s, false);
@@ -448,6 +455,17 @@ namespace NinjaTrader.NinjaScript.Strategies
                     ClearModel(s.M);
                     s.State = SZ;
                 }
+                else if (closeMin <= Hm(EntryStart) && CurrentBar > s.ReadyBar
+                         && (s.Dir < 0 ? High[0] >= s.Entry : Low[0] <= s.Entry))
+                {
+                    // no entry before 10:10: price came back to the entry before the orders start,
+                    // so this entry is not taken late; wait for a new entry model
+                    Note(s.Name + ": entry " + Px(s.Entry) + " reached before " + HhmmText(EntryStart)
+                         + " - not taken, waiting for a new entry model");
+                    RemoveDrawings(s, false);
+                    ClearModel(s.M);
+                    s.State = SZ;
+                }
             }
         }
 
@@ -474,17 +492,19 @@ namespace NinjaTrader.NinjaScript.Strategies
             s.CisdRun = m.ModelCisdRun;
             s.CisdBar = m.ModelCisdBar;
             s.CisdLevel = m.ModelCisdLevel;
-            s.PricedBar = CurrentBar;
+            s.ReadyBar = CurrentBar;
+            s.PricedBar = -1;
             s.State = RD;
             Note(string.Format("{0}: {1} [{2}-{3}] -> entry {4} stop {5} target {6}", s.Name, s.Model, m.ZoneBottom, m.ZoneTop,
                                s.Entry, s.Stop, s.Target));
             return true;
         }
 
-        /// <summary>Send ready orders inside the entry window; one direction at a time.</summary>
-        private void ManageOrders(int startMin)
+        /// <summary>Send ready orders inside the entry window; one direction at a time. Orders go in at the close
+        /// of a candle that ends at 10:10 or later (so none can fill before 10:10) and before 11:00.</summary>
+        private void ManageOrders(int closeMin)
         {
-            bool inWindow = startMin >= Hm(EntryStart) && startMin < Hm(EntryEnd);
+            bool inWindow = closeMin >= Hm(EntryStart) && closeMin < Hm(EntryEnd);
             if (!inWindow || working != null || Position.MarketPosition != MarketPosition.Flat || tradesToday >= MaxTradesPerDay)
                 return;
             foreach (Side s in new[] { sell, buy })
@@ -513,6 +533,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     else EnterShortLimit(0, true, Contracts, s.Entry, signal);
                 }
                 working = s;
+                s.PricedBar = CurrentBar;
                 Note(string.Format("{0}: {1} {2} x{3} @ {4} ({5}) stop {6} target {7}", s.Name, s.Dir > 0 ? "BUY" : "SELL",
                                    marketable ? "market" : "limit", Contracts, s.Entry, s.Model, s.Stop, s.Target));
                 return;
@@ -719,12 +740,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
 
             // order window and flatten time
-            if (startMin == Hm(EntryStart))
+            if (closeMin == Hm(EntryStart))
             {
                 Draw.VerticalLine(this, "tfsC_" + dayKey + "_w0", 0, Brushes.LimeGreen, DashStyleHelper.Dash, 1);
                 DrawLabel("tfsC_" + dayKey + "_w0T", "Orders from " + HhmmText(EntryStart), 0, cHi, 3, Brushes.LimeGreen);
             }
-            if (startMin == Hm(EntryEnd))
+            if (closeMin == Hm(EntryEnd))
             {
                 Draw.VerticalLine(this, "tfsC_" + dayKey + "_w1", 0, Brushes.LimeGreen, DashStyleHelper.Dash, 1);
                 DrawLabel("tfsC_" + dayKey + "_w1T", "No new orders", 0, cHi, 3, Brushes.LimeGreen);
@@ -858,7 +879,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 case WS: return "waiting for " + HhmmText(RangeStart);
                 case WM: return "sweep " + Px(s.Ext) + ", waiting for the MSS";
                 case SZ: return "MSS done, waiting for an entry model";
-                case RD: return (s.Dir > 0 ? "buy " : "sell ") + Px(s.Entry) + "  stop " + Px(s.Stop) + "  target " + Px(s.Target);
+                case RD: return (working == s ? "order working: " : s.PricedBar < 0 && lastCloseMin < Hm(EntryStart)
+                                    ? "ready, order at " + HhmmText(EntryStart) + ": " : "ready: ")
+                                + (s.Dir > 0 ? "buy " : "sell ") + Px(s.Entry) + "  stop " + Px(s.Stop) + "  target " + Px(s.Target);
                 case IT: return "in the trade";
                 case WR: return "waiting for a new range " + (s.Dir < 0 ? "high" : "low");
                 default: return "done";

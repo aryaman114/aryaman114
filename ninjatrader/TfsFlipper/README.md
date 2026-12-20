@@ -11,7 +11,7 @@ Everything else from the earlier versions (order flow, sweep window, dealing ran
 | 1. Range | Built live from **10:00 to 12:00**. The first range candle starts both sides. The **sell** side follows every new range **high**, the **buy** side every new range **low**: that high / low is the **sweep extreme**. |
 | 2. MSS | A 1-minute candle **closes** through the last swing that formed before the sweep extreme: below a swing low for a sell, above a swing high for a buy. A swing is a candle whose high (low) is beyond the 2 candles before it (strictly) and the 2 after it (or equal). If price makes a new extreme, the setup goes back to this step. |
 | 3. Entry model | After the sweep extreme, one of the two TFS entry models confirms in the same direction:<br>**Inversion + CISD:** an opposite FVG is closed through (it becomes an IFVG) and a CISD prints within 3 bars.<br>**CISD + Breaker:** a CISD prints, then within 3 bars a candle closes through the breaker (the continuous opposite-close candles right before the run the CISD flipped). |
-| 4. Order | A **limit order at the edge of the IFVG / breaker** (the edge price reaches first on the retest), sent only **10:10–11:00**. If no entry model appears within 20 bars of the MSS, that side is done for the day. |
+| 4. Order | A **limit order at the edge of the IFVG / breaker** (the edge price reaches first on the retest). Orders work only from **10:10:00 to 11:00:00**: they go in at the close of the candle that ends at 10:10 or later, so **nothing can fill before 10:10**. **No entry before 10:10:** if price comes back to the entry price before 10:10, that entry is **not taken late**; the strategy waits for a new entry model. If no entry model appears within 20 bars of the MSS, that side is done for the day. |
 | 5. Stop | Set by the situation: if the **sweep low** (buy) / **sweep high** (sell) is **within 100 points** of the entry, the stop goes **there**; otherwise the stop is **100 points** from the entry. |
 | 6. Target | **100 points**. |
 | 7. Exit | Stop or target, or **flat at 11:59**. |
@@ -46,9 +46,9 @@ With **Show drawings** on, the strategy draws each step as it happens:
 | **Red line** *Stop price* | Stop loss |
 | **Green line** *Target price* | Target |
 | Red ▼ / green ▲ arrow | The fill |
-| Status note, top left | Each side's step, trades today (n / 2) and the last event |
+| Status note, top left | Each side's step (a setup that is ready before 10:10 shows *ready, order at 10:10*), trades today (n / 2) and the last event |
 
-Entry, stop and target are **solid 1-pixel lines** from the candle the order was set to the exit, with the **price written on the line** in the line's colour (no box). When the trade closes, the line that was hit says **hit** (*Target 20592.25  hit*, *Stop 20722.50  hit*); a trade closed at 11:59 shows *flat at price* on the entry line. **All lines are 1 pixel wide.** The status note is plain text with **no background**. The other labels sit in a box of their own colour, no border, 30% opacity. Attempts that never became a trade are removed from the chart; each trade's drawings stay.
+Entry, stop and target are **solid 1-pixel lines** from the candle the order was sent (10:10 or later) to the exit, with the **price written on the line** in the line's colour (no box). When the trade closes, the line that was hit says **hit** (*Target 20592.25  hit*, *Stop 20722.50  hit*); a trade closed at 11:59 shows *flat at price* on the entry line. **All lines are 1 pixel wide.** The status note is plain text with **no background**. The other labels sit in a box of their own colour, no border, 30% opacity. Attempts that never became a trade are removed from the chart; each trade's drawings stay.
 
 ![Chart drawings](chart-drawings.png)
 
@@ -94,6 +94,6 @@ With **Print events** on, the NinjaScript Output window shows each step: range s
 
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MNQ 1-minute data** (15 runs of 7 weeks, including setting variants) with no errors and no rule breaks: orders only sent 10:10–11:00, an MSS before every order, at most 2 trades a day, stops no more than 100 points away, 100-point targets, flat by 11:59. The chart image above is drawn from the strategy's own drawing calls in that test run, so the layout is close to NinjaTrader's but not a NinjaTrader screenshot. Made-up prices say nothing about whether it makes money. If NinjaTrader reports a compile error, send the message.
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MNQ 1-minute data** (15 runs of 7 weeks, including setting variants) with no errors and no rule breaks: orders only working 10:10–11:00, no fill before 10:10, no entry whose price was reached before 10:10, an MSS before every order, at most 2 trades a day, stops no more than 100 points away, 100-point targets, flat by 11:59. The chart image above is drawn from the strategy's own drawing calls in that test run, so the layout is close to NinjaTrader's but not a NinjaTrader screenshot. Made-up prices say nothing about whether it makes money. If NinjaTrader reports a compile error, send the message.
 
 *Trading futures carries substantial risk. This code is a tool for testing, not financial advice.*
