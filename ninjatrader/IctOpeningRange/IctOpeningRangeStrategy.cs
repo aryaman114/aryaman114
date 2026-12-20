@@ -89,7 +89,8 @@ namespace NinjaTrader.NinjaScript.Strategies
     public enum IctOrNoteStyle
     {
         Compact,    // short: emoji, range, what (no price), e.g. "AM high", "AM -1.0", "AM +415"
-        Detailed    // long: with prices, e.g. "AM high swept 21025.00", "AM sell target 20965.00 +415.00 $"
+        Detailed,   // long: with prices, e.g. "AM high swept 21025.00", "AM sell target 20965.00 +415.00 $"
+        EmojiOnly   // just the emoji, no text
     }
 
     public enum IctOrEntry
@@ -380,7 +381,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 NotesUntilEndOfDay = true;
                 NoteDisplay = IctOrNoteDisplay.AtPriceLevel;
                 NoteLineBars = 6;
-                NoteStyle = IctOrNoteStyle.Compact;
+                NoteStyle = IctOrNoteStyle.EmojiOnly;
                 NoteSweeps = true;
                 NoteHighColor = Brushes.Orange;
                 NoteLowColor = Brushes.DodgerBlue;
@@ -1211,9 +1212,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             Draw.Line(this, tag, false, startAgo, y, endAgo, y, colour, style, LineWidth);
         }
 
-        /// <summary>The note's text in the chosen style: compact (no space after the emoji, no price) or detailed.</summary>
+        /// <summary>The note's text in the chosen style: emoji only, compact (no space after the emoji, no price) or detailed.</summary>
         private string NoteText(string emoji, string compact, string detailed)
         {
+            if (NoteStyle == IctOrNoteStyle.EmojiOnly)
+                return emoji;
             return NoteStyle == IctOrNoteStyle.Compact ? emoji + compact : emoji + " " + detailed;
         }
 
@@ -2332,7 +2335,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Note level line (candles each side, 0 = none)", Description = "Dotted line at the note's price, in the note's colour.", Order = 4, GroupName = "14. Chart: notes")]
         public int NoteLineBars { get; set; }
 
-        [Display(Name = "Note style", Description = "Compact: small, no prices (AM high, AM -1.0, AM +415). Detailed: with prices.", Order = 5, GroupName = "14. Chart: notes")]
+        [Display(Name = "Note style", Description = "Emoji only: just the emoji. Compact: emoji + range + what (AM high, AM -1.0, AM +415). Detailed: with prices.", Order = 5, GroupName = "14. Chart: notes")]
         public IctOrNoteStyle NoteStyle { get; set; }
 
         [Display(Name = "Note: range high / low swept", Order = 6, GroupName = "14. Chart: notes")]

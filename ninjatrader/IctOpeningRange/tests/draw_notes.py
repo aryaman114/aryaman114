@@ -88,12 +88,12 @@ def main(src, out):
         body.append(note_div(X(d["b1"]), cy, d["text"], COLOURS.get(d["brush"], "#888")))
 
     legend = [
-        ("\U0001F53AAM high", "Orange", "AM range high swept"),
-        ("\U0001F53BLOR low", "DodgerBlue", "London range low swept"),
-        ("\U0001F3AFNYKZ +1.0", "Gold", "NY kill zone +1.0 SD reached"),
-        ("\u2705AM +415", "LimeGreen", "AM trade won (+$415)"),
-        ("\u274CPM -198", "Red", "PM trade lost (-$198)"),
-        ("\u23F9ASIA +42", "LimeGreen", "Asia trade closed at flatten"),
+        ("\U0001F53A", "Orange", "a range high swept"),
+        ("\U0001F53B", "DodgerBlue", "a range low swept"),
+        ("\U0001F3AF", "Gold", "an SD projection reached"),
+        ("\u2705", "LimeGreen", "trade won"),
+        ("\u274C", "Red", "trade lost"),
+        ("\u23F9", "LimeGreen", "trade closed at the flatten time"),
     ]
     rows = "".join('<div class="row"><span class="nb" style="background:%s">%s</span><span class="what">%s</span></div>'
                    % (rgba(COLOURS[c]), html.escape(t), html.escape(w)) for t, c, w in legend)
@@ -112,14 +112,14 @@ h2{font-size:15px;margin:0 0 4px 0;font-weight:600}
 .what{font-size:12px;color:#9a9a9a;margin-left:10px;text-align:right}
 .title{font-size:13px;color:#cfcfcf;padding:0 16px;margin-top:12px}
 </style></head><body>
-<div class="title">IctOpeningRangeStrategy - compact note boxes (scripted MNQ day, made-up prices, New York time)</div>
+<div class="title">IctOpeningRangeStrategy - emoji-only note boxes (scripted MNQ day, made-up prices, New York time)</div>
 <div class="wrap">
 <div class="chart"><svg width="%d" height="%d">%s</svg>%s</div>
 <div class="panel"><h2>Note boxes</h2>
-<p class="sub">Each note box sits <b>on the price</b> that was taken or reached (the range high / low, the SD level,
-the exit price), over the candle where it happened, with a short dotted line at that level.
-Compact (the default): emoji + range + what, no prices, light box (25%% opacity, no border).
-"Detailed" adds the prices; "At the candle" puts the boxes above / below the candle instead (settings group 14).</p>%s</div>
+<p class="sub">Emoji only (the default): no text. Each box sits <b>on the price</b> that was taken or reached
+(the range high / low, the SD level, the exit price) over the candle where it happened, with a short dotted line
+at that level in the note's colour. Light box (25%% opacity, no border). Compact / Detailed add the range name and
+prices; everything is adjustable in settings group 14.</p>%s</div>
 </div></body></html>""" % (FONT, W, H, W, H, "".join(svg), "".join(body), rows)
     open(out, "w", encoding="utf-8").write(page)
 
