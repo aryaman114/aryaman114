@@ -217,8 +217,8 @@ public static class TestRunner
         Trade t = s.SystemPerformance.AllTrades[0];
         Expect(Near(t.ProfitCurrency - t.Commission, 415), "P&L +415 $, got " + (t.ProfitCurrency - t.Commission));
         Expect(sub.Count == 1, "no second trade after the win, got " + sub.Count + " orders");
-        Expect(s.Drawings.ContainsKey("ictOR_20260302_S0_fvg") && s.Drawings.ContainsKey("ictOR_20260302_S0_mss")
-               && s.Drawings.ContainsKey("ictOR_20260302_S0_en"), "trade drawings kept (FVG, MSS, entry)");
+        Expect(s.Drawings.ContainsKey("ictOR_20260302_AM_S0_fvg") && s.Drawings.ContainsKey("ictOR_20260302_AM_S0_mss")
+               && s.Drawings.ContainsKey("ictOR_20260302_AM_S0_en"), "trade drawings kept (FVG, MSS, entry)");
     }
 
     static bool Near(double a, double b) { return Math.Abs(a - b) < 1e-6; }
@@ -230,25 +230,37 @@ public static class TestRunner
     }
 
     // ------------------------------------------------------------------ rule checks on random data
-    class Times { public int OrS, OrE, EnS, EnE, Flat; }
+    // ------------------------------------------------------------------ rule checks on random data
+    class Times { public string Code; public bool On; public IctOrDirection Dir; public int OrS, OrE, EnS, EnE, Flat; }
 
-    static Times TimesFor(IctOrSession s, string sym)
+    static int Min(int hhmm) { return (hhmm / 100) * 60 + hhmm % 100; }
+
+    /// <summary>Each range as the strategy should see it, from its settings (minutes after midnight).</summary>
+    static Dictionary<string, Times> RangesOf(IctOpeningRangeStrategy s, string sym)
     {
-        if (s == IctOrSession.Auto) s = sym == "MGC" ? IctOrSession.NyKillZone : IctOrSession.AmSession;
-        Times t = new Times();
-        switch (s)
+        bool gold = sym == "MGC";
+        Dictionary<string, Times> m = new Dictionary<string, Times>();
+        Action<string, IctOrSwitch, bool, IctOrDirection, int, int, int, int, int> add = (code, sw, auto, dir, a, b, c, d, e) =>
         {
-            case IctOrSession.London: t.OrS = 90; t.OrE = 120; t.EnS = 120; t.EnE = 240; t.Flat = 300; break;
-            case IctOrSession.NyKillZone: t.OrS = 420; t.OrE = 450; t.EnS = 450; t.EnE = 570; t.Flat = 630; break;
-            case IctOrSession.PmSession: t.OrS = 810; t.OrE = 840; t.EnS = 840; t.EnE = 910; t.Flat = 950; break;
-            default: t.OrS = 570; t.OrE = 600; t.EnS = 600; t.EnE = 660; t.Flat = 720; break;
-        }
-        return t;
+            Times t = new Times();
+            t.Code = code; t.On = sw == IctOrSwitch.On || (sw == IctOrSwitch.Auto && auto); t.Dir = dir;
+            t.OrS = Min(a); t.OrE = Min(b); t.EnS = Min(c); t.EnE = Min(d); t.Flat = Min(e);
+            m[code] = t;
+        };
+        add("MOR", s.MidnightRange, false, s.MidnightDirection, s.MidnightRangeStart, s.MidnightRangeEnd, s.MidnightOrdersFrom, s.MidnightOrdersUntil, s.MidnightFlatten);
+        add("LOR", s.LondonRange, false, s.LondonDirection, s.LondonRangeStart, s.LondonRangeEnd, s.LondonOrdersFrom, s.LondonOrdersUntil, s.LondonFlatten);
+        add("NYKZ", s.KillZoneRange, gold, s.KillZoneDirection, s.KillZoneRangeStart, s.KillZoneRangeEnd, s.KillZoneOrdersFrom, s.KillZoneOrdersUntil, s.KillZoneFlatten);
+        add("AM", s.AmRange, !gold, s.AmDirection, s.AmRangeStart, s.AmRangeEnd, s.AmOrdersFrom, s.AmOrdersUntil, s.AmFlatten);
+        add("PM", s.PmRange, false, s.PmDirection, s.PmRangeStart, s.PmRangeEnd, s.PmOrdersFrom, s.PmOrdersUntil, s.PmFlatten);
+        return m;
     }
 
     static int Tod(DateTime t) { return t.Hour * 60 + t.Minute; }
 
-    class Totals { public int Trades, Wins; public double Pnl; }
+    /// <summary>Trading day of a bar close time: the day starts at 18:00 New York.</summary>
+    static DateTime TradingDay(DateTime close) { return close.AddMinutes(-1).AddHours(6).Date; }
+
+    class Totals { public int Trades, Wins; public double Pnl; public Dictionary<string, int> ByRange = new Dictionary<string, int>(); }
 
     static void RunRandom(string label, string sym, int seed, int weeks, Action<IctOpeningRangeStrategy> cfg, Totals tot)
     {
@@ -258,33 +270,37 @@ public static class TestRunner
         try { s.Run(d.T, d.O, d.H, d.L, d.C); }
         catch (Exception ex) { Fail(label + " seed " + seed + ": exception " + ex); return; }
 
-        Times tm = TimesFor(s.OpeningRange, sym);
+        Dictionary<string, Times> rg = RangesOf(s, sym);
         double tick = sym == "MGC" ? 0.1 : 0.25, pv = sym == "MGC" ? 10 : 2;
         int[] news = { 510, 600 };
         int bad0 = failures;
 
-        // fills: inside the window, after the range, not in a news blackout
-        foreach (EngineEvent f in s.Events.Where(e => e.Kind == "fill"))
+        // fills: a range that is on, the allowed direction, inside its window, after its range, not in a news blackout
+        foreach (EngineEvent f in s.Events.Where(e => e.Kind == "fill" || e.Kind == "submit"))
         {
-            int st = Tod(f.Time) - 1;
-            if (st < tm.EnS || st >= tm.EnE) Fail(label + ": fill outside the entry window at " + f.Time);
-            if (st < tm.OrE) Fail(label + ": fill before the range ended at " + f.Time);
+            string[] parts = f.Name.Split(' ');
+            Times t;
+            if (parts.Length != 3 || !rg.TryGetValue(parts[1], out t)) { Fail(label + ": unknown signal " + f.Name); continue; }
+            if (!t.On) Fail(label + ": " + f.Kind + " from a range that is off: " + f.Name + " at " + f.Time);
+            if (t.Dir == IctOrDirection.BuyOnly && !f.IsLong) Fail(label + ": sell from a buy-only range at " + f.Time);
+            if (t.Dir == IctOrDirection.SellOnly && f.IsLong) Fail(label + ": buy from a sell-only range at " + f.Time);
+            if (f.IsLong != (parts[2] == "Long")) Fail(label + ": direction does not match the signal " + f.Name);
+            // a fill happens inside the bar that starts at (close - 1); an order is sent at a close and works from that minute
+            int st = f.Kind == "fill" ? Tod(f.Time) - 1 : Tod(f.Time);
+            if (st < 0) st += 1440;
+            if (st < t.EnS || st >= t.EnE) Fail(label + ": " + f.Kind + " outside the " + t.Code + " window at " + f.Time);
+            if (st < t.OrE) Fail(label + ": " + f.Kind + " before the " + t.Code + " range ended at " + f.Time);
             foreach (int n in news)
-                if (st >= n - s.NewsBlackoutMinutes && st < n + s.NewsBlackoutMinutes) Fail(label + ": fill in the news blackout at " + f.Time);
+                if (st >= n - s.NewsBlackoutMinutes && st < n + s.NewsBlackoutMinutes) Fail(label + ": " + f.Kind + " in the news blackout at " + f.Time);
         }
 
-        // orders: geometry, reward : risk, $ risk, daily limits, trades a day, stop after a win
+        // orders: geometry, reward : risk, $ risk, daily limits, stop after a win
         Dictionary<DateTime, double> dayPnl = new Dictionary<DateTime, double>();
         Dictionary<DateTime, int> dayTrades = new Dictionary<DateTime, int>();
-        Dictionary<DateTime, bool> dayWon = new Dictionary<DateTime, bool>();
         List<Trade> trades = s.SystemPerformance.AllTrades.List;
         foreach (EngineEvent o in s.Events.Where(e => e.Kind == "submit"))
         {
-            DateTime day = o.Time.AddMinutes(-1).Date;
-            int st = Tod(o.Time);   // the order works from the next bar, which starts at this close time
-            if (st < tm.EnS || st >= tm.EnE) Fail(label + ": order sent outside the window at " + o.Time);
-            foreach (int n in news)
-                if (st >= n - s.NewsBlackoutMinutes && st < n + s.NewsBlackoutMinutes) Fail(label + ": order sent into the news blackout at " + o.Time);
+            DateTime day = TradingDay(o.Time);
             double risk = (o.Stop - o.Price) * (o.IsLong ? -1 : 1);
             double reward = (o.Target - o.Price) * (o.IsLong ? 1 : -1);
             if (risk <= 0 || reward <= 0) Fail(label + ": stop / target on the wrong side at " + o.Time);
@@ -292,21 +308,35 @@ public static class TestRunner
                 Fail(label + ": reward " + reward + " < " + s.MinRR + " x risk " + risk + " at " + o.Time);
             if (s.TargetMode == IctOrTarget.FixedRR && Math.Abs(reward - s.FixedRR * risk) > tick + 1e-6)
                 Fail(label + ": fixed target not " + s.FixedRR + "R at " + o.Time);
-            double closed = trades.Where(t => t.ExitTime.AddMinutes(-1).Date == day && t.ExitTime <= o.Time).Sum(t => t.ProfitCurrency - t.Commission);
+            double closed = trades.Where(t => TradingDay(t.ExitTime) == day && t.ExitTime <= o.Time).Sum(t => t.ProfitCurrency - t.Commission);
             double perC = (risk + s.SlippageTicks * tick) * pv + s.CommissionPerContract;
             double allowed = Math.Min(s.RiskPerTrade > 0 ? s.RiskPerTrade : double.MaxValue, s.DailyLossLimit > 0 ? s.DailyLossLimit + closed : double.MaxValue);
             if (o.Qty * perC > allowed + 1e-6) Fail(label + ": risk " + (o.Qty * perC) + " $ > allowed " + allowed + " $ at " + o.Time);
             if (o.Qty > s.MaxContracts || o.Qty < 1) Fail(label + ": contracts " + o.Qty);
             if (s.DailyLossLimit > 0 && closed <= -s.DailyLossLimit) Fail(label + ": order after the daily loss limit at " + o.Time);
-            bool wonBefore = trades.Any(t => t.ExitTime.AddMinutes(-1).Date == day && t.ExitTime <= o.Time && t.ProfitCurrency - t.Commission > 0);
+            bool wonBefore = trades.Any(t => TradingDay(t.ExitTime) == day && t.ExitTime <= o.Time && t.ProfitCurrency - t.Commission > 0);
             if (s.StopAfterWin && wonBefore) Fail(label + ": order after a winning trade at " + o.Time);
+        }
+        // exits: flat by the flatten time of the range that traded
+        List<EngineEvent> fills = s.Events.Where(e => e.Kind == "fill").ToList();
+        List<EngineEvent> exits = s.Events.Where(e => e.Kind == "exit").ToList();
+        if (fills.Count != exits.Count) Fail(label + ": " + fills.Count + " fills but " + exits.Count + " exits");
+        for (int i = 0; i < Math.Min(fills.Count, exits.Count); i++)
+        {
+            Times t = rg[fills[i].Name.Split(' ')[1]];
+            if (exits[i].Bar < fills[i].Bar) Fail(label + ": exit before fill");
+            int exitStart = Tod(exits[i].Time) - 1;
+            if (TradingDay(exits[i].Time) == TradingDay(fills[i].Time) && exitStart > t.Flat)
+                Fail(label + ": " + t.Code + " trade still open after its flatten time, exit " + exits[i].Time);
+            if (i + 1 < fills.Count && fills[i + 1].Bar < exits[i].Bar) Fail(label + ": two positions at once at " + fills[i + 1].Time);
+            string code = t.Code;
+            tot.ByRange[code] = (tot.ByRange.ContainsKey(code) ? tot.ByRange[code] : 0) + 1;
         }
         foreach (Trade t in trades)
         {
-            DateTime day = t.EntryTime.AddMinutes(-1).Date;
+            DateTime day = TradingDay(t.EntryTime);
             dayTrades[day] = (dayTrades.ContainsKey(day) ? dayTrades[day] : 0) + 1;
             dayPnl[day] = (dayPnl.ContainsKey(day) ? dayPnl[day] : 0) + t.ProfitCurrency - t.Commission;
-            if (Tod(t.ExitTime) - 1 > tm.Flat) Fail(label + ": still in a trade after the flatten time, exit " + t.ExitTime);
         }
         foreach (KeyValuePair<DateTime, int> kv in dayTrades)
             if (kv.Value > s.MaxTradesPerDay) Fail(label + ": " + kv.Value + " trades on " + kv.Key.ToString("yyyy-MM-dd"));
@@ -318,8 +348,18 @@ public static class TestRunner
         int wins = trades.Count(t => t.ProfitCurrency - t.Commission > 0);
         double pnl = trades.Sum(t => t.ProfitCurrency - t.Commission);
         tot.Trades += trades.Count; tot.Wins += wins; tot.Pnl += pnl;
-        Console.WriteLine(string.Format("  {0,-34} seed {1}: {2,3} trades, {3,3} wins, {4,9:0.00} $ {5}", label, seed, trades.Count, wins, pnl,
+        Console.WriteLine(string.Format("  {0,-36} seed {1,5}: {2,3} trades, {3,3} wins, {4,9:0.00} $ {5}", label, seed, trades.Count, wins, pnl,
                                         failures == bad0 ? "rules ok" : "RULE BREAKS"));
+    }
+
+    static void AllOn(IctOpeningRangeStrategy x)
+    {
+        x.MidnightRange = x.LondonRange = x.KillZoneRange = x.AmRange = x.PmRange = IctOrSwitch.On;
+    }
+
+    static void AllOff(IctOpeningRangeStrategy x)
+    {
+        x.MidnightRange = x.LondonRange = x.KillZoneRange = x.AmRange = x.PmRange = IctOrSwitch.Off;
     }
 
     public static int Main(string[] args)
@@ -334,16 +374,30 @@ public static class TestRunner
             variants.Add(new KeyValuePair<string, KeyValuePair<string, Action<IctOpeningRangeStrategy>>>(l, new KeyValuePair<string, Action<IctOpeningRangeStrategy>>(sym, a)));
         add("MNQ auto (AM)", "MNQ", null);
         add("MGC auto (NY kill zone)", "MGC", null);
-        add("MNQ PM session", "MNQ", x => x.OpeningRange = IctOrSession.PmSession);
-        add("MNQ London", "MNQ", x => x.OpeningRange = IctOrSession.London);
-        add("MGC AM session", "MGC", x => x.OpeningRange = IctOrSession.AmSession);
+        add("MNQ all 5 ranges", "MNQ", x => { AllOn(x); x.StopAfterWin = false; x.MaxTradesPerDay = 5; });
+        add("MGC all 5 ranges", "MGC", x => { AllOn(x); x.StopAfterWin = false; x.MaxTradesPerDay = 5; });
+        add("MNQ all 5, defaults (2 a day, stop win)", "MNQ", AllOn);
+        add("MNQ midnight only", "MNQ", x => { AllOff(x); x.MidnightRange = IctOrSwitch.On; });
+        add("MNQ London only", "MNQ", x => { AllOff(x); x.LondonRange = IctOrSwitch.On; });
+        add("MNQ NY kill zone only", "MNQ", x => { AllOff(x); x.KillZoneRange = IctOrSwitch.On; });
+        add("MNQ PM only", "MNQ", x => { AllOff(x); x.PmRange = IctOrSwitch.On; });
+        add("MGC AM + PM", "MGC", x => { x.KillZoneRange = IctOrSwitch.Off; x.AmRange = IctOrSwitch.On; x.PmRange = IctOrSwitch.On; });
+        add("MNQ all off", "MNQ", AllOff);
+        add("MNQ AM buy only", "MNQ", x => x.AmDirection = IctOrDirection.BuyOnly);
+        add("MNQ AM sell only", "MNQ", x => x.AmDirection = IctOrDirection.SellOnly);
+        add("MNQ all 5, mixed directions", "MNQ", x => { AllOn(x); x.StopAfterWin = false; x.MaxTradesPerDay = 4;
+            x.MidnightDirection = IctOrDirection.SellOnly; x.LondonDirection = IctOrDirection.BuyOnly; x.PmDirection = IctOrDirection.SellOnly; });
+        add("MNQ AM changed: 9:30-9:45, 9:45-10:30", "MNQ", x => { x.AmRangeEnd = 945; x.AmOrdersFrom = 945; x.AmOrdersUntil = 1030; x.AmFlatten = 1100; });
+        add("MGC kill zone changed: 8:00-8:30", "MGC", x => { x.KillZoneRangeStart = 800; x.KillZoneRangeEnd = 830; x.KillZoneOrdersFrom = 830;
+            x.KillZoneOrdersUntil = 1000; x.KillZoneFlatten = 1100; });
+        add("MNQ London changed: orders 3:00-4:30", "MNQ", x => { AllOff(x); x.LondonRange = IctOrSwitch.On; x.LondonOrdersFrom = 300;
+            x.LondonOrdersUntil = 430; x.LondonFlatten = 530; });
         add("MNQ FVG midpoint entry", "MNQ", x => x.EntryAt = IctOrEntry.FvgMidpoint);
         add("MNQ fixed 2R target", "MNQ", x => x.TargetMode = IctOrTarget.FixedRR);
         add("MNQ midnight-open bias", "MNQ", x => x.Bias = IctOrBias.MidnightOpen);
         add("MNQ breakeven at 1R", "MNQ", x => x.BreakevenAtR = 1);
         add("MNQ 1 fixed contract", "MNQ", x => x.RiskPerTrade = 0);
         add("MNQ keep trading after a win", "MNQ", x => x.StopAfterWin = false);
-        add("MGC keep trading, 3 trades", "MGC", x => { x.StopAfterWin = false; x.MaxTradesPerDay = 3; });
         add("MNQ min RR 1.5", "MNQ", x => x.MinRR = 1.5);
 
         foreach (var v in variants)
@@ -351,6 +405,9 @@ public static class TestRunner
             Totals tot = new Totals();
             for (int seed = 1; seed <= 3; seed++)
                 RunRandom(v.Key, v.Value.Key, seed * 7919 + v.Key.Length, 8, v.Value.Value, tot);
+            if (v.Key == "MNQ all off" && tot.Trades != 0) Fail("all ranges off but " + tot.Trades + " trades");
+            if (tot.ByRange.Count > 1 || v.Key.Contains("all 5"))
+                Console.WriteLine("    trades by range: " + string.Join(", ", tot.ByRange.Select(kv => kv.Key + " " + kv.Value).ToArray()));
         }
 
         Console.WriteLine();

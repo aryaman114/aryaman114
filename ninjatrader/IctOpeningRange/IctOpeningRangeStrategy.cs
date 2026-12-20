@@ -1,32 +1,44 @@
 // =====================================================================================
 //  IctOpeningRangeStrategy  -  NinjaTrader 8 strategy (MNQ / MGC, buys and sells)
 //
-//  The ICT opening range model, made mechanical. All times New York.
+//  The ICT opening range model, made mechanical, for all five opening ranges (New York time):
 //
-//    1. Range    : a 30-minute opening range. Auto picks the AM range (9:30-10:00) for MNQ / NQ
-//                  and the New York kill zone range (7:00-7:30) for MGC / GC. London (1:30-2:00),
-//                  PM (13:30-14:00) or custom times can be chosen. It marks the opening price,
-//                  high, low, midpoint (CE), quadrants and standard deviation projections.
+//      Midnight      00:00-00:30   orders 03:00-05:00   flat 06:00
+//      London        01:30-02:00   orders 02:00-04:00   flat 05:00
+//      NY kill zone  07:00-07:30   orders 07:30-09:30   flat 10:30
+//      AM session    09:30-10:00   orders 10:00-11:00   flat 12:00
+//      PM session    13:30-14:00   orders 14:00-15:10   flat 15:50
+//
+//  Each range can be switched Auto / On / Off, its times changed, and its direction set to
+//  both, buy only or sell only. Auto turns on the AM range for MNQ / NQ and the NY kill zone
+//  range for MGC / GC. Every range works on its own; risk rules and the one-position-at-a-time
+//  rule are shared by all of them.
+//
+//    1. Range    : marks the opening price, high, low, midpoint (CE), quadrants and standard
+//                  deviation projections.
 //    2. Raid     : price takes liquidity first. During the range: the high / low of the hour
 //                  before the range. After the range: the range high / low (false breakout).
 //                  Taking a HIGH sets up a SELL, taking a LOW sets up a BUY.
 //    3. MSS      : a candle closes through the last swing that formed before the raid extreme.
 //    4. FVG      : a fair value gap in the trade direction, made by a displacement candle
 //                  (body >= 1.5 x the average body), after the raid extreme.
-//    5. Order    : limit at the FVG edge (or its midpoint), only inside the entry window and
-//                  never in the news blackout. Stop beyond the raid extreme (+ buffer).
+//    5. Order    : limit at the FVG edge (or its midpoint), only inside that range's order
+//                  window and never in the news blackout. Stop beyond the raid extreme (+ buffer).
 //    6. Target   : the first standard deviation projection of the range (range low / high,
 //                  then 0.5, 1, 1.5, 2, 2.5 SD) that pays at least the minimum reward : risk.
 //    7. Risk     : contracts sized from the $ risk per trade, never more than the $ left before
 //                  the daily loss limit; max trades a day; stop for the day after a win;
-//                  flat at the flatten time.
+//                  flat at the range's flatten time. One position at a time.
 //
 //  Invalidations (cancel / reset): a new extreme beyond the raid, the FVG closed through, the
 //  target reached before the fill, no MSS or no displacement FVG in time, range too small or
 //  too large, against the midnight open (if that filter is on), news dates.
 //
-//  Run it on a 1-minute chart. Bar times are converted to New York time, so the PC time zone
-//  does not matter.
+//  The trading day starts at 18:00 New York (the CME open), so the daily P&L, the trade count
+//  and the daily loss limit reset there, as at most prop firms.
+//
+//  Run it on a 1-minute chart with 24-hour (ETH) trading hours. Bar times are converted to
+//  New York time, so the PC time zone does not matter.
 // =====================================================================================
 
 #region Using declarations
@@ -49,14 +61,18 @@ using NinjaTrader.NinjaScript.Indicators;
 
 namespace NinjaTrader.NinjaScript.Strategies
 {
-    public enum IctOrSession
+    public enum IctOrSwitch
     {
-        Auto,         // MNQ / NQ -> AM session, MGC / GC -> NY kill zone
-        London,       // 01:30-02:00
-        NyKillZone,   // 07:00-07:30
-        AmSession,    // 09:30-10:00
-        PmSession,    // 13:30-14:00
-        Custom        // the custom times below
+        Auto,   // AM for MNQ / NQ (and other markets), NY kill zone for MGC / GC
+        On,
+        Off
+    }
+
+    public enum IctOrDirection
+    {
+        Both,
+        BuyOnly,
+        SellOnly
     }
 
     public enum IctOrEntry
@@ -81,8 +97,6 @@ namespace NinjaTrader.NinjaScript.Strategies
     {
         #region Private types and fields
 
-        private const string LongSignal = "ICT OR Long";
-        private const string ShortSignal = "ICT OR Short";
         private const string FlatName = "ICT OR flatten";
 
         // side states
@@ -110,10 +124,40 @@ namespace NinjaTrader.NinjaScript.Strategies
             public double Price;
         }
 
+        /// <summary>One opening range and its two sides, with today's levels.</summary>
+        private class OrRange
+        {
+            public string Code, Name;
+            public bool On;
+            public IctOrDirection Direction;
+            public int OrS, OrE, EnS, EnE, Flat;    // minutes after 18:00 (the start of the trading day)
+            public double MinRange, MaxRange;
+            public Side Sell, Buy;
+            // today
+            public double PreHi, PreLo;
+            public int PreStartBar;
+            public double Open, Hi, Lo;
+            public int StartBar;
+            public bool Done, Ok;
+            public double DayHi, DayLo;            // since the range started
+            public Fvg FirstPfvg;
+
+            public void NewDay()
+            {
+                PreHi = double.MinValue; PreLo = double.MaxValue; PreStartBar = -1;
+                Hi = double.MinValue; Lo = double.MaxValue; StartBar = -1; Open = 0;
+                DayHi = double.MinValue; DayLo = double.MaxValue;
+                Done = false; Ok = false;
+                FirstPfvg = null;
+            }
+        }
+
         private class Side
         {
+            public OrRange R;
             public int Dir;              // -1 sell (raids highs), +1 buy (raids lows)
-            public string Name;
+            public string Name;          // "AM session sell"
+            public string Signal;        // entry signal name, e.g. "ICT AM Short"
             public int State = DN;
             public double Ext;           // raid extreme
             public int ExtBar = -1;
@@ -139,29 +183,22 @@ namespace NinjaTrader.NinjaScript.Strategies
         private readonly List<Fvg> fvgs = new List<Fvg>();
         private readonly List<Swing> swingHighs = new List<Swing>();
         private readonly List<Swing> swingLows = new List<Swing>();
-        private Side sell, buy;
+        private readonly List<OrRange> ranges = new List<OrRange>();
+        private readonly List<Side> sides = new List<Side>();
+        private readonly Dictionary<string, Side> bySignal = new Dictionary<string, Side>();
         private Side working;          // side whose entry order is working or filled
         private Order entryOrder;
 
-        // session times (minutes after midnight NY), resolved in DataLoaded
-        private int orS, orE, enS, enE, flatM;
-        private string sessionName;
-        private double minRange, maxRange, stopBuffer, minStop;
-        private HashSet<DateTime> noTradeDates = new HashSet<DateTime>();
-        private List<int> newsTimes = new List<int>();
+        private double stopBuffer, minStop;
+        private readonly HashSet<DateTime> noTradeDates = new HashSet<DateTime>();
+        private readonly List<int> newsTimes = new List<int>();
 
-        // the day
+        // the trading day
         private DateTime curDate = DateTime.MinValue;
         private string dayKey = "";
         private double midnightOpen;
-        private double preHi, preLo;
-        private int preStartBar;
-        private double orOpen, orHi, orLo;
-        private int orStartBar;
-        private bool rangeDone, rangeOk;
-        private double dayHi, dayLo;
-        private Fvg firstPfvg;
-        private int tradesToday, winsToday;
+        private int midnightBar;
+        private int tradesToday;
         private double dayPnl;
         private int seenTrades;
         private bool stoppedForDay;
@@ -181,8 +218,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "ICT opening range: raid of liquidity, MSS, displacement FVG entry, standard deviation targets. "
-                            + "Buys and sells. Prop-firm risk rules (risk per trade, daily loss limit, stop after a win).";
+                Description = "ICT opening ranges (Midnight, London, NY kill zone, AM, PM), each on / off with its own times: "
+                            + "raid of liquidity, MSS, displacement FVG entry, standard deviation targets. Buys and sells. "
+                            + "Prop-firm risk rules (risk per trade, daily loss limit, stop after a win).";
                 Name = "IctOpeningRangeStrategy";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -201,19 +239,25 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BarsRequiredToTrade = 30;
                 IsInstantiatedOnEachOptimizationIteration = true;
 
-                // 1. Session
-                OpeningRange = IctOrSession.Auto;
-                CustomRangeStart = 930;
-                CustomRangeEnd = 1000;
-                CustomEntryStart = 1000;
-                CustomEntryEnd = 1100;
-                CustomFlatten = 1200;
+                // the five opening ranges
+                MidnightRange = IctOrSwitch.Auto; MidnightDirection = IctOrDirection.Both;
+                MidnightRangeStart = 0; MidnightRangeEnd = 30; MidnightOrdersFrom = 300; MidnightOrdersUntil = 500; MidnightFlatten = 600;
+                LondonRange = IctOrSwitch.Auto; LondonDirection = IctOrDirection.Both;
+                LondonRangeStart = 130; LondonRangeEnd = 200; LondonOrdersFrom = 200; LondonOrdersUntil = 400; LondonFlatten = 500;
+                KillZoneRange = IctOrSwitch.Auto; KillZoneDirection = IctOrDirection.Both;
+                KillZoneRangeStart = 700; KillZoneRangeEnd = 730; KillZoneOrdersFrom = 730; KillZoneOrdersUntil = 930; KillZoneFlatten = 1030;
+                AmRange = IctOrSwitch.Auto; AmDirection = IctOrDirection.Both;
+                AmRangeStart = 930; AmRangeEnd = 1000; AmOrdersFrom = 1000; AmOrdersUntil = 1100; AmFlatten = 1200;
+                PmRange = IctOrSwitch.Auto; PmDirection = IctOrDirection.Both;
+                PmRangeStart = 1330; PmRangeEnd = 1400; PmOrdersFrom = 1400; PmOrdersUntil = 1510; PmFlatten = 1550;
+
+                // all ranges
                 LiquidityLookbackMinutes = 60;
                 NewsTimes = "0830,1000";
                 NewsBlackoutMinutes = 2;
                 NoTradeDates = "";
 
-                // 2. Setup
+                // setup
                 MinRangePoints = 0;
                 MaxRangePoints = 0;
                 SwingStrength = 2;
@@ -226,7 +270,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EntryAt = IctOrEntry.FvgEdge;
                 Bias = IctOrBias.Off;
 
-                // 3. Exits
+                // exits
                 StopBufferPoints = 0;
                 MinStopPoints = 0;
                 TargetMode = IctOrTarget.StandardDeviation;
@@ -235,7 +279,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 FixedRR = 2.0;
                 BreakevenAtR = 0;
 
-                // 4. Risk (prop firm)
+                // risk (prop firm)
                 RiskPerTrade = 200;
                 FixedContracts = 1;
                 MaxContracts = 10;
@@ -246,7 +290,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 CommissionPerContract = 1.0;
                 SlippageTicks = 1;
 
-                // 5. Display
+                // display
                 PrintEvents = true;
                 ShowDrawings = true;
                 ShowProjections = true;
@@ -265,10 +309,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 catch (Exception) { nyTz = Core.Globals.GeneralOptions.TimeZoneInfo; }
                 labelFont = new SimpleFont("Arial", LabelTextSize);
                 statusFont = new SimpleFont("Arial", StatusTextSize);
-                sell = new Side(); sell.Dir = -1; sell.Name = "Sell";
-                buy = new Side(); buy.Dir = 1; buy.Name = "Buy";
-                ResolveSession();
                 ResolveInstrument();
+                BuildRanges();
                 ParseLists();
             }
         }
@@ -280,98 +322,113 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             DateTime ny = ToNy(Time[0]);
             DateTime barStart = ny.AddMinutes(-BarMinutes());
-            int startMin = MinuteOfDay(barStart);
-            int closeMin = MinuteOfDay(ny);
-            lastCloseMin = closeMin;
-            NewDayCheck(barStart.Date, startMin);
+            int sm = SessionMinute(barStart);     // bar start, minutes after 18:00
+            int cm = sm + BarMinutes();           // bar close
+            lastCloseMin = cm;
+            NewDayCheck(barStart.AddHours(6).Date);
 
             SyncTrades();
             UpdateSwings();
             UpdateFvgs();
 
-            // liquidity before the range
-            if (startMin >= orS - LiquidityLookbackMinutes && startMin < orS)
+            if (double.IsNaN(midnightOpen) && barStart.Hour == 0)
             {
-                if (preStartBar < 0) preStartBar = CurrentBar;
-                preHi = Math.Max(preHi, High[0]);
-                preLo = Math.Min(preLo, Low[0]);
+                midnightOpen = Open[0];
+                midnightBar = CurrentBar;
             }
 
-            // the opening range
-            if (startMin >= orS && startMin < orE)
-            {
-                if (orStartBar < 0)
-                {
-                    orStartBar = CurrentBar;
-                    orOpen = Open[0];
-                    if (!stoppedForDay)
-                    {
-                        Start(sell);
-                        Start(buy);
-                    }
-                    Note("range started, open " + Px(orOpen) + (preHi > double.MinValue
-                         ? "; liquidity above " + Px(preHi) + ", below " + Px(preLo) : ""));
-                }
-                orHi = Math.Max(orHi, High[0]);
-                orLo = Math.Min(orLo, Low[0]);
-            }
-            if (orStartBar >= 0 && startMin >= orS)
-            {
-                dayHi = Math.Max(dayHi, High[0]);
-                dayLo = Math.Min(dayLo, Low[0]);
-            }
-            if (!rangeDone && orStartBar >= 0 && closeMin >= orE)
-            {
-                rangeDone = true;
-                double size = orHi - orLo;
-                rangeOk = size >= minRange && size <= maxRange;
-                Note(string.Format("range done: high {0} low {1} size {2}{3}", Px(orHi), Px(orLo), Px(size),
-                     rangeOk ? "" : " - outside " + Px(minRange) + "-" + Px(maxRange) + ", no trades today"));
-                if (!rangeOk)
-                {
-                    StopSide(sell, "range size");
-                    StopSide(buy, "range size");
-                }
-            }
+            foreach (OrRange r in ranges)
+                UpdateRange(r, sm, cm);
 
             if (working != null && working.State == IT && Position.MarketPosition == MarketPosition.Flat)
                 CloseTrade(working);
 
             CheckDayLimits();
-            Step(sell, startMin, closeMin);
-            Step(buy, startMin, closeMin);
-            ManageOrders(closeMin);
+            foreach (Side s in sides)
+                Step(s, cm);
+            ManageOrders(cm);
             Breakeven();
 
-            if (closeMin >= flatM && closeMin < flatM + 60 && Position.MarketPosition != MarketPosition.Flat)
+            if (working != null && Position.MarketPosition != MarketPosition.Flat && cm >= working.R.Flat)
             {
-                if (Position.MarketPosition == MarketPosition.Long) ExitLong(FlatName, LongSignal);
-                else ExitShort(FlatName, ShortSignal);
-                Note("flat at " + MinText(flatM));
+                if (Position.MarketPosition == MarketPosition.Long) ExitLong(FlatName, working.Signal);
+                else ExitShort(FlatName, working.Signal);
+                Note(working.R.Name + ": flat at " + SessText(working.R.Flat));
             }
 
             if (ShowDrawings)
-                DrawAll(startMin, closeMin);
+                DrawAll(sm, cm);
         }
 
-        #region Day, limits, sizing
+        #region Ranges and the day
 
-        private void NewDayCheck(DateTime date, int startMin)
+        private void UpdateRange(OrRange r, int sm, int cm)
+        {
+            if (!r.On)
+                return;
+            // liquidity before the range
+            if (sm >= r.OrS - LiquidityLookbackMinutes && sm < r.OrS)
+            {
+                if (r.PreStartBar < 0) r.PreStartBar = CurrentBar;
+                r.PreHi = Math.Max(r.PreHi, High[0]);
+                r.PreLo = Math.Min(r.PreLo, Low[0]);
+            }
+            // the range itself
+            if (sm >= r.OrS && sm < r.OrE)
+            {
+                if (r.StartBar < 0)
+                {
+                    r.StartBar = CurrentBar;
+                    r.Open = Open[0];
+                    if (!stoppedForDay)
+                    {
+                        if (r.Direction != IctOrDirection.BuyOnly) Start(r.Sell);
+                        if (r.Direction != IctOrDirection.SellOnly) Start(r.Buy);
+                    }
+                    Note(r.Name + ": range started, open " + Px(r.Open) + (r.PreStartBar >= 0
+                         ? "; liquidity above " + Px(r.PreHi) + ", below " + Px(r.PreLo) : ""));
+                }
+                r.Hi = Math.Max(r.Hi, High[0]);
+                r.Lo = Math.Min(r.Lo, Low[0]);
+            }
+            if (r.StartBar >= 0 && sm >= r.OrS)
+            {
+                r.DayHi = Math.Max(r.DayHi, High[0]);
+                r.DayLo = Math.Min(r.DayLo, Low[0]);
+            }
+            if (!r.Done && r.StartBar >= 0 && cm >= r.OrE)
+            {
+                r.Done = true;
+                double size = r.Hi - r.Lo;
+                r.Ok = size >= r.MinRange && size <= r.MaxRange;
+                Note(string.Format("{0}: range done, high {1} low {2} size {3}{4}", r.Name, Px(r.Hi), Px(r.Lo), Px(size),
+                     r.Ok ? "" : " - outside " + Px(r.MinRange) + "-" + Px(r.MaxRange) + ", no trades from this range today"));
+                if (!r.Ok)
+                {
+                    StopSide(r.Sell, "range size");
+                    StopSide(r.Buy, "range size");
+                }
+            }
+        }
+
+        private void NewDayCheck(DateTime date)
         {
             if (date == curDate)
                 return;
             curDate = date;
             dayKey = date.ToString("yyyyMMdd");
-            midnightOpen = startMin < 60 ? Open[0] : double.NaN;
-            preHi = double.MinValue; preLo = double.MaxValue; preStartBar = -1;
-            orHi = double.MinValue; orLo = double.MaxValue; orStartBar = -1; orOpen = 0;
-            dayHi = double.MinValue; dayLo = double.MaxValue;
-            rangeDone = false; rangeOk = false;
-            firstPfvg = null;
-            tradesToday = 0; winsToday = 0; dayPnl = 0;
-            stoppedForDay = false; stopReason = "";
-            foreach (Side s in new[] { sell, buy })
+            midnightOpen = double.NaN;
+            midnightBar = -1;
+            tradesToday = 0;
+            dayPnl = 0;
+            stoppedForDay = false;
+            stopReason = "";
+            foreach (OrRange r in ranges)
+                r.NewDay();
+            foreach (Side s in sides)
             {
+                if (s.State == IT)
+                    continue;   // a trade still open across the day change keeps its side
                 s.State = DN;
                 s.TradeNo = 0;
                 ResetSetup(s);
@@ -408,23 +465,22 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             working = null;
             double pnl = dayPnl - s.PnlAtEntry;
-            s.TradeNo++;
-            if (pnl > 0) winsToday++;
             string how = lastExitKind == 1 ? "target" : lastExitKind == 2 ? (s.BeDone ? "breakeven stop" : "stop") : "flatten";
             lastExitKind = 0;
             Note(string.Format("{0}: trade closed at the {1} ({2}), {3}{4:0.00} $, day {5:0.00} $", s.Name, how, Px(lastExitPrice),
                                pnl >= 0 ? "+" : "", pnl, dayPnl));
-            s.State = DN;   // the trade's drawings keep their tags (TradeNo moved on)
+            s.State = DN;   // the trade's drawings keep their tags (TradeNo moves on)
+            s.TradeNo++;
             if (pnl > 0 && StopAfterWin)
                 StopDay("a winning trade - done for the day");
             else if (tradesToday >= MaxTradesPerDay)
                 StopDay("max " + MaxTradesPerDay + " trades a day");
-            else
+            else if (s.R.StartBar >= 0 && lastCloseMin < s.R.EnE)
             {
-                // this side needs a fresh raid beyond the day's extreme
+                // this side needs a fresh raid beyond the range's extreme since it started
                 s.State = WK;
                 ResetSetup(s);
-                s.RearmLevel = s.Dir < 0 ? dayHi : dayLo;
+                s.RearmLevel = s.Dir < 0 ? s.R.DayHi : s.R.DayLo;
             }
         }
 
@@ -444,8 +500,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Note("stopped for the day: " + why);
             stoppedForDay = true;
             stopReason = why;
-            StopSide(sell, why);
-            StopSide(buy, why);
+            foreach (Side s in sides)
+                StopSide(s, why);
         }
 
         private void StopSide(Side s, string why)
@@ -453,10 +509,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (s.State == IT)
                 return;
             if (s.State == RD)
-            {
                 CancelSide(s, why);
-                RemoveDrawings(s);
-            }
             Finish(s, why);
         }
 
@@ -500,13 +553,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             s.BeDone = false;
         }
 
-        /// <summary>The setup failed: wait for a new raid beyond the day's extreme (or the old raid extreme).</summary>
+        /// <summary>The setup failed: wait for a new raid beyond the range's extreme (or the old raid extreme).</summary>
         private void Reset(Side s, string why)
         {
             RemoveDrawings(s);
             Note(s.Name + ": " + why + " - waiting for a new raid");
-            double ext = s.ExtBar >= 0 ? s.Ext : (s.Dir < 0 ? dayHi : dayLo);
-            s.RearmLevel = s.Dir < 0 ? Math.Max(ext, dayHi) : Math.Min(ext, dayLo);
+            double ext = s.ExtBar >= 0 ? s.Ext : (s.Dir < 0 ? s.R.DayHi : s.R.DayLo);
+            s.RearmLevel = s.Dir < 0 ? Math.Max(ext, s.R.DayHi) : Math.Min(ext, s.R.DayLo);
             ResetSetup(s);
             s.State = WK;
         }
@@ -515,17 +568,18 @@ namespace NinjaTrader.NinjaScript.Strategies
         /// after, the range high / low. After a reset, also beyond the rearm level.</summary>
         private double LiquidityLevel(Side s, out string name)
         {
+            OrRange r = s.R;
             double lvl;
-            if (!rangeDone)
+            if (!r.Done)
             {
-                lvl = s.Dir < 0 ? preHi : preLo;
+                lvl = s.Dir < 0 ? r.PreHi : r.PreLo;
                 name = s.Dir < 0 ? "pre-range high" : "pre-range low";
-                if (preStartBar < 0)
+                if (r.PreStartBar < 0)
                     lvl = double.NaN;
             }
             else
             {
-                lvl = s.Dir < 0 ? orHi : orLo;
+                lvl = s.Dir < 0 ? r.Hi : r.Lo;
                 name = s.Dir < 0 ? "range high" : "range low";
             }
             if (!double.IsNaN(s.RearmLevel))
@@ -539,20 +593,18 @@ namespace NinjaTrader.NinjaScript.Strategies
             return lvl;
         }
 
-        private void Step(Side s, int startMin, int closeMin)
+        private void Step(Side s, int cm)
         {
-            if (s.State == IT || s.State == DN || orStartBar < 0)
+            OrRange r = s.R;
+            if (s.State == IT || s.State == DN || r.StartBar < 0)
                 return;
             int d = s.Dir;
 
-            if (closeMin >= enE)
+            if (cm >= r.EnE)
             {
                 if (s.State == RD)
-                {
-                    CancelSide(s, "entry window over");
-                    RemoveDrawings(s);
-                }
-                Finish(s, "entry window over");
+                    CancelSide(s, "order window over");
+                Finish(s, "order window over");
                 return;
             }
 
@@ -631,27 +683,22 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (failed)
                 {
                     CancelSide(s, "FVG closed through");
-                    RemoveDrawings(s);
                     Reset(s, "FVG closed through");
                     return;
                 }
                 if (!s.Priced)
                 {
-                    if (!rangeDone)
+                    if (!r.Done)
                         return;   // targets come from the finished range
                     string why;
                     if (!PriceSetup(s, out why))
-                    {
-                        RemoveDrawings(s);
                         Reset(s, why);
-                    }
                     return;
                 }
                 bool targetFirst = d < 0 ? Low[0] <= s.Target : High[0] >= s.Target;
                 if (targetFirst && CurrentBar > s.ReadyBar)
                 {
                     CancelSide(s, "target reached before the fill");
-                    RemoveDrawings(s);
                     Reset(s, "target reached before the fill");
                 }
             }
@@ -661,6 +708,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private bool PriceSetup(Side s, out string why)
         {
             why = "";
+            OrRange r = s.R;
             int d = s.Dir;
             Fvg f = s.F;
             double entry = EntryAt == IctOrEntry.FvgEdge ? (d < 0 ? f.Bottom : f.Top) : (f.Top + f.Bottom) / 2;
@@ -694,25 +742,27 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (TargetMode == IctOrTarget.FixedRR)
             {
                 target = entry + d * FixedRR * risk;
-                tname = FixedRR.ToString("0.#") + "R";
+                tname = FixedRR.ToString("0.#", CultureInfo.InvariantCulture) + "R";
             }
             else
             {
-                double r = orHi - orLo;
-                double baseLevel = d < 0 ? orLo : orHi;
+                double size = r.Hi - r.Lo;
+                double baseLevel = d < 0 ? r.Lo : r.Hi;
                 for (double k = 0; k <= MaxSd + 1e-9; k += 0.5)
                 {
-                    double lvl = baseLevel + d * k * r;
+                    double lvl = baseLevel + d * k * size;
                     if ((lvl - entry) * d >= MinRR * risk - 1e-9)
                     {
                         target = lvl;
-                        tname = k == 0 ? (d < 0 ? "range low" : "range high") : (d < 0 ? "-" : "+") + k.ToString("0.0") + " SD";
+                        tname = k == 0 ? (d < 0 ? "range low" : "range high")
+                                       : (d < 0 ? "-" : "+") + k.ToString("0.0", CultureInfo.InvariantCulture) + " SD";
                         break;
                     }
                 }
                 if (double.IsNaN(target))
                 {
-                    why = "no SD target within " + MaxSd.ToString("0.0") + " SD pays " + MinRR.ToString("0.0") + "R";
+                    why = "no SD target within " + MaxSd.ToString("0.0", CultureInfo.InvariantCulture) + " SD pays "
+                          + MinRR.ToString("0.0", CultureInfo.InvariantCulture) + "R";
                     return false;
                 }
             }
@@ -734,32 +784,30 @@ namespace NinjaTrader.NinjaScript.Strategies
             return true;
         }
 
-        /// <summary>Send a ready order inside the entry window (not in a news blackout); one position at a time.</summary>
-        private void ManageOrders(int closeMin)
+        /// <summary>Send a ready order inside its range's order window (not in a news blackout); one position at a time.</summary>
+        private void ManageOrders(int cm)
         {
-            bool blackout = InBlackout(closeMin);
+            bool blackout = InBlackout(cm);
             if (blackout && working != null && working.State == RD)
             {
                 Side w = working;
                 CancelSide(w, "news blackout");
-                w.PricedBar = -1;
                 RemoveOrderLines(w);
+                w.PricedBar = -1;
             }
-            bool inWindow = closeMin >= enS && closeMin < enE && !blackout;
-            if (!inWindow || stoppedForDay || working != null || Position.MarketPosition != MarketPosition.Flat
+            if (blackout || stoppedForDay || working != null || Position.MarketPosition != MarketPosition.Flat
                 || tradesToday >= MaxTradesPerDay)
                 return;
 
             Side s = null;
-            foreach (Side c in new[] { sell, buy })
-                if (c.State == RD && c.Priced && (s == null || c.ReadyBar > s.ReadyBar))
+            foreach (Side c in sides)
+                if (c.State == RD && c.Priced && cm >= c.R.EnS && cm < c.R.EnE && (s == null || c.ReadyBar > s.ReadyBar))
                     s = c;
             if (s == null)
                 return;
 
             if (s.Dir < 0 ? Close[0] >= s.Stop : Close[0] <= s.Stop)
             {
-                RemoveDrawings(s);
                 Reset(s, "price already through the stop");
                 return;
             }
@@ -767,23 +815,21 @@ namespace NinjaTrader.NinjaScript.Strategies
             int qty = SizeFor(s, out why);
             if (qty < 1)
             {
-                RemoveDrawings(s);
                 Reset(s, why);
                 return;
             }
-            string signal = s.Dir > 0 ? LongSignal : ShortSignal;
-            SetStopLoss(signal, CalculationMode.Price, s.Stop, false);
-            SetProfitTarget(signal, CalculationMode.Price, s.Target);
+            SetStopLoss(s.Signal, CalculationMode.Price, s.Stop, false);
+            SetProfitTarget(s.Signal, CalculationMode.Price, s.Target);
             bool marketable = s.Dir > 0 ? s.Entry >= Close[0] : s.Entry <= Close[0];
             if (s.Dir > 0)
             {
-                if (marketable) EnterLong(0, qty, signal);
-                else EnterLongLimit(0, true, qty, s.Entry, signal);
+                if (marketable) EnterLong(0, qty, s.Signal);
+                else EnterLongLimit(0, true, qty, s.Entry, s.Signal);
             }
             else
             {
-                if (marketable) EnterShort(0, qty, signal);
-                else EnterShortLimit(0, true, qty, s.Entry, signal);
+                if (marketable) EnterShort(0, qty, s.Signal);
+                else EnterShortLimit(0, true, qty, s.Entry, s.Signal);
             }
             working = s;
             s.Qty = qty;
@@ -806,7 +852,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             double trigger = s.Entry + s.Dir * BreakevenAtR * s.Risk;
             if (s.Dir > 0 ? High[0] >= trigger : Low[0] <= trigger)
             {
-                SetStopLoss(s.Dir > 0 ? LongSignal : ShortSignal, CalculationMode.Price, s.Entry, false);
+                SetStopLoss(s.Signal, CalculationMode.Price, s.Entry, false);
                 s.BeDone = true;
                 Note(s.Name + ": stop to breakeven " + Px(s.Entry));
             }
@@ -881,12 +927,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                 nf.MidBar = CurrentBar - 1;
                 nf.Displaced = IsDisplacement(nf.MidBar, nf.Dir);
                 fvgs.Add(nf);
-                // the first presented FVG of the range: a displacement FVG made inside the range
-                if (firstPfvg == null && nf.Displaced && orStartBar >= 0 && nf.CreatedBar - 2 >= orStartBar && !rangeDone)
-                {
-                    firstPfvg = nf;
-                    Note(string.Format("1st presented FVG ({0}) {1}-{2}", nf.Dir > 0 ? "bullish" : "bearish", Px(nf.Bottom), Px(nf.Top)));
-                }
+                // the first presented FVG of each range: a displacement FVG made inside the range
+                if (nf.Displaced)
+                    foreach (OrRange r in ranges)
+                        if (r.On && r.FirstPfvg == null && r.StartBar >= 0 && nf.CreatedBar - 2 >= r.StartBar && !r.Done)
+                        {
+                            r.FirstPfvg = nf;
+                            Note(string.Format("{0}: 1st presented FVG ({1}) {2}-{3}", r.Name, nf.Dir > 0 ? "bullish" : "bearish",
+                                               Px(nf.Bottom), Px(nf.Top)));
+                        }
             }
             fvgs.RemoveAll(x => CurrentBar - x.CreatedBar > 300);
         }
@@ -948,7 +997,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 lastExitKind = order.Name == "Profit target" ? 1 : order.Name == "Stop loss" ? 2 : 3;
                 lastExitPrice = averageFillPrice;
             }
-            if (order.Name != LongSignal && order.Name != ShortSignal)
+            if (!bySignal.ContainsKey(order.Name))
                 return;
             entryOrder = order;
             if (!Order.IsTerminalState(orderState))
@@ -974,9 +1023,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         #region Drawing
 
+        private string RangeKey(OrRange r)
+        {
+            return "ictOR_" + dayKey + "_" + r.Code + "_";
+        }
+
         private string Key(Side s)
         {
-            return "ictOR_" + dayKey + "_" + (s.Dir < 0 ? "S" : "B") + s.TradeNo + "_";
+            return RangeKey(s.R) + (s.Dir < 0 ? "S" : "B") + s.TradeNo + "_";
         }
 
         private int Ago(int bar)
@@ -997,75 +1051,86 @@ namespace NinjaTrader.NinjaScript.Strategies
                       System.Windows.TextAlignment.Center, Brushes.Transparent, Brushes.Transparent, 0);
         }
 
-        private void DrawAll(int startMin, int closeMin)
+        private void DrawAll(int sm, int cm)
         {
-            string k = "ictOR_" + dayKey + "_";
+            int lastFlat = 0;
+            foreach (OrRange r in ranges)
+                if (r.On) lastFlat = Math.Max(lastFlat, r.Flat);
+            if (!double.IsNaN(midnightOpen) && midnightBar >= 0 && sm < lastFlat)
+            {
+                string k = "ictOR_" + dayKey + "_";
+                Draw.Line(this, k + "mo", false, Ago(midnightBar), midnightOpen, 0, midnightOpen, Brushes.Gray, DashStyleHelper.Dot, 1);
+                LineText(k + "moT", "Midnight open " + Px(midnightOpen), Ago(midnightBar), midnightOpen, Brushes.Gray);
+            }
+            foreach (OrRange r in ranges)
+                if (r.On)
+                    DrawRange(r, sm, cm);
+            foreach (Side s in sides)
+                DrawSide(s);
+            if (State == State.Realtime || CurrentBar >= Bars.Count - 2)
+                DrawStatus();
+        }
+
+        private void DrawRange(OrRange r, int sm, int cm)
+        {
+            string k = RangeKey(r);
+            string n = r.Code + " ";
 
             // liquidity before the range
-            if (preStartBar >= 0 && orStartBar >= 0 && startMin < enE)
+            if (r.PreStartBar >= 0 && r.StartBar >= 0 && sm < r.EnE)
             {
-                Draw.Line(this, k + "pH", false, Ago(preStartBar), preHi, 0, preHi, Brushes.DodgerBlue, DashStyleHelper.Dash, 1);
-                Draw.Line(this, k + "pL", false, Ago(preStartBar), preLo, 0, preLo, Brushes.DodgerBlue, DashStyleHelper.Dash, 1);
-                LineText(k + "pHT", "Liquidity " + Px(preHi), Ago(preStartBar), preHi, Brushes.DodgerBlue);
-                LineText(k + "pLT", "Liquidity " + Px(preLo), Ago(preStartBar), preLo, Brushes.DodgerBlue);
-            }
-            if (!double.IsNaN(midnightOpen) && orStartBar >= 0 && startMin < flatM)
-            {
-                Draw.Line(this, k + "mo", false, Ago(orStartBar), midnightOpen, 0, midnightOpen, Brushes.Gray, DashStyleHelper.Dot, 1);
-                LineText(k + "moT", "Midnight open " + Px(midnightOpen), Ago(orStartBar), midnightOpen, Brushes.Gray);
+                Draw.Line(this, k + "pH", false, Ago(r.PreStartBar), r.PreHi, 0, r.PreHi, Brushes.DodgerBlue, DashStyleHelper.Dash, 1);
+                Draw.Line(this, k + "pL", false, Ago(r.PreStartBar), r.PreLo, 0, r.PreLo, Brushes.DodgerBlue, DashStyleHelper.Dash, 1);
+                LineText(k + "pHT", n + "liquidity " + Px(r.PreHi), Ago(r.PreStartBar), r.PreHi, Brushes.DodgerBlue);
+                LineText(k + "pLT", n + "liquidity " + Px(r.PreLo), Ago(r.PreStartBar), r.PreLo, Brushes.DodgerBlue);
             }
 
             // the range: a box with no border (high to low) up to the flatten time, then levels and projections
-            if (orStartBar >= 0 && orHi > orLo && startMin < flatM)
+            if (r.StartBar >= 0 && r.Hi > r.Lo && sm < r.Flat)
             {
-                int a = Ago(orStartBar);
-                Draw.Rectangle(this, k + "box", false, a, orHi, 0, orLo, Brushes.Transparent, Brushes.Gray, 15);
-                if (rangeDone)
+                int a = Ago(r.StartBar);
+                Draw.Rectangle(this, k + "box", false, a, r.Hi, 0, r.Lo, Brushes.Transparent, Brushes.Gray, 15);
+                if (r.Done)
                 {
-                    double r = orHi - orLo;
-                    Draw.Line(this, k + "ce", false, a, orLo + r / 2, 0, orLo + r / 2, Brushes.HotPink, DashStyleHelper.Dash, 1);
-                    Draw.Line(this, k + "q1", false, a, orLo + r / 4, 0, orLo + r / 4, Brushes.DimGray, DashStyleHelper.Dot, 1);
-                    Draw.Line(this, k + "q3", false, a, orLo + 3 * r / 4, 0, orLo + 3 * r / 4, Brushes.DimGray, DashStyleHelper.Dot, 1);
-                    Draw.Line(this, k + "op", false, a, orOpen, 0, orOpen, Brushes.Goldenrod, DashStyleHelper.Dot, 1);
-                    LineText(k + "hT", "OR high " + Px(orHi), a, orHi, Brushes.Crimson);
-                    LineText(k + "lT", "OR low " + Px(orLo), a, orLo, Brushes.Crimson);
-                    LineText(k + "ceT", "OR CE " + Px(orLo + r / 2), a, orLo + r / 2, Brushes.HotPink);
-                    LineText(k + "opT", "OR open " + Px(orOpen), a, orOpen, Brushes.Goldenrod);
-                    if (ShowProjections && closeMin <= enE)
+                    double size = r.Hi - r.Lo;
+                    Draw.Line(this, k + "ce", false, a, r.Lo + size / 2, 0, r.Lo + size / 2, Brushes.HotPink, DashStyleHelper.Dash, 1);
+                    Draw.Line(this, k + "q1", false, a, r.Lo + size / 4, 0, r.Lo + size / 4, Brushes.DimGray, DashStyleHelper.Dot, 1);
+                    Draw.Line(this, k + "q3", false, a, r.Lo + 3 * size / 4, 0, r.Lo + 3 * size / 4, Brushes.DimGray, DashStyleHelper.Dot, 1);
+                    Draw.Line(this, k + "op", false, a, r.Open, 0, r.Open, Brushes.Goldenrod, DashStyleHelper.Dot, 1);
+                    LineText(k + "hT", n + "high " + Px(r.Hi), a, r.Hi, Brushes.Crimson);
+                    LineText(k + "lT", n + "low " + Px(r.Lo), a, r.Lo, Brushes.Crimson);
+                    LineText(k + "ceT", n + "CE " + Px(r.Lo + size / 2), a, r.Lo + size / 2, Brushes.HotPink);
+                    LineText(k + "opT", n + "open " + Px(r.Open), a, r.Open, Brushes.Goldenrod);
+                    if (ShowProjections && cm <= r.EnE)
                     {
                         for (double sd = 0.5; sd <= MaxSd + 1e-9; sd += 0.5)
                         {
-                            string t = sd.ToString("0.0");
-                            double up = orHi + sd * r, dn = orLo - sd * r;
+                            string t = sd.ToString("0.0", CultureInfo.InvariantCulture);
+                            double up = r.Hi + sd * size, dn = r.Lo - sd * size;
                             Draw.Line(this, k + "u" + t, false, a, up, 0, up, Brushes.SlateGray, DashStyleHelper.Dot, 1);
                             Draw.Line(this, k + "d" + t, false, a, dn, 0, dn, Brushes.SlateGray, DashStyleHelper.Dot, 1);
-                            LineText(k + "u" + t + "T", "+" + t + " SD " + Px(up), a, up, Brushes.SlateGray);
-                            LineText(k + "d" + t + "T", "-" + t + " SD " + Px(dn), a, dn, Brushes.SlateGray);
+                            LineText(k + "u" + t + "T", n + "+" + t + " SD " + Px(up), a, up, Brushes.SlateGray);
+                            LineText(k + "d" + t + "T", n + "-" + t + " SD " + Px(dn), a, dn, Brushes.SlateGray);
                         }
                     }
                 }
-                if (firstPfvg != null && closeMin <= enE)
+                if (r.FirstPfvg != null && cm <= r.EnE)
                 {
-                    Draw.Rectangle(this, k + "pf", false, Ago(firstPfvg.CreatedBar - 2), firstPfvg.Top, 0, firstPfvg.Bottom,
+                    Draw.Rectangle(this, k + "pf", false, Ago(r.FirstPfvg.CreatedBar - 2), r.FirstPfvg.Top, 0, r.FirstPfvg.Bottom,
                                    Brushes.Transparent, Brushes.CornflowerBlue, 20);
-                    DrawLabel(k + "pfT", "1st P.FVG", Ago(firstPfvg.CreatedBar - 2), firstPfvg.Top, 1, Brushes.CornflowerBlue);
+                    DrawLabel(k + "pfT", n + "1st P.FVG", Ago(r.FirstPfvg.CreatedBar - 2), r.FirstPfvg.Top, 1, Brushes.CornflowerBlue);
                 }
             }
 
-            if (closeMin == enS)
-                DrawLabel(k + "w0", "Orders from " + MinText(enS), 0, orHi, 3, Brushes.LimeGreen);
-            if (closeMin == enS || closeMin == enE || closeMin == flatM)
-                Draw.VerticalLine(this, k + "v" + closeMin, 0, closeMin == flatM ? Brushes.Red : Brushes.LimeGreen, DashStyleHelper.Dash, 1);
-            if (closeMin == enE)
-                DrawLabel(k + "w1", "No new orders", 0, orHi, 3, Brushes.LimeGreen);
-            if (closeMin == flatM)
-                DrawLabel(k + "fl", "Flat " + MinText(flatM), 0, orHi, 3, Brushes.Red);
-
-            DrawSide(sell);
-            DrawSide(buy);
-
-            if (State == State.Realtime || CurrentBar >= Bars.Count - 2)
-                DrawStatus();
+            double top = r.Hi > double.MinValue ? r.Hi : High[0];
+            if (cm == r.EnS)
+                DrawLabel(k + "w0", n + "orders from " + SessText(r.EnS), 0, top, 3, Brushes.LimeGreen);
+            if (cm == r.EnS || cm == r.EnE || cm == r.Flat)
+                Draw.VerticalLine(this, k + "v" + cm, 0, cm == r.Flat ? Brushes.Red : Brushes.LimeGreen, DashStyleHelper.Dash, 1);
+            if (cm == r.EnE)
+                DrawLabel(k + "w1", n + "no new orders", 0, top, 3, Brushes.LimeGreen);
+            if (cm == r.Flat)
+                DrawLabel(k + "fl", n + "flat " + SessText(r.Flat), 0, top, 3, Brushes.Red);
         }
 
         private void DrawSide(Side s)
@@ -1080,7 +1145,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 int a = Ago(s.ExtBar);
                 if (d < 0) Draw.TriangleDown(this, k + "sw", false, a, s.Ext + 2 * TickSize, side);
                 else Draw.TriangleUp(this, k + "sw", false, a, s.Ext - 2 * TickSize, side);
-                DrawLabel(k + "swT", "Raid " + Px(s.Ext), a, s.Ext, d < 0 ? 2 : -2, side);
+                DrawLabel(k + "swT", s.R.Code + " raid " + Px(s.Ext), a, s.Ext, d < 0 ? 2 : -2, side);
             }
             if (s.MssBar >= 0 && s.SwingBar >= 0)
             {
@@ -1095,18 +1160,18 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DrawLabel(k + "fvgT", "FVG", Ago(s.F.CreatedBar - 2), (s.F.Top + s.F.Bottom) / 2, 0, Brushes.Gold);
             }
             if (s.PricedBar >= 0 && (s.State == RD || s.State == IT))
-                DrawOrderLines(s, k, 0, 0);
+                DrawOrderLines(s, k);
         }
 
         /// <summary>Entry, stop and target as 1-pixel lines from the bar the order went in to now.</summary>
-        private void DrawOrderLines(Side s, string k, int exitKind, double exitPrice)
+        private void DrawOrderLines(Side s, string k)
         {
             int a = Ago(s.PricedBar);
             int mid = Ago((s.PricedBar + CurrentBar) / 2);
             Draw.Line(this, k + "en", false, a, s.Entry, 0, s.Entry, Brushes.Gold, DashStyleHelper.Solid, 1);
             Draw.Line(this, k + "sl", false, a, s.Stop, 0, s.Stop, Brushes.Red, DashStyleHelper.Solid, 1);
             Draw.Line(this, k + "tp", false, a, s.Target, 0, s.Target, Brushes.LimeGreen, DashStyleHelper.Solid, 1);
-            LineText(k + "enT", (s.Dir > 0 ? "Buy " : "Sell ") + Px(s.Entry) + " x" + s.Qty, mid, s.Entry, Brushes.Gold);
+            LineText(k + "enT", s.R.Code + (s.Dir > 0 ? " buy " : " sell ") + Px(s.Entry) + " x" + s.Qty, mid, s.Entry, Brushes.Gold);
             LineText(k + "slT", "Stop " + Px(s.Stop), mid, s.Stop, Brushes.Red);
             LineText(k + "tpT", "Target " + Px(s.Target) + " (" + s.TargetName + ")", mid, s.Target, Brushes.LimeGreen);
         }
@@ -1137,57 +1202,102 @@ namespace NinjaTrader.NinjaScript.Strategies
                 case WK:
                     {
                         string name;
-                        double lvl = orStartBar < 0 ? double.NaN : LiquidityLevel(s, out name);
-                        return double.IsNaN(lvl) ? "waiting for the range" : "waiting for a raid beyond " + Px(lvl);
+                        double lvl = LiquidityLevel(s, out name);
+                        return double.IsNaN(lvl) ? "waiting" : "raid beyond " + Px(lvl);
                     }
                 case WM: return "raid " + Px(s.Ext) + ", waiting for the MSS";
-                case WF: return "MSS done, waiting for a displacement FVG";
+                case WF: return "MSS, waiting for an FVG";
                 case RD:
-                    if (!s.Priced) return "FVG found, waiting for the range to finish";
-                    return (working == s ? "order working: " : lastCloseMin < enS ? "ready, order at " + MinText(enS) + ": " : "ready: ")
-                           + (s.Dir > 0 ? "buy " : "sell ") + Px(s.Entry) + "  stop " + Px(s.Stop) + "  target " + Px(s.Target);
-                case IT: return "in the trade";
-                default: return orStartBar < 0 && !stoppedForDay ? "waiting for " + MinText(orS) : "done";
+                    if (!s.Priced) return "FVG found, range not done";
+                    return (working == s ? "working " : lastCloseMin < s.R.EnS ? "ready (from " + SessText(s.R.EnS) + ") " : "ready ")
+                           + Px(s.Entry) + " / " + Px(s.Stop) + " / " + Px(s.Target);
+                case IT: return "IN THE TRADE";
+                default: return "-";
             }
         }
 
         private void DrawStatus()
         {
-            string text = "ICT opening range: " + sessionName + " (" + MinText(orS) + "-" + MinText(orE) + ", orders "
-                        + MinText(enS) + "-" + MinText(enE) + ", flat " + MinText(flatM) + ")\n"
-                        + "Sell: " + StateText(sell) + "\n"
-                        + "Buy: " + StateText(buy) + "\n"
-                        + string.Format("Today: {0} / {1} trades, P&L {2:0.00} $", tradesToday, MaxTradesPerDay, dayPnl)
+            string text = string.Format("ICT opening ranges - today: {0} / {1} trades, P&L {2:0.00} $", tradesToday, MaxTradesPerDay, dayPnl)
                         + (DailyLossLimit > 0 ? string.Format(", {0:0.00} $ left before the loss limit", DailyLossLimit + dayPnl) : "")
-                        + (stoppedForDay ? "\nStopped: " + stopReason : "") + "\n"
-                        + "Last: " + lastNote;
+                        + (stoppedForDay ? "\nStopped: " + stopReason : "");
+            foreach (OrRange r in ranges)
+            {
+                if (!r.On)
+                    continue;
+                string head = string.Format("\n{0} ({1}-{2}, orders {3}-{4}, flat {5}): ", r.Name, SessText(r.OrS), SessText(r.OrE),
+                                            SessText(r.EnS), SessText(r.EnE), SessText(r.Flat));
+                if (r.StartBar < 0)
+                    text += head + "waiting for " + SessText(r.OrS);
+                else
+                    text += head + (r.Direction != IctOrDirection.BuyOnly ? "sell " + StateText(r.Sell) : "")
+                          + (r.Direction == IctOrDirection.Both ? "  |  " : "")
+                          + (r.Direction != IctOrDirection.SellOnly ? "buy " + StateText(r.Buy) : "");
+            }
+            text += "\nLast: " + lastNote;
             Draw.TextFixed(this, "ictOR_status", text, TextPosition.TopLeft, textBrush ?? Brushes.White, statusFont,
                            Brushes.Transparent, Brushes.Transparent, 0);
         }
 
         #endregion
 
-        #region Setup of session and instrument, helpers
+        #region Ranges, instrument, helpers
 
-        private void ResolveSession()
+        private void BuildRanges()
         {
-            IctOrSession s = OpeningRange;
-            if (s == IctOrSession.Auto)
-                s = IsGold() ? IctOrSession.NyKillZone : IctOrSession.AmSession;
-            switch (s)
-            {
-                case IctOrSession.London:     SetTimes("London", 130, 200, 200, 400, 500); break;
-                case IctOrSession.NyKillZone: SetTimes("NY kill zone", 700, 730, 730, 930, 1030); break;
-                case IctOrSession.PmSession:  SetTimes("PM session", 1330, 1400, 1400, 1510, 1550); break;
-                case IctOrSession.Custom:     SetTimes("custom", CustomRangeStart, CustomRangeEnd, CustomEntryStart, CustomEntryEnd, CustomFlatten); break;
-                default:                      SetTimes("AM session", 930, 1000, 1000, 1100, 1200); break;
-            }
+            ranges.Clear();
+            sides.Clear();
+            bySignal.Clear();
+            bool gold = IsGold();
+            AddRange("MOR", "Midnight", MidnightRange, false, MidnightDirection,
+                     MidnightRangeStart, MidnightRangeEnd, MidnightOrdersFrom, MidnightOrdersUntil, MidnightFlatten, true);
+            AddRange("LOR", "London", LondonRange, false, LondonDirection,
+                     LondonRangeStart, LondonRangeEnd, LondonOrdersFrom, LondonOrdersUntil, LondonFlatten, true);
+            AddRange("NYKZ", "NY kill zone", KillZoneRange, gold, KillZoneDirection,
+                     KillZoneRangeStart, KillZoneRangeEnd, KillZoneOrdersFrom, KillZoneOrdersUntil, KillZoneFlatten, false);
+            AddRange("AM", "AM session", AmRange, !gold, AmDirection,
+                     AmRangeStart, AmRangeEnd, AmOrdersFrom, AmOrdersUntil, AmFlatten, false);
+            AddRange("PM", "PM session", PmRange, false, PmDirection,
+                     PmRangeStart, PmRangeEnd, PmOrdersFrom, PmOrdersUntil, PmFlatten, false);
         }
 
-        private void SetTimes(string name, int rs, int re, int es, int ee, int fl)
+        private void AddRange(string code, string name, IctOrSwitch sw, bool autoOn, IctOrDirection dir,
+                              int rs, int re, int es, int ee, int fl, bool overnight)
         {
-            sessionName = name;
-            orS = Hm(rs); orE = Hm(re); enS = Hm(es); enE = Hm(ee); flatM = Hm(fl);
+            OrRange r = new OrRange();
+            r.Code = code;
+            r.Name = name;
+            r.Direction = dir;
+            r.On = sw == IctOrSwitch.On || (sw == IctOrSwitch.Auto && autoOn);
+            r.OrS = SessionMinute(rs); r.OrE = SessionMinute(re);
+            r.EnS = SessionMinute(es); r.EnE = SessionMinute(ee); r.Flat = SessionMinute(fl);
+            if (r.On && !(r.OrS < r.OrE && r.EnS < r.EnE && r.OrE <= r.EnE && r.EnE <= r.Flat))
+            {
+                Print(name + " range: times out of order (range start < range end <= orders until <= flatten, orders from < until) - switched off");
+                r.On = false;
+            }
+            bool gold = IsGold(), nq = IsNasdaq();
+            // auto range size limits: overnight ranges are quieter
+            double autoMin = gold ? (overnight ? 1.0 : 2.0) : nq ? (overnight ? 6 : 15) : 0;
+            double autoMax = gold ? (overnight ? 30 : 40) : nq ? (overnight ? 150 : 250) : double.MaxValue;
+            r.MinRange = MinRangePoints > 0 ? MinRangePoints : autoMin;
+            r.MaxRange = MaxRangePoints > 0 ? MaxRangePoints : autoMax;
+            r.NewDay();
+            r.Sell = NewSide(r, -1);
+            r.Buy = NewSide(r, 1);
+            ranges.Add(r);
+        }
+
+        private Side NewSide(OrRange r, int dir)
+        {
+            Side s = new Side();
+            s.R = r;
+            s.Dir = dir;
+            s.Name = r.Name + (dir < 0 ? " sell" : " buy");
+            s.Signal = "ICT " + r.Code + (dir < 0 ? " Short" : " Long");
+            sides.Add(s);
+            bySignal[s.Signal] = s;
+            return s;
         }
 
         private bool IsGold()
@@ -1206,8 +1316,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void ResolveInstrument()
         {
             bool gold = IsGold(), nq = IsNasdaq();
-            minRange = MinRangePoints > 0 ? MinRangePoints : gold ? 2.0 : nq ? 15 : 0;
-            maxRange = MaxRangePoints > 0 ? MaxRangePoints : gold ? 40 : nq ? 250 : double.MaxValue;
             stopBuffer = StopBufferPoints > 0 ? StopBufferPoints : gold ? 0.3 : nq ? 1.0 : 2 * TickSize;
             minStop = MinStopPoints > 0 ? MinStopPoints : gold ? 1.5 : nq ? 8 : 8 * TickSize;
         }
@@ -1225,8 +1333,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             foreach (string part in (NewsTimes ?? "").Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 int hhmm;
-                if (int.TryParse(part.Trim().Replace(":", ""), out hhmm) && hhmm >= 0 && hhmm < 2400)
-                    newsTimes.Add(Hm(hhmm));
+                if (int.TryParse(part.Trim().Replace(":", ""), out hhmm) && hhmm >= 0 && hhmm < 2400 && hhmm % 100 < 60)
+                    newsTimes.Add(SessionMinute(hhmm));
             }
         }
 
@@ -1240,19 +1348,21 @@ namespace NinjaTrader.NinjaScript.Strategies
             return TimeZoneInfo.ConvertTime(DateTime.SpecifyKind(t, DateTimeKind.Unspecified), Core.Globals.GeneralOptions.TimeZoneInfo, nyTz);
         }
 
-        private static int MinuteOfDay(DateTime t)
+        /// <summary>Minutes after 18:00 New York (the start of the CME trading day): 18:00 = 0, 00:00 = 360, 09:30 = 930.</summary>
+        private static int SessionMinute(DateTime t)
         {
-            return t.Hour * 60 + t.Minute;
+            return (t.Hour * 60 + t.Minute - 1080 + 1440) % 1440;
         }
 
-        private static int Hm(int hhmm)
+        private static int SessionMinute(int hhmm)
         {
-            return (hhmm / 100) * 60 + hhmm % 100;
+            return ((hhmm / 100) * 60 + hhmm % 100 - 1080 + 1440) % 1440;
         }
 
-        private static string MinText(int minutes)
+        private static string SessText(int sessionMinute)
         {
-            return (minutes / 60).ToString("00") + ":" + (minutes % 60).ToString("00");
+            int m = (sessionMinute + 1080) % 1440;
+            return (m / 60).ToString("00") + ":" + (m % 60).ToString("00");
         }
 
         private static string Px(double p)
@@ -1271,208 +1381,349 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         #region Properties
 
-        // ---------- 1. Session ----------
+        // ---------- 01. Midnight range ----------
         [NinjaScriptProperty]
-        [Display(Name = "Opening range", Description = "Auto: AM session (9:30-10:00) for MNQ / NQ, NY kill zone (7:00-7:30) for MGC / GC.", Order = 1, GroupName = "1. Session")]
-        public IctOrSession OpeningRange { get; set; }
+        [Display(Name = "Midnight range", Description = "Auto = off. On / Off to choose.", Order = 1, GroupName = "01. Midnight range")]
+        public IctOrSwitch MidnightRange { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Direction", Order = 2, GroupName = "01. Midnight range")]
+        public IctOrDirection MidnightDirection { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Custom: range start (HHMM)", Order = 2, GroupName = "1. Session")]
-        public int CustomRangeStart { get; set; }
+        [Display(Name = "Range start (HHMM)", Order = 3, GroupName = "01. Midnight range")]
+        public int MidnightRangeStart { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Custom: range end", Order = 3, GroupName = "1. Session")]
-        public int CustomRangeEnd { get; set; }
+        [Display(Name = "Range end", Order = 4, GroupName = "01. Midnight range")]
+        public int MidnightRangeEnd { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Custom: orders from", Order = 4, GroupName = "1. Session")]
-        public int CustomEntryStart { get; set; }
+        [Display(Name = "Orders from", Order = 5, GroupName = "01. Midnight range")]
+        public int MidnightOrdersFrom { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Custom: no new orders from", Order = 5, GroupName = "1. Session")]
-        public int CustomEntryEnd { get; set; }
+        [Display(Name = "Orders until", Order = 6, GroupName = "01. Midnight range")]
+        public int MidnightOrdersUntil { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Custom: flatten time", Order = 6, GroupName = "1. Session")]
-        public int CustomFlatten { get; set; }
+        [Display(Name = "Flatten time", Order = 7, GroupName = "01. Midnight range")]
+        public int MidnightFlatten { get; set; }
 
+        // ---------- 02. London range ----------
+        [NinjaScriptProperty]
+        [Display(Name = "London range", Description = "Auto = off. On / Off to choose.", Order = 1, GroupName = "02. London range")]
+        public IctOrSwitch LondonRange { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Direction", Order = 2, GroupName = "02. London range")]
+        public IctOrDirection LondonDirection { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Range start (HHMM)", Order = 3, GroupName = "02. London range")]
+        public int LondonRangeStart { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Range end", Order = 4, GroupName = "02. London range")]
+        public int LondonRangeEnd { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Orders from", Order = 5, GroupName = "02. London range")]
+        public int LondonOrdersFrom { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Orders until", Order = 6, GroupName = "02. London range")]
+        public int LondonOrdersUntil { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Flatten time", Order = 7, GroupName = "02. London range")]
+        public int LondonFlatten { get; set; }
+
+        // ---------- 03. NY kill zone range ----------
+        [NinjaScriptProperty]
+        [Display(Name = "NY kill zone range", Description = "Auto = on for MGC / GC, off otherwise.", Order = 1, GroupName = "03. NY kill zone range")]
+        public IctOrSwitch KillZoneRange { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Direction", Order = 2, GroupName = "03. NY kill zone range")]
+        public IctOrDirection KillZoneDirection { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Range start (HHMM)", Order = 3, GroupName = "03. NY kill zone range")]
+        public int KillZoneRangeStart { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Range end", Order = 4, GroupName = "03. NY kill zone range")]
+        public int KillZoneRangeEnd { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Orders from", Order = 5, GroupName = "03. NY kill zone range")]
+        public int KillZoneOrdersFrom { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Orders until", Order = 6, GroupName = "03. NY kill zone range")]
+        public int KillZoneOrdersUntil { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Flatten time", Order = 7, GroupName = "03. NY kill zone range")]
+        public int KillZoneFlatten { get; set; }
+
+        // ---------- 04. AM session range ----------
+        [NinjaScriptProperty]
+        [Display(Name = "AM session range", Description = "Auto = on for MNQ / NQ and other markets, off for MGC / GC.", Order = 1, GroupName = "04. AM session range")]
+        public IctOrSwitch AmRange { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Direction", Order = 2, GroupName = "04. AM session range")]
+        public IctOrDirection AmDirection { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Range start (HHMM)", Order = 3, GroupName = "04. AM session range")]
+        public int AmRangeStart { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Range end", Order = 4, GroupName = "04. AM session range")]
+        public int AmRangeEnd { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Orders from", Order = 5, GroupName = "04. AM session range")]
+        public int AmOrdersFrom { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Orders until", Order = 6, GroupName = "04. AM session range")]
+        public int AmOrdersUntil { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Flatten time", Order = 7, GroupName = "04. AM session range")]
+        public int AmFlatten { get; set; }
+
+        // ---------- 05. PM session range ----------
+        [NinjaScriptProperty]
+        [Display(Name = "PM session range", Description = "Auto = off. On / Off to choose.", Order = 1, GroupName = "05. PM session range")]
+        public IctOrSwitch PmRange { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Direction", Order = 2, GroupName = "05. PM session range")]
+        public IctOrDirection PmDirection { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Range start (HHMM)", Order = 3, GroupName = "05. PM session range")]
+        public int PmRangeStart { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Range end", Order = 4, GroupName = "05. PM session range")]
+        public int PmRangeEnd { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Orders from", Order = 5, GroupName = "05. PM session range")]
+        public int PmOrdersFrom { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Orders until", Order = 6, GroupName = "05. PM session range")]
+        public int PmOrdersUntil { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Flatten time", Order = 7, GroupName = "05. PM session range")]
+        public int PmFlatten { get; set; }
+
+        // ---------- 06. All ranges ----------
         [NinjaScriptProperty]
         [Range(5, 600)]
-        [Display(Name = "Liquidity before the range (minutes)", Description = "Its high / low is the liquidity a raid during the range must take.", Order = 7, GroupName = "1. Session")]
+        [Display(Name = "Liquidity before the range (minutes)", Description = "Its high / low is the liquidity a raid during the range must take.", Order = 1, GroupName = "06. All ranges")]
         public int LiquidityLookbackMinutes { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "News times (HHMM, comma separated)", Description = "No orders working around these times.", Order = 8, GroupName = "1. Session")]
+        [Display(Name = "News times (HHMM, comma separated)", Description = "No orders working around these times.", Order = 2, GroupName = "06. All ranges")]
         public string NewsTimes { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 60)]
-        [Display(Name = "News blackout (minutes each side)", Order = 9, GroupName = "1. Session")]
+        [Display(Name = "News blackout (minutes each side)", Order = 3, GroupName = "06. All ranges")]
         public int NewsBlackoutMinutes { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "No-trade dates (yyyy-MM-dd, comma separated)", Description = "FOMC, CPI, NFP days and so on.", Order = 10, GroupName = "1. Session")]
+        [Display(Name = "No-trade dates (yyyy-MM-dd, comma separated)", Description = "FOMC, CPI, NFP days and so on.", Order = 4, GroupName = "06. All ranges")]
         public string NoTradeDates { get; set; }
 
-        // ---------- 2. Setup ----------
+        // ---------- 07. Setup ----------
         [NinjaScriptProperty]
         [Range(0, 100000)]
-        [Display(Name = "Min range size (points, 0 = auto)", Description = "Auto: MNQ 15, MGC 2.", Order = 1, GroupName = "2. Setup")]
+        [Display(Name = "Min range size (points, 0 = auto)", Description = "Auto: MNQ 15 (Midnight / London 6), MGC 2 (Midnight / London 1).", Order = 1, GroupName = "07. Setup")]
         public double MinRangePoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 100000)]
-        [Display(Name = "Max range size (points, 0 = auto)", Description = "Auto: MNQ 250, MGC 40.", Order = 2, GroupName = "2. Setup")]
+        [Display(Name = "Max range size (points, 0 = auto)", Description = "Auto: MNQ 250 (Midnight / London 150), MGC 40 (Midnight / London 30).", Order = 2, GroupName = "07. Setup")]
         public double MaxRangePoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "Swing strength (candles each side)", Order = 3, GroupName = "2. Setup")]
+        [Display(Name = "Swing strength (candles each side)", Order = 3, GroupName = "07. Setup")]
         public int SwingStrength { get; set; }
 
         [NinjaScriptProperty]
         [Range(3, 300)]
-        [Display(Name = "Swing for the MSS: max bars before the raid", Order = 4, GroupName = "2. Setup")]
+        [Display(Name = "Swing for the MSS: max bars before the raid", Order = 4, GroupName = "07. Setup")]
         public int SwingLookbackBars { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 300)]
-        [Display(Name = "Max bars from the raid to the MSS", Order = 5, GroupName = "2. Setup")]
+        [Display(Name = "Max bars from the raid to the MSS", Order = 5, GroupName = "07. Setup")]
         public int MaxBarsToMss { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.5, 10)]
-        [Display(Name = "Displacement: body x average body", Order = 6, GroupName = "2. Setup")]
+        [Display(Name = "Displacement: body x average body", Order = 6, GroupName = "07. Setup")]
         public double DisplacementFactor { get; set; }
 
         [NinjaScriptProperty]
         [Range(5, 200)]
-        [Display(Name = "Displacement: average of bars", Order = 7, GroupName = "2. Setup")]
+        [Display(Name = "Displacement: average of bars", Order = 7, GroupName = "07. Setup")]
         public int DisplacementAvgBars { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Min FVG size (ticks)", Order = 8, GroupName = "2. Setup")]
+        [Display(Name = "Min FVG size (ticks)", Order = 8, GroupName = "07. Setup")]
         public int MinFvgTicks { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 50)]
-        [Display(Name = "Bars after the MSS to find the FVG", Order = 9, GroupName = "2. Setup")]
+        [Display(Name = "Bars after the MSS to find the FVG", Order = 9, GroupName = "07. Setup")]
         public int FvgAfterMssBars { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Entry at", Order = 10, GroupName = "2. Setup")]
+        [Display(Name = "Entry at", Order = 10, GroupName = "07. Setup")]
         public IctOrEntry EntryAt { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Bias filter", Description = "Midnight open: sell only above it (premium), buy only below it (discount).", Order = 11, GroupName = "2. Setup")]
+        [Display(Name = "Bias filter", Description = "Midnight open: sell only above it (premium), buy only below it (discount).", Order = 11, GroupName = "07. Setup")]
         public IctOrBias Bias { get; set; }
 
-        // ---------- 3. Exits ----------
+        // ---------- 08. Exits ----------
         [NinjaScriptProperty]
         [Range(0, 10000)]
-        [Display(Name = "Stop buffer beyond the raid (points, 0 = auto)", Description = "Auto: MNQ 1, MGC 0.3.", Order = 1, GroupName = "3. Exits")]
+        [Display(Name = "Stop buffer beyond the raid (points, 0 = auto)", Description = "Auto: MNQ 1, MGC 0.3.", Order = 1, GroupName = "08. Exits")]
         public double StopBufferPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 10000)]
-        [Display(Name = "Min stop (points, 0 = auto)", Description = "Auto: MNQ 8, MGC 1.5.", Order = 2, GroupName = "3. Exits")]
+        [Display(Name = "Min stop (points, 0 = auto)", Description = "Auto: MNQ 8, MGC 1.5.", Order = 2, GroupName = "08. Exits")]
         public double MinStopPoints { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Target", Order = 3, GroupName = "3. Exits")]
+        [Display(Name = "Target", Order = 3, GroupName = "08. Exits")]
         public IctOrTarget TargetMode { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.5, 20)]
-        [Display(Name = "Min reward : risk (SD target)", Order = 4, GroupName = "3. Exits")]
+        [Display(Name = "Min reward : risk (SD target)", Order = 4, GroupName = "08. Exits")]
         public double MinRR { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.5, 10)]
-        [Display(Name = "Furthest SD projection", Order = 5, GroupName = "3. Exits")]
+        [Display(Name = "Furthest SD projection", Order = 5, GroupName = "08. Exits")]
         public double MaxSd { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.5, 20)]
-        [Display(Name = "Fixed reward : risk", Order = 6, GroupName = "3. Exits")]
+        [Display(Name = "Fixed reward : risk", Order = 6, GroupName = "08. Exits")]
         public double FixedRR { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 20)]
-        [Display(Name = "Stop to breakeven at R (0 = off)", Order = 7, GroupName = "3. Exits")]
+        [Display(Name = "Stop to breakeven at R (0 = off)", Order = 7, GroupName = "08. Exits")]
         public double BreakevenAtR { get; set; }
 
-        // ---------- 4. Risk (prop firm) ----------
+        // ---------- 09. Risk (prop firm) ----------
         [NinjaScriptProperty]
         [Range(0, 100000)]
-        [Display(Name = "Risk per trade ($, 0 = fixed contracts)", Order = 1, GroupName = "4. Risk")]
+        [Display(Name = "Risk per trade ($, 0 = fixed contracts)", Order = 1, GroupName = "09. Risk")]
         public double RiskPerTrade { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Fixed contracts", Order = 2, GroupName = "4. Risk")]
+        [Display(Name = "Fixed contracts", Order = 2, GroupName = "09. Risk")]
         public int FixedContracts { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Max contracts", Order = 3, GroupName = "4. Risk")]
+        [Display(Name = "Max contracts", Order = 3, GroupName = "09. Risk")]
         public int MaxContracts { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 1000000)]
-        [Display(Name = "Daily loss limit ($, 0 = off)", Order = 4, GroupName = "4. Risk")]
+        [Display(Name = "Daily loss limit ($, 0 = off)", Order = 4, GroupName = "09. Risk")]
         public double DailyLossLimit { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 1000000)]
-        [Display(Name = "Daily profit target ($, 0 = off)", Order = 5, GroupName = "4. Risk")]
+        [Display(Name = "Daily profit target ($, 0 = off)", Order = 5, GroupName = "09. Risk")]
         public double DailyProfitTarget { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 20)]
-        [Display(Name = "Max trades per day", Order = 6, GroupName = "4. Risk")]
+        [Display(Name = "Max trades per day (all ranges)", Order = 6, GroupName = "09. Risk")]
         public int MaxTradesPerDay { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Stop for the day after a win", Order = 7, GroupName = "4. Risk")]
+        [Display(Name = "Stop for the day after a win", Order = 7, GroupName = "09. Risk")]
         public bool StopAfterWin { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 100)]
-        [Display(Name = "Commission per contract, round trip ($)", Description = "Used for sizing only.", Order = 8, GroupName = "4. Risk")]
+        [Display(Name = "Commission per contract, round trip ($)", Description = "Used for sizing only.", Order = 8, GroupName = "09. Risk")]
         public double CommissionPerContract { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 100)]
-        [Display(Name = "Slippage allowance (ticks)", Description = "Used for sizing only.", Order = 9, GroupName = "4. Risk")]
+        [Display(Name = "Slippage allowance (ticks)", Description = "Used for sizing only.", Order = 9, GroupName = "09. Risk")]
         public int SlippageTicks { get; set; }
 
-        // ---------- 5. Display ----------
-        [Display(Name = "Print events to Output window", Order = 1, GroupName = "5. Display")]
+        // ---------- 10. Display ----------
+        [Display(Name = "Print events to Output window", Order = 1, GroupName = "10. Display")]
         public bool PrintEvents { get; set; }
 
-        [Display(Name = "Show drawings", Order = 2, GroupName = "5. Display")]
+        [Display(Name = "Show drawings", Order = 2, GroupName = "10. Display")]
         public bool ShowDrawings { get; set; }
 
-        [Display(Name = "Show SD projections", Order = 3, GroupName = "5. Display")]
+        [Display(Name = "Show SD projections", Order = 3, GroupName = "10. Display")]
         public bool ShowProjections { get; set; }
 
         [Range(0, 100)]
-        [Display(Name = "Label box opacity (%)", Order = 4, GroupName = "5. Display")]
+        [Display(Name = "Label box opacity (%)", Order = 4, GroupName = "10. Display")]
         public int BoxOpacity { get; set; }
 
         [Range(6, 30)]
-        [Display(Name = "Label text size", Order = 5, GroupName = "5. Display")]
+        [Display(Name = "Label text size", Order = 5, GroupName = "10. Display")]
         public int LabelTextSize { get; set; }
 
         [Range(6, 30)]
-        [Display(Name = "Status note text size", Order = 6, GroupName = "5. Display")]
+        [Display(Name = "Status note text size", Order = 6, GroupName = "10. Display")]
         public int StatusTextSize { get; set; }
 
         #endregion
