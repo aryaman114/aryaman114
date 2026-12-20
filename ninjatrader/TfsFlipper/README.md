@@ -11,7 +11,7 @@ Everything else from the earlier versions (order flow, sweep window, dealing ran
 | 1. Liquidity | The **pre-10:00 high and low** are taken from **7:00 to 10:00**. |
 | 2. Sweep | From 10:00 (the 10:00–12:00 range is built live), the **sell** side starts when price **trades above the pre-10:00 high**, the **buy** side when price **trades below the pre-10:00 low**. No close back inside is needed; the MSS confirms the turn. After the sweep, the sell side follows every new range **high**, the buy side every new range **low**: that high / low is the **sweep extreme**. A side with no sweep by 11:00 is done for the day. |
 | 3. MSS | A 1-minute candle **closes** through the last swing that formed before the sweep extreme: below a swing low for a sell, above a swing high for a buy. A swing is a candle whose high (low) is beyond the 2 candles before it (strictly) and the 2 after it (or equal). If price makes a new extreme, the setup goes back to this step. |
-| 4. Entry model | After the sweep extreme, one of the two TFS entry models confirms in the same direction:<br>**Inversion + CISD:** an opposite FVG is closed through (it becomes an IFVG) and a CISD prints within 3 bars.<br>**CISD + Breaker:** a CISD prints, then within 3 bars a candle closes through the breaker (the continuous opposite-close candles right before the run the CISD flipped). |
+| 4. Entry model | After the sweep extreme, one of the two TFS entry models confirms in the same direction:<br>**Inversion + CISD:** an opposite FVG is closed through (it becomes an IFVG) and a CISD prints within 3 bars.<br>**CISD + Breaker:** a CISD prints, then within 3 bars a candle closes through the breaker (the continuous opposite-close candles right before the run the CISD flipped).<br>**Sells also: FVG of the MSS move** (see below). |
 | 5. Order | A **limit order at the edge of the IFVG / breaker** (the edge price reaches first on the retest). Orders work only from **10:10:00 to 11:00:00**: they go in at the close of the candle that ends at 10:10 or later, so **nothing can fill before 10:10**. **No entry before 10:10:** if price comes back to the entry price before 10:10, that entry is **not taken late**; the strategy waits for a new entry model. If no entry model appears within 20 bars of the MSS, that side is done for the day. |
 | 6. Stop | **5 points beyond the sweep low** (buy) / **sweep high** (sell), but **at least 40 and at most 100 points** from the entry: a tighter stop is widened to 40 points, a wider one is cut to 100. |
 | 7. Target | **100 points**. |
@@ -68,6 +68,14 @@ The stopped side does **not** trade again in its own direction that day: after a
 
 With the 40-point minimum stop, a flip is rare: a reversal stop is usually hit too late to leave time for the flip's own MSS and entry model before 11:00, or another scenario has already taken the day's second trade.
 
+### Sell entry: FVG of the MSS move
+
+Shorts have a **third entry model** ("Sell entry: FVG of the MSS move", on by default), in every sell scenario (sweep reversal, firm MSS without a sweep, flip and continuation). When no CISD model has confirmed, the strategy takes the **newest bearish FVG in the drop** (from the sweep / range / flip high down to the MSS; for a continuation, the drop that broke the 7:00–10:00 low) and places the **sell limit at the FVG's midpoint**. The FVG must be at least the min FVG size and **no candle may have closed above its top** since it formed; an FVG is used once. If a candle later closes above it, the order is cancelled and the side waits for a new entry model. For a continuation sell, the stop is at least beyond the FVG top. Stop, break-even and target rules are the same as for the other models.
+
+![Sell FVG entry](sell-fvg-entry.png)
+
+*A sweep reversal sell on the new model (test data, made-up prices): price sweeps the pre-10:00 high 21891.75, the MSS closes below 21876.75; the Inversion + CISD entry was reached before 10:10, so it is not taken; at 10:11 the sell limit goes at the midpoint 21887.00 of the FVG the drop left (orange-red box) with the stop 40 points above (21927.00); the stop moves to break-even and the 100-point target is hit.*
+
 ### Break-even stop
 
 Once a trade is **50 points in profit** ("Break-even after (points)"; 0 = off), its stop moves to the **entry price** ("Break-even offset (points)" adds a profit cushion; 0 by default). The profit is counted from the candle after the fill candle, and the stop only moves when a candle has closed at least a tick beyond the entry. A trade that turns around after going your way then ends at about zero instead of a 40+ point loss. A break-even exit is **not a stop loss**: it does not arm a flip, and the side can trade again as after a target. On the chart the first stop line ends where the stop moved, and a red **Break-even price** line continues to the exit.
@@ -117,7 +125,7 @@ With **Show drawings** on, the strategy draws each step as it happens:
 | ▼ *High (no sweep)* / ▲ *Low (no sweep)*, *Firm MSS*, small aqua box | A no-sweep MSS side's high / low since 10:00 (its stop), its MSS and the FVG that makes it firm |
 | Aqua line, *MSS* | The swing the MSS closed through, with its price |
 | Violet line, *CISD* | The CISD level |
-| Silver box *Breaker* / gold box *IFVG* | The entry model's zone (the name is inside the zone) |
+| Silver box *Breaker* / gold box *IFVG* / orange-red box *FVG* | The entry model's zone (the name is inside the zone); *FVG* is the sell entry on the FVG of the MSS move |
 | **Gold line** *Buy / Sell price* | Entry |
 | **Red line** *Stop price* | Stop loss (until it is moved to break-even) |
 | **Red line** *Break-even price* | The stop after it moved to break-even, from that candle to the exit |
@@ -163,6 +171,7 @@ Test it in the **Strategy Analyzer** first, then on **Sim101**, before trading l
 | | Cancel order if target hit before fill | on |
 | | Max trades per day | 2 |
 | 2. Entry models | Entry model | Both (or Inversion + CISD only, or CISD + Breaker only) |
+| | Sell entry: FVG of the MSS move | on |
 | | CISD lookback (bars) | 10 |
 | | Confluence window (bars) | 3 |
 | | FVG lookback for IFVG (bars) | 20 |
@@ -180,6 +189,6 @@ With **Print events** on, the NinjaScript Output window shows each step: sweep, 
 
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MNQ 1-minute data** (16 runs of 7 weeks, including setting variants) with no errors and no rule breaks: orders only working 10:10–11:00, no fill before 10:10, no entry whose price was reached before 10:10, a sweep of the pre-10:00 high (sell) / low (buy) and an MSS before every reversal order, a close beyond the pre-10:00 level that held until every continuation order, a stopped-out opposite reversal trade and its own MSS before every flip order, no sweep and a firm MSS (close through the swing, FVG in its move) before every no-sweep order, no same-direction reversal after a stop, stops 5 points beyond the sweep / pullback / flip extreme and between 40 and 100 points from the entry, break-even moves only after +50 points and a close beyond the entry (stop exits afterwards at the entry), scenario report totals equal to the trades, at most 2 trades a day, stops no more than 100 points away, 100-point targets, flat by 11:59. The chart image above is drawn from the strategy's own drawing calls in that test run, so the layout is close to NinjaTrader's but not a NinjaTrader screenshot. Made-up prices say nothing about whether it makes money. If NinjaTrader reports a compile error, send the message.
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MNQ 1-minute data** (16 runs of 7 weeks, including setting variants) with no errors and no rule breaks: orders only working 10:10–11:00, no fill before 10:10, no entry whose price was reached before 10:10, a sweep of the pre-10:00 high (sell) / low (buy) and an MSS before every reversal order, a close beyond the pre-10:00 level that held until every continuation order, a stopped-out opposite reversal trade and its own MSS before every flip order, no sweep and a firm MSS (close through the swing, FVG in its move) before every no-sweep order, no same-direction reversal after a stop, stops 5 points beyond the sweep / pullback / flip extreme and between 40 and 100 points from the entry, break-even moves only after +50 points and a close beyond the entry (stop exits afterwards at the entry), scenario report totals equal to the trades, every sell FVG entry at the midpoint of a real, unbroken bearish FVG of at least the min size, at most 2 trades a day, stops no more than 100 points away, 100-point targets, flat by 11:59. The chart image above is drawn from the strategy's own drawing calls in that test run, so the layout is close to NinjaTrader's but not a NinjaTrader screenshot. Made-up prices say nothing about whether it makes money. If NinjaTrader reports a compile error, send the message.
 
 *Trading futures carries substantial risk. This code is a tool for testing, not financial advice.*
