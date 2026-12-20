@@ -40,6 +40,8 @@
 //              follows the low (flip buy) / high (flip sell), then needs its own 1-minute MSS and
 //              entry model; stop beyond that low / high (5 points, 40-100 points), target 100. The
 //              stopped side does not trade again in its own direction that day.
+//    Premium ("Sell only in premium", on): every short needs its entry in the upper half of the
+//              7:00-10:00 range (above its middle); longs are not filtered.
 //    Rules   : max 2 trades a day (all scenarios together). After a trade closes (not a
 //              reversal stop), a reversal side waits for a new range high / low (a new sweep), a
 //              continuation side for a close back inside and a new break, before it can trade
@@ -294,6 +296,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TradeContinuation = true;
                 FlipAfterStop = true;
                 TradeNoSweepMss = true;
+                SellInPremiumOnly = true;
                 EntryStart = 1010;
                 EntryEnd = 1100;
                 FlattenTime = 1159;
@@ -665,6 +668,14 @@ namespace NinjaTrader.NinjaScript.Strategies
             return false;
         }
 
+        /// <summary>Middle of the 7:00-10:00 range (equilibrium): above it is premium, below it discount. NaN without the range.</summary>
+        private double PreMid()
+        {
+            if (pHiBar < 0 || pLoBar < 0)
+                return double.NaN;
+            return Instrument.MasterInstrument.RoundToTickSize((pHi + pLo) / 2);
+        }
+
         /// <summary>Price the trade from the latest entry model: entry at the zone edge, stop and target.</summary>
         private bool PriceSetup(Side s)
         {
@@ -673,6 +684,18 @@ namespace NinjaTrader.NinjaScript.Strategies
             double entry = Instrument.MasterInstrument.RoundToTickSize(m.Edge);
             if ((entry - s.Ext) * sgn <= 0)
                 return false;   // no room between the zone and the extreme
+            // shorts only in premium: the entry must be in the upper half of the 7:00-10:00 range
+            if (sgn < 0 && SellInPremiumOnly)
+            {
+                double mid = PreMid();
+                if (double.IsNaN(mid) || entry < mid)
+                {
+                    Note(s.Name + ": " + m.ModelName + " entry " + Px(entry) + (double.IsNaN(mid) ? " (no 7:00-10:00 range)" : " is in discount, below the 7:00-10:00 mid " + Px(mid))
+                         + " - sell skipped, waiting for a new entry model");
+                    ClearModel(m);
+                    return false;
+                }
+            }
             // stop: "Stop buffer" beyond the high (sell) / low (buy), at least "Min stop" and at most "Max stop" from the entry
             double swingStop = s.Ext - sgn * StopBufferPoints;
             double risk = (entry - swingStop) * sgn;
@@ -1035,6 +1058,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                                    Brushes.Transparent, Brushes.Gray, 8);
                 DrawPreLevel(-1, pHiBar, pHi);
                 DrawPreLevel(1, pLoBar, pLo);
+                // equilibrium: shorts only above it ("Sell only in premium")
+                if (SellInPremiumOnly && pHiBar >= 0 && pLoBar >= 0)
+                {
+                    double mid = PreMid();
+                    string km = "tfsC_" + dayKey + "_preMid";
+                    Draw.Line(this, km, false, Ago(preStartBar), mid, 0, mid, Brushes.Gray, DashStyleHelper.Dash, 1);
+                    DrawLabel(km + "T", "7-10 mid " + Px(mid) + " (sells above)", Ago(rangeStartBar >= 0 ? rangeStartBar : preEndBar), mid, 1, Brushes.Gray);
+                }
             }
 
             // order window and flatten time
@@ -1234,7 +1265,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             string text = "TFS Setup C (" + HhmmText(RangeStart) + "-" + HhmmText(RangeEnd) + ", orders "
                         + HhmmText(EntryStart) + "-" + HhmmText(EntryEnd) + ")\n"
-                        + (RequirePreSweep && pHiBar >= 0 ? "Pre-" + HhmmText(PreRangeEnd) + " high / low: " + Px(pHi) + " / " + Px(pLo) + "\n" : "")
+                        + (RequirePreSweep && pHiBar >= 0 ? "Pre-" + HhmmText(PreRangeEnd) + " high / low: " + Px(pHi) + " / " + Px(pLo)
+                           + (SellInPremiumOnly && pLoBar >= 0 ? ", mid " + Px(PreMid()) + " (sells only above)" : "") + "\n" : "")
                         + (rangeStartBar >= 0 && cHi > cLo ? "Range high / low: " + Px(cHi) + " / " + Px(cLo) + "\n" : "")
                         + "Sell (reversal): " + StateText(sell) + "\n"
                         + "Buy (reversal): " + StateText(buy) + "\n"
@@ -1463,62 +1495,66 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool TradeNoSweepMss { get; set; }
 
         [NinjaScriptProperty]
+        [Display(Name = "Sell only in premium", Description = "Shorts only when the entry is in the upper half of the 7:00-10:00 range (above its middle). Longs are not filtered. Continuation shorts (below the 7:00-10:00 low) cannot trigger while this is on.", Order = 9, GroupName = "1. Setup C")]
+        public bool SellInPremiumOnly { get; set; }
+
+        [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Entry window start", Order = 9, GroupName = "1. Setup C")]
+        [Display(Name = "Entry window start", Order = 10, GroupName = "1. Setup C")]
         public int EntryStart { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Entry window end", Order = 10, GroupName = "1. Setup C")]
+        [Display(Name = "Entry window end", Order = 11, GroupName = "1. Setup C")]
         public int EntryEnd { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Flatten time", Order = 11, GroupName = "1. Setup C")]
+        [Display(Name = "Flatten time", Order = 12, GroupName = "1. Setup C")]
         public int FlattenTime { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10000)]
-        [Display(Name = "Target (points)", Order = 12, GroupName = "1. Setup C")]
+        [Display(Name = "Target (points)", Order = 13, GroupName = "1. Setup C")]
         public double TargetPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10000)]
-        [Display(Name = "Max stop (points)", Description = "The stop is never more than this from the entry.", Order = 13, GroupName = "1. Setup C")]
+        [Display(Name = "Max stop (points)", Description = "The stop is never more than this from the entry.", Order = 14, GroupName = "1. Setup C")]
         public double MaxStopPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 10000)]
-        [Display(Name = "Min stop (points)", Description = "The stop is never closer than this to the entry: a tighter structural stop is widened to it.", Order = 14, GroupName = "1. Setup C")]
+        [Display(Name = "Min stop (points)", Description = "The stop is never closer than this to the entry: a tighter structural stop is widened to it.", Order = 15, GroupName = "1. Setup C")]
         public double MinStopPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 1000)]
-        [Display(Name = "Stop buffer (points)", Description = "The stop sits this far beyond the sweep / pullback / flip high (sell) or low (buy).", Order = 15, GroupName = "1. Setup C")]
+        [Display(Name = "Stop buffer (points)", Description = "The stop sits this far beyond the sweep / pullback / flip high (sell) or low (buy).", Order = 16, GroupName = "1. Setup C")]
         public double StopBufferPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Contracts", Order = 16, GroupName = "1. Setup C")]
+        [Display(Name = "Contracts", Order = 17, GroupName = "1. Setup C")]
         public int Contracts { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "Swing strength (candles each side)", Order = 17, GroupName = "1. Setup C")]
+        [Display(Name = "Swing strength (candles each side)", Order = 18, GroupName = "1. Setup C")]
         public int SwingStrength { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 500)]
-        [Display(Name = "Bars to find an entry model after the MSS", Order = 18, GroupName = "1. Setup C")]
+        [Display(Name = "Bars to find an entry model after the MSS", Order = 19, GroupName = "1. Setup C")]
         public int EntrySearchBars { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Cancel order if target hit before fill", Order = 19, GroupName = "1. Setup C")]
+        [Display(Name = "Cancel order if target hit before fill", Order = 20, GroupName = "1. Setup C")]
         public bool CancelIfTargetFirst { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 20)]
-        [Display(Name = "Max trades per day", Order = 20, GroupName = "1. Setup C")]
+        [Display(Name = "Max trades per day", Order = 21, GroupName = "1. Setup C")]
         public int MaxTradesPerDay { get; set; }
 
         // ---------- Entry models ----------
