@@ -7,11 +7,11 @@
 //    1. ORDER FLOW (bias)  - The bias is set ONLY by a CISD (Change in State of Delivery) on
 //                            the order-flow timeframe: 5 minutes by default (the PDF uses 15).
 //                            A bullish CISD = bullish order flow: buys only.
-//    2. SETUP (IRL)        - Price trades down into internal range liquidity (a bullish
-//                            M15 / H1 FVG, order block, IFVG, or the NDOG / NWOG) or sweeps
-//                            sell-side liquidity (previous day / week / month low, Asia or
-//                            London low, M15 / H1 swing low).
-//    3. ENTRY MODEL        - On the chart timeframe (1 minute recommended), one of:
+//    2. SETUP (SWEEP)      - Between 09:50 and 10:20 price sweeps sell-side liquidity (previous
+//                            day / week / month low, Asia or London low, M15 / H1 swing low).
+//                            Taps of M15 / H1 PD arrays can also arm it ("Setup trigger").
+//    3. ENTRY MODEL        - On the 1-minute chart: an MSS (a close above the last 1-minute swing
+//                            high before the sweep low) plus one of the entry models:
 //                              a) Inversion + CISD : a bearish FVG is closed through (IFVG)
 //                                                    and a bullish CISD prints close by.
 //                              b) CISD + Breaker   : a bullish CISD prints and price closes
@@ -236,6 +236,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             public string Reason;
             public Trigger First;
             public int CisdBar = -1, CisdRunStart = -1;
+            public int MssBar = -1, MssSwingBar = -1;   // 1-minute market structure shift
+            public double MssLevel;
+            public int ModelBar = -1;                   // entry model confirmed, waiting for / with the MSS
+            public bool ModelInv, ModelBrk;
             public double CisdLevel;
             public int IfvgBar = -1;
             public EntryFvg Ifvg;
@@ -274,6 +278,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         private readonly List<Pool> pools = new List<Pool>();
         private readonly List<EntryFvg> entryFvgs = new List<EntryFvg>();
         private readonly List<EntryFvg> invertedThisBar = new List<EntryFvg>();
+
+        /// <summary>A confirmed 1-minute swing high / low (fractal), used for the MSS.</summary>
+        private class Swing1
+        {
+            public int Bar;
+            public double Price;
+            public bool IsHigh;
+        }
+        private readonly List<Swing1> swings1 = new List<Swing1>();
         private readonly int[] lastBullObBar = new int[3];
         private readonly int[] lastBearObBar = new int[3];
 
@@ -337,7 +350,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TimeZoneId        = "Eastern Standard Time";
                 TradeStart        = 1000;
                 TradeEnd          = 1130;
-                SetupStart        = 830;
+                SetupStart        = 950;
+                SetupEnd          = 1020;
                 UseFlattenTime    = true;
                 FlattenTime       = 1555;
                 AsiaStart         = 2000;
@@ -355,7 +369,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BiasMaxAgeHours       = 0;
 
                 // 3. Setup
-                SetupTrigger       = TfsSetupTrigger.Either;
+                SetupTrigger       = TfsSetupTrigger.LiquiditySweep;
                 IrlTimeframe       = TfsIrlTimeframe.Both;
                 UseOrderBlocks     = true;
                 UseOpeningGaps     = true;
@@ -376,6 +390,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 LimitExpiryBars    = 10;
                 OpenFilter         = TfsOpenFilter.DailyOpen;
                 BreakerContinuousCandles = true;
+                RequireMss         = true;
+                MssSwingStrength   = 2;
+                MssLookbackBars    = 60;
+                MssWindowBars      = 10;
                 MaxBreakerCandles  = 10;
 
                 // 5. Stop and target
@@ -496,6 +514,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             UpdateSessions(ny);
             CheckClosedTrade();
             UpdateEntryFvgs();
+            UpdateSwings1();
 
             int entrySignal = entryCisd.Update(CurrentBar, Open[0], High[0], Low[0], Close[0],
                                                LowestLow(0, EntryCisdLookback), HighestHigh(0, EntryCisdLookback));
@@ -849,7 +868,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void RunSetup(DateTime ny, int entrySignal, List<Trigger> bullTriggers, List<Trigger> bearTriggers)
         {
             int hhmm = Hhmm(ny);
-            bool setupWindow = InWindow(hhmm, SetupStart, TradeEnd);
+            bool armWindow = InWindow(hhmm, SetupStart, SetupEnd);      // a sweep can arm a setup (09:50-10:20)
+            bool setupWindow = InWindow(hhmm, SetupStart, TradeEnd);    // an armed setup can live (until 11:30)
             bool tradeWindow = InWindow(hhmm, TradeStart, TradeEnd);
             int dir = CurrentBias();
             bool canTrade = instrumentOk && !doneForDay && tradesToday < MaxTradesPerDay && !awaitingResult
@@ -872,8 +892,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (!canTrade || !setupWindow || dir == 0)
                 return;
 
-            // 1. arm on a tap of IRL or a liquidity sweep in the direction of the order flow
-            List<Trigger> triggers = dir > 0 ? bullTriggers : bearTriggers;
+            // 1. arm on a liquidity sweep (or IRL tap) in the direction of the order flow, inside the arming window
+            List<Trigger> triggers = !armWindow ? new List<Trigger>() : dir > 0 ? bullTriggers : bearTriggers;
             if (triggers.Count > 0)
             {
                 string why = string.Join(", ", triggers.Select(t => t.Text).Distinct().ToArray());
@@ -911,6 +931,21 @@ namespace NinjaTrader.NinjaScript.Strategies
                 setup.Extreme = dir > 0 ? Low[0] : High[0];
                 setup.ExtremeBar = CurrentBar;
                 ResetConfirmation(setup);
+                setup.MssBar = -1;      // the structure has to shift again from the new extreme
+            }
+
+            // 2b. 1-minute MSS: a close beyond the last 1-minute swing before the extreme
+            if (setup.MssBar < 0)
+            {
+                int swingBar;
+                double lvl = MssReferenceLevel(dir, setup.ExtremeBar, out swingBar);
+                if (!double.IsNaN(lvl) && (dir > 0 ? Close[0] > lvl : Close[0] < lvl))
+                {
+                    setup.MssBar = CurrentBar;
+                    setup.MssLevel = lvl;
+                    setup.MssSwingBar = swingBar;
+                    Note("1-minute MSS: close " + (dir > 0 ? "above the swing high " : "below the swing low ") + lvl);
+                }
             }
 
             // 3. CISD on the chart timeframe that flips the run into the setup
@@ -977,19 +1012,92 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (modelInversion || modelBreaker)
             {
+                setup.ModelBar = CurrentBar;
+                setup.ModelInv = modelInversion;
+                setup.ModelBrk = modelBreaker;
+            }
+
+            // 6. enter when the entry model and the MSS are both there: the MSS may come first,
+            //    or up to "MSS window" bars after the entry model
+            bool mssDone = !RequireMss || setup.MssBar >= 0;
+            bool modelLive = setup.ModelBar >= 0 && CurrentBar - setup.ModelBar <= MssWindowBars;
+            bool fresh = setup.ModelBar == CurrentBar || (RequireMss && setup.MssBar == CurrentBar);
+            if (modelLive && mssDone && fresh)
+            {
                 if (tradeWindow)
-                    TryEnter(modelInversion, modelBreaker);
+                    TryEnter(setup.ModelInv, setup.ModelBrk);
                 else
                 {
-                    Note("Entry model confirmed outside the trading window: skipped");
+                    Note("Entry model" + (RequireMss ? " + MSS" : "") + " confirmed outside the trading window: skipped");
                     ResetConfirmation(setup);
                 }
                 return;
             }
-
-            // a CISD that found no partner in time is used up
-            if (setup.CisdBar >= 0 && CurrentBar - setup.CisdBar > ConfluenceBars)
+            if (setup.ModelBar >= 0 && !modelLive)
+            {
+                Note("No 1-minute MSS within " + MssWindowBars + " bars of the entry model: waiting for a new one");
                 ResetConfirmation(setup);
+            }
+
+            // a CISD that found no partner in time is used up (not while an entry model waits for its MSS)
+            if (setup.ModelBar < 0 && setup.CisdBar >= 0 && CurrentBar - setup.CisdBar > ConfluenceBars)
+                ResetConfirmation(setup);
+        }
+
+        /// <summary>Confirmed 1-minute fractal swings (MSS swing strength bars on each side).</summary>
+        private void UpdateSwings1()
+        {
+            int S = MssSwingStrength;
+            if (CurrentBar < 2 * S)
+                return;
+            double h = High[S], l = Low[S];
+            bool isHigh = true, isLow = true;
+            for (int k = 1; k <= S; k++)
+            {
+                if (High[S + k] >= h || High[S - k] > h) isHigh = false;
+                if (Low[S + k] <= l || Low[S - k] < l) isLow = false;
+            }
+            if (isHigh) { Swing1 sw = new Swing1(); sw.Bar = CurrentBar - S; sw.Price = h; sw.IsHigh = true; swings1.Add(sw); }
+            if (isLow) { Swing1 sw = new Swing1(); sw.Bar = CurrentBar - S; sw.Price = l; sw.IsHigh = false; swings1.Add(sw); }
+            if (swings1.Count > 400)
+                swings1.RemoveRange(0, swings1.Count - 400);
+        }
+
+        /// <summary>
+        /// The swing the MSS must close through: the last 1-minute swing high (long) / low (short) before
+        /// the setup extreme, within MSS lookback bars. Without one, the high / low of the few candles
+        /// right before the extreme.
+        /// </summary>
+        private double MssReferenceLevel(int dir, int beforeBar, out int bar)
+        {
+            bar = -1;
+            for (int i = swings1.Count - 1; i >= 0; i--)
+            {
+                Swing1 sw = swings1[i];
+                if (sw.Bar >= beforeBar)
+                    continue;
+                if (beforeBar - sw.Bar > MssLookbackBars)
+                    break;
+                if (dir > 0 ? sw.IsHigh : !sw.IsHigh)
+                {
+                    bar = sw.Bar;
+                    return sw.Price;
+                }
+            }
+            int from = Math.Max(0, beforeBar - (2 * MssSwingStrength + 1));
+            if (from >= beforeBar)
+                return double.NaN;
+            double best = dir > 0 ? double.MinValue : double.MaxValue;
+            for (int j = from; j < beforeBar; j++)
+            {
+                double x = dir > 0 ? Bars.GetHigh(j) : Bars.GetLow(j);
+                if (dir > 0 ? x > best : x < best)
+                {
+                    best = x;
+                    bar = j;
+                }
+            }
+            return best;
         }
 
         /// <summary>Up-close candle for a long setup's breaker, down-close for a short's.</summary>
@@ -1001,6 +1109,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private static void ResetConfirmation(Setup s)
         {
+            s.ModelBar = -1;
             s.CisdBar = -1;
             s.IfvgBar = -1;
             s.Ifvg = null;
@@ -1115,7 +1224,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 plan.DrawTag = (drawId++).ToString();
                 plan.DrawStartBar = Math.Max(0, Math.Min(setup.ArmBar, CurrentBar - 1) - 2);
-                DrawSetup(modelInversion, modelBreaker);
+                // draw the zone of the entry model that set the entry price
+                DrawSetup(model == "Inversion + CISD", model == "CISD + Breaker");
                 DrawPlanLines();
             }
 
@@ -1154,6 +1264,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                 int b = CurrentBar - setup.CisdBar;
                 Draw.Line(this, "tfsCisd" + id, false, a, setup.CisdLevel, b, setup.CisdLevel, Brushes.Violet, DashStyleHelper.Solid, 2);
                 DrawLabel("tfsCisdTx" + id, "CISD", a, setup.CisdLevel, d, Brushes.Violet);
+            }
+
+            if (setup.MssBar >= 0 && setup.MssSwingBar >= 0)
+            {
+                int a = Math.Min(CurrentBar - setup.MssSwingBar, CurrentBar);
+                int b = CurrentBar - setup.MssBar;
+                Draw.Line(this, "tfsMss" + id, false, a, setup.MssLevel, b, setup.MssLevel, Brushes.Aqua, DashStyleHelper.Solid, 2);
+                DrawLabel("tfsMssTx" + id, "MSS", a, setup.MssLevel, d, Brushes.Aqua);
             }
 
             if (modelInversion && setup.Ifvg != null)
@@ -1662,8 +1780,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             else if (Position.MarketPosition != MarketPosition.Flat) st = "in a trade";
             else if (entryOrder != null) st = "entry order working";
             else if (doneForDay) st = "done for the day (" + doneReason + ")";
-            else if (setup != null) st = (setup.Dir > 0 ? "long" : "short") + " setup armed: " + setup.Reason;
-            else st = "waiting for IRL tap / liquidity sweep";
+            else if (setup != null) st = (setup.Dir > 0 ? "long" : "short") + " setup armed: " + setup.Reason
+                                         + (setup.MssBar >= 0 ? "; MSS done, waiting for the entry model" : "; waiting for 1-minute MSS + entry model");
+            else st = "waiting for a liquidity sweep (" + HhmmText(SetupStart) + "-" + HhmmText(SetupEnd) + ")";
             string text = "TFS Flipper\n"
                         + "Order flow (" + OrderFlowMinutes + "m CISD" + (OrderFlowLocked() ? ", locked at " + HhmmText(OrderFlowLockTime) : "") + "): " + flow + "\n"
                         + "State: " + st + "\n"
@@ -1702,41 +1821,46 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Setup arming start", Description = "A tap / sweep from this time can arm a setup that is entered in the trading window.", Order = 4, GroupName = "1. Sessions (HHMM)")]
+        [Display(Name = "Sweep window start", Description = "A liquidity sweep (or tap) from this time can arm a setup. Default 09:50.", Order = 4, GroupName = "1. Sessions (HHMM)")]
         public int SetupStart { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Flatten open trades", Order = 5, GroupName = "1. Sessions (HHMM)")]
+        [Range(0, 2359)]
+        [Display(Name = "Sweep window end", Description = "No new setups after this. An armed setup can still be entered until the trading window ends. Default 10:20.", Order = 5, GroupName = "1. Sessions (HHMM)")]
+        public int SetupEnd { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Flatten open trades", Order = 6, GroupName = "1. Sessions (HHMM)")]
         public bool UseFlattenTime { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Flatten time", Order = 6, GroupName = "1. Sessions (HHMM)")]
+        [Display(Name = "Flatten time", Order = 7, GroupName = "1. Sessions (HHMM)")]
         public int FlattenTime { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Asia start", Order = 7, GroupName = "1. Sessions (HHMM)")]
+        [Display(Name = "Asia start", Order = 8, GroupName = "1. Sessions (HHMM)")]
         public int AsiaStart { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Asia end", Order = 8, GroupName = "1. Sessions (HHMM)")]
+        [Display(Name = "Asia end", Order = 9, GroupName = "1. Sessions (HHMM)")]
         public int AsiaEnd { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "London start", Order = 9, GroupName = "1. Sessions (HHMM)")]
+        [Display(Name = "London start", Order = 10, GroupName = "1. Sessions (HHMM)")]
         public int LondonStart { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "London end", Order = 10, GroupName = "1. Sessions (HHMM)")]
+        [Display(Name = "London end", Order = 11, GroupName = "1. Sessions (HHMM)")]
         public int LondonEnd { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Daily open time", Description = "1800 = futures daily candle open, 0000 = midnight open.", Order = 11, GroupName = "1. Sessions (HHMM)")]
+        [Display(Name = "Daily open time", Description = "1800 = futures daily candle open, 0000 = midnight open.", Order = 12, GroupName = "1. Sessions (HHMM)")]
         public int DailyOpenTime { get; set; }
 
         // ---------- 2. Order flow ----------
@@ -1859,6 +1983,25 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(1, 50)]
         [Display(Name = "Max breaker candles", Order = 10, GroupName = "4. Entry model")]
         public int MaxBreakerCandles { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Require 1-minute MSS", Description = "After the sweep, a 1-minute candle must close beyond the last 1-minute swing before the extreme (market structure shift) as well as the entry model confirming.", Order = 11, GroupName = "4. Entry model")]
+        public bool RequireMss { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 10)]
+        [Display(Name = "MSS swing strength (bars each side)", Order = 12, GroupName = "4. Entry model")]
+        public int MssSwingStrength { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(5, 500)]
+        [Display(Name = "MSS swing lookback (bars)", Description = "How far before the extreme to look for the swing the MSS must break.", Order = 13, GroupName = "4. Entry model")]
+        public int MssLookbackBars { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 120)]
+        [Display(Name = "MSS window (bars)", Description = "If the entry model confirms first, the MSS must follow within this many bars.", Order = 14, GroupName = "4. Entry model")]
+        public int MssWindowBars { get; set; }
 
         // ---------- 5. Stop and target ----------
         [NinjaScriptProperty]
