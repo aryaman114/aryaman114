@@ -138,7 +138,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public double PreHi, PreLo;
             public int PreStartBar;
             public double Open, Hi, Lo;
-            public int StartBar;
+            public int StartBar, EndBar;     // first and last candle of the range
             public bool Done, Ok;
             public double DayHi, DayLo;            // since the range started
             public Fvg FirstPfvg;
@@ -146,7 +146,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public void NewDay()
             {
                 PreHi = double.MinValue; PreLo = double.MaxValue; PreStartBar = -1;
-                Hi = double.MinValue; Lo = double.MaxValue; StartBar = -1; Open = 0;
+                Hi = double.MinValue; Lo = double.MaxValue; StartBar = -1; EndBar = -1; Open = 0;
                 DayHi = double.MinValue; DayLo = double.MaxValue;
                 Done = false; Ok = false;
                 FirstPfvg = null;
@@ -296,7 +296,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // display
                 PrintEvents = true;
                 ShowDrawings = true;
-                ShowProjections = true;
+                ShowProjections = false;
+                ShowRangeLevels = false;
                 BoxOpacity = 30;
                 LabelTextSize = 9;
                 StatusTextSize = 10;
@@ -402,6 +403,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (!r.Done && r.StartBar >= 0 && cm >= r.OrE)
             {
                 r.Done = true;
+                r.EndBar = CurrentBar;
                 double size = r.Hi - r.Lo;
                 r.Ok = size >= r.MinRange && size <= r.MaxRange;
                 Note(string.Format("{0}: range done, high {1} low {2} size {3}{4}", r.Name, Px(r.Hi), Px(r.Lo), Px(size),
@@ -1088,33 +1090,44 @@ namespace NinjaTrader.NinjaScript.Strategies
                 LineText(k + "pLT", n + "liquidity " + Px(r.PreLo), Ago(r.PreStartBar), r.PreLo, Brushes.DodgerBlue);
             }
 
-            // the range: a box with no border (high to low) up to the flatten time, then levels and projections
+            // the range: its high and low lines over the range candles only (not extended), and a vertical line
+            // at the range start and at the range end
             if (r.StartBar >= 0 && r.Hi > r.Lo && sm < r.Flat)
             {
                 int a = Ago(r.StartBar);
-                Draw.Rectangle(this, k + "box", false, a, r.Hi, 0, r.Lo, Brushes.Transparent, Brushes.Gray, 15);
+                int endBar = r.Done ? r.EndBar : CurrentBar;
+                int e = Ago(endBar);
+                int mid = Ago((r.StartBar + endBar) / 2);
+                Draw.Line(this, k + "h", false, a, r.Hi, e, r.Hi, Brushes.Crimson, DashStyleHelper.Solid, 1);
+                Draw.Line(this, k + "l", false, a, r.Lo, e, r.Lo, Brushes.Crimson, DashStyleHelper.Solid, 1);
+                LineText(k + "hT", n + "high " + Px(r.Hi), mid, r.Hi, Brushes.Crimson);
+                LineText(k + "lT", n + "low " + Px(r.Lo), mid, r.Lo, Brushes.Crimson);
+                // NinjaTrader stamps a bar with its close time: the bar before the first range candle closes at the range start
+                Draw.VerticalLine(this, k + "vS", Ago(r.StartBar - 1), Brushes.Gray, DashStyleHelper.Dash, 1);
                 if (r.Done)
+                    Draw.VerticalLine(this, k + "vE", e, Brushes.Gray, DashStyleHelper.Dash, 1);
+
+                if (r.Done && ShowRangeLevels)
                 {
                     double size = r.Hi - r.Lo;
                     Draw.Line(this, k + "ce", false, a, r.Lo + size / 2, 0, r.Lo + size / 2, Brushes.HotPink, DashStyleHelper.Dash, 1);
                     Draw.Line(this, k + "q1", false, a, r.Lo + size / 4, 0, r.Lo + size / 4, Brushes.DimGray, DashStyleHelper.Dot, 1);
                     Draw.Line(this, k + "q3", false, a, r.Lo + 3 * size / 4, 0, r.Lo + 3 * size / 4, Brushes.DimGray, DashStyleHelper.Dot, 1);
                     Draw.Line(this, k + "op", false, a, r.Open, 0, r.Open, Brushes.Goldenrod, DashStyleHelper.Dot, 1);
-                    LineText(k + "hT", n + "high " + Px(r.Hi), a, r.Hi, Brushes.Crimson);
-                    LineText(k + "lT", n + "low " + Px(r.Lo), a, r.Lo, Brushes.Crimson);
                     LineText(k + "ceT", n + "CE " + Px(r.Lo + size / 2), a, r.Lo + size / 2, Brushes.HotPink);
                     LineText(k + "opT", n + "open " + Px(r.Open), a, r.Open, Brushes.Goldenrod);
-                    if (ShowProjections && cm <= r.EnE)
+                }
+                if (r.Done && ShowProjections && cm <= r.EnE)
+                {
+                    double size = r.Hi - r.Lo;
+                    for (double sd = 0.5; sd <= MaxSd + 1e-9; sd += 0.5)
                     {
-                        for (double sd = 0.5; sd <= MaxSd + 1e-9; sd += 0.5)
-                        {
-                            string t = sd.ToString("0.0", CultureInfo.InvariantCulture);
-                            double up = r.Hi + sd * size, dn = r.Lo - sd * size;
-                            Draw.Line(this, k + "u" + t, false, a, up, 0, up, Brushes.SlateGray, DashStyleHelper.Dot, 1);
-                            Draw.Line(this, k + "d" + t, false, a, dn, 0, dn, Brushes.SlateGray, DashStyleHelper.Dot, 1);
-                            LineText(k + "u" + t + "T", n + "+" + t + " SD " + Px(up), a, up, Brushes.SlateGray);
-                            LineText(k + "d" + t + "T", n + "-" + t + " SD " + Px(dn), a, dn, Brushes.SlateGray);
-                        }
+                        string t = sd.ToString("0.0", CultureInfo.InvariantCulture);
+                        double up = r.Hi + sd * size, dn = r.Lo - sd * size;
+                        Draw.Line(this, k + "u" + t, false, a, up, 0, up, Brushes.SlateGray, DashStyleHelper.Dot, 1);
+                        Draw.Line(this, k + "d" + t, false, a, dn, 0, dn, Brushes.SlateGray, DashStyleHelper.Dot, 1);
+                        LineText(k + "u" + t + "T", n + "+" + t + " SD " + Px(up), a, up, Brushes.SlateGray);
+                        LineText(k + "d" + t + "T", n + "-" + t + " SD " + Px(dn), a, dn, Brushes.SlateGray);
                     }
                 }
                 if (r.FirstPfvg != null && cm <= r.EnE)
@@ -1128,7 +1141,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             double top = r.Hi > double.MinValue ? r.Hi : High[0];
             if (cm == r.EnS)
                 DrawLabel(k + "w0", n + "orders from " + SessText(r.EnS), 0, top, 3, Brushes.LimeGreen);
-            if (cm == r.EnS || cm == r.EnE || cm == r.Flat)
+            if ((cm == r.EnS && r.EnS != r.OrE) || cm == r.EnE || cm == r.Flat)
                 Draw.VerticalLine(this, k + "v" + cm, 0, cm == r.Flat ? Brushes.Red : Brushes.LimeGreen, DashStyleHelper.Dash, 1);
             if (cm == r.EnE)
                 DrawLabel(k + "w1", n + "no new orders", 0, top, 3, Brushes.LimeGreen);
@@ -1750,8 +1763,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Show drawings", Order = 2, GroupName = "11. Display")]
         public bool ShowDrawings { get; set; }
 
-        [Display(Name = "Show SD projections", Order = 3, GroupName = "11. Display")]
+        [Display(Name = "Show SD projections (extended)", Order = 3, GroupName = "11. Display")]
         public bool ShowProjections { get; set; }
+
+        [Display(Name = "Show range CE / quadrants / open (extended)", Order = 7, GroupName = "11. Display")]
+        public bool ShowRangeLevels { get; set; }
 
         [Range(0, 100)]
         [Display(Name = "Label box opacity (%)", Order = 4, GroupName = "11. Display")]

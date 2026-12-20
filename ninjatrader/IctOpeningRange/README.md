@@ -73,7 +73,7 @@ With several ranges on, **max 2 trades a day** and **stop after a win** mean the
 
 ![Setup example](setup-example.png)
 
-*A scripted MNQ sell day from the test bench (made-up prices; times are bar close times, as in NinjaTrader). Price **raids** the liquidity above the hour before the AM range and runs to 21025 (the range high). A **displacement** candle breaks the swing low at 21005 (**MSS**) and leaves an **FVG** (21007–21020). The range ends at 10:00: high 21025, low 20995, so −1 SD is 20965. Entry 21007 (FVG edge), stop 21026, risk 19 points, so the first projection paying 2R is **−1 SD 20965**. Five contracts risk $197.50. The order waits out the 10:00 news blackout, goes in at 10:02, fills at 10:06 and reaches the target at 10:30 (**+$415**); then the bot stops for the day. A buy is the mirror image: a raid of the low, an MSS up, a bullish FVG, targets above.*
+*A scripted MNQ sell day from the test bench (made-up prices; times are bar close times, as in NinjaTrader). The AM range is marked by its **high and low lines** between the **9:30 and 10:00 vertical lines**. Price **raids** the liquidity above the hour before the AM range and runs to 21025 (the range high). A **displacement** candle breaks the swing low at 21005 (**MSS**) and leaves an **FVG** (21007–21020). The range ends at 10:00: high 21025, low 20995, so −1 SD is 20965. Entry 21007 (FVG edge), stop 21026, risk 19 points, so the first projection paying 2R is **−1 SD 20965**. Five contracts risk $197.50. The order waits out the 10:00 news blackout, goes in at 10:02, fills at 10:06 and reaches the target at 10:30 (**+$415**); then the bot stops for the day. A buy is the mirror image: a raid of the low, an MSS up, a bullish FVG, targets above.*
 
 ## On the chart
 
@@ -81,9 +81,10 @@ Every label starts with the range's short name: **ASIA**, **MOR** (Midnight), **
 
 | Drawing | What it shows |
 |---|---|
-| Grey box, **no border**, *high / low* labels | The range, from its first candle to its flatten time (it grows live while the range forms) |
-| Pink dashed *CE*, grey dotted quadrants, gold dotted *open* | The range levels inside the box |
-| Grey dotted *±0.5 … ±2.5 SD* | Standard deviation projections (the targets), up to the end of the order window |
+| Red lines *high / low* | The range's high and low, **over the range candles only** (not extended); they grow live while the range forms |
+| Grey dashed verticals | **Range start** and **range end** |
+| Pink dashed *CE*, grey dotted quadrants, gold dotted *open* | Off by default (*Show range CE / quadrants / open*); when on, extended to the flatten time |
+| Grey dotted *±0.5 … ±2.5 SD* | Off by default (*Show SD projections*); when on, extended to the end of the order window. The target line always shows which projection it is |
 | Blue dashed *liquidity* | High / low of the hour before the range |
 | Grey dotted *Midnight open* | The midnight opening price |
 | Blue box *1st P.FVG* | The first displacement FVG made inside the range |
@@ -91,7 +92,7 @@ Every label starts with the range's short name: **ASIA**, **MOR** (Midnight), **
 | Aqua line *MSS* | The swing the MSS closed through |
 | Gold box *FVG* | The entry FVG |
 | Gold / red / green lines | **Entry** (range, side, contracts), **stop**, **target** (with its SD name) |
-| Green / red dashed verticals | Order window start / end, flatten time |
+| Green / red dashed verticals | Order window start (when it is not the range end) / end, flatten time |
 | Status note, top left | Trades and P&L today, $ left before the loss limit, and one line per range that is on: its times and each side's step |
 
 Attempts that never became a trade are removed; each trade's drawings stay.
@@ -141,7 +142,8 @@ Attempts that never became a trade are removed; each trade's drawings stay.
 | | Max trades per day (all ranges) | 2 |
 | | Stop for the day after a win | on |
 | | Commission per contract (round trip) / slippage (ticks), for sizing | 1.00 / 1 |
-| 11. Display | Print events, show drawings, show SD projections | on |
+| 11. Display | Print events, show drawings | on |
+| | Show SD projections, show range CE / quadrants / open (both extended lines) | off |
 
 With **Print events** on, the NinjaScript Output window shows every step, with the range's name: range, raid, MSS, FVG, order, fill, exit with P&L, and the reason anything was skipped.
 
