@@ -16,9 +16,9 @@ Everything else from the earlier versions (order flow, sweep window, dealing ran
 | 6. Target | **100 points**. |
 | 7. Exit | Stop or target, or **flat at 11:59**. |
 
-**Trade rules (from Setup C):**
+**Trade rules:**
 
-* **1 trade a day.** When one side fills, the other side is done for the day.
+* **Max 2 trades a day.** After a trade closes, that side waits for a **new range high (sell) / low (buy)**, a new sweep, before it can trade again; the other side carries on. When the second trade fills, the other side is done for the day.
 * **One direction at a time:** while an order or position is open, the other side waits.
 * An order is **cancelled** if price reaches its target before it fills, at 11:00 if still unfilled, or if price makes a new extreme (back to the MSS step). If price closes through the far side of the IFVG / breaker, the order is cancelled and the strategy waits for a new entry model.
 * An order is **not sent** if price is already through its stop when it would go in.
@@ -48,7 +48,7 @@ Test it in the **Strategy Analyzer** first, then on **Sim101**, before trading l
 | | Swing strength (candles each side) | 2 |
 | | Bars to find an entry model after the MSS | 20 |
 | | Cancel order if target hit before fill | on |
-| | Max trades per day | 1 |
+| | Max trades per day | 2 |
 | 2. Entry models | Entry model | Both (or Inversion + CISD only, or CISD + Breaker only) |
 | | CISD lookback (bars) | 10 |
 | | Confluence window (bars) | 3 |
@@ -61,6 +61,6 @@ With **Print events** on, the NinjaScript Output window shows each step: range s
 
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MNQ 1-minute data** (15 runs of 7 weeks, including setting variants) with no errors and no rule breaks: orders only sent 10:10–11:00, an MSS before every order, at most 1 trade a day, stops no more than 100 points away, 100-point targets, flat by 11:59. Made-up prices say nothing about whether it makes money. If NinjaTrader reports a compile error, send the message.
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MNQ 1-minute data** (15 runs of 7 weeks, including setting variants) with no errors and no rule breaks: orders only sent 10:10–11:00, an MSS before every order, at most 2 trades a day, stops no more than 100 points away, 100-point targets, flat by 11:59. Made-up prices say nothing about whether it makes money. If NinjaTrader reports a compile error, send the message.
 
 *Trading futures carries substantial risk. This code is a tool for testing, not financial advice.*

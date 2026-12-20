@@ -19,8 +19,10 @@
 //              model within 20 bars of the MSS -> that side is done for the day.
 //    Exit    : stop = the sweep low (buy) / sweep high (sell) if it is within 100 points of the
 //              entry, otherwise 100 points from the entry; target = 100 points. Flat at 11:59.
-//    Rules   : 1 trade a day; one direction at a time; an order is cancelled if price reaches
-//              its target before it fills, and not sent if price is already through its stop.
+//    Rules   : max 2 trades a day. After a trade closes, that side waits for a new range high /
+//              low (a new sweep) before it can trade again. One direction at a time; an order is
+//              cancelled if price reaches its target before it fills, and not sent if price is
+//              already through its stop.
 //
 //  Run it on a 1-minute MNQ chart. Bar times are converted to New York time, so your PC time
 //  zone does not matter.
@@ -66,6 +68,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private const int RD = 3;   // order ready / working
         private const int IT = 4;   // in the trade
         private const int DN = 5;   // done for the day
+        private const int WR = 6;   // traded; waiting for a new range high / low to start again
 
         private class EntryFvg
         {
@@ -162,6 +165,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public double Entry, Stop, Target;
             public double ZoneTop, ZoneBottom;
             public string Model;
+            public double RearmLevel;         // range high / low when its last trade closed
             public ModelState M = new ModelState();
         }
 
@@ -217,7 +221,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 SwingStrength = 2;
                 EntrySearchBars = 20;
                 CancelIfTargetFirst = true;
-                MaxTradesPerDay = 1;
+                MaxTradesPerDay = 2;
 
                 // Entry models
                 EntryModel = TfsEntryModel.Both;
@@ -310,6 +314,23 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void Step(Side s, int startMin)
         {
+            if (s.State == WR)
+            {
+                // after a trade: start again only from a new range high (sell) / low (buy)
+                if (startMin >= Hm(EntryEnd))
+                {
+                    Finish(s, "entry window over");
+                    return;
+                }
+                bool newExtreme = s.Dir < 0 ? High[0] > s.RearmLevel : Low[0] < s.RearmLevel;
+                if (!newExtreme || startMin >= Hm(RangeEnd))
+                    return;
+                s.State = WM;
+                s.Ext = s.Dir < 0 ? High[0] : Low[0];
+                s.ExtBar = CurrentBar;
+                s.MssBar = -1;
+                Note(s.Name + ": new extreme after the trade, back to the MSS step");
+            }
             if (s.State == WS || s.State == IT || s.State == DN)
                 return;
 
@@ -643,8 +664,19 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (marketPosition == MarketPosition.Flat && working != null && working.State == IT)
             {
-                Finish(working, "trade closed");
+                Side s = working;
                 working = null;
+                if (tradesToday < MaxTradesPerDay)
+                {
+                    // another trade is allowed today: this side needs a new sweep first
+                    s.State = WR;
+                    s.RearmLevel = s.Dir < 0 ? cHi : cLo;
+                    s.MssBar = -1;
+                    ClearModel(s.M);
+                    Note(s.Name + ": trade closed, waiting for a new range " + (s.Dir < 0 ? "high" : "low") + " beyond " + s.RearmLevel);
+                }
+                else
+                    Finish(s, "trade closed");
             }
         }
 
