@@ -28,15 +28,21 @@
 //              inside cancels it). After a pullback, the next TFS entry model in the break direction
 //              gives the limit order; stop = the pullback low / high since the break (max 100
 //              points), target 100 points. Same order window and rules as the reversal.
-//    Rules   : max 2 trades a day (reversal and continuation together). After a trade closes,
-//              a reversal side waits for a new range high / low (a new sweep), a continuation
-//              side for a close back inside and a new break, before it can trade again. One direction at a time; an order is
-//              cancelled if price reaches its target before it fills, and not sent if price is
-//              already through its stop.
+//    Flip    ("Flip after a reversal stop", on): when a reversal trade hits its stop (before
+//              11:00), the second entry is the opposite direction: from the stop-out candle it
+//              follows the low (flip buy) / high (flip sell), then needs its own 1-minute MSS and
+//              entry model; stop = that low / high (max 100 points), target 100 points. The
+//              stopped side does not trade again in its own direction that day.
+//    Rules   : max 2 trades a day (all scenarios together). After a trade closes (not a
+//              reversal stop), a reversal side waits for a new range high / low (a new sweep), a
+//              continuation side for a close back inside and a new break, before it can trade
+//              again. One direction at a time; an order is cancelled if price reaches its target
+//              before it fills, and not sent if price is already through its stop.
 //
 //  Chart  : draws the range, the pre-10:00 high / low (dashed), each side's sweep or break, the MSS,
 //           the CISD and IFVG / breaker, the entry,
-//           stop and target (solid 1-pixel lines, price written on the line, "hit" when hit),
+//           stop and target (solid 1-pixel lines, price written on the line, no box, 80% opacity,
+//           "hit" when hit),
 //           the fill, the 10:10 / 11:00 / 11:59 lines and a status note with no background
 //           ("Show drawings"). All lines are 1 pixel wide.
 //
@@ -78,6 +84,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private const string ShortSignal = "TFS C Short";
         private const string ContLongSignal  = "TFS Cont Long";
         private const string ContShortSignal = "TFS Cont Short";
+        private const string FlipLongSignal  = "TFS Flip Long";
+        private const string FlipShortSignal = "TFS Flip Short";
 
         // Setup C states (as in MNQICTLiquiditySweepAryaV2)
         private const int WS = 0;   // waiting for the range to start
@@ -183,6 +191,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public string Name;
             public string Signal;             // entry signal name
             public bool IsCont;               // continuation side
+            public bool IsFlip;               // flip side: opposite direction after a reversal trade's stop
             public int BreakBar = -1;         // continuation: candle that closed beyond the pre-10:00 level
             public double BreakLevel, BreakHigh, BreakLow;
             public bool NeedInside;           // continuation after a trade: a close back inside comes first
@@ -213,7 +222,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         private readonly List<EntryFvg> invertedThisBar = new List<EntryFvg>();
         private readonly List<Swing> swingHighs = new List<Swing>();
         private readonly List<Swing> swingLows = new List<Swing>();
-        private Side sell, buy, contBuy, contSell;
+        private Side sell, buy, contBuy, contSell, flipBuy, flipSell;
+        private Side flipPending;             // flip side to arm on the next bar (a reversal trade was stopped out)
+        private Brush enBrush, slBrush, tpBrush;
         private Side[] sides;
         private string posSignal = "";
         private double cHi, cLo;
@@ -239,8 +250,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "Setup C (10:00-12:00): reversal after a sweep of the pre-10:00 high / low (1-minute MSS) and continuation "
-                            + "after a break that holds, with the two TFS entry models (Inversion + CISD, CISD + Breaker). "
+                Description = "Setup C (10:00-12:00): reversal after a sweep of the pre-10:00 high / low (1-minute MSS), continuation "
+                            + "after a break that holds, and a flip after a reversal stop, with the two TFS entry models (Inversion + CISD, CISD + Breaker). "
                             + "Stop = sweep / pullback extreme max 100 pts, target 100 pts, flat 11:59.";
                 Name = "TfsFlipperStrategy";
                 Calculate = Calculate.OnBarClose;
@@ -267,6 +278,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 PreRangeStart = 700;
                 PreRangeEnd = 1000;
                 TradeContinuation = true;
+                FlipAfterStop = true;
                 EntryStart = 1010;
                 EntryEnd = 1100;
                 FlattenTime = 1159;
@@ -291,6 +303,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 PrintEvents = true;
                 ShowDrawings = true;
                 BoxOpacity = 30;
+                OrderOpacity = 80;
                 LabelTextSize = 9;
                 StatusTextSize = 10;
             }
@@ -312,7 +325,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                 buy = new Side(); buy.Dir = 1; buy.Name = "C buy"; buy.Signal = LongSignal;
                 contBuy = new Side(); contBuy.Dir = 1; contBuy.Name = "Cont buy"; contBuy.Signal = ContLongSignal; contBuy.IsCont = true;
                 contSell = new Side(); contSell.Dir = -1; contSell.Name = "Cont sell"; contSell.Signal = ContShortSignal; contSell.IsCont = true;
-                sides = new[] { sell, buy, contBuy, contSell };
+                flipBuy = new Side(); flipBuy.Dir = 1; flipBuy.Name = "Flip buy"; flipBuy.Signal = FlipLongSignal; flipBuy.IsFlip = true;
+                flipSell = new Side(); flipSell.Dir = -1; flipSell.Name = "Flip sell"; flipSell.Signal = FlipShortSignal; flipSell.IsFlip = true;
+                sides = new[] { sell, buy, contBuy, contSell, flipBuy, flipSell };
+                // entry / stop / target: text and line at "Entry / stop / target opacity"
+                enBrush = Fade(Brushes.Gold, OrderOpacity);
+                slBrush = Fade(Brushes.Red, OrderOpacity);
+                tpBrush = Fade(Brushes.LimeGreen, OrderOpacity);
             }
         }
 
@@ -354,8 +373,26 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
             }
 
+            // flip: a reversal trade was stopped out -> the opposite direction looks for its own MSS from here
+            if (flipPending != null)
+            {
+                Side f = flipPending;
+                flipPending = null;
+                if (f.State == DN && f.TradeNo == 0 && closeMin < Hm(EntryEnd) && tradesToday < MaxTradesPerDay)
+                {
+                    f.State = WM;
+                    f.Ext = f.Dir > 0 ? Low[0] : High[0];
+                    f.ExtBar = CurrentBar;
+                    f.MssBar = -1;
+                    ClearModel(f.M);
+                    Note(f.Name + ": " + (f.Dir > 0 ? "sell" : "buy") + " stopped out, flip armed, " + (f.Dir > 0 ? "low " : "high ") + f.Ext);
+                }
+            }
+
             Step(sell, startMin, closeMin);
             Step(buy, startMin, closeMin);
+            Step(flipBuy, startMin, closeMin);
+            Step(flipSell, startMin, closeMin);
             if (TradeContinuation)
             {
                 StepCont(contBuy, startMin, closeMin);
@@ -390,9 +427,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             pHiBar = -1;
             pLoBar = -1;
             tradesToday = 0;
+            flipPending = null;
             foreach (Side s in sides)
             {
-                s.State = s.IsCont ? (TradeContinuation ? WB : DN) : WS;
+                s.State = s.IsCont ? (TradeContinuation ? WB : DN) : s.IsFlip ? DN : WS;
                 s.BreakBar = -1;
                 s.NeedInside = false;
                 s.ExtBar = -1;
@@ -849,7 +887,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private string Key(Side s)
         {
-            return "tfsC_" + dayKey + "_" + (s.IsCont ? "K" : "") + (s.Dir < 0 ? "S" : "B") + s.TradeNo + "_";
+            return "tfsC_" + dayKey + "_" + (s.IsCont ? "K" : s.IsFlip ? "F" : "") + (s.Dir < 0 ? "S" : "B") + s.TradeNo + "_";
         }
 
         private int Ago(int bar)
@@ -864,6 +902,15 @@ namespace NinjaTrader.NinjaScript.Strategies
             int off = Math.Sign(row) * (LabelTextSize + 3 + (Math.Abs(row) - 1) * (LabelTextSize + 7));
             Draw.Text(this, tag, false, text, barsAgo, y, off, textBrush ?? Brushes.White, labelFont,
                       System.Windows.TextAlignment.Center, Brushes.Transparent, colour, BoxOpacity);
+        }
+
+        /// <summary>A frozen copy of a brush at the given opacity (%).</summary>
+        private static Brush Fade(Brush b, int opacityPct)
+        {
+            Brush c = b.Clone();
+            c.Opacity = Math.Max(0, Math.Min(100, opacityPct)) / 100.0;
+            c.Freeze();
+            return c;
         }
 
         /// <summary>Text written on a line, in the line's colour, no box.</summary>
@@ -972,7 +1019,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 int a = Ago(s.ExtBar);
                 if (d < 0) Draw.TriangleDown(this, k + "sw", false, a, s.Ext + 2 * TickSize, side);
                 else Draw.TriangleUp(this, k + "sw", false, a, s.Ext - 2 * TickSize, side);
-                DrawLabel(k + "swT", (d < 0 ? "Sell sweep " : "Buy sweep ") + Px(s.Ext), a, s.Ext, d < 0 ? 2 : -2, side);
+                string what = s.IsFlip ? (d < 0 ? "Flip sell, high " : "Flip buy, low ") : (d < 0 ? "Sell sweep " : "Buy sweep ");
+                DrawLabel(k + "swT", what + Px(s.Ext), a, s.Ext, d < 0 ? 2 : -2, side);
             }
 
             // MSS: close through the last swing before the extreme
@@ -1030,12 +1078,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (exitKind == 1) tp += "  hit";
             else if (exitKind == 2) sl += "  hit";
             else if (exitKind == 3) en += "  flat at " + Px(exitPrice);
-            Draw.Line(this, k + "en", false, a, s.Entry, 0, s.Entry, Brushes.Gold, DashStyleHelper.Solid, 1);
-            Draw.Line(this, k + "sl", false, a, s.Stop, 0, s.Stop, Brushes.Red, DashStyleHelper.Solid, 1);
-            Draw.Line(this, k + "tp", false, a, s.Target, 0, s.Target, Brushes.LimeGreen, DashStyleHelper.Solid, 1);
-            LineText(k + "enT", en, mid, s.Entry, Brushes.Gold);
-            LineText(k + "slT", sl, mid, s.Stop, Brushes.Red);
-            LineText(k + "tpT", tp, mid, s.Target, Brushes.LimeGreen);
+            Draw.Line(this, k + "en", false, a, s.Entry, 0, s.Entry, enBrush, DashStyleHelper.Solid, 1);
+            Draw.Line(this, k + "sl", false, a, s.Stop, 0, s.Stop, slBrush, DashStyleHelper.Solid, 1);
+            Draw.Line(this, k + "tp", false, a, s.Target, 0, s.Target, tpBrush, DashStyleHelper.Solid, 1);
+            LineText(k + "enT", en, mid, s.Entry, enBrush);
+            LineText(k + "slT", sl, mid, s.Stop, slBrush);
+            LineText(k + "tpT", tp, mid, s.Target, tpBrush);
         }
 
         /// <summary>Remove the drawings of an attempt that did not become a trade.</summary>
@@ -1062,7 +1110,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                     if ((s.Dir < 0 ? pHiBar : pLoBar) < 0)
                         return "waiting for the pre-" + HhmmText(PreRangeEnd) + " range";
                     return "waiting for a sweep of the pre-" + HhmmText(PreRangeEnd) + " " + (s.Dir < 0 ? "high " + Px(pHi) : "low " + Px(pLo));
-                case WM: return "sweep " + Px(s.Ext) + ", waiting for the MSS";
+                case WM: return s.IsFlip ? (s.Dir > 0 ? "low " : "high ") + Px(s.Ext) + " after the stop, waiting for the MSS"
+                                         : "sweep " + Px(s.Ext) + ", waiting for the MSS";
                 case SZ: return s.IsCont ? "break held, waiting for a pullback and an entry model" : "MSS done, waiting for an entry model";
                 case RD: return (working == s ? "order working: " : s.PricedBar < 0 && lastCloseMin < Hm(EntryStart)
                                     ? "ready, order at " + HhmmText(EntryStart) + ": " : "ready: ")
@@ -1089,6 +1138,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                         + "Buy (reversal): " + StateText(buy) + "\n"
                         + (TradeContinuation ? "Buy (continuation): " + StateText(contBuy) + "\n"
                                              + "Sell (continuation): " + StateText(contSell) + "\n" : "")
+                        + (flipBuy.State != DN || flipBuy.TradeNo > 0 ? "Buy (flip after the sell stop): " + StateText(flipBuy) + "\n" : "")
+                        + (flipSell.State != DN || flipSell.TradeNo > 0 ? "Sell (flip after the buy stop): " + StateText(flipSell) + "\n" : "")
                         + "Trades today: " + tradesToday + " / " + MaxTradesPerDay + "\n"
                         + "Last: " + lastNote;
             // plain text, no background
@@ -1137,7 +1188,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 lastExitKind = order.Name == "Profit target" ? 1 : order.Name == "Stop loss" ? 2 : 3;
                 lastExitPrice = averageFillPrice;
             }
-            if (order.Name != LongSignal && order.Name != ShortSignal && order.Name != ContLongSignal && order.Name != ContShortSignal)
+            bool ours = false;
+            foreach (Side sd in sides)
+                if (order.Name == sd.Signal)
+                    ours = true;
+            if (!ours)
                 return;
             entryOrder = order;
             if (!Order.IsTerminalState(orderState))
@@ -1183,7 +1238,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                 s.ClosePending = true;
                 s.CloseKey = Key(s);
                 s.TradeNo++;
-                if (tradesToday < MaxTradesPerDay && s.IsCont)
+                if (s.IsFlip)
+                    Finish(s, "trade closed");
+                else if (!s.IsCont && lastExitKind == 2 && FlipAfterStop && tradesToday < MaxTradesPerDay && lastCloseMin < Hm(EntryEnd))
+                {
+                    // reversal trade stopped out: the second entry is the flip (opposite direction, own MSS)
+                    Finish(s, "stopped out, flip to the " + (s.Dir < 0 ? "buy" : "sell") + " side");
+                    flipPending = s.Dir < 0 ? flipBuy : flipSell;
+                }
+                else if (tradesToday < MaxTradesPerDay && s.IsCont)
                 {
                     // another trade is allowed today: this continuation needs a new break first
                     s.State = WB;
@@ -1288,57 +1351,61 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool TradeContinuation { get; set; }
 
         [NinjaScriptProperty]
+        [Display(Name = "Flip after a reversal stop", Description = "When a reversal trade hits its stop, the second entry is the opposite direction: its own 1-minute MSS and entry model, stop at the low / high made after the stop-out (max stop points).", Order = 7, GroupName = "1. Setup C")]
+        public bool FlipAfterStop { get; set; }
+
+        [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Entry window start", Order = 7, GroupName = "1. Setup C")]
+        [Display(Name = "Entry window start", Order = 8, GroupName = "1. Setup C")]
         public int EntryStart { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Entry window end", Order = 8, GroupName = "1. Setup C")]
+        [Display(Name = "Entry window end", Order = 9, GroupName = "1. Setup C")]
         public int EntryEnd { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Flatten time", Order = 9, GroupName = "1. Setup C")]
+        [Display(Name = "Flatten time", Order = 10, GroupName = "1. Setup C")]
         public int FlattenTime { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10000)]
-        [Display(Name = "Target (points)", Order = 10, GroupName = "1. Setup C")]
+        [Display(Name = "Target (points)", Order = 11, GroupName = "1. Setup C")]
         public double TargetPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10000)]
-        [Display(Name = "Max stop (points)", Description = "Stop = sweep extreme, but never more than this from the entry.", Order = 11, GroupName = "1. Setup C")]
+        [Display(Name = "Max stop (points)", Description = "Stop = sweep extreme, but never more than this from the entry.", Order = 12, GroupName = "1. Setup C")]
         public double MaxStopPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 1000)]
-        [Display(Name = "Stop buffer (ticks)", Order = 12, GroupName = "1. Setup C")]
+        [Display(Name = "Stop buffer (ticks)", Order = 13, GroupName = "1. Setup C")]
         public int StopBufferTicks { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Contracts", Order = 13, GroupName = "1. Setup C")]
+        [Display(Name = "Contracts", Order = 14, GroupName = "1. Setup C")]
         public int Contracts { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "Swing strength (candles each side)", Order = 14, GroupName = "1. Setup C")]
+        [Display(Name = "Swing strength (candles each side)", Order = 15, GroupName = "1. Setup C")]
         public int SwingStrength { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 500)]
-        [Display(Name = "Bars to find an entry model after the MSS", Order = 15, GroupName = "1. Setup C")]
+        [Display(Name = "Bars to find an entry model after the MSS", Order = 16, GroupName = "1. Setup C")]
         public int EntrySearchBars { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Cancel order if target hit before fill", Order = 16, GroupName = "1. Setup C")]
+        [Display(Name = "Cancel order if target hit before fill", Order = 17, GroupName = "1. Setup C")]
         public bool CancelIfTargetFirst { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 20)]
-        [Display(Name = "Max trades per day", Order = 17, GroupName = "1. Setup C")]
+        [Display(Name = "Max trades per day", Order = 18, GroupName = "1. Setup C")]
         public int MaxTradesPerDay { get; set; }
 
         // ---------- Entry models ----------
@@ -1386,12 +1453,16 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Label box opacity (%)", Order = 3, GroupName = "3. Display")]
         public int BoxOpacity { get; set; }
 
+        [Range(0, 100)]
+        [Display(Name = "Entry / stop / target opacity (%)", Description = "Opacity of the entry, stop and target lines and their price text (no box).", Order = 4, GroupName = "3. Display")]
+        public int OrderOpacity { get; set; }
+
         [Range(6, 30)]
-        [Display(Name = "Label text size", Order = 4, GroupName = "3. Display")]
+        [Display(Name = "Label text size", Order = 5, GroupName = "3. Display")]
         public int LabelTextSize { get; set; }
 
         [Range(6, 30)]
-        [Display(Name = "Status note text size", Order = 5, GroupName = "3. Display")]
+        [Display(Name = "Status note text size", Order = 6, GroupName = "3. Display")]
         public int StatusTextSize { get; set; }
 
         #endregion
