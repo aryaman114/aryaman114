@@ -53,12 +53,12 @@ Both charts use default settings: made-up 1-minute bars run through the strategy
 
 ![Example short setup](example-setup-short.png)
 
-1. **Order flow** turns bearish on a 5-minute CISD at 09:00: sells only.
-2. At 09:52 price **sweeps the M15 swing high** at 24024.75 (orange dotted line, also the dealing range high). That arms a short setup.
-3. At 10:02 a 1-minute candle closes below the last 1-minute swing low before the sweep (23998.75): the **MSS** (aqua line).
-4. On the same candle the **Inversion + CISD** entry model confirms: a bullish FVG is closed through (gold IFVG box) and a bearish CISD prints. A sell limit goes in at the bottom of the IFVG: 24007, in **premium** (above EQ 23999.25).
-5. Price comes back up and **fills the limit** at 10:04, inside the 10:00–11:30 window (the direction is not locked yet, but it stays bearish). The **stop** sits 4 ticks above the setup high.
-6. The **target** is the nearest M15 swing low that pays at least 2R (23967.5), 2.1R away. Price reaches it at 10:38.
+1. **Order flow** turns bearish on a 5-minute CISD at 09:35 and is still bearish at 10:10, so it is locked: sells only today.
+2. At 10:01, inside the 09:50–10:20 sweep window, price **sweeps the M15 swing high** at 20206 (orange dotted line, also the dealing range high). That arms a short setup. Price keeps climbing to about 20265.
+3. At 10:42 a 1-minute candle closes below the last 1-minute swing low before that high (20234.25): the **MSS** (aqua line).
+4. On the same candle the **Inversion + CISD** entry model confirms: a bullish FVG is closed through (gold IFVG box) and a bearish CISD prints. A sell limit goes in at the bottom of the IFVG: 20236.25, in **premium** (above the whole dealing range; EQ 20184.75).
+5. Price comes back up and **fills the limit** at 10:44. The **stop** sits 4 ticks above the setup high.
+6. The **target** is the nearest M15 swing low that pays at least 2R (20164), at the **dealing range low**, 2.2R away. Price reaches it at 12:35.
 
 > The PDF explains the building blocks but says the full "Flipper Model breakdown" is only taught in the author's paid group (p.48 and p.66). Where the PDF stops, this strategy uses standard ICT definitions. The table below shows which rules come from the PDF and which are interpretation. Every interpreted rule is a setting you can change.
 
