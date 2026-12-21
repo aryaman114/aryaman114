@@ -8,7 +8,7 @@ The rules come from the *Master ICT Opening Ranges* guide (the five 30-minute op
 
 An opening range is a 30-minute window. The algorithm uses it to set the session's **high, low, midpoint (CE)** and **opening price**, to leave **fair value gaps**, and to **raid the stops** above or below before the real move. *The manipulation comes first, the real move after.*
 
-So the bot does not buy the first break of the range high. It waits for that break to **fail**: the raid takes the liquidity, price shifts structure the other way with displacement, and the bot enters on the retrace into the fair value gap, aiming at the range's standard deviation projections. A raid of the **high** gives a **sell**, a raid of the **low** gives a **buy**: every range watches both sides at once.
+So the bot does not buy the first break of the range high. It waits for that break to **fail**: the raid takes the liquidity, price shifts structure the other way with displacement, and the bot enters on the retrace into the fair value gap, with the stop beyond the raid and the target one range size away. A raid of the **high** gives a **sell**, a raid of the **low** gives a **buy**: every range watches both sides at once.
 
 ## The six ranges
 
@@ -86,7 +86,7 @@ Every label starts with the range's short name: **ASIA**, **MOR** (Midnight), **
 | Blue dashed *liquidity* | High / low of the hour before the range | on / off, colour, line style |
 | Grey dotted *Midnight open* | The midnight opening price | on / off, colour, line style |
 | Pink dashed *CE*, grey dotted quadrants, gold dotted *open* | **Off** by default; extended to the flatten time when on | on / off, a colour each |
-| Grey dotted *±0.5 … ±2.5 SD* | **Off** by default; extended to the end of the order window when on. The target line always shows which projection it is | on / off, colour, line style |
+| Grey dotted *±0.5 … ±2.5 SD* | **Off** by default; extended to the end of the order window when on. When the target is a projection (*Target = Standard deviation*), the TP label names it | on / off, colour, line style |
 | Blue box *1st P.FVG* | The first displacement FVG made inside the range | on / off, colour, opacity |
 | Orange ▼ / blue ▲ *raid* | The raid extreme of the sell / buy side | on / off, sell colour, buy colour |
 | Aqua line *MSS* | The swing the MSS closed through | on / off, colour |
