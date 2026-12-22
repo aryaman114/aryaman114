@@ -17,7 +17,7 @@ An intraday bot for **Micro Gold futures (MGC)** on **prop-firm accounts**, run 
 Files:
 
 - `ninjatrader/MGCOpeningRangeBreakout.cs`: the NinjaTrader 8 bot (also draws the session indicator and the trade lines)
-- `SITUATIONS.md`: every situation the bot can meet (skips, entries, fills, exits, status messages, platform issues) and what it does
+- `SITUATIONS.md`: every situation the bot can meet (skips, entries, fills, exits, status messages, platform issues) and what it does (also as `MGC_bot_situations.pdf`, with the illustrations)
 - `tools/backtest_orb.py`: backtests the New York module on NinjaTrader 1-minute exports
 - `tools/draw_trades.py`: draws every New York trade on a chart (`images/v3_entries.png`)
 
