@@ -11,7 +11,8 @@ Trades buys and sells on a **5-minute MGC** chart. **At most two trades a day: o
 | | Rule |
 |---|---|
 | Range | 20:00–20:30. **Over 15 points: no breakout trade.** |
-| Order | At 20:30 a **stop order one tick outside the range**, on the side of the bias: below the low in premium, above the high in discount. Not filled by **21:00: cancelled**. |
+| Side | The bias at 20:30: premium sell, discount buy |
+| Order | After a 5-minute candle **closes outside the range** on that side, a **limit order at the range high (buy) / low (sell)** waits for price to pull back. Not filled by **21:00: cancelled**. |
 | Size, stop, targets | **2 lots**, stop **12 points**, targets **12** and **17 points**, measured from the fill |
 | Breakeven | When target 1 is hit, the other lot's stop moves to its entry price |
 
@@ -30,18 +31,22 @@ The MSS alone sets the direction here. A change of direction would nearly always
 
 Open trades are closed at **midnight**.
 
+The limit waits for the close because a buy limit at the range high would fill at once while price is still inside the range. If price breaks out and never comes back, there is no breakout trade.
+
 ## New York (08:30–11:00)
 
 | | Rule |
 |---|---|
 | Range | **08:30–09:00** |
-| Order | At 09:00 a stop order one tick outside the range, on the side of the bias. Not filled by **10:00: cancelled**. |
+| Side | The bias at 09:00: premium sell, discount buy |
+| Order | After a 5-minute candle **closes outside the range** on that side, a **limit order at the range high (buy) / low (sell)**. Not filled by **10:00: cancelled**. |
 | Size, stop, targets | **2 lots**, stop at the **middle of the range**, targets **12** and **20 points** |
 | Breakeven | When target 1 is hit, the other lot's stop moves to its entry price |
-| Range limit | Over **40 points: no trade**, so the stop stays at about 20 points or less. 0 turns the limit off. |
+| Range limit | Over **30 points: no trade**, so the stop stays at about 15 points or less. 0 turns the limit off. |
+| Asia filter | **Off.** *No trade if the Asia range is over (points)* skips New York after a big Asia session (20:00–00:00, high to low). |
 | Close | Everything is closed at **11:00** |
 
-**Why 08:30–09:00:** most big US reports (CPI, jobs) come out at 08:30, and COMEX gold's traditional floor hours start at 08:20. This range takes in that first spike. With an 08:00–08:30 range the stop order would be waiting right as the news hits, where slippage is worst. This is reasoning, not a test result: compare other times in the Strategy Analyzer (*New York start*, *Opening range*).
+**Why 08:30–09:00:** most big US reports (CPI, jobs) come out at 08:30, and COMEX gold's traditional floor hours start at 08:20. This range takes in that first spike. With an 08:00–08:30 range the breakout would often be the news spike itself. This is reasoning, not a test result: compare other times in the Strategy Analyzer (*New York start*, *Opening range*).
 
 ## On the chart
 
@@ -77,11 +82,11 @@ One MGC point is $10 per lot. Before slippage and costs:
 |---|---|
 | Asia breakout | 2 lots x 12 points = $240 |
 | Asia MSS | 1 lot x 20 points = $200 |
-| New York breakout | 2 lots x half the range: $200 for a 20-point range, about $400 for a 40-point range |
+| New York breakout | 2 lots x half the range: $200 for a 20-point range, about $300 for a 30-point range |
 
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API. A bar-by-bar test engine ran it on **made-up 5-minute data** (24 runs of 8 weeks, including setting variants, 1,014 trades). A separate check on the raw candles found no broken rule for: one trade per session and two a day, order and fill times, range limits, breakout side against the bias, stops, targets, breakeven, and at most one MSS change. Rejected orders and a wrong chart timeframe were tested too. Zone choice was checked by eye on charts.
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API. A bar-by-bar test engine ran it on **made-up 5-minute data** (24 runs of 8 weeks, including setting variants, 657 trades). A separate check on the raw candles found no broken rule for: one trade per session and two a day, order and fill times, range limits, breakout side against the bias, a close outside the range before the order, the limit price, stops, targets, breakeven, and at most one MSS change. Rejected orders and a wrong chart timeframe were tested too. Zone choice was checked by eye on charts.
 
 Made-up prices say nothing about whether it makes money. Test it in the **Strategy Analyzer** on real MGC data, then on **Sim101**, before trading live. On 5-minute bars the Strategy Analyzer has to guess whether the stop or target came first inside a candle, so use Market Replay for the closest result.
 
