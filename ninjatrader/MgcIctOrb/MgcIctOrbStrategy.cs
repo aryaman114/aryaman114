@@ -20,7 +20,7 @@
 //    close outside the range and limit order at the range high / low as in Asia. 2 lots, stop at the middle
 //    of the range, targets 12 and 20 points; when target 1 is hit the other lot's stop moves to
 //    breakeven. Range over 30 points -> no trade. Not filled by 10:00 -> cancelled. Everything closed at 11:00.
-//    Optional, off by default: no trade if the Asia session before it moved more than a set number of points.
+//    No trade if the Asia session before it (20:00-00:00, high to low) was over 30 points.
 //
 //  Common
 //    Bias     : the latest 1-hour swing high and low are the range, 50% is equilibrium. If price
@@ -243,7 +243,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 NewYorkRangeMinutes = 30;
                 NewYorkOrderEnd = 1000;
                 NewYorkMaxRangePoints = 30;
-                NewYorkMaxAsiaRange = 0;
+                NewYorkMaxAsiaRange = 30;
                 NewYorkLotsPerTarget = 1;
                 NewYorkTarget1 = 12;
                 NewYorkTarget2 = 20;
