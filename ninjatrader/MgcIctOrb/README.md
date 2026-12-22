@@ -22,12 +22,13 @@ Trades buys and sells on a **5-minute MGC** chart. **At most two trades a day: o
 |---|---|
 | MSS | The first 5-minute **close through a swing** against the current structure after 20:00 sets the direction. If the market shifts the other way, the MSS and the direction **change once**; later shifts are ignored. |
 | Zone | Only the **first FVG or breaker** of that MSS is marked, and it extends to the end of the session. If price comes back to it before the order can go in (for example while the breakout order is working), it is used up. |
+| Bias | The entry price must be on the bias side when the order goes in: **sell in premium, buy in discount** |
 | Entry | Limit order. **FVG:** midpoint. **Breaker** (consecutive same-colour candles, body to body): buy at the top body, sell at the bottom body. **Unicorn** (the FVG overlaps the breaker): midpoint of the overlap. |
 | Stop | 2 ticks beyond the high / low of the FVG's first candle, or of the breaker candles. At least 3 points, at most **20 points ($200)**. |
 | Target | The **nearest swing** price has not taken yet, if it is **15 points or more** away; otherwise **15 points**. |
 | Size | 1 lot |
 
-The MSS alone sets the direction here. A change of direction would nearly always go against the 1-hour bias, so the bias is off for this entry; *MSS entry: also need the 1H bias* turns it on.
+If the MSS goes against the bias, its zone is still marked but no order is placed. A changed MSS often points against the bias, so it will often give no trade. Turn off *MSS entry: also need the 1H bias* to let the MSS alone set the direction.
 
 Open trades are closed at **midnight**.
 
@@ -86,7 +87,7 @@ One MGC point is $10 per lot. Before slippage and costs:
 
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API. A bar-by-bar test engine ran it on **made-up 5-minute data** (24 runs of 8 weeks, including setting variants, 522 trades). A separate check on the raw candles found no broken rule for: one trade per session and two a day, order and fill times, range limits, breakout side against the bias, a close outside the range before the order, the limit price, stops, targets, breakeven, and at most one MSS change. Rejected orders and a wrong chart timeframe were tested too. Zone choice was checked by eye on charts.
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API. A bar-by-bar test engine ran it on **made-up 5-minute data** (24 runs of 8 weeks, including setting variants, 466 trades). A separate check on the raw candles found no broken rule for: one trade per session and two a day, order and fill times, range limits, breakout side against the bias, a close outside the range before the order, the limit price, stops, targets, breakeven, and at most one MSS change. Rejected orders and a wrong chart timeframe were tested too. Zone choice was checked by eye on charts.
 
 Made-up prices say nothing about whether it makes money. Test it in the **Strategy Analyzer** on real MGC data, then on **Sim101**, before trading live. On 5-minute bars the Strategy Analyzer has to guess whether the stop or target came first inside a candle, so use Market Replay for the closest result.
 

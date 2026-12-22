@@ -12,6 +12,7 @@
 //    2. If the breakout gave no trade: MSS entry. The first MSS after 20:00 sets the direction; if
 //       the market shifts the other way the MSS and the direction change once. Only the first FVG or
 //       breaker of the MSS is marked, and it stays (with its limit order) to the end of the session.
+//       Order only if the entry is on the bias side (sell in premium, buy in discount).
 //       1 lot, stop at the high / low of the FVG's first candle or of the breaker candles, 20 points
 //       at most; target the nearest swing if it is 15 points or more away, otherwise 15 points.
 //
@@ -228,7 +229,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AsiaMssMaxStop = 20;
                 AsiaMssTarget = 15;
                 AsiaSkipNearSwing = false;
-                AsiaMssNeedsBias = false;
+                AsiaMssNeedsBias = true;
 
                 HourSwingStrength = 2;
                 SwingStrength = 2;
@@ -768,13 +769,19 @@ namespace NinjaTrader.NinjaScript.Strategies
                                ses.OrbDir > 0 ? "above" : "below", SideName(ses.OrbDir), Px(Equilibrium)));
         }
 
+        /// <summary>The Asia MSS entry must be in premium (sell) / discount (buy), unless that is switched off.</summary>
+        private bool MssBiasOk(int dir, double entry)
+        {
+            return !AsiaMssNeedsBias || (HaveRange && RightHalf(dir, entry));
+        }
+
         private void TryMssEntry()
         {
             Setup s = ses.Setup;
             Zone z = s != null && s.Zones.Count > 0 ? s.Zones[0] : null;
             if (z == null || z.EndBar >= 0 || (s.Dir > 0 ? z.Entry >= Close[0] : z.Entry <= Close[0]))
                 return;
-            if (AsiaMssNeedsBias && !(HaveRange && RightHalf(s.Dir, z.Entry)))
+            if (!MssBiasOk(s.Dir, z.Entry))
                 return;
             double swing = SwingDistance(s.Dir, z.Entry);
             if (AsiaSkipNearSwing && swing < AsiaMssTarget - 1e-9)
@@ -1222,7 +1229,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (ses.Setup.Zones.Count == 0)
                 return mss + ", waiting for the first FVG";
             Zone first = ses.Setup.Zones[0];
-            return mss + ", first zone " + (first.EndBar >= 0 ? "already used" : "at " + Px(first.Entry));
+            return mss + ", first zone " + (first.EndBar >= 0 ? "already used" : "at " + Px(first.Entry)
+                   + (MssBiasOk(ses.Setup.Dir, first.Entry) ? "" : ", no order: against the 1H bias"));
         }
 
         private void Segment(string tag, int startAgo, double startY, int endAgo, double endY, Brush colour, DashStyleHelper dash)
@@ -1427,7 +1435,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool AsiaSkipNearSwing { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "MSS entry: also need the 1H bias", Description = "Off: the MSS alone sets the direction.", Order = 15, GroupName = "2. Asia")]
+        [Display(Name = "MSS entry: also need the 1H bias", Description = "On: sell only in premium, buy only in discount. Off: the MSS alone sets the direction.", Order = 15, GroupName = "2. Asia")]
         public bool AsiaMssNeedsBias { get; set; }
 
         // ---------- New York ----------
