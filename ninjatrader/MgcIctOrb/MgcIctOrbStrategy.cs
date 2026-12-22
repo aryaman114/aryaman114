@@ -281,8 +281,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EntryColour = Brushes.Gold;
                 StopColour = Brushes.Red;
                 TargetColour = Brushes.LimeGreen;
-                LabelTextSize = 9;
-                StatusTextSize = 10;
+                LabelTextSize = 7;
+                StatusTextSize = 8;
             }
             else if (State == State.DataLoaded)
             {
