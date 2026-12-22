@@ -13,6 +13,7 @@ Trades buys and sells on a **5-minute MGC** chart. **At most two trades a day: o
 | Range | 20:00–20:30. **Over 15 points: no breakout trade.** |
 | Order | At 20:30 a **stop order one tick outside the range**, on the side of the bias: below the low in premium, above the high in discount. Not filled by **21:00: cancelled**. |
 | Size, stop, targets | **2 lots**, stop **12 points**, targets **12** and **17 points**, measured from the fill |
+| Breakeven | When target 1 is hit, the other lot's stop moves to its entry price |
 
 **2. MSS entry, only if the breakout gave no trade** (range too big, no bias yet, or not filled by 21:00)
 

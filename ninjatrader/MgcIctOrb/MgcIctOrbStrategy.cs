@@ -5,7 +5,8 @@
 //  ASIA 20:00-00:00
 //    1. Opening range breakout: range 20:00-20:30. At 20:30 a stop order goes one tick outside the
 //       range, on the side of the 1-hour bias (premium: sell the low, discount: buy the high).
-//       2 lots, stop 12 points, targets 12 and 17 points. Not filled by 21:00 -> cancelled.
+//       2 lots, stop 12 points, targets 12 and 17 points; when target 1 is hit the other lot's stop
+//       moves to breakeven. Not filled by 21:00 -> cancelled.
 //       Range over 15 points -> no breakout trade.
 //    2. If the breakout gave no trade: MSS entry. The first MSS after 20:00 sets the direction; if
 //       the market shifts the other way the MSS and the direction change once. Only the first FVG or
@@ -215,7 +216,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AsiaOrbStopPoints = 12;
                 AsiaOrbTarget1 = 12;
                 AsiaOrbTarget2 = 17;
-                AsiaBreakEven = false;
+                AsiaBreakEven = true;
                 AsiaMssContracts = 1;
                 AsiaMssMaxStop = 20;
                 AsiaMssTarget = 15;
