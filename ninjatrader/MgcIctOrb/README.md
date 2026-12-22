@@ -1,45 +1,61 @@
 # MgcIctOrbStrategy: NinjaTrader 8 strategy for MGC
 
-Trades buys and sells on a **5-minute MGC** chart: 1-hour premium / discount bias, opening range breakout, MSS, then an FVG, breaker or unicorn entry. **One trade in Asia (20:00–00:00) and one in New York (07:00–10:00)**, so at most two a day. All times are New York time; the strategy converts bar times itself, so your PC time zone does not matter.
+Trades buys and sells on a **5-minute MGC** chart. **At most two trades a day: one in Asia, one in New York.** All times are New York time; the strategy converts bar times itself, so your PC time zone does not matter.
 
-## How it trades
+**Bias:** the latest **1-hour swing high and low** are the range (a swing is higher / lower than the 2 candles on each side). Above 50% is **premium: sell**. Below 50% is **discount: buy**. If price trades past the swing, the range stretches to the new high / low.
 
-| Step | Rule |
+## Asia (20:00–00:00)
+
+**1. Opening range breakout**
+
+| | Rule |
 |---|---|
-| 1. Bias | The latest **1-hour swing high and swing low** are the range (a swing is higher / lower than the 2 candles on each side). Above 50% is **premium: sells only**. Below 50% is **discount: buys only**. The **entry price** must be in the right half. If price trades past the swing, the range stretches to the new high / low until a new swing forms. |
-| 2. Opening range breakout | The first **15 minutes** of the session are the opening range. A 5-minute candle must **close** below it for a sell, above it for a buy. A close out of the other side replaces the breakout. |
-| 3. MSS | A 5-minute candle **closes** through the last swing against the current structure: below a swing low for a sell, above a swing high for a buy. It must happen inside the session, before or after the breakout. |
-| 4. Entry | A **limit order** on the first zone of the MSS leg that is ready:<br>**FVG:** the **midpoint** of the gap.<br>**Breaker:** the consecutive same-colour candles at the broken swing, marked **body to body**. Buy at the **top body**, sell at the **bottom body**. The leg must first have taken the swing before it (the ICT liquidity sweep).<br>**Unicorn** (FVG overlapping the breaker): the **midpoint of the overlap**.<br>If several are ready on the same candle: the unicorn, otherwise the one nearest to price. A zone is used once; if price has already been back to it, it is skipped. |
-| 5. Stop | 2 ticks beyond the high (sell) / low (buy) of the MSS leg, at least 3 and at most **20 points** from the entry. |
-| 6. Target | **2 x the risk**. |
-| 7. End of session | An unfilled order is cancelled and an open trade is closed. |
+| Range | 20:00–20:30. **Over 15 points: no breakout trade.** |
+| Order | At 20:30 a **stop order one tick outside the range**, on the side of the bias: below the low in premium, above the high in discount. Not filled by **21:00: cancelled**. |
+| Size, stop, targets | **2 lots**, stop **12 points**, targets **12** and **17 points**, measured from the fill |
 
-An unfilled order is also cancelled if price reaches the target first, if price passes the high / low of the MSS leg, if the structure shifts the other way, or if the opening range breaks the other way. The strategy then looks for the next zone. If an order is rejected, or you cancel it by hand, that session is over.
+**2. MSS entry, only if the breakout gave no trade** (range too big, no bias yet, or not filled by 21:00)
 
-![Sell from an FVG in Asia](sell-fvg.png)
+| | Rule |
+|---|---|
+| MSS | The first 5-minute **close through a swing** against the current structure after 20:00 sets the direction. If the market shifts the other way, the MSS and the direction **change once**; later shifts are ignored. |
+| Zone | Only the **first FVG or breaker** of that MSS is marked, and it extends to the end of the session. If price comes back to it before the order can go in (for example while the breakout order is working), it is used up. |
+| Entry | Limit order. **FVG:** midpoint. **Breaker** (consecutive same-colour candles, body to body): buy at the top body, sell at the bottom body. **Unicorn** (the FVG overlaps the breaker): midpoint of the overlap. |
+| Stop | 2 ticks beyond the high / low of the FVG's first candle, or of the breaker candles. At least 3 points, at most **20 points ($200)**. |
+| Target | The **nearest swing** price has not taken yet, if it is **15 points or more** away; otherwise **15 points**. |
+| Size | 1 lot |
 
-*Asia sell: entry in premium, MSS, close below the opening range, sell at the middle of the FVG, target hit.*
+The MSS alone sets the direction here. A change of direction would nearly always go against the 1-hour bias, so the bias is off for this entry; *MSS entry: also need the 1H bias* turns it on.
 
-![Buy from a breaker in New York](buy-breaker.png)
+Open trades are closed at **midnight**.
 
-*New York buy: entry in discount, close above the opening range and MSS on the same candle, buy at the top body of the breaker, target hit.*
+## New York (08:30–11:00)
 
-*Both images use made-up prices and are drawn from the strategy's own drawing calls in a test engine. They are not NinjaTrader screenshots, and they were picked to show the rules, not the results.*
+| | Rule |
+|---|---|
+| Range | **08:30–09:00** |
+| Order | At 09:00 a stop order one tick outside the range, on the side of the bias. Not filled by **10:00: cancelled**. |
+| Size, stop, targets | **2 lots**, stop at the **middle of the range**, targets **12** and **20 points** |
+| Breakeven | When target 1 is hit, the other lot's stop moves to its entry price |
+| Range limit | Over **40 points: no trade**, so the stop stays at about 20 points or less. 0 turns the limit off. |
+| Close | Everything is closed at **11:00** |
+
+**Why 08:30–09:00:** most big US reports (CPI, jobs) come out at 08:30, and COMEX gold's traditional floor hours start at 08:20. This range takes in that first spike. With an 08:00–08:30 range the stop order would be waiting right as the news hits, where slippage is worst. This is reasoning, not a test result: compare other times in the Strategy Analyzer (*New York start*, *Opening range*).
 
 ## On the chart
 
-| Drawing | What it shows |
-|---|---|
-| Red / green shading, dashed lines | 1-hour range: premium, discount and the 50% line |
-| Blue dashed vertical lines | Session start and end |
-| Blue box and lines | Opening range, its high / low, and the breakout |
-| Aqua line | MSS level |
-| Gold / silver / violet box | FVG / breaker / unicorn |
-| Gold, red, green lines | Entry, stop and target, with the price; the one that was hit says *hit* |
-| Arrow | The fill |
-| Note, top left | Bias now, the step the session is at, and the last event |
+![Asia breakout](asia-breakout.png)
+![Asia MSS and first FVG](asia-mss-fvg.png)
+![New York breakout](newyork-breakout.png)
 
-A setup that ends without a trade is removed from the chart. The Output window keeps the full list of events.
+*Made-up prices, drawn from the strategy's own drawing calls in a test engine. They are not NinjaTrader screenshots, and they were picked to show the rules, not the results.*
+
+It marks the session start / end, 1-hour premium / discount and 50%, opening range, MSS, the first FVG / breaker / unicorn, entry, **SL, TP 1 and TP 2**, the fill, and a status note at the top left. Labels show names only.
+
+**Everything can be changed** in the strategy settings:
+
+* **6. Display:** switch each drawing on or off, show prices on the labels, line width (default 1 pixel), line opacity (60%), box opacity (12%), premium / discount opacity (3%), label opacity (15%), text sizes.
+* **7. Colours:** a colour for each drawing.
 
 ## Install
 
@@ -48,35 +64,23 @@ A setup that ends without a trade is removed from the chart. The Output window k
 3. Open a **5-minute MGC** chart with full (ETH) trading hours and at least 5 days of data.
 4. **Strategies → MgcIctOrbStrategy**, check the settings, choose the **Sim101** account and enable it.
 
-Start it before the session: after a restart it replays the chart's history, and a trade it finds there counts as that session's trade.
+If an older version is already on a chart, remove it and add it again so it picks up the new settings. Start it before the session: after a restart it replays the chart's history, and a trade it finds there counts as that session's trade.
 
-## Settings
+All the numbers above are settings, in **1. Sessions**, **2. Asia**, **3. New York**, **4. Structure** and **5. Asia FVG / breaker**.
 
-| Group | Setting | Default |
-|---|---|---|
-| 1. Sessions | Trade Asia, start / end | on, 2000 / 2400 |
-| | Trade New York, start / end | on, 700 / 1000 |
-| | Close the trade at session end | on |
-| 2. Setup | 1H swing strength (candles each side) | 2 |
-| | Opening range (minutes) | 15 |
-| | Need opening range breakout | on |
-| | 5-minute swing strength for the MSS | 2 |
-| 3. Entry zones | Use FVG / breaker / unicorn | on / on / on |
-| | Min FVG size (ticks) | 5 |
-| | Breaker needs a swept high / low | on |
-| | Max breaker candles | 5 |
-| 4. Risk | Contracts | 1 |
-| | Target (x risk) | 2 |
-| | Stop buffer (ticks) | 2 |
-| | Min / max stop (points) | 3 / 20 |
-| | Cancel order if target hit before fill | on |
-| 5. Display | Print events, show drawings, label opacity, text sizes | on, on, 30, 9 / 10 |
+## Risk per trade
 
-One MGC point is $10 per contract, so a 20-point stop risks $200 per contract plus costs.
+One MGC point is $10 per lot. Before slippage and costs:
+
+| Trade | Most it should lose |
+|---|---|
+| Asia breakout | 2 lots x 12 points = $240 |
+| Asia MSS | 1 lot x 20 points = $200 |
+| New York breakout | 2 lots x half the range: $200 for a 20-point range, about $400 for a 40-point range |
 
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API. A bar-by-bar test engine ran it on **made-up 5-minute data** (24 runs of 8 weeks, including setting variants, 443 trades). A separate check on the raw candles found no broken rule for: fills only inside the sessions, one trade per session, a close outside the opening range before the order, entry in the right half of the 1-hour range, stop between 3 and 20 points (when the limit is on), and a 2R target. Rejected orders and a wrong chart timeframe were tested too. The MSS and zones were checked by eye on charts like the ones above.
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API. A bar-by-bar test engine ran it on **made-up 5-minute data** (24 runs of 8 weeks, including setting variants, 1,014 trades). A separate check on the raw candles found no broken rule for: one trade per session and two a day, order and fill times, range limits, breakout side against the bias, stops, targets, breakeven, and at most one MSS change. Rejected orders and a wrong chart timeframe were tested too. Zone choice was checked by eye on charts.
 
 Made-up prices say nothing about whether it makes money. Test it in the **Strategy Analyzer** on real MGC data, then on **Sim101**, before trading live. On 5-minute bars the Strategy Analyzer has to guess whether the stop or target came first inside a candle, so use Market Replay for the closest result.
 
