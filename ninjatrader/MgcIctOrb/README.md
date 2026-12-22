@@ -33,22 +33,20 @@ One MGC point is $10 per lot. Before slippage and costs:
 
 A trade still open at the end of the session is closed at the market price, so it can end anywhere between these.
 
-### Examples (made-up prices)
+### Buy and sell examples (made-up prices)
 
-**Asia breakout, buy.** Range 4000–4010. A candle closes at 4012, price comes back to 4010.
-Entry **4010**, SL **3998**, TP 1 **4022**, TP 2 **4027**. After TP 1 the SL is 4010.
+| Setup | What happens | Entry | SL | TP 1 | TP 2 | SL after TP 1 |
+|---|---|---|---|---|---|---|
+| **Asia breakout BUY** | Range 4000–4010, close at 4012, retest of 4010 | 4010 | 3998 | 4022 | 4027 | 4010 |
+| **Asia breakout SELL** | Range 4000–4010, close at 3998, retest of 4000 | 4000 | 4012 | 3988 | 3983 | 4000 |
+| **Asia MSS BUY, FVG** | MSS up, FVG 3998–4000, low of its first candle 3995 | 3999 | 3994.8 | 4014 | – | – |
+| **Asia MSS SELL, FVG** | MSS down, FVG 4000–4002, high of its first candle 4005 | 4001 | 4005.2 | 3986 | – | – |
+| **Asia MSS BUY, breaker** | MSS up, breaker bodies 3992–3995, lowest wick 3990 | 3995 | 3989.8 | 4010 | – | – |
+| **Asia MSS SELL, breaker** | MSS down, breaker bodies 4005–4008, highest wick 4010 | 4005 | 4010.2 | 3990 | – | – |
+| **New York breakout BUY** | Range 4000–4020, close at 4023, retest of 4020 | 4020 | 4010 | 4032 | 4040 | 4020 |
+| **New York breakout SELL** | Range 4000–4020, close at 3997, retest of 4000 | 4000 | 4010 | 3988 | 3980 | 4000 |
 
-**Asia breakout, sell.** Same range. A candle closes at 3998, price comes back to 4000.
-Entry **4000**, SL **4012**, TP 1 **3988**, TP 2 **3983**. After TP 1 the SL is 4000.
-
-**Asia MSS, buy from an FVG.** MSS up, FVG 3998–4000, low of the FVG's first candle 3995.
-Entry **3999**, SL **3994.8** (2 ticks below 3995), TP **4014**. If the nearest swing high is 4020, TP is **4020**.
-
-**Asia MSS, sell from a breaker.** MSS down, breaker bodies 4005–4008, highest wick 4010.
-Entry **4005**, SL **4010.2** (2 ticks above 4010), TP **3990**.
-
-**New York breakout, buy.** Range 4000–4020. A candle closes at 4023, price comes back to 4020.
-Entry **4020**, SL **4010**, TP 1 **4032**, TP 2 **4040**. After TP 1 the SL is 4020.
+Buys need the 1-hour bias to be discount, sells premium. For the Asia MSS, TP 1 moves out to the nearest swing when that is more than 15 points away.
 
 The sections below give the full rules.
 
@@ -99,9 +97,11 @@ The limit waits for the close because a buy limit at the range high would fill a
 
 ## On the chart
 
-![Asia breakout](asia-breakout.png)
-![Asia MSS and first FVG](asia-mss-fvg.png)
-![New York breakout](newyork-breakout.png)
+| | Buy | Sell |
+|---|---|---|
+| **Asia breakout** | ![Asia breakout buy](asia-breakout-buy.png) | ![Asia breakout sell](asia-breakout-sell.png) |
+| **Asia MSS** | ![Asia MSS buy](asia-mss-buy.png) | ![Asia MSS sell](asia-mss-sell.png) |
+| **New York breakout** | ![New York breakout buy](newyork-breakout-buy.png) | ![New York breakout sell](newyork-breakout-sell.png) |
 
 *Made-up prices, drawn from the strategy's own drawing calls in a test engine. They are not NinjaTrader screenshots, and they were picked to show the rules, not the results.*
 
@@ -125,7 +125,7 @@ All the numbers above are settings, in **1. Sessions**, **2. Asia**, **3. New Yo
 
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API. A bar-by-bar test engine ran it on **made-up 5-minute data** (24 runs of 8 weeks, including setting variants, 466 trades). A separate check on the raw candles found no broken rule for: one trade per session and two a day, order and fill times, range limits, breakout side against the bias, a close outside the range before the order, the limit price, stops, targets, breakeven, and at most one MSS change. Rejected orders and a wrong chart timeframe were tested too. Zone choice was checked by eye on charts.
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API. A bar-by-bar test engine ran it on **made-up 5-minute data** (24 runs of 8 weeks, including setting variants, 466 trades: 218 buys and 248 sells, with both in every setup). A separate check on the raw candles found no broken rule for: one trade per session and two a day, order and fill times, range limits, breakout side against the bias, a close outside the range before the order, the limit price, stops, targets, breakeven, and at most one MSS change. Rejected orders and a wrong chart timeframe were tested too. Zone choice was checked by eye on charts.
 
 Made-up prices say nothing about whether it makes money. Test it in the **Strategy Analyzer** on real MGC data, then on **Sim101**, before trading live. On 5-minute bars the Strategy Analyzer has to guess whether the stop or target came first inside a candle, so use Market Replay for the closest result.
 
