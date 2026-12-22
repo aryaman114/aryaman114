@@ -4,6 +4,54 @@ Trades buys and sells on a **5-minute MGC** chart. **At most two trades a day: o
 
 **Bias:** the latest **1-hour swing high and low** are the range (a swing is higher / lower than the 2 candles on each side). Above 50% is **premium: sell**. Below 50% is **discount: buy**. If price trades past the swing, the range stretches to the new high / low.
 
+## Entry, SL and target at a glance
+
+| | Asia breakout (first choice) | Asia MSS (if the breakout gave no trade) | New York breakout |
+|---|---|---|---|
+| **Lots** | 2 | 1 | 2 |
+| **Range** | 20:00–20:30, at most 15 points | none | 08:30–09:00, at most 30 points |
+| **Signal** | 5-minute close outside the range | MSS, then the first FVG or breaker | 5-minute close outside the range |
+| **Buy entry** (discount) | Limit at the range **high**, on the retest | Limit at the FVG midpoint / breaker top body | Limit at the range **high**, on the retest |
+| **Sell entry** (premium) | Limit at the range **low**, on the retest | Limit at the FVG midpoint / breaker bottom body | Limit at the range **low**, on the retest |
+| **SL** | **12 points** | Beyond the FVG's first candle or the breaker candles, 3 to **20 points** | **Middle of the range** |
+| **TP 1** (first lot) | **12 points** | **15 points**, or the nearest swing if it is further | **12 points** |
+| **TP 2** (second lot) | **17 points** | none | **20 points** |
+| **After TP 1** | SL to breakeven | – | SL to breakeven |
+| **Unfilled order cancelled** | 21:00 | 00:00 | 10:00 |
+| **Open trade closed** | 00:00 | 00:00 | 11:00 |
+| **Skipped when** | Range over 15 points | Entry is against the bias | Range over 30 points, or the Asia session before it moved over 30 points |
+
+### Profit and loss
+
+One MGC point is $10 per lot. Before slippage and costs:
+
+| Result | Asia breakout | Asia MSS | New York, 20-point range | New York, 30-point range |
+|---|---|---|---|---|
+| SL hit first | -$240 | up to -$200 | -$200 | -$300 |
+| TP 1, then breakeven | +$120 | – | +$120 | +$120 |
+| All targets hit | +$290 | +$150 or more | +$320 | +$320 |
+
+A trade still open at the end of the session is closed at the market price, so it can end anywhere between these.
+
+### Examples (made-up prices)
+
+**Asia breakout, buy.** Range 4000–4010. A candle closes at 4012, price comes back to 4010.
+Entry **4010**, SL **3998**, TP 1 **4022**, TP 2 **4027**. After TP 1 the SL is 4010.
+
+**Asia breakout, sell.** Same range. A candle closes at 3998, price comes back to 4000.
+Entry **4000**, SL **4012**, TP 1 **3988**, TP 2 **3983**. After TP 1 the SL is 4000.
+
+**Asia MSS, buy from an FVG.** MSS up, FVG 3998–4000, low of the FVG's first candle 3995.
+Entry **3999**, SL **3994.8** (2 ticks below 3995), TP **4014**. If the nearest swing high is 4020, TP is **4020**.
+
+**Asia MSS, sell from a breaker.** MSS down, breaker bodies 4005–4008, highest wick 4010.
+Entry **4005**, SL **4010.2** (2 ticks above 4010), TP **3990**.
+
+**New York breakout, buy.** Range 4000–4020. A candle closes at 4023, price comes back to 4020.
+Entry **4020**, SL **4010**, TP 1 **4032**, TP 2 **4040**. After TP 1 the SL is 4020.
+
+The sections below give the full rules.
+
 ## Asia (20:00–00:00)
 
 **1. Opening range breakout**
@@ -74,16 +122,6 @@ It marks the session start / end, 1-hour premium / discount and 50%, opening ran
 If an older version is already on a chart, remove it and add it again so it picks up the new settings. Start it before the session: after a restart it replays the chart's history, and a trade it finds there counts as that session's trade.
 
 All the numbers above are settings, in **1. Sessions**, **2. Asia**, **3. New York**, **4. Structure** and **5. Asia FVG / breaker**.
-
-## Risk per trade
-
-One MGC point is $10 per lot. Before slippage and costs:
-
-| Trade | Most it should lose |
-|---|---|
-| Asia breakout | 2 lots x 12 points = $240 |
-| Asia MSS | 1 lot x 20 points = $200 |
-| New York breakout | 2 lots x half the range: $200 for a 20-point range, about $300 for a 30-point range |
 
 ## How it was checked
 
