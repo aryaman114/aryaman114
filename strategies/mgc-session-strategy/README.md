@@ -17,6 +17,7 @@ An intraday bot for **Micro Gold futures (MGC)** on **prop-firm accounts**, run 
 Files:
 
 - `ninjatrader/MGCOpeningRangeBreakout.cs`: the NinjaTrader 8 bot (also draws the session indicator and the trade lines)
+- `SITUATIONS.md`: every situation the bot can meet (skips, entries, fills, exits, status messages, platform issues) and what it does
 - `tools/backtest_orb.py`: backtests the New York module on NinjaTrader 1-minute exports
 - `tools/draw_trades.py`: draws every New York trade on a chart (`images/v3_entries.png`)
 
@@ -229,7 +230,8 @@ Skipped: Thu 01, Mon 05, Tue 06 and Tue 20 Jan (stop wider than 12 points).
    - **Asia module:** on, range 20:00–20:30, max stop 12 points, targets 10 and 20 points, limit entry **off** (market entry), close all positions at 00:00.
    - **Risk and filters:** VWAP filter on, minimum breakout close 0.5 points, strong close 60, trend filter 5 days, fixed contracts 2, daily loss limit and profit target off, *No trades on Monday's trading day* on (*Also skip Monday-evening Asia* off).
    - **Visuals:** opening range boxes on, opacity 10%, outline width 1. Entry, SL and TP lines on, width 1. Status panel text size 8, box opacity 30%.
-5. Run it on a **Sim** account first. The Output window logs every breakout, including skipped ones and why, and when each limit order fills or is cancelled.
+5. Read `SITUATIONS.md` for what the bot does in each situation and what each status message means.
+6. Run it on a **Sim** account first. The Output window logs every breakout, including skipped ones and why, and when each limit order fills or is cancelled.
 
 **Prop firms:** 2 MGC contracts risk at most $240 a trade; with up to 2 trades a day (Asia + New York), the worst day is about −$480. That suits a 50K account; set a *daily loss limit* below your firm's daily limit. Some firms don't allow fully automated trading on funded accounts; if yours doesn't, use the bot's alerts and place the trades yourself.
 

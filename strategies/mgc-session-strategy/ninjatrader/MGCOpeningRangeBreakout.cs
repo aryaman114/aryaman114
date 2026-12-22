@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.35)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.36)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -33,13 +33,12 @@
 //         the range low), re-sent every bar; cancelled if not filled by 10:00.
 //         ASIA - at MARKET at the breakout close.
 //         Each module's entry type is a setting (limit or market).
-//  Weaker closes (a marginal poke through the range) are ignored and the bot keeps
-//  watching: on the Jan 2026 data this cut losing trades from 6 to 4.
+//  A candle that fails any of these checks is ignored and the bot keeps watching.
 //  Only the first qualifying breakout of each module counts each day. If its stop
 //  (from the entry price) is wider than the max stop, that module does not trade that day.
 //
 //  STOP:    the opening-range midpoint.
-//  TARGETS: half the contracts at +10 points, the rest at +20 points; the
+//  TARGETS: 1 contract at +10 points, the other at +20 points; the
 //           runner's stop moves to entry + 1 point once target 1 fills, so a runner that
 //           comes back still closes with a small profit (New York and Asia).
 //           (1 point = $1.00 of gold price = $10 per MGC contract.)
@@ -49,6 +48,8 @@
 //  DAILY:   optional daily loss limit and daily profit target (prop-firm rules).
 //  RULES:   at most 1 Asia + 1 New York trade per trading day, one position at a
 //           time, no trades on Monday's trading day (Sunday 18:00 - Monday 17:00).
+//  STATUS:  the status box (top right) shows what the bot is doing and why; see
+//           SITUATIONS.md next to this file for every situation and message.
 //
 //  Install: copy to Documents\NinjaTrader 8\bin\Custom\Strategies\ and press F5
 //  in the NinjaScript Editor (or New Strategy > paste > F5).
@@ -510,14 +511,16 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 UpdateRange(asiaSetup, openHm, AsiaRangeStart, AsiaRangeEnd, Brushes.SlateBlue);
                 bool asiaWindow = inAsia && !InWindow(openHm, AsiaRangeStart, AsiaRangeEnd)
-                               && (!AsiaLimitEntry || InWindow(closeHm, AsiaStart, AsiaLimitCancel));   // no new limit after the cancel time
+                               && (!AsiaLimitEntry || InWindow(closeHm, AsiaStart, AsiaLimitCancel))    // no new limit after the cancel time
+                               && InWindow(closeHm, AsiaStart, AsiaFlatTime);                           // nor an entry that would close at once
                 TryBreakout(asiaSetup, asiaWindow, monday, AsiaMaxStopPoints, AsiaTarget1Points, AsiaTarget2Points, AsiaLimitEntry, barCloseEt);
             }
             if (UseNYModule)
             {
                 UpdateRange(nySetup, openHm, RangeStart, RangeEnd, Brushes.DodgerBlue);
                 bool nyWindow = inNY && !InWindow(openHm, RangeStart, RangeEnd)
-                             && (!NYLimitEntry || InWindow(closeHm, NYStart, NYLimitCancel));
+                             && (!NYLimitEntry || InWindow(closeHm, NYStart, NYLimitCancel))
+                             && InWindow(closeHm, NYStart, NYFlatTime);
                 TryBreakout(nySetup, nyWindow, monday, MaxStopPoints, Target1Points, Target2Points, NYLimitEntry, barCloseEt);
             }
 
@@ -606,7 +609,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                                + " (" + TrendDays + "-day close " + dayCloses[dayCloses.Count - TrendDays] + ")";
                 string panel = string.Format("MGC Opening Range Breakout: {0}\n{1}\nASIA range {2}  {3}\nNY range {4}  {5}\nVWAP {6:F1}   Trend: {7}",
                     status, sessions, RangeText(asiaSetup), asiaSetup.Note, RangeText(nySetup), nySetup.Note, vwap, trend) + tf;
-                // Status panel (the note) in a coloured box with white text; the colour shows what the bot is doing:
+                // Status panel (the note) in a coloured box (30% tint by default, white text from 60%); the colour shows what the bot is doing:
                 //   green = in a long, red = in a short, teal = limit order working, blue = watching for a breakout,
                 //   brown = Monday (no trades), slate grey = waiting / done for the session
                 bool watching = (inAsia && UseAsiaModule && !asiaSetup.Seen) || (inNY && UseNYModule && !nySetup.Seen);
@@ -649,7 +652,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int AsiaStart { get; set; }
 
         [NinjaScriptProperty][Range(0, 2359)]
-        [Display(Name = "Asia end (HHMM ET) - Asia trades flat here", Order = 2, GroupName = "1. Sessions (New York time)")]
+        [Display(Name = "Asia end (HHMM ET) - no new Asia entries after", Order = 2, GroupName = "1. Sessions (New York time)")]
         public int AsiaEnd { get; set; }
 
         [NinjaScriptProperty][Range(0, 2359)]
@@ -665,7 +668,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int NYStart { get; set; }
 
         [NinjaScriptProperty][Range(0, 2359)]
-        [Display(Name = "New York end (HHMM ET) - New York trades flat here", Order = 6, GroupName = "1. Sessions (New York time)")]
+        [Display(Name = "New York end (HHMM ET) - no new New York entries after", Order = 6, GroupName = "1. Sessions (New York time)")]
         public int NYEnd { get; set; }
 
         [NinjaScriptProperty][Range(0, 2359)]
@@ -713,11 +716,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         public double MaxStopPoints { get; set; }
 
         [NinjaScriptProperty][Range(0.5, double.MaxValue)]
-        [Display(Name = "NY target 1 (points) - half off", Order = 5, GroupName = "2. New York entry module")]
+        [Display(Name = "NY target 1 (points) - first contract", Order = 5, GroupName = "2. New York entry module")]
         public double Target1Points { get; set; }
 
         [NinjaScriptProperty][Range(0.5, double.MaxValue)]
-        [Display(Name = "NY target 2 (points) - runner", Order = 6, GroupName = "2. New York entry module")]
+        [Display(Name = "NY target 2 (points) - second contract (runner)", Order = 6, GroupName = "2. New York entry module")]
         public double Target2Points { get; set; }
 
         [NinjaScriptProperty]
@@ -750,11 +753,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         public double AsiaMaxStopPoints { get; set; }
 
         [NinjaScriptProperty][Range(0.5, double.MaxValue)]
-        [Display(Name = "Asia target 1 (points) - half off", Order = 5, GroupName = "3. Asia entry module")]
+        [Display(Name = "Asia target 1 (points) - first contract", Order = 5, GroupName = "3. Asia entry module")]
         public double AsiaTarget1Points { get; set; }
 
         [NinjaScriptProperty][Range(0.5, double.MaxValue)]
-        [Display(Name = "Asia target 2 (points) - runner", Order = 6, GroupName = "3. Asia entry module")]
+        [Display(Name = "Asia target 2 (points) - second contract (runner)", Order = 6, GroupName = "3. Asia entry module")]
         public double AsiaTarget2Points { get; set; }
 
         [NinjaScriptProperty]
