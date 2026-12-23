@@ -140,6 +140,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             public int ExitBar = -1;
         }
 
+        private class Result
+        {
+            public DateTime Day;              // trading day, 18:00 to 17:00
+            public double Gross, Net;         // dollars before and after commission
+        }
+
         private class Trade
         {
             public int Dir, OrderBar;
@@ -185,7 +191,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private Trade trade;
         private int tradeCount;
         private DateTime wonDay = DateTime.MinValue;     // trading day that already has a winning trade
-        private readonly List<KeyValuePair<DateTime, double>> results = new List<KeyValuePair<DateTime, double>>();   // closed trades: trading day, dollars before costs
+        private readonly List<Result> results = new List<Result>();     // closed trades
         private int alertCount;
         // drawing
         private Brush textBrush;
@@ -297,6 +303,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowPrices = false;
                 ShowStatus = true;
                 ShowResults = true;
+                CommissionPerLot = 2.5;
                 SoundAlerts = true;
                 LineWidth = 1;
                 LineOpacity = 60;
@@ -407,7 +414,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (PointsWon(trade) > 1e-9)
                     wonDay = TradingDay(trade.Session.StartTime);
                 DateTime day = TradingDay(trade.Session.StartTime);
-                results.Add(new KeyValuePair<DateTime, double>(day, PointsWon(trade) * Instrument.MasterInstrument.PointValue));
+                double gross = PointsWon(trade) * Instrument.MasterInstrument.PointValue;
+                results.Add(new Result { Day = day, Gross = gross, Net = gross - CommissionPerLot * trade.Legs.Sum(x => x.FilledQuantity) });
                 trade = null;
                 if (DailyLossLimit > 0 && LossLeft(day) < MinLossLeft * DailyLossLimit)
                     Alarm("daily loss limit reached, no new trade until 18:00 New York time", "Alert4.wav");
@@ -422,16 +430,16 @@ namespace NinjaTrader.NinjaScript.Strategies
             return ny.AddHours(6).Date;
         }
 
-        /// <summary>Dollars of the closed trades since this trading day.</summary>
-        private double ResultSince(DateTime day)
+        /// <summary>Dollars of the closed trades since this trading day, after commission.</summary>
+        private double NetSince(DateTime day)
         {
-            return results.Where(x => x.Key >= day).Sum(x => x.Value);
+            return results.Where(x => x.Day >= day).Sum(x => x.Net);
         }
 
-        /// <summary>Dollars the latest trading day can still lose: the limit plus the day's result so far.</summary>
+        /// <summary>Dollars the latest trading day can still lose: the limit plus the day's result so far, before commission.</summary>
         private double LossLeft(DateTime day)
         {
-            return DailyLossLimit + ResultSince(day);
+            return DailyLossLimit + results.Where(x => x.Day >= day).Sum(x => x.Gross);
         }
 
         /// <summary>Moves the stop closer if a stop-out would lose more than the day can still lose. Call it before the orders go in.</summary>
@@ -1394,11 +1402,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         /// <summary>The closed trades on this chart, also the ones replayed on its history, as plain text in the top right corner.</summary>
         private void DrawResults(DateTime day)
         {
-            int wins = results.Count(x => x.Value > 0.01);
-            string text = "Closed trades on this chart\n(before commission)"
-                        + "\nToday: " + Dollars(ResultSince(day))
-                        + "\nThis week: " + Dollars(ResultSince(day.AddDays(-(int)day.DayOfWeek)))
-                        + "\nThis month: " + Dollars(ResultSince(day.AddDays(1 - day.Day)))
+            int wins = results.Count(x => x.Net > 0.01);
+            string text = "Closed trades on this chart\n(profit after commission)"
+                        + "\nToday: " + Dollars(NetSince(day))
+                        + "\nThis week: " + Dollars(NetSince(day.AddDays(-(int)day.DayOfWeek)))
+                        + "\nThis month: " + Dollars(NetSince(day.AddDays(1 - day.Day)))
                         + "\nWin rate: " + (results.Count == 0 ? "no trades yet" : (100.0 * wins / results.Count).ToString("0") + "% (" + wins + " of " + results.Count + ")");
             if (DailyLossLimit > 0)
                 text += "\nCan still lose today: " + (LossLeft(day) < MinLossLeft * DailyLossLimit ? "nothing, done for the day" : "$" + LossLeft(day).ToString("0"));
@@ -1869,7 +1877,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Show results box", Description = "Top right: closed trades on this chart, also the ones replayed on its history. Not your account.", Order = 19, GroupName = "6. Display")]
         public bool ShowResults { get; set; }
 
-        [Display(Name = "Sound alerts", Description = "Trade opened, TP or SL hit, closed by time, daily loss limit reached. Real time only, also written to the Alerts Log.", Order = 20, GroupName = "6. Display")]
+        [Range(0, 1000)]
+        [Display(Name = "Commission per lot, buy and sell ($)", Description = "All fees of one lot, in and out together. Only for the results box: it does not change a trade.", Order = 20, GroupName = "6. Display")]
+        public double CommissionPerLot { get; set; }
+
+        [Display(Name = "Sound alerts", Description = "Trade opened, TP or SL hit, closed by time, daily loss limit reached. Real time only, also written to the Alerts Log.", Order = 21, GroupName = "6. Display")]
         public bool SoundAlerts { get; set; }
 
         [Range(1, 10)]

@@ -171,7 +171,9 @@ It marks the session start / end, opening range, entry, **SL and TP**, the fill,
 ![Results box](results-box.png)
 
 * It counts the closed trades **on this chart**, including the ones the bot replays on the chart's history when you add it. It is not your account's result.
-* It is before commission, and updates when a 5-minute candle closes.
+* Profit and win rate are **after commission**. Set your broker's fee in *Commission per lot, buy and sell ($)* in **6. Display**; it is $2.50 by default, as in the backtest.
+* *Can still lose today* is before commission, like the daily loss limit itself.
+* It updates when a 5-minute candle closes.
 * After a winning trade *Can still lose today* is more than $350, because the day's profit is added.
 
 **Sound alerts:** a sound and a line in **New → Alerts Log** when a trade opens, hits TP or SL or is closed by time, and when the daily loss limit is reached. Only in real time, never for old trades on the chart. If you hear nothing, check that NinjaTrader is not muted in the Windows volume mixer.
