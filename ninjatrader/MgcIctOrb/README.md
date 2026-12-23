@@ -8,7 +8,6 @@ Two separate entries on a **5-minute MGC** (Micro Gold) chart, buys and sells: a
 |---|---|---|
 | **Opening range** | 20:00–20:30 | 08:00–08:30 |
 | **No trade if** | the range is under **0.40% of the price** (16 points at 4000) | the same |
-| **No trade if** | volume from 20:00 to 20:30 is under **1.2 x its average** of the last 20 evenings | – |
 | **No trade if** | the range is over **4 x its average** of the last 20 evenings | – |
 | **Signal** | first 5-minute close outside the range: above it buy, below it sell | the same |
 | **Entry** | **limit order** at the range high (buy) / low (sell), on the pullback | **market order** right after that close |
@@ -65,7 +64,7 @@ Turn it off with *Trade the 8am momentum* in **3a. New York 8am momentum**. *Wai
 * With 2 lots set this to 700 and *Max loss per trade* to 500, with 3 lots to 1050 and 750. Otherwise the SL becomes much tighter than tested.
 * After a restart the day is counted from the trades replayed on the chart, not from your account.
 
-**Max loss per trade: $250** (25 points with 1 lot), also all lots together and before commission. Set it with *Max loss per trade ($)* in **1. Sessions**; 0 = off. If the normal SL risks more, it is moved closer to the entry, and the chart shows *SL (max loss)*. The target stays where it was. This happens often when gold moves a lot: on about 60 of the 157 trades below, most of them in 2026. The real entry price can differ a little from the price the SL was worked out from, so the risk can end up a few dollars above $250.
+**Max loss per trade: $250** (25 points with 1 lot), also all lots together and before commission. Set it with *Max loss per trade ($)* in **1. Sessions**; 0 = off. If the normal SL risks more, it is moved closer to the entry, and the chart shows *SL (max loss)*. The target stays where it was. This happens often when gold moves a lot: on about 65 of the 181 trades below, most of them in 2026. The real entry price can differ a little from the price the SL was worked out from, so the risk can end up a few dollars above $250.
 
 There is no weekly loss limit.
 
@@ -79,36 +78,38 @@ There is no weekly loss limit.
 
 | | Asia breakout | 8am momentum | Both |
 |---|---|---|---|
-| **Trades** | 47 | 110 | 157 |
-| **Won** | 72% | 57% | 62% |
-| **Losing trades** | 13 | 47 | 60 |
-| **Net** | +$6,503 | +$5,657 | **+$12,159** |
+| **Trades** | 71 | 110 | 181 |
+| **Won** | 65% | 57% | 60% |
+| **Losing trades** | 25 | 47 | 72 |
+| **Net** | +$6,421 | +$5,657 | **+$12,078** |
 | – 2023 | +$29 | +$842 | +$871 |
-| – 2024 | -$22 | +$1,033 | +$1,010 |
-| – 2025 | +$1,117 | +$1,119 | +$2,236 |
-| – 2026 (to November) | +$5,378 | +$2,663 | +$8,042 |
-| **Average a month** | $138 | $120 | $259 |
-| **Profit factor** | 4.09 | 2.03 | 2.61 |
-| **Largest drawdown** | $509 | $903 | $573 |
-| **Losing months (of 47)** | 5 | 15 | 14 |
+| – 2024 | +$92 | +$1,033 | +$1,125 |
+| – 2025 | +$1,047 | +$1,119 | +$2,166 |
+| – 2026 (to November) | +$5,253 | +$2,663 | +$7,917 |
+| **Average a month** | $137 | $120 | $257 |
+| **Profit factor** | 2.62 | 2.03 | 2.28 |
+| **Largest drawdown** | $1,181 | $903 | $950 |
+| **Losing months (of 47)** | 4 | 15 | 14 |
 | **Worst day** | -$254 | -$257 | -$358 |
 
-**Asia entry until 21:15:** *Breakout order works for (minutes)* in **2. Asia**, 45 by default. 75 (until 21:45) gives +$12,908 with 162 trades and a largest drawdown of $764; 15 (until 20:45) leaves only +$108 for Asia, because the best entries come after 20:45.
+**Volume is not used, in Asia or New York.** An optional check for Asia is in **2. Asia**: *Min volume (x average)*, 0 = off. With 1.2 the opening range needs 1.2 x its average volume of the last 20 evenings; that gives 157 trades, 62% won, +$12,159 and a largest drawdown of $573.
 
-**Maximum Asia range:** *Max opening range (x average)* in **2. Asia**, 4 by default, 0 = off. It grows and shrinks with the market: with an average range of 10 points the maximum is 40. It is only a brake for extreme evenings. With the entry until 21:15 it changes no trade in this data. Smaller values cost money (tested with the entry until 21:45 and a maximum loss of $350 a trade: 4 x +$13,624, 3 x +$12,228, 2 x +$11,024), because large ranges made most of the profit.
+**Asia entry until 21:15:** *Breakout order works for (minutes)* in **2. Asia**, 45 by default. 75 (until 21:45) gives +$12,698 with 193 trades and a largest drawdown of $1,071. The best entries come after 20:45, so do not make it much shorter.
 
-**Size of the SL:** change *Max loss per trade ($)* in **1. Sessions**. $250 costs $389 of the profit over almost four years against $350, but one loss is up to $100 smaller.
+**Maximum Asia range:** *Max opening range (x average)* in **2. Asia**, 4 by default, 0 = off. It grows and shrinks with the market: with an average range of 10 points the maximum is 40. It is only a brake for extreme evenings. With the entry until 21:15 it changes no trade in this data. Smaller values cost money (tested with the volume check, the entry until 21:45 and a maximum loss of $350 a trade: 4 x +$13,624, 3 x +$12,228, 2 x +$11,024), because large ranges made most of the profit.
+
+**Size of the SL:** change *Max loss per trade ($)* in **1. Sessions**. $250 costs $385 of the profit over almost four years against $350, but one loss is up to $100 smaller and the drawdown was smaller too.
 
 | Largest SL, 1 lot | Net | Won | Largest drawdown |
 |---|---|---|---|
-| $350, 35 points | +$12,548 | 63% | $573 |
-| $300, 30 points | +$11,901 | 62% | $573 |
-| **$250, 25 points (default)** | **+$12,159** | 62% | $573 |
-| $200, 20 points | +$10,626 | 59% | $784 |
-| $150, 15 points | +$10,215 | 56% | $619 |
-| $100, 10 points | +$5,649 | 43% | $725 |
+| $350, 35 points | +$12,463 | 61% | $1,427 |
+| $300, 30 points | +$11,866 | 61% | $1,227 |
+| **$250, 25 points (default)** | **+$12,078** | 60% | $950 |
+| $200, 20 points | +$10,726 | 58% | $826 |
+| $150, 15 points | +$9,576 | 54% | $744 |
+| $100, 10 points | +$4,935 | 41% | $999 |
 
-**What the daily loss limit and the 8am target change** (tested without the maximum Asia range, with a maximum loss of $350 a trade and the Asia entry until 21:45):
+**What the daily loss limit and the 8am target change** (tested without the maximum Asia range, with a maximum loss of $350 a trade the volume check and the Asia entry until 21:45):
 
 | | Net | Won | Losing trades | Largest drawdown | Worst day |
 |---|---|---|---|---|---|
@@ -125,13 +126,15 @@ There is no weekly loss limit.
 
 **The 8am entry is far less proven than Asia.** The signal is the best of about 1,900 versions of 10 entry ideas, and the 8:20 wait was chosen on the same data afterwards, so part of its result is probably luck. It is in the market during the 08:30 news. Try it on Sim101 first.
 
-## Results on real data: Asia only
+## Results on real data: Asia only, earlier version
+
+These older tests used the volume check (1.2 x), the entry until 21:45 and no limit on the SL.
 
 Five-minute MGC prices for January 2024 to November 2026, 1 lot, after $2.50 commission per lot and slippage ($1 on market entries, $2 on stops and closing at the session end):
 
 | | Trades | Won | Net | Profit factor | Largest drawdown |
 |---|---|---|---|---|---|
-| **This bot, all three years** | 53 | 75% | **+$8,752** | 5.54 | $469 |
+| **All three years** | 53 | 75% | **+$8,752** | 5.54 | $469 |
 | – 2024 | 2 | 0% | -$49 | – | $49 |
 | – 2025 | 17 | 76% | +$1,792 | 5.54 | $301 |
 | – 2026 (to November) | 34 | 79% | +$7,009 | 5.72 | $469 |
@@ -163,10 +166,10 @@ What 2024 to 2026 give with one thing changed:
 **What the data showed**
 
 * In Asia, opening ranges under 0.40% lost money in each of the three years; the bigger ones made the profit.
-* Almost all of the profit came on high volume: the 31 trades the volume check removes lost $65 in total. Limits from 1.0 x to 1.3 x gave a similar profit.
+* The optional volume check: almost all of the profit came on high volume. The 31 trades the volume check removes lost $65 in total. Limits from 1.0 x to 1.3 x gave a similar profit.
 * EMA, VWAP, RSI, ADX and the direction of the days before did not help reliably. A weekly profit target lowered the profit.
 * Fixed 12-point and half-range stops sit inside gold's normal movement: a normal 5-minute candle is about 5 points in Asia and 7.5 in New York.
-* **Consolidation:** the minimum range and the volume check already keep the Asia entry out of it. Without them it would take 520 more trades, which lost $5,730 together. Also skipping low ADX, a high Choppiness Index, a low efficiency ratio, narrow Bollinger Bands or a narrow 2-hour range did not reliably help either entry.
+* **Consolidation:** the minimum range and the optional volume check keep the Asia entry out of it. Without them it would take 520 more trades, which lost $5,730 together. Also skipping low ADX, a high Choppiness Index, a low efficiency ratio, narrow Bollinger Bands or a narrow 2-hour range did not reliably help either entry.
 * **Skipping breakouts on the first candle** would cut the Asia losers from 13 to 7 in 2023 to 2026 and the largest drawdown from $469 to $158, but also the profit from $8,781 to $7,665: the 18 trades it skips include 12 winners. On 98 similar breakouts that the range and volume rules skip, the first-candle ones did better than the rest, so it may be luck. It is off by default; compare both on Sim101.
 * The New York breakout lost $2,322 over the three years with these rules, so it is off. The Asia MSS entry (FVG, breaker, unicorn) lowered the profit, so it is off too.
 * Moving the stop to breakeven early lowered the result (tested on 2026 only).
@@ -201,7 +204,7 @@ Neither changes a trade. Switch them off with *Show results box* and *Sound aler
 
 1. Copy `MgcIctOrbStrategy.cs` to `Documents\NinjaTrader 8\bin\Custom\Strategies\`.
 2. In NinjaTrader: **New → NinjaScript Editor**, open the file, press **F5** to compile.
-3. Open a **5-minute MGC** chart with full (ETH) trading hours and at least **40 days** of data (*Days to load*). The volume average needs them: with fewer than 10 evenings the bot does not trade and says so. Use the *Merge back adjusted* policy, so that the evenings before a contract change count with their real volume.
+3. Open a **5-minute MGC** chart with full (ETH) trading hours and at least **40 days** of data (*Days to load*). The averages need them: with fewer than 10 mornings there is no 8am trade, and the chart says so. Use the *Merge back adjusted* policy, so that the evenings before a contract change count with their real volume.
 4. **Strategies → MgcIctOrbStrategy**, check the settings, choose the **Sim101** account and enable it.
 
 If an older version is already on a chart, remove it and add it again so it picks up the new settings. Start it before the session: after a restart it replays the chart's history, and a trade it finds there counts as that session's trade.
@@ -217,7 +220,7 @@ If an older version is already on a chart, remove it and add it again so it pick
 | **3. New York** | (breakout) range length, last entry time, *Enter at the close (market order)*, maximum range, Asia range filter |
 | **4. / 5.** | swings, FVG, breaker and unicorn for the optional MSS entry |
 
-**To go back to the version without the 8am entry:** *Trade the 8am momentum* off, *Daily loss limit* and *Max loss per trade* 0, Asia *Max opening range (x average)* 0.
+**To go back to the version without the 8am entry:** *Trade the 8am momentum* off, *Daily loss limit* and *Max loss per trade* 0, Asia *Max opening range (x average)* 0, *Min volume* 1.2 and *Breakout order works for* 75.
 
 **To go back to the version before that:** the same, and *Min volume* 0.
 

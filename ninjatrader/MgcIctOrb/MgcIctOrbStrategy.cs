@@ -13,8 +13,7 @@
 //    first 5-minute close outside it, up to 10:00. Everything closed at 11:00.
 //  Both breakouts: stop at the other side of the range, target the same distance as the range, 1 lot.
 //    A range under 0.40% of the price -> no trade.
-//  Asia volume check: the opening range needs 1.2 x its average volume of the last 20 evenings. The chart
-//    has to hold that many days: with fewer than 10 there is no trade.
+//  Volume is not used. Optional: "Min volume (x average)" in 2. Asia, for example 1.2.
 //  Asia maximum range: more than 4 x its average of the last 20 evenings -> no trade.
 //  Daily loss limit $350, all lots together: the stop is moved closer if it risks more than is left of it,
 //    and once it is used up there is no new trade until 18:00. One trade never risks more than $250.
@@ -259,7 +258,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AsiaRangeMinutes = 30;
                 AsiaOrderMinutes = 45;
                 AsiaMaxRangePoints = 0;
-                AsiaMinVolume = 1.2;
+                AsiaMinVolume = 0;
                 AsiaVolumeDays = 20;
                 AsiaMaxRangeTimes = 4;
                 AsiaSkipFirstCandle = false;
@@ -1805,12 +1804,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(0, 20)]
-        [Display(Name = "Min volume (x average)", Description = "Volume of the opening range against its average on the evenings before. Less: no breakout trade. 0 = off.", Order = 3, GroupName = "2. Asia")]
+        [Display(Name = "Min volume (x average)", Description = "Volume of the opening range against its average on the evenings before. Less: no breakout trade. 0 = off (volume is not used).", Order = 3, GroupName = "2. Asia")]
         public double AsiaMinVolume { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 250)]
-        [Display(Name = "Volume average (evenings)", Description = "Also for the average range. Load at least 1.5 times as many days on the chart.", Order = 3, GroupName = "2. Asia")]
+        [Display(Name = "Average over (evenings)", Description = "For the maximum range, and for the volume check if it is on. Load at least 1.5 times as many days on the chart.", Order = 3, GroupName = "2. Asia")]
         public int AsiaVolumeDays { get; set; }
 
         [NinjaScriptProperty]
