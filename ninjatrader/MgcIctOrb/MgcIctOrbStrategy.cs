@@ -123,6 +123,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool Filled;
             public int ExitKind;              // 0 open, 1 target, 2 stop, 3 flat
             public double FillPrice, ExitPrice;
+            public int FilledQuantity;
             public int ExitBar = -1;
         }
 
@@ -196,7 +197,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 NewYorkEnd = 1100;
                 FlattenAtSessionEnd = true;
                 TradeSunday = true;
-                TradeMonday = true;
+                TradeMonday = false;
                 StopAfterWin = false;
 
                 OrbSizeToRange = true;
@@ -360,7 +361,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         /// <summary>Result of a closed trade, all lots together, before costs.</summary>
         private static double PointsWon(Trade t)
         {
-            return t.Legs.Where(x => x.Filled && x.ExitKind != 0).Sum(x => (x.ExitPrice - x.FillPrice) * t.Dir * x.Quantity);
+            return t.Legs.Where(x => x.Filled && x.ExitKind != 0).Sum(x => (x.ExitPrice - x.FillPrice) * t.Dir * x.FilledQuantity);
         }
 
         #region Session, opening range
@@ -849,11 +850,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void ManageOrder(int minute)
         {
-            if (trade.State != TradeState.Working)
-                return;
+            // also when only some of the lots are filled: the rest is not filled later
             if (trade.Orb && minute >= trade.Session.OrderEnd)
                 CancelEntry("breakout not filled in time");
-            else if (!trade.Orb && ses.Setup != trade.Setup)
+            else if (!trade.Orb && trade.State == TradeState.Working && ses.Setup != trade.Setup)
                 CancelEntry("MSS changed direction");
         }
 
@@ -882,12 +882,15 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 // an exit: stop, target, or closing at the end of the session
                 if (filled > 0)
+                    CancelEntry("trade already closing");       // rest of a partly filled entry
+                // an exit counts once it is completely filled: one lot of two at the target leaves the other open
+                if (orderState == OrderState.Filled)
                     foreach (Leg x in t.Legs)
                         if (x.ExitKind == 0 && (x.Signal == order.FromEntrySignal || string.IsNullOrEmpty(order.FromEntrySignal)))
                         {
                             x.ExitKind = order.Name == "Profit target" ? 1 : order.Name == "Stop loss" ? 2 : 3;
                             x.ExitPrice = averageFillPrice;
-                            Note(string.Format("{0}: {1} x{2} out at {3} ({4})", t.Session.Name, SideName(t.Dir), x.Quantity, Px(averageFillPrice),
+                            Note(string.Format("{0}: {1} x{2} out at {3} ({4})", t.Session.Name, SideName(t.Dir), x.FilledQuantity, Px(averageFillPrice),
                                                x.ExitKind == 1 ? "target" : x.ExitKind == 2 ? "stop" : "flat"));
                         }
                 return;
@@ -896,6 +899,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (filled > 0)
             {
                 leg.Filled = true;
+                if (filled > leg.FilledQuantity)
+                    leg.ExitKind = 0;            // more lots filled just as the first ones went out: open again
+                leg.FilledQuantity = filled;
                 leg.FillPrice = averageFillPrice;
             }
             if (filled > 0 && t.State == TradeState.Working)

@@ -27,9 +27,9 @@ One order a session: if it is not filled or stops out, there is no second one on
 | **New York buy** | 4000–4020 | close at 4023 | 4023 | 4000 | 4043 |
 | **New York sell** | 4000–4020 | close at 3997 | 3997 | 4020 | 3977 |
 
-**Days:** every evening from Sunday to Thursday. To skip days, use *Trade on Sunday evening* and *Trade on Monday* in **1. Sessions**. *Trade New York* in the same group turns New York on.
+**Days:** Sunday, Tuesday, Wednesday and Thursday evening. **No trade on Monday.** To change the days, use *Trade on Sunday evening* and *Trade on Monday* in **1. Sessions**. *Trade New York* in the same group turns New York on.
 
-**Risk:** one MGC point is $10 per lot, and the SL is as wide as the range. On the 2026 data below that was **$236 for a typical trade, $305 on average and up to $1,072** on one very volatile day; the largest actual loss was $406. To cap it, set *Max opening range (points)* in **2. Asia**: 40 kept the risk under $400, but lowered the total profit from $6,743 to $2,133.
+**Risk:** one MGC point is $10 per lot, and the SL is as wide as the range. On the 2026 data below that was **$237 for a typical trade, $311 on average and up to $1,072** on one very volatile day; the largest actual loss was $406. To cap it, set *Max opening range (points)* in **2. Asia**: 40 kept the risk under $400, but lowered the total profit from $5,794 to $1,865.
 
 ## Results on real data
 
@@ -37,16 +37,16 @@ Five-minute MGC prices for 1 January to 30 November 2026, 1 lot, after $2.50 com
 
 | | Trades | Won | Net | Profit factor | Largest drawdown |
 |---|---|---|---|---|---|
-| **This bot (Asia only)** | 83 | 59% | **+$6,743** | 2.29 | $808 |
-| – buys | 43 | 53% | +$2,524 | 1.86 | $914 |
-| – sells | 40 | 65% | +$4,219 | 2.86 | $361 |
-| New York (now off) | 116 | 53% | +$676 | 1.05 | $2,995 |
-| Asia and New York together | 199 | 56% | +$7,419 | 1.41 | $1,671 |
+| **This bot (Asia only, no Monday)** | 69 | 58% | **+$5,794** | 2.35 | $1,053 |
+| – buys | 37 | 54% | +$2,191 | 1.87 | $708 |
+| – sells | 32 | 62% | +$3,603 | 3.04 | $478 |
+| With Monday evening | 83 | 59% | +$6,743 | 2.29 | $808 |
+| With New York, no Monday | 162 | 54% | +$4,438 | 1.29 | $2,301 |
 | First version (fixed 12-point stops, MSS entry, maximum range limits) | 108 | 37% | +$417 | 1.05 | $1,347 |
 
-Asia by month: January +$2,192, February +$1,485, March +$705, April +$29, May +$15, June +$1,175, July +$1,193, August -$226, September +$23, October -$524, November +$1,037.
+Asia by month: January +$2,192, February +$1,556, March +$169, April +$29, May -$404, June +$1,175, July +$893, August -$55, September -$158, October -$524, November +$920.
 
-**Why New York is off:** its rules were chosen on parts of the year and made money there. On the dates not used for that (February, April, June, August and a few other days) the two sessions went opposite ways:
+**Why New York is off:** its rules were chosen on parts of the year and made money there. On the dates not used for that (February, April, June, August and a few other days) the two sessions went opposite ways (all days, Mondays included):
 
 | Dates not used to choose the rules | Trades | Won | Net |
 |---|---|---|---|
@@ -57,9 +57,10 @@ Of 64 New York variants (start time, entry, stop, target, minimum range), one ma
 
 **How to read this:**
 
-* The average is about $610 a month with 1 lot, but it is uneven: April, May and September made almost nothing, and August and October lost.
-* From August to November together it made only about $310.
-* Without the three best trades the total is about $4,200.
+* The average is about $530 a month with 1 lot, but it is uneven: four of the eleven months lost and April made almost nothing.
+* From August to November together it made only about $180.
+* Without the three best trades the total is about $3,260.
+* Skipping Monday is a choice, not something the data asked for: the 14 Monday trades made $949.
 * New York was turned off after looking at the whole year, so no unused data is left. Only new prices or Sim101 can test this version properly.
 * These numbers come from a test engine that runs this file, not from NinjaTrader. A second, separate calculation found the same trades, apart from one on the last evening of the file, which it leaves out.
 
@@ -67,7 +68,7 @@ Of 64 New York variants (start time, entry, stop, target, minimum range), one ma
 
 * In Asia, trades on small opening ranges added little or lost money; the bigger ranges made the profit.
 * Fixed 12-point and half-range stops sit inside gold's normal movement: a normal 5-minute candle is about 5 points in Asia and 7.5 in New York.
-* Turning on the Asia MSS entry (FVG, breaker, unicorn) lowered the full-year profit to $4,681 and doubled the drawdown, so it is off.
+* Turning on the Asia MSS entry (FVG, breaker, unicorn) lowered the full-year profit to $4,267 and raised the drawdown to $1,774, so it is off.
 * Moving the stop to breakeven early lowered the result.
 
 ## On the chart
