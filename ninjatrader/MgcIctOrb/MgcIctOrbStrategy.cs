@@ -5,8 +5,9 @@
 //  ASIA 20:00-00:00: opening range 20:00-20:30. After the first 5-minute close outside it, a limit
 //    order at the range high (buy) / low (sell) waits for the pullback. Not filled by 21:15 -> cancelled.
 //  NEW YORK 08:00-11:00 ("Trade New York"): opening range 08:00-08:20. After the first 5-minute close outside
-//    it, up to 08:45, a limit order at the range high (buy) / low (sell) waits for the pullback. Not filled
+//    it (the last one that counts closes at 08:40), a limit order at the range high (buy) / low (sell) waits for the pullback. Not filled
 //    in 20 minutes -> cancelled. Everything closed at 11:00. A range under 0.20% of the price -> no trade.
+//    Only with the direction from 06:00 to 08:00: gold rose -> only buys, gold fell -> only sells.
 //  Both breakouts: stop at the other side of the range, target the same distance as the range, 1 lot.
 //    Asia: a range under 0.40% of the price -> no trade.
 //  Volume is not used. Optional: "Min volume (x average)" in 2. Asia, for example 1.2.
@@ -56,6 +57,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     {
         #region Private types and fields
 
+        private const int MaxTrendGap = 30;      // minutes a price for the direction may be old
         private const string LongSignal  = "MGC Long";
         private const string ShortSignal = "MGC Short";
         private const string FlatSignal  = "MGC Flat";
@@ -110,6 +112,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             public double StopPoints;                     // 0 = the middle of the opening range
             public int Lots;                              // per target
             public bool BreakEven;                        // after target 1
+            public int TrendMinutes;                      // only trade the way price went this long before the start, 0 = off
+            public double TrendFrom, TrendTo;             // price then and at the start
             public int StartBar;
             public double OrHigh = double.MinValue, OrLow = double.MaxValue;
             public double High = double.MinValue, Low = double.MaxValue;      // whole session so far
@@ -274,6 +278,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 NewYorkMinRangePercent = 0.2;
                 NewYorkOrderEnd = 845;
                 NewYorkOrderMinutes = 20;
+                NewYorkTrendMinutes = 120;
                 NewYorkMarketEntry = false;
                 NewYorkMaxRangePoints = 0;
                 NewYorkMaxAsiaRange = 0;
@@ -496,6 +501,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ses.Target2 = asia ? AsiaOrbTarget2 : NewYorkTarget2;
                 ses.Lots = asia ? AsiaLotsPerTarget : NewYorkLotsPerTarget;
                 ses.BreakEven = asia ? AsiaBreakEven : NewYorkBreakEven;
+                ses.TrendMinutes = asia ? 0 : NewYorkTrendMinutes / BarMin * BarMin;
+                bool noTrend = ses.TrendMinutes > 0 && elapsed == 0 && !FindTrend(ses);
+                if (noTrend)
+                {
+                    ses.Done = true;
+                    ses.DoneText = ses.NoEntry = "no price from " + TrendTime(ses) + " in the data";
+                }
                 if (elapsed > 0)
                 {
                     // data starts in the middle of the session: there is no true opening range
@@ -576,6 +588,38 @@ namespace NinjaTrader.NinjaScript.Strategies
             rangeVolume += Volume[0];
             rangeTop = Math.Max(rangeTop, High[0]);
             rangeBottom = Math.Min(rangeBottom, Low[0]);
+        }
+
+        /// <summary>First bar of the session: the price at the start and TrendMinutes before it. False if one is missing.</summary>
+        private bool FindTrend(SessionInfo x)
+        {
+            DateTime begin = Time[0].AddMinutes(-BarMin), back = begin.AddMinutes(-x.TrendMinutes);
+            int i = 1;
+            if (i > CurrentBar || Time[i] < begin.AddMinutes(-MaxTrendGap))
+                return false;
+            x.TrendTo = Close[i];
+            while (i < CurrentBar && Time[i] > back)
+                i++;
+            x.TrendFrom = Close[i];
+            return Time[i] <= back && Time[i] >= back.AddMinutes(-MaxTrendGap);
+        }
+
+        /// <summary>The only side allowed by the direction before the start: 1 buy, -1 sell, 0 neither.</summary>
+        private static int TrendSide(SessionInfo x)
+        {
+            return Math.Sign(Math.Round(x.TrendTo - x.TrendFrom, 6));
+        }
+
+        private static string TrendTime(SessionInfo x)
+        {
+            return x.StartTime.AddMinutes(-x.TrendMinutes).ToString("HH:mm");
+        }
+
+        /// <summary>For example "gold fell since 06:00".</summary>
+        private static string TrendText(SessionInfo x)
+        {
+            int side = TrendSide(x);
+            return "gold " + (side > 0 ? "rose" : side < 0 ? "fell" : "did not move") + " since " + TrendTime(x);
         }
 
         /// <summary>Why this session takes no breakout trade because of its range or volume, or null. Asked when the opening range is complete.</summary>
@@ -861,6 +905,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                         if (ses.Asia && AsiaSkipFirstCandle && minute == ses.RangeMinutes + BarMin)
                         {
                             ses.Problem = ses.NoEntry = "first-candle breakout";
+                            Note(ses.Name + ": " + ses.Problem + ", no trade");
+                        }
+                        else if (ses.TrendMinutes > 0 && dir != TrendSide(ses))
+                        {
+                            ses.Problem = ses.NoEntry = SideName(dir) + " breakout, but " + TrendText(ses);
                             Note(ses.Name + ": " + ses.Problem + ", no trade");
                         }
                         else
@@ -1436,7 +1485,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (!ses.OrDone)
                 return "building the opening range";
             if (!ses.OrbOver)
-                return "waiting for a close outside the range";
+                return "waiting for a close outside the range"
+                     + (ses.TrendMinutes == 0 ? "" : TrendSide(ses) == 0 ? ", no trade: " + TrendText(ses)
+                        : ", only a " + SideName(TrendSide(ses)) + ": " + TrendText(ses));
             if (!ses.Asia || !AsiaMss)
                 return "no breakout trade this session";
             if (ses.Setup == null)
@@ -1735,13 +1786,18 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(0, 2400)]
-        [Display(Name = "No entry after", Description = "HHMM New York. Last close outside the range that counts.", Order = 2, GroupName = "3. New York")]
+        [Display(Name = "No entry after", Description = "HHMM New York. A close outside the range has to come before this: 845 = the candle closing at 08:40 is the last one.", Order = 2, GroupName = "3. New York")]
         public int NewYorkOrderEnd { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 180)]
         [Display(Name = "Cancel the limit order after (minutes)", Description = "From the time the order was sent, in steps of 5. 0 = at \"No entry after\".", Order = 2, GroupName = "3. New York")]
         public int NewYorkOrderMinutes { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 480)]
+        [Display(Name = "Only with the direction of the last (minutes)", Description = "120 = from 06:00 to 08:00: if gold rose only a buy breakout is traded, if it fell only a sell. In steps of 5. 0 = off, both sides.", Order = 2, GroupName = "3. New York")]
+        public int NewYorkTrendMinutes { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 10)]
