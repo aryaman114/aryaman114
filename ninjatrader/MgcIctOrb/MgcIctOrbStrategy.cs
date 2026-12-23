@@ -16,7 +16,7 @@
 //  Asia volume check: the opening range needs 1.2 x its average volume of the last 20 evenings. The chart
 //    has to hold that many days: with fewer than 10 there is no trade.
 //  Daily loss limit $350, all lots together: the stop is moved closer if it risks more than is left of it,
-//    and once it is used up there is no new trade until 18:00.
+//    and once it is used up there is no new trade until 18:00. One trade never risks more than $350 either.
 //
 //  Optional, off by default
 //    - no Asia trade if the first candle after the range already breaks out ("Skip breakouts on the first candle")
@@ -161,7 +161,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             public Setup Setup;
             public SessionInfo Session;
             public bool FillPending, Rejected;
-            public bool Capped;               // stop moved closer by the daily loss limit
+            public bool Capped;               // stop moved closer by a loss limit
+            public string CapName;            // which one, for the label
             public string CancelReason;
             public string Tag;
         }
@@ -237,6 +238,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TradeMonday = false;
                 StopAfterWin = false;
                 DailyLossLimit = 350;
+                MaxTradeLoss = 350;
 
                 OrbSizeToRange = true;
                 OrbTargetRanges = 1;
@@ -444,18 +446,23 @@ namespace NinjaTrader.NinjaScript.Strategies
             return DailyLossLimit + results.Where(x => x.Day >= day).Sum(x => x.Gross);
         }
 
-        /// <summary>Moves the stop closer if a stop-out would lose more than the day can still lose. Call it before the orders go in.</summary>
+        /// <summary>Moves the stop closer if a stop-out would lose more than one trade may lose, or than the day can still lose. Call it before the orders go in.</summary>
         private void CapStop(Trade t)
         {
-            if (DailyLossLimit <= 0)
+            double left = DailyLossLimit > 0 ? LossLeft(TradingDay(t.Session.StartTime)) : double.MaxValue;
+            bool perTrade = MaxTradeLoss > 0 && MaxTradeLoss < left;
+            if (perTrade)
+                left = MaxTradeLoss;
+            if (left == double.MaxValue)
                 return;
-            double points = LossLeft(TradingDay(t.Session.StartTime)) / (t.Legs.Sum(x => x.Quantity) * Instrument.MasterInstrument.PointValue);
+            double points = left / (t.Legs.Sum(x => x.Quantity) * Instrument.MasterInstrument.PointValue);
             points = Math.Max(1, Math.Floor(points / TickSize + 1e-6)) * TickSize;
             if ((t.Entry - t.Stop) * t.Dir <= points + 1e-9)
                 return;
             t.Stop = Instrument.MasterInstrument.RoundToTickSize(t.Entry - t.Dir * points);
             t.Capped = true;
-            Note(t.Session.Name + ": stop moved closer to " + Px(t.Stop) + ", daily loss limit");
+            t.CapName = perTrade ? "max loss" : "daily limit";
+            Note(t.Session.Name + ": stop moved closer to " + Px(t.Stop) + (perTrade ? ", max loss per trade" : ", daily loss limit"));
         }
 
         /// <summary>Result of a closed trade, all lots together, before costs.</summary>
@@ -1353,7 +1360,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             int a = Ago(t.OrderBar), mid = Ago((t.OrderBar + CurrentBar) / 2);
             string where = t.Session.Asia ? "Asia " : "New York ";
             string en = where + (t.Dir > 0 ? "Buy" : "Sell") + At(t.Entry) + " (" + (t.Orb ? "OR breakout" : t.Momentum ? "momentum" : KindName(t.Zone.Kind)) + ")";
-            string sl = where + "SL" + At(t.Stop) + (t.Capped ? " (daily limit)" : "");
+            string sl = where + "SL" + At(t.Stop) + (t.Capped ? " (" + t.CapName + ")" : "");
             if (t.BreakEven && t.BreakEvenBar < 0)
                 t.BreakEvenBar = CurrentBar;
             int slEnd = t.BreakEven ? t.BreakEvenBar : CurrentBar;      // the first stop's line ends where it was moved
@@ -1620,6 +1627,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(0, 1000000)]
         [Display(Name = "Daily loss limit ($)", Description = "All lots together, 18:00 to 17:00, before commission. The stop is moved closer if it risks more than is left, and once it is used up there is no new trade that day. 0 = off.", Order = 11, GroupName = "1. Sessions (New York time)")]
         public double DailyLossLimit { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 1000000)]
+        [Display(Name = "Max loss per trade ($)", Description = "All lots together, before commission. The stop is moved closer if it risks more, also when an earlier trade that day made money. 0 = off.", Order = 12, GroupName = "1. Sessions (New York time)")]
+        public double MaxTradeLoss { get; set; }
 
         // ---------- Breakout, both sessions ----------
         [NinjaScriptProperty]

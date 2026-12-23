@@ -60,10 +60,11 @@ Turn it off with *Trade the 8am momentum* in **3a. New York 8am momentum**. *Wai
 
 * If a trade's normal SL risks more than is left for the day, the SL is moved closer. The chart then shows *SL (daily limit)*.
 * If the Asia trade loses, the 8am trade can still be taken, but only with what is left: after a $200 loss it can lose $150. If less than $35 (10%) is left, there is no 8am trade.
-* If the Asia trade wins, its profit is added: after a $200 win the 8am trade can lose up to $550, so the day still ends no lower than about -$350.
 * Slippage and commission come on top, so a full loss is about $357.
-* With 2 lots set it to 700, with 3 lots to 1050. Otherwise the SL becomes much tighter than tested.
+* With 2 lots set both limits to 700, with 3 lots to 1050. Otherwise the SL becomes much tighter than tested.
 * After a restart the day is counted from the trades replayed on the chart, not from your account.
+
+**Max loss per trade: $350**, also all lots together and before commission (*Max loss per trade ($)* in **1. Sessions**, 0 = off). No trade risks more, even after an Asia win. Without it, Asia's profit would be added to the day's $350 and the 8am SL could be much wider (up to $1,056 in the backtest). The chart then shows *SL (max loss)*. On past data it moved the SL closer on 8 trades and changed no result. The real entry price can differ a little from the price the SL was worked out from, so the risk can end up a few dollars above $350.
 
 There is no weekly loss limit.
 
@@ -174,7 +175,7 @@ It marks the session start / end, a **box around the whole Asia session** (20:00
 * Profit and win rate are **after commission**. Set your broker's fee in *Commission per lot, buy and sell ($)* in **6. Display**; it is $2.50 by default, as in the backtest.
 * *Can still lose today* is before commission, like the daily loss limit itself.
 * It updates when a 5-minute candle closes.
-* After a winning trade *Can still lose today* is more than $350, because the day's profit is added.
+* After a winning trade *Can still lose today* is more than $350, because the day's profit is added. One trade still risks at most $350.
 
 **Sound alerts:** a sound and a line in **New → Alerts Log** when a trade opens (with its session, SL and TP), hits TP or SL or is closed by time, and when the daily loss limit is reached. Only in real time, never for old trades on the chart. If you hear nothing, check that NinjaTrader is not muted in the Windows volume mixer.
 
@@ -193,18 +194,18 @@ If an older version is already on a chart, remove it and add it again so it pick
 
 | Group | What is in it |
 |---|---|
-| **1. Sessions** | session times, *Trade Asia*, *Trade New York*, *Trade on Sunday evening*, *Trade on Monday*, *Stop for the day after a winning trade*, *Daily loss limit* |
+| **1. Sessions** | session times, *Trade Asia*, *Trade New York*, *Trade on Sunday evening*, *Trade on Monday*, *Stop for the day after a winning trade*, *Daily loss limit*, *Max loss per trade* |
 | **1b. Breakout, both sessions** | *Size stop and target to the range*, target size, lots, minimum range |
 | **2. Asia** | range length, how long the order waits, maximum range, *Min volume (x average)*, *Skip breakouts on the first candle*, *Use the MSS entry* and its settings |
 | **3a. New York 8am momentum** | on/off, signal and closing time, minimum move, last minutes that must agree, wait before entry, stop, target, lots |
 | **3. New York** | (breakout) range length, last entry time, *Enter at the close (market order)*, maximum range, Asia range filter |
 | **4. / 5.** | swings, FVG, breaker and unicorn for the optional MSS entry |
 
-**To go back to the version without the 8am entry:** *Trade the 8am momentum* off, *Daily loss limit* 0.
+**To go back to the version without the 8am entry:** *Trade the 8am momentum* off, *Daily loss limit* and *Max loss per trade* 0.
 
 **To go back to the version before that:** the same, and *Min volume* 0.
 
-**To go back to the first version:** *Trade the 8am momentum* off, *Daily loss limit* 0, *Min volume* 0, *Trade New York* on, *Trade on Sunday evening* and *Trade on Monday* off, *Stop for the day after a winning trade* on, New York start 830, Asia *Breakout order works for* 30, *Size stop and target to the range* off, *Min opening range* 0, Asia *Max opening range* 15, *Use the MSS entry* on, New York *Enter at the close* off, New York *Max opening range* 30, *No trade if the Asia range is over* 30.
+**To go back to the first version:** *Trade the 8am momentum* off, *Daily loss limit* and *Max loss per trade* 0, *Min volume* 0, *Trade New York* on, *Trade on Sunday evening* and *Trade on Monday* off, *Stop for the day after a winning trade* on, New York start 830, Asia *Breakout order works for* 30, *Size stop and target to the range* off, *Min opening range* 0, Asia *Max opening range* 15, *Use the MSS entry* on, New York *Enter at the close* off, New York *Max opening range* 30, *No trade if the Asia range is over* 30.
 
 ## Before trading it live
 
