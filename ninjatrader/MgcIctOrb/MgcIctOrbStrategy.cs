@@ -183,6 +183,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double rangeVolume;
         private bool rangeVolumeWhole;
         private readonly List<double> pastVolumes = new List<double>();
+        private DateTime boxStart;                        // New York box on the chart
+        private int boxBar;
+        private double boxHigh, boxLow;
         private double rangeTop, rangeBottom;             // the same for the height of the range
         private readonly List<double> pastRanges = new List<double>();
         // 8am momentum: price at 18:00, and the average 5-minute candle of each of the last mornings
@@ -304,6 +307,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowSessions = true;
                 ShowAsiaBox = true;
                 ShowNewYorkBox = true;
+                NewYorkBoxStart = 700;
+                NewYorkBoxEnd = 1000;
                 ShowBoxOutline = false;
                 SessionBoxOpacity = 12;
                 ShowOpeningRange = true;
@@ -320,7 +325,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 LineOpacity = 60;
                 ZoneOpacity = 12;
                 BoxOpacity = 50;
-                SessionColour = Brushes.SteelBlue;
+                SessionColour = Brushes.Orange;
                 AsiaColour = Brushes.MediumPurple;
                 RangeColour = Brushes.DodgerBlue;
                 MssColour = Brushes.Aqua;
@@ -417,7 +422,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TryEntry(elapsed + BarMin);
 
             if (ShowDrawings)
-                DrawAll(inSession, lastBar);
+                DrawAll(start, inSession, lastBar);
 
             if (!inSession)
                 ses = null;
@@ -1268,8 +1273,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         #region Drawing
 
-        private void DrawAll(bool inSession, bool lastBar)
+        private void DrawAll(DateTime start, bool inSession, bool lastBar)
         {
+            if (ShowNewYorkBox)
+                DrawNewYorkBox(start);
             if (inSession)
                 DrawSession(lastBar);
             if (trade != null && ShowTrades)
@@ -1278,6 +1285,31 @@ namespace NinjaTrader.NinjaScript.Strategies
                 trade.FillPending = false;
             if (ShowStatus && NearLastBar())
                 DrawStatus(inSession);
+        }
+
+        /// <summary>The New York box has its own times and changes no trade.</summary>
+        private void DrawNewYorkBox(DateTime start)
+        {
+            int elapsed, length;
+            if (!InWindow(start, NewYorkBoxStart, NewYorkBoxEnd, out elapsed, out length))
+                return;
+            DateTime first = start.AddMinutes(-elapsed);
+            if (first != boxStart)
+            {
+                boxStart = first;
+                boxBar = CurrentBar;
+                boxHigh = High[0];
+                boxLow = Low[0];
+            }
+            boxHigh = Math.Max(boxHigh, High[0]);
+            boxLow = Math.Min(boxLow, Low[0]);
+            SessionBox("mgc_" + first.ToString("yyyyMMdd") + "_nybox", boxBar, boxHigh, boxLow, SessionColour);
+        }
+
+        private void SessionBox(string tag, int startBar, double high, double low, Brush colour)
+        {
+            Draw.Rectangle(this, tag, false, Ago(startBar), high, 0, low,
+                           ShowBoxOutline ? Faded(colour) : Brushes.Transparent, colour, SessionBoxOpacity);
         }
 
         private void DrawSession(bool lastBar)
@@ -1299,12 +1331,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
 
             // a box from the start to the end of the session, as high and low as its candles
-            if (ses.Asia ? ShowAsiaBox : ShowNewYorkBox)
+            if (ses.Asia && ShowAsiaBox)
             {
                 ses.High = Math.Max(ses.High, High[0]);
                 ses.Low = Math.Min(ses.Low, Low[0]);
-                Draw.Rectangle(this, k + "box", false, a, ses.High, 0, ses.Low,
-                               ShowBoxOutline ? Faded(colour) : Brushes.Transparent, colour, SessionBoxOpacity);
+                SessionBox(k + "box", ses.StartBar, ses.High, ses.Low, colour);
             }
 
             // Asia: the breakout filled, so the MSS is not used; otherwise the first zone runs to the session end
@@ -1915,8 +1946,16 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Show Asia session box", Description = "Box around the whole Asia session, from its high to its low. Colour: Asia session.", Order = 4, GroupName = "6. Display")]
         public bool ShowAsiaBox { get; set; }
 
-        [Display(Name = "Show New York session box", Description = "Box around the whole New York session, from its high to its low. Colour: New York session.", Order = 4, GroupName = "6. Display")]
+        [Display(Name = "Show New York session box", Description = "From the high to the low between the two times below. Colour: New York session.", Order = 4, GroupName = "6. Display")]
         public bool ShowNewYorkBox { get; set; }
+
+        [Range(0, 2400)]
+        [Display(Name = "New York box: start (hhmm, New York time)", Description = "Drawing only. The trade has its own times in 3a.", Order = 4, GroupName = "6. Display")]
+        public int NewYorkBoxStart { get; set; }
+
+        [Range(0, 2400)]
+        [Display(Name = "New York box: end (hhmm, New York time)", Description = "Drawing only. The trade has its own times in 3a.", Order = 4, GroupName = "6. Display")]
+        public int NewYorkBoxEnd { get; set; }
 
         [Display(Name = "Outline around the session boxes", Order = 4, GroupName = "6. Display")]
         public bool ShowBoxOutline { get; set; }
