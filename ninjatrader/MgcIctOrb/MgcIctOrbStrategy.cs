@@ -1334,6 +1334,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                     Segment(k + "orh", lead, ses.OrHigh, 0, ses.OrHigh, RangeColour, DashStyleHelper.Solid);
                     Segment(k + "orl", lead, ses.OrLow, 0, ses.OrLow, RangeColour, DashStyleHelper.Solid);
                     DrawLabel(k + "orhT", "OR high" + At(ses.OrHigh), lead, ses.OrHigh, 1);
+                    // the distance from the high to the low, above the "OR high" label
+                    if (ShowPrices)
+                        DrawLabel(k + "orrT", "OR range " + Px(ses.OrHigh - ses.OrLow) + " points", lead, ses.OrHigh, 2);
                     string problem = ses.Problem;
                     DrawLabel(k + "orlT", "OR low" + At(ses.OrLow) + (problem != null ? " (" + problem + ": no breakout trade)" : ""),
                               lead, ses.OrLow, -1);
