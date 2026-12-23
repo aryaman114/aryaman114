@@ -2,25 +2,19 @@
 //  MgcIctOrbStrategy  -  NinjaTrader 8 strategy for MGC (Micro Gold), 5-minute chart
 //  All times are New York time. One trade per session, so at most two a day.
 //
-//  ASIA 20:00-00:00
-//    1. Opening range breakout: range 20:00-20:30. The first 5-minute close outside the range sets the
-//       side: above it buy, below it sell. A limit order then waits at the range high (buy) / low
-//       (sell) for the pullback. One order a session.
-//       2 lots, stop 12 points, targets 12 and 17 points; when target 1 is hit the other lot's stop
-//       moves to breakeven. Not filled by 21:00 -> cancelled.
-//       Range over 15 points -> no breakout trade.
-//    2. If the breakout gave no trade: MSS entry. The first MSS after 20:00 sets the direction; if
-//       the market shifts the other way the MSS and the direction change once. Only the first FVG or
-//       breaker of the MSS is marked, and it stays (with its limit order) to the end of the session.
-//       1 lot, stop at the high / low of the FVG's first candle or of the breaker candles, 20 points
-//       at most; target the nearest swing if it is 15 points or more away, otherwise 15 points.
+//  ASIA 20:00-00:00: opening range 20:00-20:30. After the first 5-minute close outside it, a limit
+//    order at the range high (buy) / low (sell) waits for the pullback. Not filled by 21:00 -> cancelled.
+//  NEW YORK 08:00-11:00: opening range 08:00-08:30, so the breakout comes with the 08:30 US news. Market
+//    order after the first 5-minute close outside it, up to 10:00. Everything closed at 11:00.
+//  Both: stop at the other side of the range, target the same distance as the range, 1 lot.
+//    A range under 0.35% of the price -> no trade.
 //
-//  NEW YORK 08:30-11:00
-//    Opening range breakout only: range 08:30-09:00 (it takes in the 08:30 US news). First
-//    close outside the range and limit order at the range high / low as in Asia. 2 lots, stop at the middle
-//    of the range, targets 12 and 20 points; when target 1 is hit the other lot's stop moves to
-//    breakeven. Range over 30 points -> no trade. Not filled by 10:00 -> cancelled. Everything closed at 11:00.
-//    No trade if the Asia session before it (20:00-00:00, high to low) was over 30 points.
+//  Optional, off by default
+//    - fixed stops and two targets in points instead of the size of the range ("Size stop and target
+//      to the range" off)
+//    - Asia MSS entry: if the breakout gave no trade, a limit order on the first FVG or breaker of the
+//      first MSS after 20:00 (the direction may change once)
+//    - range limits in points, and no New York trade after a big Asia session
 //
 //  Common
 //    Day      : 18:00 to 17:00, so the evening's Asia session and the New York session after it are one day.
@@ -99,9 +93,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool Asia;
             public DateTime StartTime;        // New York time
             public bool OrbWatch;             // the range is fine: waiting for a close outside it
+            public string Problem;            // why the range rules the breakout out, or null
             public bool OrbOver;              // the breakout order was sent or skipped
             // breakout rules of this session
             public int RangeMinutes, OrderEnd;            // minutes from the session start
+            public bool Market;                           // enter at the close outside the range, not on the pullback
             public double MaxRange, Target1, Target2;
             public double StopPoints;                     // 0 = the middle of the opening range
             public int Lots;                              // per target
@@ -195,21 +191,27 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AsiaStart = 2000;
                 AsiaEnd = 2400;
                 TradeNewYork = true;
-                NewYorkStart = 830;
+                NewYorkStart = 800;
                 NewYorkEnd = 1100;
                 FlattenAtSessionEnd = true;
                 TradeSunday = false;
                 TradeMonday = false;
                 StopAfterWin = true;
 
+                OrbSizeToRange = true;
+                OrbTargetRanges = 1;
+                OrbLots = 1;
+                OrbMinRangePercent = 0.35;
+
                 AsiaRangeMinutes = 30;
                 AsiaOrderMinutes = 30;
-                AsiaMaxRangePoints = 15;
+                AsiaMaxRangePoints = 0;
                 AsiaLotsPerTarget = 1;
                 AsiaOrbStopPoints = 12;
                 AsiaOrbTarget1 = 12;
                 AsiaOrbTarget2 = 17;
                 AsiaBreakEven = true;
+                AsiaMss = false;
                 AsiaMssContracts = 1;
                 AsiaMssMaxStop = 20;
                 AsiaMssTarget = 15;
@@ -226,8 +228,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 NewYorkRangeMinutes = 30;
                 NewYorkOrderEnd = 1000;
-                NewYorkMaxRangePoints = 30;
-                NewYorkMaxAsiaRange = 30;
+                NewYorkMarketEntry = true;
+                NewYorkMaxRangePoints = 0;
+                NewYorkMaxAsiaRange = 0;
                 NewYorkLotsPerTarget = 1;
                 NewYorkTarget1 = 12;
                 NewYorkTarget2 = 20;
@@ -323,7 +326,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (inSession)
             {
                 UpdateOpeningRange(elapsed);
-                if (ses.Asia)
+                if (ses.Asia && AsiaMss)
                     UpdateSetup(shift);
             }
 
@@ -380,7 +383,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ses.RangeMinutes = asia ? AsiaRangeMinutes : NewYorkRangeMinutes;
                 ses.OrderEnd = asia ? AsiaRangeMinutes + AsiaOrderMinutes : (Hm(NewYorkOrderEnd) - Hm(NewYorkStart) + 1440) % 1440;
                 ses.MaxRange = asia ? AsiaMaxRangePoints : NewYorkMaxRangePoints;
-                ses.StopPoints = asia ? AsiaOrbStopPoints : 0;
+                ses.Market = !asia && NewYorkMarketEntry;
+                ses.StopPoints = asia && !OrbSizeToRange ? AsiaOrbStopPoints : 0;
                 ses.Target1 = asia ? AsiaOrbTarget1 : NewYorkTarget1;
                 ses.Target2 = asia ? AsiaOrbTarget2 : NewYorkTarget2;
                 ses.Lots = asia ? AsiaLotsPerTarget : NewYorkLotsPerTarget;
@@ -437,11 +441,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             asiaLow = Math.Min(asiaLow, Low[0]);
         }
 
-        /// <summary>Why this session takes no breakout trade because of a range, or null.</summary>
+        /// <summary>Why this session takes no breakout trade because of a range, or null. Asked when the opening range is complete.</summary>
         private string RangeProblem(SessionInfo x)
         {
             if (x.MaxRange > 0 && x.OrHigh - x.OrLow > x.MaxRange + 1e-9)
                 return "range " + Px(x.OrHigh - x.OrLow) + " points is over " + Px(x.MaxRange);
+            if (x.OrHigh - x.OrLow < Close[0] * OrbMinRangePercent / 100 - 1e-9)
+                return "range " + Px(x.OrHigh - x.OrLow) + " points is under " + OrbMinRangePercent + "% of the price";
             // only the Asia session of the night before counts, not an older one
             if (!x.Asia && NewYorkMaxAsiaRange > 0 && x.StartTime - asiaStart < TimeSpan.FromHours(24)
                 && asiaHigh - asiaLow > NewYorkMaxAsiaRange + 1e-9)
@@ -703,14 +709,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                     return;
                 }
             }
-            if (ses.Asia)
+            if (ses.Asia && AsiaMss)
                 TryMssEntry();
         }
 
         /// <summary>The opening range is complete: wait for a close outside it, unless a range limit rules the breakout out.</summary>
         private void StartBreakout()
         {
-            string problem = RangeProblem(ses);
+            string problem = ses.Problem = RangeProblem(ses);
             if (problem != null)
             {
                 ses.OrbOver = true;
@@ -758,17 +764,24 @@ namespace NinjaTrader.NinjaScript.Strategies
             return double.MaxValue;
         }
 
-        /// <summary>A candle closed outside the range: limit order at the range high (buy) / low (sell) for the pullback, two lots.</summary>
+        /// <summary>A candle closed outside the range: limit order at the range high (buy) / low (sell) for the pullback, or a market order.</summary>
         private void PlaceBreakout(int dir)
         {
             Trade t = NewTrade(dir);
             t.Orb = true;
-            t.Entry = Instrument.MasterInstrument.RoundToTickSize(dir > 0 ? ses.OrHigh : ses.OrLow);
-            t.Stop = Instrument.MasterInstrument.RoundToTickSize(ses.StopPoints > 0 ? t.Entry - dir * ses.StopPoints : (ses.OrHigh + ses.OrLow) / 2);
-            AddLeg(t, ses.Lots, t.Entry + dir * ses.Target1);
-            AddLeg(t, ses.Lots, t.Entry + dir * ses.Target2);
-            Note(string.Format("{0}: breakout {1} limit {2} x{3}, stop {4}, targets {5} / {6}", ses.Name, SideName(dir), Px(t.Entry),
-                               2 * ses.Lots, Px(t.Stop), Px(t.Legs[0].Target), Px(t.Legs[1].Target)));
+            double size = ses.OrHigh - ses.OrLow;
+            t.Entry = Instrument.MasterInstrument.RoundToTickSize(ses.Market ? Close[0] : dir > 0 ? ses.OrHigh : ses.OrLow);
+            t.Stop = Instrument.MasterInstrument.RoundToTickSize(OrbSizeToRange ? (dir > 0 ? ses.OrLow : ses.OrHigh)
+                   : ses.StopPoints > 0 ? t.Entry - dir * ses.StopPoints : (ses.OrHigh + ses.OrLow) / 2);
+            if (OrbSizeToRange)
+                AddLeg(t, OrbLots, t.Entry + dir * size * OrbTargetRanges);
+            else
+            {
+                AddLeg(t, ses.Lots, t.Entry + dir * ses.Target1);
+                AddLeg(t, ses.Lots, t.Entry + dir * ses.Target2);
+            }
+            Note(string.Format("{0}: breakout {1} {2} {3} x{4}, stop {5}, target {6}", ses.Name, SideName(dir), ses.Market ? "market" : "limit",
+                               Px(t.Entry), t.Legs.Sum(x => x.Quantity), Px(t.Stop), string.Join(" / ", t.Legs.Select(x => Px(x.Target)))));
             foreach (Leg leg in t.Legs)
             {
                 if (t.Rejected)
@@ -778,11 +791,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                     DropIfUnfilled(t);
                     continue;
                 }
-                // distances from the real fill price; the middle of the range is a fixed price
+                // distances from the real fill price; a stop at the range is a fixed price
                 if (ses.StopPoints > 0) SetStopLoss(leg.Signal, CalculationMode.Ticks, Ticks(ses.StopPoints), false);
                 else SetStopLoss(leg.Signal, CalculationMode.Price, t.Stop, false);
                 SetProfitTarget(leg.Signal, CalculationMode.Ticks, Ticks((leg.Target - t.Entry) * dir));
-                if (dir > 0) EnterLongLimit(0, true, leg.Quantity, t.Entry, leg.Signal);
+                if (ses.Market && dir > 0) EnterLong(leg.Quantity, leg.Signal);
+                else if (ses.Market) EnterShort(leg.Quantity, leg.Signal);
+                else if (dir > 0) EnterLongLimit(0, true, leg.Quantity, t.Entry, leg.Signal);
                 else EnterShortLimit(0, true, leg.Quantity, t.Entry, leg.Signal);
             }
         }
@@ -935,7 +950,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                                                   MarketPosition marketPosition, string orderId, DateTime time)
         {
             Trade t = trade;
-            if (t == null || !t.Orb || t.BreakEven || !t.Session.BreakEven || t.Legs[0].ExitKind != 1)
+            if (t == null || !t.Orb || t.Legs.Count < 2 || t.BreakEven || !t.Session.BreakEven || t.Legs[0].ExitKind != 1)
                 return;
             Leg last = t.Legs[1];
             if (!last.Filled || last.ExitKind != 0)
@@ -1012,7 +1027,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     Segment(k + "orh", lead, ses.OrHigh, 0, ses.OrHigh, RangeColour, DashStyleHelper.Solid);
                     Segment(k + "orl", lead, ses.OrLow, 0, ses.OrLow, RangeColour, DashStyleHelper.Solid);
                     DrawLabel(k + "orhT", "OR high" + At(ses.OrHigh), lead, ses.OrHigh, 1);
-                    string problem = RangeProblem(ses);
+                    string problem = ses.Problem;
                     DrawLabel(k + "orlT", "OR low" + At(ses.OrLow) + (problem != null ? " (" + problem + ": no breakout trade)" : ""),
                               lead, ses.OrLow, -1);
                 }
@@ -1129,7 +1144,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return "building the opening range";
             if (!ses.OrbOver)
                 return "waiting for a close outside the range";
-            if (!ses.Asia)
+            if (!ses.Asia || !AsiaMss)
                 return "no breakout trade this session";
             if (ses.Setup == null)
                 return "breakout over, waiting for the MSS";
@@ -1284,6 +1299,26 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Stop for the day after a winning trade", Description = "On: if the Asia trade made money, no trade in the New York session after it.", Order = 10, GroupName = "1. Sessions (New York time)")]
         public bool StopAfterWin { get; set; }
 
+        // ---------- Breakout, both sessions ----------
+        [NinjaScriptProperty]
+        [Display(Name = "Size stop and target to the range", Description = "On: stop at the other side of the opening range, one target, no breakeven. Off: the stops and two targets in groups 2 and 3.", Order = 1, GroupName = "1b. Breakout, both sessions")]
+        public bool OrbSizeToRange { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0.1, 20)]
+        [Display(Name = "Target (x range size)", Description = "1 = the target is as far from the entry as the range is high.", Order = 2, GroupName = "1b. Breakout, both sessions")]
+        public double OrbTargetRanges { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 1000)]
+        [Display(Name = "Lots", Description = "Used when the stop and target are sized to the range.", Order = 3, GroupName = "1b. Breakout, both sessions")]
+        public int OrbLots { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 10)]
+        [Display(Name = "Min opening range (% of price)", Description = "Smaller range: no breakout trade. 0.35 = 14 points at 4000. 0 = off.", Order = 4, GroupName = "1b. Breakout, both sessions")]
+        public double OrbMinRangePercent { get; set; }
+
         // ---------- Asia ----------
         [NinjaScriptProperty]
         [Range(5, 180)]
@@ -1296,33 +1331,37 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int AsiaOrderMinutes { get; set; }
 
         [NinjaScriptProperty]
-        [Range(0.1, 1000)]
-        [Display(Name = "Max opening range (points)", Description = "Bigger range: no breakout trade, MSS entry only.", Order = 3, GroupName = "2. Asia")]
+        [Range(0, 1000)]
+        [Display(Name = "Max opening range (points)", Description = "Bigger range: no breakout trade. 0 = no limit.", Order = 3, GroupName = "2. Asia")]
         public double AsiaMaxRangePoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 500)]
-        [Display(Name = "Breakout: lots per target", Description = "Two targets, so 1 means 2 lots.", Order = 4, GroupName = "2. Asia")]
+        [Display(Name = "Breakout: lots per target", Description = "Fixed stops only. Two targets, so 1 means 2 lots.", Order = 4, GroupName = "2. Asia")]
         public int AsiaLotsPerTarget { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.1, 1000)]
-        [Display(Name = "Breakout: stop (points)", Order = 5, GroupName = "2. Asia")]
+        [Display(Name = "Breakout: stop (points)", Description = "Fixed stops only.", Order = 5, GroupName = "2. Asia")]
         public double AsiaOrbStopPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.1, 1000)]
-        [Display(Name = "Breakout: target 1 (points)", Order = 6, GroupName = "2. Asia")]
+        [Display(Name = "Breakout: target 1 (points)", Description = "Fixed stops only.", Order = 6, GroupName = "2. Asia")]
         public double AsiaOrbTarget1 { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.1, 1000)]
-        [Display(Name = "Breakout: target 2 (points)", Order = 7, GroupName = "2. Asia")]
+        [Display(Name = "Breakout: target 2 (points)", Description = "Fixed stops only.", Order = 7, GroupName = "2. Asia")]
         public double AsiaOrbTarget2 { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Breakout: stop to breakeven after target 1", Order = 8, GroupName = "2. Asia")]
+        [Display(Name = "Breakout: stop to breakeven after target 1", Description = "Fixed stops only.", Order = 8, GroupName = "2. Asia")]
         public bool AsiaBreakEven { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Use the MSS entry", Description = "If the breakout gave no trade: limit order on the first FVG / breaker of the MSS.", Order = 8, GroupName = "2. Asia")]
+        public bool AsiaMss { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
@@ -1356,36 +1395,40 @@ namespace NinjaTrader.NinjaScript.Strategies
         // ---------- New York ----------
         [NinjaScriptProperty]
         [Range(5, 180)]
-        [Display(Name = "Opening range (minutes)", Description = "From the New York start, in steps of 5. 30 = 08:30-09:00.", Order = 1, GroupName = "3. New York")]
+        [Display(Name = "Opening range (minutes)", Description = "From the New York start, in steps of 5. 30 = 08:00-08:30.", Order = 1, GroupName = "3. New York")]
         public int NewYorkRangeMinutes { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2400)]
-        [Display(Name = "Cancel the order at", Description = "HHMM New York.", Order = 2, GroupName = "3. New York")]
+        [Display(Name = "No entry after", Description = "HHMM New York. A waiting limit order is cancelled.", Order = 2, GroupName = "3. New York")]
         public int NewYorkOrderEnd { get; set; }
 
         [NinjaScriptProperty]
+        [Display(Name = "Enter at the close (market order)", Description = "On: market order after the 5-minute close outside the range. Off: limit order at the range edge, on the pullback.", Order = 2, GroupName = "3. New York")]
+        public bool NewYorkMarketEntry { get; set; }
+
+        [NinjaScriptProperty]
         [Range(0, 1000)]
-        [Display(Name = "Max opening range (points)", Description = "Bigger range: no New York trade. The stop is half the range, so 30 = about 15 points. 0 = no limit.", Order = 3, GroupName = "3. New York")]
+        [Display(Name = "Max opening range (points)", Description = "Bigger range: no New York trade. 0 = no limit.", Order = 3, GroupName = "3. New York")]
         public double NewYorkMaxRangePoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 500)]
-        [Display(Name = "Lots per target", Description = "Two targets, so 1 means 2 lots.", Order = 4, GroupName = "3. New York")]
+        [Display(Name = "Lots per target", Description = "Fixed stops only. Two targets, so 1 means 2 lots.", Order = 4, GroupName = "3. New York")]
         public int NewYorkLotsPerTarget { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.1, 1000)]
-        [Display(Name = "Target 1 (points)", Order = 5, GroupName = "3. New York")]
+        [Display(Name = "Target 1 (points)", Description = "Fixed stops only.", Order = 5, GroupName = "3. New York")]
         public double NewYorkTarget1 { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.1, 1000)]
-        [Display(Name = "Target 2 (points)", Order = 6, GroupName = "3. New York")]
+        [Display(Name = "Target 2 (points)", Description = "Fixed stops only.", Order = 6, GroupName = "3. New York")]
         public double NewYorkTarget2 { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Stop to breakeven after target 1", Order = 7, GroupName = "3. New York")]
+        [Display(Name = "Stop to breakeven after target 1", Description = "Fixed stops only.", Order = 7, GroupName = "3. New York")]
         public bool NewYorkBreakEven { get; set; }
 
         [NinjaScriptProperty]
