@@ -31,7 +31,7 @@ One order a session: if it is not filled or stops out, there is no second one on
 
 **Done for the day after a win:** if the Asia trade made money, there is no New York trade the next morning. The day runs from 18:00 to 17:00, as in futures trading.
 
-**Risk:** one MGC point is $10 per lot, and the SL is as wide as the range or a little more. On the 2026 data below that was **$236 for a typical trade, $291 on average and up to $918** on one very volatile day. To cap it, set *Max opening range (points)* in **2. Asia** and **3. New York**: 40 skips ranges above 40 points, so the risk stays around $400.
+**Risk:** one MGC point is $10 per lot, and the SL is as wide as the range or a little more. On the 2026 data below that was **$236 for a typical trade, $291 on average and up to $918** on one very volatile day. To cap it, set *Max opening range (points)* in **2. Asia** and **3. New York**: 40 skips ranges above 40 points. That lowered the largest risk to $600 (New York can enter well past the edge of the range, which adds to the SL distance) and the total profit from $3,820 to $2,606.
 
 ## Results on real data
 
