@@ -3,12 +3,12 @@
 //  All times are New York time. One trade per session. Only Asia is on by default, so at most one a day.
 //
 //  ASIA 20:00-00:00: opening range 20:00-20:30. After the first 5-minute close outside it, a limit
-//    order at the range high (buy) / low (sell) waits for the pullback. Not filled by 21:30 -> cancelled.
+//    order at the range high (buy) / low (sell) waits for the pullback. Not filled by 21:45 -> cancelled.
 //  NEW YORK 08:00-11:00, off by default ("Trade New York"): opening range 08:00-08:30, so the breakout
 //    comes with the 08:30 US news. Market order after the first 5-minute close outside it, up to
 //    10:00. Everything closed at 11:00.
 //  Both: stop at the other side of the range, target the same distance as the range, 1 lot.
-//    A range under 0.35% of the price -> no trade.
+//    A range under 0.40% of the price -> no trade.
 //
 //  Optional, off by default
 //    - fixed stops and two targets in points instead of the size of the range ("Size stop and target
@@ -203,10 +203,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 OrbSizeToRange = true;
                 OrbTargetRanges = 1;
                 OrbLots = 1;
-                OrbMinRangePercent = 0.35;
+                OrbMinRangePercent = 0.4;
 
                 AsiaRangeMinutes = 30;
-                AsiaOrderMinutes = 60;
+                AsiaOrderMinutes = 75;
                 AsiaMaxRangePoints = 0;
                 AsiaLotsPerTarget = 1;
                 AsiaOrbStopPoints = 12;
@@ -1323,7 +1323,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(0, 10)]
-        [Display(Name = "Min opening range (% of price)", Description = "Smaller range: no breakout trade. 0.35 = 14 points at 4000. 0 = off.", Order = 4, GroupName = "1b. Breakout, both sessions")]
+        [Display(Name = "Min opening range (% of price)", Description = "Smaller range: no breakout trade. 0.4 = 16 points at 4000. 0 = off.", Order = 4, GroupName = "1b. Breakout, both sessions")]
         public double OrbMinRangePercent { get; set; }
 
         // ---------- Asia ----------
@@ -1334,7 +1334,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(5, 180)]
-        [Display(Name = "Breakout order works for (minutes)", Description = "After the opening range. 60 = 20:30-21:30.", Order = 2, GroupName = "2. Asia")]
+        [Display(Name = "Breakout order works for (minutes)", Description = "After the opening range. 75 = 20:30-21:45.", Order = 2, GroupName = "2. Asia")]
         public int AsiaOrderMinutes { get; set; }
 
         [NinjaScriptProperty]

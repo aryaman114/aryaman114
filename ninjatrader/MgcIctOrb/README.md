@@ -7,13 +7,13 @@ Opening range breakout on a **5-minute MGC** (Micro Gold) chart, buys and sells.
 | | Asia | New York (off by default) |
 |---|---|---|
 | **Opening range** | 20:00–20:30 | 08:00–08:30 |
-| **No trade if** | the range is under **0.35% of the price** (14 points at 4000) | the same |
+| **No trade if** | the range is under **0.40% of the price** (16 points at 4000) | the same |
 | **Signal** | first 5-minute close outside the range: above it buy, below it sell | the same |
 | **Entry** | **limit order** at the range high (buy) / low (sell), on the pullback | **market order** right after that close |
 | **SL** | the other side of the range | the other side of the range |
 | **Target** | as far from the entry as the range is high (1 x range) | the same |
 | **Lots** | 1 | 1 |
-| **No entry after** | 21:30 (a waiting order is cancelled) | 10:00 |
+| **No entry after** | 21:45 (a waiting order is cancelled) | 10:00 |
 | **Open trade closed** | 00:00 | 11:00 |
 
 One order a session: if it is not filled or stops out, there is no second one on the other side.
@@ -27,49 +27,51 @@ One order a session: if it is not filled or stops out, there is no second one on
 | **New York buy** | 4000–4020 | close at 4023 | 4023 | 4000 | 4043 |
 | **New York sell** | 4000–4020 | close at 3997 | 3997 | 4020 | 3977 |
 
+**How often:** only when gold moves enough. In 2024 it traded 3 times all year, in 2026 about 5 times a month. Weeks or months without a trade are normal.
+
 **Days:** Sunday, Tuesday, Wednesday and Thursday evening. **No trade on Monday.** To change the days, use *Trade on Sunday evening* and *Trade on Monday* in **1. Sessions**. *Trade New York* in the same group turns New York on.
 
-**Risk:** one MGC point is $10 per lot, and the SL is as wide as the range. On the 2026 data below that was **$237 for a typical trade, $311 on average and up to $1,072** on one very volatile day; the largest actual loss was $406. To cap it, set *Max opening range (points)* in **2. Asia**: 40 kept the risk under $400, but lowered the total profit from $5,794 to $1,865.
+**Risk:** one MGC point is $10 per lot, and the SL is as wide as the range. In the results below that was **$244 for a typical trade, $308 on average and up to $1,072** on one very volatile day; the largest actual loss was $406. To cap it, set *Max opening range (points)* in **2. Asia**: 40 keeps the risk around $400, but lowered the total profit from $8,687 to $3,925.
 
 ## Results on real data
 
-Five-minute MGC prices for 1 January to 30 November 2026, 1 lot, after $2.50 commission per lot and slippage ($1 on market entries, $2 on stops and closing at the session end):
+Five-minute MGC prices for January 2024 to November 2026, 1 lot, after $2.50 commission per lot and slippage ($1 on market entries, $2 on stops and closing at the session end):
 
 | | Trades | Won | Net | Profit factor | Largest drawdown |
 |---|---|---|---|---|---|
-| **This bot (Asia only, no Monday)** | 69 | 58% | **+$5,794** | 2.35 | $1,053 |
-| – buys | 37 | 54% | +$2,191 | 1.87 | $708 |
-| – sells | 32 | 62% | +$3,603 | 3.04 | $478 |
-| With Monday evening | 83 | 59% | +$6,743 | 2.29 | $808 |
-| With New York, no Monday | 162 | 54% | +$4,438 | 1.29 | $2,301 |
-| First version (fixed 12-point stops, MSS entry, maximum range limits) | 108 | 37% | +$417 | 1.05 | $1,347 |
+| **This bot, all three years** | 84 | 65% | **+$8,687** | 3.16 | $869 |
+| – 2024 | 3 | 33% | +$66 | 2.34 | $49 |
+| – 2025 | 21 | 76% | +$1,756 | 3.74 | $301 |
+| – 2026 (to November) | 60 | 63% | +$6,866 | 3.06 | $869 |
+| – buys | 48 | 62% | +$3,898 | 2.43 | $696 |
+| – sells | 36 | 69% | +$4,789 | 4.65 | $294 |
 
-Asia by month: January +$2,192, February +$1,556, March +$169, April +$29, May -$404, June +$1,175, July +$893, August -$55, September -$158, October -$524, November +$920.
+What the same three years give with one thing changed:
 
-**Why New York is off:** its rules were chosen on parts of the year and made money there. On the dates not used for that (February, April, June, August and a few other days) the two sessions went opposite ways (all days, Mondays included):
-
-| Dates not used to choose the rules | Trades | Won | Net |
-|---|---|---|---|
-| **Asia** | 34 | 56% | **+$4,441** |
-| **New York** | 49 | 37% | **-$4,315** |
-
-Of 64 New York variants (start time, entry, stop, target, minimum range), one made money on both sets of dates.
+| | Trades | Won | Net | Largest drawdown |
+|---|---|---|---|---|
+| Previous version (0.35% minimum range, order until 21:30) | 108 | 57% | +$6,875 | $1,053 |
+| Trading on Monday too | 99 | 64% | +$9,218 | $891 |
+| Trading New York too | 201 | 57% | +$6,365 | $1,606 |
+| Asia MSS entry on | 388 | 39% | +$6,327 | $1,222 |
+| No minimum range | 440 | 48% | +$4,099 | $1,956 |
+| First version (fixed 12-point stops, MSS entry, maximum range limits) | 511 | 36% | -$1,857 | $3,711 |
 
 **How to read this:**
 
-* The average is about $530 a month with 1 lot, but it is uneven: four of the eleven months lost and April made almost nothing.
-* From August to November together it made only about $180.
-* Without the three best trades the total is about $3,260.
-* Skipping Monday is a choice, not something the data asked for: the 14 Monday trades made $949.
-* New York was turned off after looking at the whole year, so no unused data is left. Only new prices or Sim101 can test this version properly.
-* These numbers come from a test engine that runs this file, not from NinjaTrader. A second, separate calculation found the same trades, apart from one on the last evening of the file, which it leaves out.
+* **The bot earns when gold moves a lot and does little when it is quiet.** 2026 made 79% of the profit. The average is $248 a month over all 35 months, $624 in 2026 and $146 in 2025.
+* Without the three best trades the total is about $6,150.
+* **The fairest test is the version before this one:** its rules were fixed using 2026 prices and then run unchanged on 2025 (+$1,245 on 32 trades) and 2024 (-$164 on 7 trades).
+* The 0.40% minimum and the 21:45 cancel time were then chosen using 2025 and 2026. 2024 had only 3 trades, too few to check them. New prices or Sim101 are the real test.
+* The data has no prices for 22–28 January 2024, 18–24 November 2024 and 12–25 November 2025. One trade was open when a gap began, and is closed here at the last price before it.
+* These numbers come from a test engine that runs this file, not from NinjaTrader.
 
 **What the data showed**
 
-* In Asia, trades on small opening ranges added little or lost money; the bigger ranges made the profit.
+* In Asia, opening ranges under 0.40% lost money in each of the three years; the bigger ones made the profit.
 * Fixed 12-point and half-range stops sit inside gold's normal movement: a normal 5-minute candle is about 5 points in Asia and 7.5 in New York.
-* Turning on the Asia MSS entry (FVG, breaker, unicorn) lowered the full-year profit to $4,267 and raised the drawdown to $1,774, so it is off.
-* Moving the stop to breakeven early lowered the result.
+* New York lost $2,322 over the three years with these rules, so it is off. The Asia MSS entry (FVG, breaker, unicorn) lowered the profit, so it is off too.
+* Moving the stop to breakeven early lowered the result (tested on 2026 only).
 
 ## On the chart
 
@@ -78,7 +80,7 @@ Of 64 New York variants (start time, entry, stop, target, minimum range), one ma
 | **Asia** | ![Asia buy](asia-breakout-buy.png) | ![Asia sell](asia-breakout-sell.png) |
 | **New York (off by default)** | ![New York buy](newyork-breakout-buy.png) | ![New York sell](newyork-breakout-sell.png) |
 
-*Real 2026 prices, drawn from the strategy's own drawing calls in the test engine. They are not NinjaTrader screenshots, and all four are winning trades picked to show the rules.*
+*Real 2026 prices (1 July, 24 June, 10 June and 12 November), drawn from the strategy's own drawing calls in the test engine. They are not NinjaTrader screenshots, and all four are winning trades picked to show the rules.*
 
 It marks the session start / end, opening range, entry, **SL and TP**, the fill, and a status note at the top left. On a skipped day only the session start / end is drawn, and the status note gives the reason. Everything can be switched off, recoloured or resized in **6. Display** and **7. Colours**.
 
@@ -100,6 +102,8 @@ If an older version is already on a chart, remove it and add it again so it pick
 | **2. Asia** | range length, how long the order waits, maximum range, *Use the MSS entry* and its settings |
 | **3. New York** | range length, last entry time, *Enter at the close (market order)*, maximum range, Asia range filter |
 | **4. / 5.** | swings, FVG, breaker and unicorn for the optional MSS entry |
+
+**To go back to the previous version:** *Min opening range* 0.35, Asia *Breakout order works for* 60.
 
 **To go back to the first version:** *Trade New York* on, *Trade on Sunday evening* and *Trade on Monday* off, *Stop for the day after a winning trade* on, New York start 830, Asia *Breakout order works for* 30, *Size stop and target to the range* off, *Min opening range* 0, Asia *Max opening range* 15, *Use the MSS entry* on, New York *Enter at the close* off, New York *Max opening range* 30, *No trade if the Asia range is over* 30.
 
