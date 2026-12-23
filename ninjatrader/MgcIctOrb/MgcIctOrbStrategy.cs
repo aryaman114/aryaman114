@@ -4,6 +4,7 @@
 //
 //  ASIA 20:00-00:00: opening range 20:00-20:30. After the first 5-minute close outside it, a limit
 //    order at the range high (buy) / low (sell) waits for the pullback. Not filled by 21:15 -> cancelled.
+//    No trade that evening if the first candle, 20:30-20:35, already closes outside ("Skip breakouts on the first candle").
 //  NEW YORK 08:00-11:00 ("Trade New York"): opening range 08:00-08:20. After the first 5-minute close outside
 //    it (the last one that counts closes at 08:40), a limit order at the range high (buy) / low (sell) waits for the pullback. Not filled
 //    in 20 minutes -> cancelled. Everything closed at 11:00. A range under 0.20% of the price -> no trade.
@@ -16,7 +17,6 @@
 //    and once it is used up there is no new trade until 18:00. One trade never risks more than $250.
 //
 //  Optional, off by default
-//    - no Asia trade if the first candle after the range already breaks out ("Skip breakouts on the first candle")
 //    - fixed stops and two targets in points instead of the size of the range ("Size stop and target
 //      to the range" off)
 //    - Asia MSS entry: if the breakout gave no trade, a limit order on the first FVG or breaker of the
@@ -252,7 +252,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AsiaMinVolume = 0;
                 AsiaVolumeDays = 20;
                 AsiaMaxRangeTimes = 4;
-                AsiaSkipFirstCandle = false;
+                AsiaSkipFirstCandle = true;
                 AsiaLotsPerTarget = 1;
                 AsiaOrbStopPoints = 12;
                 AsiaOrbTarget1 = 12;
@@ -904,7 +904,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         ses.OrbOver = true;         // one order a session
                         if (ses.Asia && AsiaSkipFirstCandle && minute == ses.RangeMinutes + BarMin)
                         {
-                            ses.Problem = ses.NoEntry = "first-candle breakout";
+                            ses.Problem = ses.NoEntry = "the first candle after the range already broke out";
                             Note(ses.Name + ": " + ses.Problem + ", no trade");
                         }
                         else if (ses.TrendMinutes > 0 && dir != TrendSide(ses))
