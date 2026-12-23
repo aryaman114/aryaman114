@@ -4,7 +4,9 @@ Trades buys and sells on a **5-minute MGC** chart. **At most two trades a day: o
 
 **No trades on Sunday evening or Monday** (New York date): the Sunday Asia session (20:00), the Monday New York session (08:30) and the Monday Asia session (20:00) are skipped. That leaves New York on Tuesday to Friday and Asia on Tuesday to Thursday evening. To trade them, turn on *Trade on Sunday evening* or *Trade on Monday* in **1. Sessions**.
 
-**Bias:** the latest **1-hour swing high and low** are the range (a swing is higher / lower than the 2 candles on each side). Above 50% is **premium: sell**. Below 50% is **discount: buy**. If price trades past the swing, the range stretches to the new high / low.
+**Done for the day after a win:** if the first trade of the day makes money, there is no second trade. The day runs from 18:00 to 17:00, as in futures trading, so an evening Asia trade that wins cancels the **New York session the next morning**. The result is the whole trade, both lots together and before costs, so target 1 followed by breakeven counts as a win. After a loss, New York is traded as usual. Turn off *Stop for the day after a winning trade* in **1. Sessions** to always take both.
+
+**Side:** both buys and sells are possible in every session. The first 5-minute **close outside the opening range** decides a breakout (above: buy, below: sell). The **MSS** decides the Asia MSS entry.
 
 ## Entry, SL and target at a glance
 
@@ -13,15 +15,15 @@ Trades buys and sells on a **5-minute MGC** chart. **At most two trades a day: o
 | **Lots** | 2 | 1 | 2 |
 | **Range** | 20:00–20:30, at most 15 points | none | 08:30–09:00, at most 30 points |
 | **Signal** | 5-minute close outside the range | MSS, then the first FVG or breaker | 5-minute close outside the range |
-| **Buy entry** (discount) | Limit at the range **high**, on the retest | Limit at the FVG midpoint / breaker top body | Limit at the range **high**, on the retest |
-| **Sell entry** (premium) | Limit at the range **low**, on the retest | Limit at the FVG midpoint / breaker bottom body | Limit at the range **low**, on the retest |
+| **Buy entry** | Limit at the range **high**, on the retest | Limit at the FVG midpoint / breaker top body | Limit at the range **high**, on the retest |
+| **Sell entry** | Limit at the range **low**, on the retest | Limit at the FVG midpoint / breaker bottom body | Limit at the range **low**, on the retest |
 | **SL** | **12 points** | Beyond the FVG's first candle or the breaker candles, 3 to **20 points** | **Middle of the range** |
 | **TP 1** (first lot) | **12 points** | **15 points**, or the nearest swing if it is further | **12 points** |
 | **TP 2** (second lot) | **17 points** | none | **20 points** |
 | **After TP 1** | SL to breakeven | – | SL to breakeven |
 | **Unfilled order cancelled** | 21:00 | 00:00 | 10:00 |
 | **Open trade closed** | 00:00 | 00:00 | 11:00 |
-| **Skipped when** | Range over 15 points | Entry is against the bias | Range over 30 points, or the Asia session before it moved over 30 points |
+| **Skipped when** | Range over 15 points | – | Range over 30 points, the Asia session before it moved over 30 points, or its trade won |
 
 ### Profit and loss
 
@@ -48,7 +50,7 @@ A trade still open at the end of the session is closed at the market price, so i
 | **New York breakout BUY** | Range 4000–4020, close at 4023, retest of 4020 | 4020 | 4010 | 4032 | 4040 | 4020 |
 | **New York breakout SELL** | Range 4000–4020, close at 3997, retest of 4000 | 4000 | 4010 | 3988 | 3980 | 4000 |
 
-Buys need the 1-hour bias to be discount, sells premium. For the Asia MSS, TP 1 moves out to the nearest swing when that is more than 15 points away.
+For the Asia MSS, TP 1 moves out to the nearest swing when that is more than 15 points away.
 
 The sections below give the full rules.
 
@@ -59,24 +61,21 @@ The sections below give the full rules.
 | | Rule |
 |---|---|
 | Range | 20:00–20:30. **Over 15 points: no breakout trade.** |
-| Side | The bias at 20:30: premium sell, discount buy |
-| Order | After a 5-minute candle **closes outside the range** on that side, a **limit order at the range high (buy) / low (sell)** waits for price to pull back. Not filled by **21:00: cancelled**. |
+| Side | The first close outside the range: above it buy, below it sell. **One order a session**, so there is no second one on the other side. |
+| Order | After a 5-minute candle **closes outside the range**, a **limit order at the range high (buy) / low (sell)** waits for price to pull back. Not filled by **21:00: cancelled**. |
 | Size, stop, targets | **2 lots**, stop **12 points**, targets **12** and **17 points**, measured from the fill |
 | Breakeven | When target 1 is hit, the other lot's stop moves to its entry price |
 
-**2. MSS entry, only if the breakout gave no trade** (range too big, no bias yet, or not filled by 21:00)
+**2. MSS entry, only if the breakout gave no trade** (range too big, no close outside it, or not filled by 21:00)
 
 | | Rule |
 |---|---|
 | MSS | The first 5-minute **close through a swing** against the current structure after 20:00 sets the direction. If the market shifts the other way, the MSS and the direction **change once**; later shifts are ignored. |
 | Zone | Only the **first FVG or breaker** of that MSS is marked, and it extends to the end of the session. If price comes back to it before the order can go in (for example while the breakout order is working), it is used up. |
-| Bias | The entry price must be on the bias side when the order goes in: **sell in premium, buy in discount** |
 | Entry | Limit order. **FVG:** midpoint. **Breaker** (consecutive same-colour candles, body to body): buy at the top body, sell at the bottom body. **Unicorn** (the FVG overlaps the breaker): midpoint of the overlap. |
 | Stop | 2 ticks beyond the high / low of the FVG's first candle, or of the breaker candles. At least 3 points, at most **20 points ($200)**. |
 | Target | The **nearest swing** price has not taken yet, if it is **15 points or more** away; otherwise **15 points**. |
 | Size | 1 lot |
-
-If the MSS goes against the bias, its zone is still marked but no order is placed. A changed MSS often points against the bias, so it will often give no trade. Turn off *MSS entry: also need the 1H bias* to let the MSS alone set the direction.
 
 Open trades are closed at **midnight**.
 
@@ -87,12 +86,13 @@ The limit waits for the close because a buy limit at the range high would fill a
 | | Rule |
 |---|---|
 | Range | **08:30–09:00** |
-| Side | The bias at 09:00: premium sell, discount buy |
-| Order | After a 5-minute candle **closes outside the range** on that side, a **limit order at the range high (buy) / low (sell)**. Not filled by **10:00: cancelled**. |
+| Side | The first close outside the range: above it buy, below it sell. One order a session. |
+| Order | After a 5-minute candle **closes outside the range**, a **limit order at the range high (buy) / low (sell)**. Not filled by **10:00: cancelled**. |
 | Size, stop, targets | **2 lots**, stop at the **middle of the range**, targets **12** and **20 points** |
 | Breakeven | When target 1 is hit, the other lot's stop moves to its entry price |
 | Range limit | Over **30 points: no trade**, so the stop stays at about 15 points or less. 0 turns the limit off. |
 | Asia filter | If the **Asia session before it** (20:00–00:00, high to low) was over **30 points: no New York trade**. 0 turns the filter off. |
+| After a win | If the Asia trade before it made money: **no New York trade** |
 | Close | Everything is closed at **11:00** |
 
 **Why 08:30–09:00:** most big US reports (CPI, jobs) come out at 08:30, and COMEX gold's traditional floor hours start at 08:20. This range takes in that first spike. With an 08:00–08:30 range the breakout would often be the news spike itself. This is reasoning, not a test result: compare other times in the Strategy Analyzer (*New York start*, *Opening range*).
@@ -107,11 +107,11 @@ The limit waits for the close because a buy limit at the range high would fill a
 
 *Made-up prices, drawn from the strategy's own drawing calls in a test engine. They are not NinjaTrader screenshots, and they were picked to show the rules, not the results.*
 
-It marks the session start / end, 1-hour premium / discount and 50%, opening range, MSS, the first FVG / breaker / unicorn, entry, **SL, TP 1 and TP 2**, the fill, and a status note at the top left. Labels show names only.
+It marks the session start / end, opening range, MSS, the first FVG / breaker / unicorn, entry, **SL, TP 1 and TP 2**, the fill, and a status note at the top left. Labels show names only. On a skipped day only the session start / end is drawn, and the status note gives the reason.
 
 **Everything can be changed** in the strategy settings:
 
-* **6. Display:** switch each drawing on or off, show prices on the labels, line width (default 1 pixel), line opacity (60%), box opacity (12%), premium / discount opacity (3%), label box opacity (50%), label text size (7), status note text size (8).
+* **6. Display:** switch each drawing on or off, show prices on the labels, line width (default 1 pixel), line opacity (60%), box opacity (12%), label box opacity (50%), label text size (7), status note text size (8).
 * **7. Colours:** a colour for each drawing, and one plain colour (grey) for the box behind the labels.
 
 ## Install
@@ -127,7 +127,7 @@ All the numbers above are settings, in **1. Sessions**, **2. Asia**, **3. New Yo
 
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API. A bar-by-bar test engine ran it on **made-up 5-minute data** (24 runs of 8 weeks, including setting variants, 323 trades: 146 buys and 177 sells, with both in every setup). A separate check on the raw candles found no broken rule for: one trade per session and two a day, no trades on Sunday evening or Monday, order and fill times, range limits, breakout side against the bias, a close outside the range before the order, the limit price, stops, targets, breakeven, and at most one MSS change. Rejected orders and a wrong chart timeframe were tested too. Zone choice was checked by eye on charts.
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API. A bar-by-bar test engine ran it on **made-up 5-minute data** (24 runs of 8 weeks, including setting variants, 483 trades: 228 buys and 255 sells, with both in every setup). A separate check on the raw candles found no broken rule for: one trade per session and two a day, no trades on Sunday evening or Monday, order and fill times, range limits, the first close outside the range setting the side, no second trade after a win, the limit price, stops, targets, breakeven, and at most one MSS change. Rejected orders and a wrong chart timeframe were tested too. Zone choice was checked by eye on charts.
 
 Made-up prices say nothing about whether it makes money. Test it in the **Strategy Analyzer** on real MGC data, then on **Sim101**, before trading live. On 5-minute bars the Strategy Analyzer has to guess whether the stop or target came first inside a candle, so use Market Replay for the closest result.
 

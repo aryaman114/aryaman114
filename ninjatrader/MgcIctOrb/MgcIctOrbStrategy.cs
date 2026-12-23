@@ -3,36 +3,34 @@
 //  All times are New York time. One trade per session, so at most two a day.
 //
 //  ASIA 20:00-00:00
-//    1. Opening range breakout: range 20:00-20:30. The 1-hour bias at 20:30 sets the side (premium:
-//       sell, discount: buy). After a 5-minute close outside the range on that side, a limit order
-//       waits at the range low (sell) / high (buy) for the pullback.
+//    1. Opening range breakout: range 20:00-20:30. The first 5-minute close outside the range sets the
+//       side: above it buy, below it sell. A limit order then waits at the range high (buy) / low
+//       (sell) for the pullback. One order a session.
 //       2 lots, stop 12 points, targets 12 and 17 points; when target 1 is hit the other lot's stop
 //       moves to breakeven. Not filled by 21:00 -> cancelled.
 //       Range over 15 points -> no breakout trade.
 //    2. If the breakout gave no trade: MSS entry. The first MSS after 20:00 sets the direction; if
 //       the market shifts the other way the MSS and the direction change once. Only the first FVG or
 //       breaker of the MSS is marked, and it stays (with its limit order) to the end of the session.
-//       Order only if the entry is on the bias side (sell in premium, buy in discount).
 //       1 lot, stop at the high / low of the FVG's first candle or of the breaker candles, 20 points
 //       at most; target the nearest swing if it is 15 points or more away, otherwise 15 points.
 //
 //  NEW YORK 08:30-11:00
-//    Opening range breakout only: range 08:30-09:00 (it takes in the 08:30 US news). Side,
+//    Opening range breakout only: range 08:30-09:00 (it takes in the 08:30 US news). First
 //    close outside the range and limit order at the range high / low as in Asia. 2 lots, stop at the middle
 //    of the range, targets 12 and 20 points; when target 1 is hit the other lot's stop moves to
 //    breakeven. Range over 30 points -> no trade. Not filled by 10:00 -> cancelled. Everything closed at 11:00.
 //    No trade if the Asia session before it (20:00-00:00, high to low) was over 30 points.
 //
 //  Common
-//    Bias     : the latest 1-hour swing high and low are the range, 50% is equilibrium. If price
-//               trades past the swing, the range stretches to the new high / low.
+//    Day      : 18:00 to 17:00, so the evening's Asia session and the New York session after it are one day.
+//               If the first trade of the day made money, there is no second one.
 //    MSS      : a 5-minute candle CLOSES through the last swing against the current structure.
 //    Entry    : FVG: midpoint. Breaker (consecutive same-colour candles, body to body): buy at the
 //               top body, sell at the bottom body. Unicorn (FVG over breaker): midpoint of the overlap.
 //    End      : open trades are closed at the end of the session.
 //
-//  1-hour candles are built from the 5-minute candles, so no second data series is needed and only
-//  finished candles are used.
+//  Only finished candles are used.
 // =====================================================================================
 
 #region Using declarations
@@ -72,12 +70,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             public double Price;
         }
 
-        private class HourBar
-        {
-            public double High, Low;
-            public int HighBar, LowBar;       // 5-minute bars that made the high / low
-        }
-
         private class Zone
         {
             public ZoneKind Kind;
@@ -106,7 +98,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public string Name, Tag;
             public bool Asia;
             public DateTime StartTime;        // New York time
-            public int OrbDir;                // side of the breakout, 0 until the opening range is complete
+            public bool OrbWatch;             // the range is fine: waiting for a close outside it
             public bool OrbOver;              // the breakout order was sent or skipped
             // breakout rules of this session
             public int RangeMinutes, OrderEnd;            // minutes from the session start
@@ -121,10 +113,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             public string DoneText;
             public int SetupCount;
             public Setup Setup;               // Asia: the current MSS
-            // 1-hour range as drawn: follows the live range, frozen while an order or trade is on and after it
-            public bool HasRange;
-            public double RangeHigh, RangeLow;
-            public int RangeHighBar, RangeLowBar;
         }
 
         /// <summary>One lot size with its own target; a trade has one or two of them.</summary>
@@ -163,13 +151,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         private readonly List<SwingPoint> highs = new List<SwingPoint>();
         private readonly List<SwingPoint> lows = new List<SwingPoint>();
         private int structure;                // +1 last break was up, -1 down, 0 unknown
-        // 1-hour range
-        private readonly List<HourBar> hours = new List<HourBar>();
-        private HourBar hour;
-        private DateTime hourKey = DateTime.MinValue;
-        private bool haveHigh, haveLow;
-        private double rangeHigh, rangeLow;
-        private int rangeHighBar, rangeLowBar;
         // high and low of the latest Asia session (also when Asia is not traded)
         private DateTime asiaStart = DateTime.MinValue;
         private double asiaHigh, asiaLow;
@@ -177,6 +158,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private SessionInfo ses;
         private Trade trade;
         private int tradeCount;
+        private DateTime wonDay = DateTime.MinValue;     // trading day that already has a winning trade
         // drawing
         private Brush textBrush;
         private readonly Dictionary<Brush, Brush> faded = new Dictionary<Brush, Brush>();
@@ -218,6 +200,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 FlattenAtSessionEnd = true;
                 TradeSunday = false;
                 TradeMonday = false;
+                StopAfterWin = true;
 
                 AsiaRangeMinutes = 30;
                 AsiaOrderMinutes = 30;
@@ -231,9 +214,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AsiaMssMaxStop = 20;
                 AsiaMssTarget = 15;
                 AsiaSkipNearSwing = false;
-                AsiaMssNeedsBias = true;
 
-                HourSwingStrength = 2;
                 SwingStrength = 2;
 
                 UseFvg = true;
@@ -258,7 +239,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 PrintEvents = true;
                 ShowDrawings = true;
                 ShowSessions = true;
-                ShowHourRange = true;
                 ShowOpeningRange = true;
                 ShowMss = true;
                 ShowZones = true;
@@ -269,12 +249,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 LineWidth = 1;
                 LineOpacity = 60;
                 ZoneOpacity = 12;
-                RangeOpacity = 3;
                 BoxOpacity = 50;
                 SessionColour = Brushes.SteelBlue;
-                PremiumColour = Brushes.IndianRed;
-                DiscountColour = Brushes.SeaGreen;
-                EquilibriumColour = Brushes.Gray;
                 RangeColour = Brushes.DodgerBlue;
                 MssColour = Brushes.Aqua;
                 FvgColour = Brushes.Gold;
@@ -328,7 +304,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
 
             DateTime start = ToNy(Time[0]).AddMinutes(-BarMin);     // bar START, New York
-            UpdateHourRange(start);
             UpdateAsiaRange(start);
             if (CurrentBar < 2 * SwingStrength + 3)
                 return;
@@ -339,6 +314,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             int shift = UpdateStructure();
             bool lastBar = inSession && elapsed + BarMin >= length;
 
+            if (inSession && StopAfterWin && !ses.Done && trade == null && TradingDay(ses.StartTime) == wonDay)
+            {
+                ses.Done = true;
+                ses.DoneText = "done for the day, the first trade won";
+                Note(ses.Name + ": " + ses.DoneText);
+            }
             if (inSession)
             {
                 UpdateOpeningRange(elapsed);
@@ -359,63 +340,24 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (!inSession)
                 ses = null;
             if (trade != null && trade.State == TradeState.Closed)
+            {
+                if (PointsWon(trade) > 1e-9)
+                    wonDay = TradingDay(trade.Session.StartTime);
                 trade = null;
-        }
-
-        #region 1-hour range (bias)
-
-        /// <summary>Build 1-hour candles from the 5-minute candles and keep the latest swing high / low range.</summary>
-        private void UpdateHourRange(DateTime start)
-        {
-            DateTime key = start.Date.AddHours(start.Hour);
-            if (key != hourKey)
-            {
-                FinishHour();                // only if the last candle of the hour was missing
-                hourKey = key;
-                hour = new HourBar();
-                hour.High = double.MinValue;
-                hour.Low = double.MaxValue;
             }
-            if (High[0] > hour.High) { hour.High = High[0]; hour.HighBar = CurrentBar; }
-            if (Low[0] < hour.Low) { hour.Low = Low[0]; hour.LowBar = CurrentBar; }
-
-            // price beyond the swing: the range stretches until a new swing is confirmed
-            if (haveHigh && High[0] > rangeHigh) { rangeHigh = High[0]; rangeHighBar = CurrentBar; }
-            if (haveLow && Low[0] < rangeLow) { rangeLow = Low[0]; rangeLowBar = CurrentBar; }
-
-            if (start.Minute + BarMin >= 60)
-                FinishHour();
         }
 
-        private void FinishHour()
+        /// <summary>The futures day starts at 18:00 New York time: Asia in the evening, New York the next morning.</summary>
+        private static DateTime TradingDay(DateTime ny)
         {
-            if (hour == null)
-                return;
-            hours.Add(hour);
-            hour = null;
-            hourKey = DateTime.MinValue;
-            int n = HourSwingStrength, i = hours.Count - 1 - n;
-            if (i - n >= 0)
-            {
-                bool isHigh = true, isLow = true;
-                for (int q = 1; q <= n; q++)
-                {
-                    if (!(hours[i].High > hours[i - q].High && hours[i].High >= hours[i + q].High)) isHigh = false;
-                    if (!(hours[i].Low < hours[i - q].Low && hours[i].Low <= hours[i + q].Low)) isLow = false;
-                }
-                // the N hours after a swing never pass it, so the swing itself is the range edge
-                if (isHigh) { haveHigh = true; rangeHigh = hours[i].High; rangeHighBar = hours[i].HighBar; }
-                if (isLow) { haveLow = true; rangeLow = hours[i].Low; rangeLowBar = hours[i].LowBar; }
-            }
-            if (hours.Count > 100)
-                hours.RemoveRange(0, hours.Count - 100);
+            return ny.AddHours(6).Date;
         }
 
-        private bool HaveRange { get { return haveHigh && haveLow && rangeHigh > rangeLow; } }
-
-        private double Equilibrium { get { return (rangeHigh + rangeLow) / 2; } }
-
-        #endregion
+        /// <summary>Result of a closed trade, all lots together, before costs.</summary>
+        private static double PointsWon(Trade t)
+        {
+            return t.Legs.Where(x => x.Filled && x.ExitKind != 0).Sum(x => (x.ExitPrice - x.FillPrice) * t.Dir * x.Quantity);
+        }
 
         #region Session, opening range
 
@@ -742,7 +684,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
             if (!ses.OrbOver)
             {
-                if (ses.OrbDir == 0)
+                if (!ses.OrbWatch)
                     StartBreakout();
                 if (!ses.OrbOver && minute >= ses.OrderEnd)
                 {
@@ -751,10 +693,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
                 if (!ses.OrbOver)
                 {
-                    if (ses.OrbDir > 0 ? Close[0] > ses.OrHigh : Close[0] < ses.OrLow)
+                    // the first close outside the range sets the side
+                    int dir = Close[0] > ses.OrHigh ? 1 : Close[0] < ses.OrLow ? -1 : 0;
+                    if (dir != 0)
                     {
                         ses.OrbOver = true;         // one order a session
-                        PlaceBreakout(ses.OrbDir);
+                        PlaceBreakout(dir);
                     }
                     return;
                 }
@@ -763,27 +707,18 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TryMssEntry();
         }
 
-        /// <summary>The opening range is complete: the 1-hour bias sets the side of the breakout.</summary>
+        /// <summary>The opening range is complete: wait for a close outside it, unless a range limit rules the breakout out.</summary>
         private void StartBreakout()
         {
             string problem = RangeProblem(ses);
-            if (problem == null && (!HaveRange || Close[0] == Equilibrium))
-                problem = "no 1-hour bias yet";
             if (problem != null)
             {
                 ses.OrbOver = true;
                 Note(ses.Name + ": " + problem + ", no breakout trade");
                 return;
             }
-            ses.OrbDir = Close[0] > Equilibrium ? -1 : 1;
-            Note(string.Format("{0}: range {1}-{2}, waiting for a close {3} to {4} (1H 50% {5})", ses.Name, Px(ses.OrLow), Px(ses.OrHigh),
-                               ses.OrbDir > 0 ? "above" : "below", SideName(ses.OrbDir), Px(Equilibrium)));
-        }
-
-        /// <summary>The Asia MSS entry must be in premium (sell) / discount (buy), unless that is switched off.</summary>
-        private bool MssBiasOk(int dir, double entry)
-        {
-            return !AsiaMssNeedsBias || (HaveRange && RightHalf(dir, entry));
+            ses.OrbWatch = true;
+            Note(string.Format("{0}: range {1}-{2}, waiting for a close above to buy or below to sell", ses.Name, Px(ses.OrLow), Px(ses.OrHigh)));
         }
 
         private void TryMssEntry()
@@ -791,8 +726,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             Setup s = ses.Setup;
             Zone z = s != null && s.Zones.Count > 0 ? s.Zones[0] : null;
             if (z == null || z.EndBar >= 0 || (s.Dir > 0 ? z.Entry >= Close[0] : z.Entry <= Close[0]))
-                return;
-            if (!MssBiasOk(s.Dir, z.Entry))
                 return;
             double swing = SwingDistance(s.Dir, z.Entry);
             if (AsiaSkipNearSwing && swing < AsiaMssTarget - 1e-9)
@@ -834,8 +767,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             t.Stop = Instrument.MasterInstrument.RoundToTickSize(ses.StopPoints > 0 ? t.Entry - dir * ses.StopPoints : (ses.OrHigh + ses.OrLow) / 2);
             AddLeg(t, ses.Lots, t.Entry + dir * ses.Target1);
             AddLeg(t, ses.Lots, t.Entry + dir * ses.Target2);
-            Note(string.Format("{0}: breakout {1} limit {2} x{3}, stop {4}, targets {5} / {6}, 1H 50% {7}", ses.Name, SideName(dir), Px(t.Entry),
-                               2 * ses.Lots, Px(t.Stop), Px(t.Legs[0].Target), Px(t.Legs[1].Target), Px(Equilibrium)));
+            Note(string.Format("{0}: breakout {1} limit {2} x{3}, stop {4}, targets {5} / {6}", ses.Name, SideName(dir), Px(t.Entry),
+                               2 * ses.Lots, Px(t.Stop), Px(t.Legs[0].Target), Px(t.Legs[1].Target)));
             foreach (Leg leg in t.Legs)
             {
                 if (t.Rejected)
@@ -859,12 +792,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             return Math.Round(points / TickSize);
         }
 
-        /// <summary>Sell only in premium, buy only in discount of the 1-hour range.</summary>
-        private bool RightHalf(int dir, double price)
-        {
-            return dir > 0 ? price < Equilibrium : price > Equilibrium;
-        }
-
         private void PlaceLimit(Setup s, Zone z, double risk, double reward, int quantity)
         {
             Trade t = NewTrade(s.Dir);
@@ -874,9 +801,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             t.Stop = Instrument.MasterInstrument.RoundToTickSize(z.Entry - s.Dir * risk);
             AddLeg(t, quantity, z.Entry + s.Dir * reward);
             Leg leg = t.Legs[0];
-            Note(string.Format("{0}: {1} limit {2} x{3} ({4}), stop {5}, target {6}, 1H range {7}", ses.Name, SideName(t.Dir), Px(t.Entry),
-                               quantity, KindName(z.Kind), Px(t.Stop), Px(leg.Target),
-                               HaveRange ? Px(rangeLow) + "-" + Px(rangeHigh) + ", 50% " + Px(Equilibrium) : "not known yet"));
+            Note(string.Format("{0}: {1} limit {2} x{3} ({4}), stop {5}, target {6}", ses.Name, SideName(t.Dir), Px(t.Entry),
+                               quantity, KindName(z.Kind), Px(t.Stop), Px(leg.Target)));
             SetStopLoss(leg.Signal, CalculationMode.Price, t.Stop, false);
             SetProfitTarget(leg.Signal, CalculationMode.Price, leg.Target);
             if (t.Dir > 0) EnterLongLimit(0, true, quantity, t.Entry, leg.Signal);
@@ -1047,28 +973,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             string k = ses.Tag;
             int a = Ago(ses.StartBar);
 
-            // 1-hour range: premium above 50%, discount below. From the order on it stays as it was
-            // when the order was placed.
-            if (HaveRange && !ses.Done && (trade == null || trade.OrderBar == CurrentBar))
-            {
-                ses.HasRange = true;
-                ses.RangeHigh = rangeHigh; ses.RangeHighBar = rangeHighBar;
-                ses.RangeLow = rangeLow; ses.RangeLowBar = rangeLowBar;
-            }
-            int left = Ago(ses.StartBar - 24);      // range labels sit left of the session, clear of the setup
-            if (ses.HasRange && ShowHourRange)
-            {
-                double hi = ses.RangeHigh, lo = ses.RangeLow, eq = (hi + lo) / 2;
-                Draw.Rectangle(this, k + "prem", false, a, hi, 0, eq, Brushes.Transparent, PremiumColour, RangeOpacity);
-                Draw.Rectangle(this, k + "disc", false, a, eq, 0, lo, Brushes.Transparent, DiscountColour, RangeOpacity);
-                Segment(k + "rh", Ago(ses.RangeHighBar), hi, 0, hi, PremiumColour, DashStyleHelper.Dash);
-                Segment(k + "rl", Ago(ses.RangeLowBar), lo, 0, lo, DiscountColour, DashStyleHelper.Dash);
-                Segment(k + "eq", left, eq, 0, eq, EquilibriumColour, DashStyleHelper.Dash);
-                DrawLabel(k + "rhT", "1H high" + At(hi) + " (premium: sell)", left, hi, 1);
-                DrawLabel(k + "rlT", "1H low" + At(lo) + " (discount: buy)", left, lo, -1);
-                DrawLabel(k + "eqT", "50%" + At(eq), left, eq, 1);
-            }
-
             // session start / end
             if (ShowSessions && CurrentBar == ses.StartBar)
             {
@@ -1204,14 +1108,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void DrawStatus(bool inSession)
         {
-            string bias = "waiting for a 1H swing high and low";
-            if (HaveRange)
-            {
-                double pct = 100 * (Close[0] - rangeLow) / (rangeHigh - rangeLow);
-                bias = (pct > 50 ? "SELL (premium, " : pct < 50 ? "BUY (discount, " : "none (") + pct.ToString("0") + "% of "
-                     + Px(rangeLow) + "-" + Px(rangeHigh) + ")";
-            }
-            string text = "MGC ICT opening range\nBias: " + bias + "\n"
+            string text = "MGC ICT opening range\n"
                         + (inSession ? ses.Name + ": " + StepText() : "Outside the sessions"
                            + (trade != null ? ", " + StepText() : "")) + "\nLast: " + lastNote;
             Draw.TextFixed(this, "mgc_status", text, TextPosition.TopLeft, textBrush ?? Brushes.White, statusFont,
@@ -1231,7 +1128,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (!ses.OrDone)
                 return "building the opening range";
             if (!ses.OrbOver)
-                return "waiting for a close " + (ses.OrbDir > 0 ? "above" : "below") + " the range";
+                return "waiting for a close outside the range";
             if (!ses.Asia)
                 return "no breakout trade this session";
             if (ses.Setup == null)
@@ -1240,8 +1137,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (ses.Setup.Zones.Count == 0)
                 return mss + ", waiting for the first FVG";
             Zone first = ses.Setup.Zones[0];
-            return mss + ", first zone " + (first.EndBar >= 0 ? "already used" : "at " + Px(first.Entry)
-                   + (MssBiasOk(ses.Setup.Dir, first.Entry) ? "" : ", no order: against the 1H bias"));
+            return mss + ", first zone " + (first.EndBar >= 0 ? "already used" : "at " + Px(first.Entry));
         }
 
         private void Segment(string tag, int startAgo, double startY, int endAgo, double endY, Brush colour, DashStyleHelper dash)
@@ -1384,6 +1280,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Trade on Monday", Description = "Off: no trade in a session that starts on a Monday, New York time.", Order = 9, GroupName = "1. Sessions (New York time)")]
         public bool TradeMonday { get; set; }
 
+        [NinjaScriptProperty]
+        [Display(Name = "Stop for the day after a winning trade", Description = "On: if the Asia trade made money, no trade in the New York session after it.", Order = 10, GroupName = "1. Sessions (New York time)")]
+        public bool StopAfterWin { get; set; }
+
         // ---------- Asia ----------
         [NinjaScriptProperty]
         [Range(5, 180)]
@@ -1453,10 +1353,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "MSS entry: no trade if the nearest swing is closer", Description = "On: skip the trade. Off: use the fixed target.", Order = 14, GroupName = "2. Asia")]
         public bool AsiaSkipNearSwing { get; set; }
 
-        [NinjaScriptProperty]
-        [Display(Name = "MSS entry: also need the 1H bias", Description = "On: sell only in premium, buy only in discount. Off: the MSS alone sets the direction.", Order = 15, GroupName = "2. Asia")]
-        public bool AsiaMssNeedsBias { get; set; }
-
         // ---------- New York ----------
         [NinjaScriptProperty]
         [Range(5, 180)]
@@ -1500,11 +1396,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         // ---------- Setup ----------
         [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "1H swing strength (candles each side)", Order = 1, GroupName = "4. Structure")]
-        public int HourSwingStrength { get; set; }
-
-        [NinjaScriptProperty]
-        [Range(1, 10)]
         [Display(Name = "5-minute swing strength for the MSS", Order = 2, GroupName = "4. Structure")]
         public int SwingStrength { get; set; }
 
@@ -1545,9 +1436,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Show session lines", Order = 3, GroupName = "6. Display")]
         public bool ShowSessions { get; set; }
 
-        [Display(Name = "Show 1H premium / discount", Order = 4, GroupName = "6. Display")]
-        public bool ShowHourRange { get; set; }
-
         [Display(Name = "Show opening range", Order = 5, GroupName = "6. Display")]
         public bool ShowOpeningRange { get; set; }
 
@@ -1582,10 +1470,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int ZoneOpacity { get; set; }
 
         [Range(0, 100)]
-        [Display(Name = "Premium / discount opacity (%)", Order = 15, GroupName = "6. Display")]
-        public int RangeOpacity { get; set; }
-
-        [Range(0, 100)]
         [Display(Name = "Label box opacity (%)", Order = 16, GroupName = "6. Display")]
         public int BoxOpacity { get; set; }
 
@@ -1606,39 +1490,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             get { return Serialize.BrushToString(SessionColour); }
             set { SessionColour = Serialize.StringToBrush(value); }
-        }
-
-        [XmlIgnore]
-        [Display(Name = "Premium / 1H high", Order = 2, GroupName = "7. Colours")]
-        public Brush PremiumColour { get; set; }
-
-        [Browsable(false)]
-        public string PremiumColourText
-        {
-            get { return Serialize.BrushToString(PremiumColour); }
-            set { PremiumColour = Serialize.StringToBrush(value); }
-        }
-
-        [XmlIgnore]
-        [Display(Name = "Discount / 1H low", Order = 3, GroupName = "7. Colours")]
-        public Brush DiscountColour { get; set; }
-
-        [Browsable(false)]
-        public string DiscountColourText
-        {
-            get { return Serialize.BrushToString(DiscountColour); }
-            set { DiscountColour = Serialize.StringToBrush(value); }
-        }
-
-        [XmlIgnore]
-        [Display(Name = "50% line", Order = 4, GroupName = "7. Colours")]
-        public Brush EquilibriumColour { get; set; }
-
-        [Browsable(false)]
-        public string EquilibriumColourText
-        {
-            get { return Serialize.BrushToString(EquilibriumColour); }
-            set { EquilibriumColour = Serialize.StringToBrush(value); }
         }
 
         [XmlIgnore]
