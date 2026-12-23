@@ -3,7 +3,7 @@
 //  All times are New York time. One trade per session, so at most two a day.
 //
 //  ASIA 20:00-00:00: opening range 20:00-20:30. After the first 5-minute close outside it, a limit
-//    order at the range high (buy) / low (sell) waits for the pullback. Not filled by 21:00 -> cancelled.
+//    order at the range high (buy) / low (sell) waits for the pullback. Not filled by 21:30 -> cancelled.
 //  NEW YORK 08:00-11:00: opening range 08:00-08:30, so the breakout comes with the 08:30 US news. Market
 //    order after the first 5-minute close outside it, up to 10:00. Everything closed at 11:00.
 //  Both: stop at the other side of the range, target the same distance as the range, 1 lot.
@@ -18,7 +18,7 @@
 //
 //  Common
 //    Day      : 18:00 to 17:00, so the evening's Asia session and the New York session after it are one day.
-//               If the first trade of the day made money, there is no second one.
+//               Optional: no second trade if the first trade of the day made money.
 //    MSS      : a 5-minute candle CLOSES through the last swing against the current structure.
 //    Entry    : FVG: midpoint. Breaker (consecutive same-colour candles, body to body): buy at the
 //               top body, sell at the bottom body. Unicorn (FVG over breaker): midpoint of the overlap.
@@ -194,9 +194,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 NewYorkStart = 800;
                 NewYorkEnd = 1100;
                 FlattenAtSessionEnd = true;
-                TradeSunday = false;
-                TradeMonday = false;
-                StopAfterWin = true;
+                TradeSunday = true;
+                TradeMonday = true;
+                StopAfterWin = false;
 
                 OrbSizeToRange = true;
                 OrbTargetRanges = 1;
@@ -204,7 +204,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 OrbMinRangePercent = 0.35;
 
                 AsiaRangeMinutes = 30;
-                AsiaOrderMinutes = 30;
+                AsiaOrderMinutes = 60;
                 AsiaMaxRangePoints = 0;
                 AsiaLotsPerTarget = 1;
                 AsiaOrbStopPoints = 12;
@@ -1327,7 +1327,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(5, 180)]
-        [Display(Name = "Breakout order works for (minutes)", Description = "After the opening range. 30 = 20:30-21:00.", Order = 2, GroupName = "2. Asia")]
+        [Display(Name = "Breakout order works for (minutes)", Description = "After the opening range. 60 = 20:30-21:30.", Order = 2, GroupName = "2. Asia")]
         public int AsiaOrderMinutes { get; set; }
 
         [NinjaScriptProperty]
