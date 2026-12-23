@@ -12,7 +12,7 @@ Two separate entries on a **5-minute MGC** (Micro Gold) chart, buys and sells: a
 | **No trade if** | the range is over **4 x its average** of the last 20 evenings | – |
 | **Signal** | first 5-minute close outside the range: above it buy, below it sell | the same |
 | **Entry** | **limit order** at the range high (buy) / low (sell), on the pullback | **market order** right after that close |
-| **SL** | the other side of the range | the other side of the range |
+| **SL** | the other side of the range, but at most $250 (25 points) from the entry | the same |
 | **Target** | as far from the entry as the range is high (1 x range) | the same |
 | **Lots** | 1 | 1 |
 | **No entry after** | 21:45 (a waiting order is cancelled) | 10:00 |
@@ -31,14 +31,14 @@ One order a session: if it is not filled or stops out, there is no second one on
 | **And** | the last hour (07:00–08:00) went the **same way** |
 | **Side** | buy if gold is up since 18:00, sell if it is down |
 | **Entry** | **market order at 08:20**, only if price is further in that direction than at 08:00. Otherwise no trade that day |
-| **SL** | **6 average candles** from the entry |
+| **SL** | **6 average candles** from the entry, but at most $250 (25 points) |
 | **Target** | **1.25 x the normal SL distance** (7.5 average candles) |
 | **Closed at** | 11:00 |
 | **Lots** | 1 |
 
-*Average candle* is the average height of the 5-minute candles from 07:00 to 11:00 on the last 10 mornings, so the SL grows and shrinks with the market. If it is 6 points, gold must have moved 18 points and the SL is 36 points ($360) and the target 45 points.
+*Average candle* is the average height of the 5-minute candles from 07:00 to 11:00 on the last 10 mornings, so the SL grows and shrinks with the market. If it is 4 points, gold must have moved 12 points, the SL is 24 points ($240) and the target 30 points.
 
-**Example** (made-up prices): gold is up since 18:00 and the last hour rose, 4000 at 08:00. At 08:20 it is 4004: buy at 4004, SL 3968, target 4049. If it is 3999 at 08:20, no trade.
+**Example** (made-up prices): gold is up since 18:00 and the last hour rose, 4000 at 08:00. At 08:20 it is 4004: buy at 4004, SL 3980, target 4034. If it is 3999 at 08:20, no trade.
 
 Turn it off with *Trade the 8am momentum* in **3a. New York 8am momentum**. *Wait before entry (minutes)* 0 enters at 08:00 again, *Target (x stop)* 0 removes the target. While it is on, the New York breakout does not trade.
 
@@ -61,11 +61,11 @@ Turn it off with *Trade the 8am momentum* in **3a. New York 8am momentum**. *Wai
 
 * If a trade's normal SL risks more than is left for the day, the SL is moved closer. The chart then shows *SL (daily limit)*.
 * If the Asia trade loses, the 8am trade can still be taken, but only with what is left: after a $200 loss it can lose $150. If less than $35 (10%) is left, there is no 8am trade.
-* Slippage and commission come on top, so a full loss is about $357.
-* With 2 lots set both limits to 700, with 3 lots to 1050. Otherwise the SL becomes much tighter than tested.
+* Slippage and commission come on top, so a full day's loss is about $357.
+* With 2 lots set this to 700 and *Max loss per trade* to 500, with 3 lots to 1050 and 750. Otherwise the SL becomes much tighter than tested.
 * After a restart the day is counted from the trades replayed on the chart, not from your account.
 
-**Max loss per trade: $350**, also all lots together and before commission (*Max loss per trade ($)* in **1. Sessions**, 0 = off). No trade risks more, even after an Asia win. Without it, Asia's profit would be added to the day's $350 and the 8am SL could be much wider (up to $1,056 in the backtest). The chart then shows *SL (max loss)*. On past data it moved the SL closer on 8 trades and changed no result. The real entry price can differ a little from the price the SL was worked out from, so the risk can end up a few dollars above $350.
+**Max loss per trade: $250** (25 points with 1 lot), also all lots together and before commission. Set it with *Max loss per trade ($)* in **1. Sessions**; 0 = off. If the normal SL risks more, it is moved closer to the entry, and the chart shows *SL (max loss)*. The target stays where it was. This happens often when gold moves a lot: on about 60 of the 162 trades below, most of them in 2026. The real entry price can differ a little from the price the SL was worked out from, so the risk can end up a few dollars above $250.
 
 There is no weekly loss limit.
 
@@ -80,37 +80,37 @@ There is no weekly loss limit.
 | | Asia breakout | 8am momentum | Both |
 |---|---|---|---|
 | **Trades** | 52 | 110 | 162 |
-| **Won** | 75% | 59% | 64% |
-| **Losing trades** | 13 | 45 | 58 |
-| **Net** | +$7,476 | +$6,148 | **+$13,624** |
+| **Won** | 73% | 57% | 62% |
+| **Losing trades** | 14 | 47 | 61 |
+| **Net** | +$7,251 | +$5,657 | **+$12,908** |
 | – 2023 | +$29 | +$842 | +$871 |
 | – 2024 | -$22 | +$1,033 | +$1,010 |
-| – 2025 | +$1,445 | +$1,146 | +$2,591 |
-| – 2026 (to November) | +$6,024 | +$3,128 | +$9,151 |
-| **Average a month** | $159 | $131 | $290 |
-| **Profit factor** | 4.39 | 2.16 | 2.82 |
-| **Largest drawdown** | $685 | $848 | $573 |
-| **Losing months (of 47)** | 4 | 15 | 14 |
-| **Worst day** | -$354 | -$357 | -$358 |
+| – 2025 | +$1,445 | +$1,119 | +$2,564 |
+| – 2026 (to November) | +$5,799 | +$2,663 | +$8,462 |
+| **Average a month** | $154 | $120 | $275 |
+| **Profit factor** | 4.08 | 2.03 | 2.65 |
+| **Largest drawdown** | $764 | $903 | $764 |
+| **Losing months (of 47)** | 5 | 15 | 14 |
+| **Worst day** | -$254 | -$257 | -$358 |
 
-**Maximum Asia range:** *Max opening range (x average)* in **2. Asia**, 4 by default, 0 = off. It grows and shrinks with the market: with an average range of 10 points the maximum is 40. It is only a brake for extreme evenings. It skipped 2 trades and cost $320 (without it: 164 trades, +$13,944). Smaller values cost more: 3 x gives +$12,228, 2 x +$11,024, because large ranges made most of the profit.
+**Maximum Asia range:** *Max opening range (x average)* in **2. Asia**, 4 by default, 0 = off. It grows and shrinks with the market: with an average range of 10 points the maximum is 40. It is only a brake for extreme evenings. With a maximum loss of $350 a trade it skipped 2 trades and cost $320 (without it: 164 trades, +$13,944). Smaller values cost more: 3 x gave +$12,228, 2 x +$11,024, because large ranges made most of the profit.
 
-**A smaller SL:** lower *Max loss per trade ($)* in **1. Sessions**.
+**Size of the SL:** change *Max loss per trade ($)* in **1. Sessions**. $250 costs $716 of the profit over almost four years against $350, and the drawdown was larger, but one loss is up to $100 smaller.
 
 | Largest SL, 1 lot | Net | Won | Largest drawdown |
 |---|---|---|---|
-| **$350, 35 points (default)** | **+$13,624** | 64% | $573 |
+| $350, 35 points | +$13,624 | 64% | $573 |
 | $300, 30 points | +$12,977 | 64% | $573 |
-| $250, 25 points | +$12,908 | 62% | $764 |
+| **$250, 25 points (default)** | **+$12,908** | 62% | $764 |
 | $200, 20 points | +$11,424 | 60% | $784 |
 | $150, 15 points | +$11,063 | 57% | $619 |
 | $100, 10 points | +$6,548 | 44% | $725 |
 
-**What the daily loss limit and the 8am target change** (without the maximum Asia range):
+**What the daily loss limit and the 8am target change** (without the maximum Asia range, and with a maximum loss of $350 a trade):
 
 | | Net | Won | Losing trades | Largest drawdown | Worst day |
 |---|---|---|---|---|---|
-| **Both on (default)** | **+$13,944** | 64% | 59 | $573 | -$358 |
+| **Both on** | **+$13,944** | 64% | 59 | $573 | -$358 |
 | No daily loss limit | +$15,170 | 66% | 56 | $704 | -$476 |
 | No 8am target | +$13,005 | 63% | 61 | $791 | -$358 |
 | Neither | +$14,231 | 65% | 58 | $791 | -$476 |
@@ -189,7 +189,7 @@ It marks the session start / end, a **box around the whole Asia session** (20:00
 * Profit and win rate are **after commission**. Set your broker's fee in *Commission per lot, buy and sell ($)* in **6. Display**; it is $2.50 by default, as in the backtest.
 * *Can still lose today* is before commission, like the daily loss limit itself.
 * It updates when a 5-minute candle closes.
-* After a winning trade *Can still lose today* is more than $350, because the day's profit is added. One trade still risks at most $350.
+* After a winning trade *Can still lose today* is more than $350, because the day's profit is added. One trade still risks at most $250.
 
 **Sound alerts:** a sound and a line in **New → Alerts Log** when a trade opens (with its session, SL and TP), hits TP or SL or is closed by time, and when the daily loss limit is reached. Only in real time, never for old trades on the chart. If you hear nothing, check that NinjaTrader is not muted in the Windows volume mixer.
 

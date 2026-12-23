@@ -17,7 +17,7 @@
 //    has to hold that many days: with fewer than 10 there is no trade.
 //  Asia maximum range: more than 4 x its average of the last 20 evenings -> no trade.
 //  Daily loss limit $350, all lots together: the stop is moved closer if it risks more than is left of it,
-//    and once it is used up there is no new trade until 18:00. One trade never risks more than $350 either.
+//    and once it is used up there is no new trade until 18:00. One trade never risks more than $250.
 //
 //  Optional, off by default
 //    - no Asia trade if the first candle after the range already breaks out ("Skip breakouts on the first candle")
@@ -241,7 +241,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TradeMonday = false;
                 StopAfterWin = false;
                 DailyLossLimit = 350;
-                MaxTradeLoss = 350;
+                MaxTradeLoss = 250;
 
                 OrbSizeToRange = true;
                 OrbTargetRanges = 1;
