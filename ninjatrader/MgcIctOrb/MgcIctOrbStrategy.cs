@@ -6,10 +6,11 @@
 //    order at the range high (buy) / low (sell) waits for the pullback. Not filled by 21:45 -> cancelled.
 //  NEW YORK MOMENTUM 08:00 ("Trade the 8am momentum"): if price has moved at least 3 average candles since
 //    18:00 and the last hour went the same way, that is the side. At 08:20 a market order, but only if
-//    price is further that way than at 08:00. Stop 6 average candles away, no target, closed at 11:00. Average candle: the 5-minute bars 07:00-11:00 of the last 10 mornings.
-//  NEW YORK BREAKOUT 08:00-11:00, off by default ("Trade New York") and only without the momentum: opening range 08:00-08:30, so the breakout
-//    comes with the 08:30 US news. Market order after the first 5-minute close outside it, up to
-//    10:00. Everything closed at 11:00.
+//    price is further that way than at 08:00. Stop 6 average candles away, no target, closed at 11:00.
+//    Average candle: the 5-minute bars 07:00-11:00 of the last 10 mornings.
+//  NEW YORK BREAKOUT 08:00-11:00, off by default ("Trade New York") and only without the momentum:
+//    opening range 08:00-08:30, so the breakout comes with the 08:30 US news. Market order after the
+//    first 5-minute close outside it, up to 10:00. Everything closed at 11:00.
 //  Both breakouts: stop at the other side of the range, target the same distance as the range, 1 lot.
 //    A range under 0.40% of the price -> no trade.
 //  Asia volume check: the opening range needs 1.2 x its average volume of the last 20 evenings. The chart
@@ -17,6 +18,7 @@
 //  Weekly loss limit: after losing $500 in a week (Sunday evening to Friday) no new trade until the next.
 //
 //  Optional, off by default
+//    - no Asia trade if the first candle after the range already breaks out ("Skip breakouts on the first candle")
 //    - fixed stops and two targets in points instead of the size of the range ("Size stop and target
 //      to the range" off)
 //    - Asia MSS entry: if the breakout gave no trade, a limit order on the first FVG or breaker of the
@@ -236,6 +238,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AsiaMaxRangePoints = 0;
                 AsiaMinVolume = 1.2;
                 AsiaVolumeDays = 20;
+                AsiaSkipFirstCandle = false;
                 AsiaLotsPerTarget = 1;
                 AsiaOrbStopPoints = 12;
                 AsiaOrbTarget1 = 12;
@@ -832,7 +835,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                     if (dir != 0)
                     {
                         ses.OrbOver = true;         // one order a session
-                        PlaceBreakout(dir);
+                        if (ses.Asia && AsiaSkipFirstCandle && minute == ses.RangeMinutes + BarMin)
+                        {
+                            ses.Problem = "first-candle breakout";
+                            Note(ses.Name + ": " + ses.Problem + ", no trade");
+                        }
+                        else
+                            PlaceBreakout(dir);
                     }
                     return;
                 }
@@ -1565,6 +1574,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(1, 250)]
         [Display(Name = "Volume average (evenings)", Description = "Load at least 1.5 times as many days on the chart.", Order = 3, GroupName = "2. Asia")]
         public int AsiaVolumeDays { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Skip breakouts on the first candle", Description = "On: no breakout trade that evening if the first 5-minute candle after the range already closes outside it.", Order = 3, GroupName = "2. Asia")]
+        public bool AsiaSkipFirstCandle { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 500)]

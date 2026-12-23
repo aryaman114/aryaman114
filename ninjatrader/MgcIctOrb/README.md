@@ -19,6 +19,8 @@ Two separate entries on a **5-minute MGC** (Micro Gold) chart, buys and sells: a
 
 One order a session: if it is not filled or stops out, there is no second one on the other side.
 
+**Optional, off by default:** *Skip breakouts on the first candle* in **2. Asia**. When it is on, there is no Asia trade that evening if the candle from 20:30 to 20:35 already closes outside the range.
+
 ## Entry, SL and target: 8am momentum
 
 | | Rule |
@@ -125,6 +127,7 @@ What 2024 to 2026 give with one thing changed:
 * EMA, VWAP, RSI, ADX and the direction of the days before did not help reliably. A weekly profit target lowered the profit.
 * Fixed 12-point and half-range stops sit inside gold's normal movement: a normal 5-minute candle is about 5 points in Asia and 7.5 in New York.
 * **Consolidation:** the minimum range and the volume check already keep the Asia entry out of it. Without them it would take 520 more trades, which lost $5,730 together. Also skipping low ADX, a high Choppiness Index, a low efficiency ratio, narrow Bollinger Bands or a narrow 2-hour range did not reliably help either entry.
+* **Skipping breakouts on the first candle** would cut the Asia losers from 13 to 7 in 2023 to 2026 and the largest drawdown from $469 to $158, but also the profit from $8,781 to $7,665: the 18 trades it skips include 12 winners. On 98 similar breakouts that the range and volume rules skip, the first-candle ones did better than the rest, so it may be luck. It is off by default; compare both on Sim101.
 * The New York breakout lost $2,322 over the three years with these rules, so it is off. The Asia MSS entry (FVG, breaker, unicorn) lowered the profit, so it is off too.
 * Moving the stop to breakeven early lowered the result (tested on 2026 only).
 
@@ -155,7 +158,7 @@ If an older version is already on a chart, remove it and add it again so it pick
 |---|---|
 | **1. Sessions** | session times, *Trade Asia*, *Trade New York*, *Trade on Sunday evening*, *Trade on Monday*, *Stop for the day after a winning trade*, *Weekly loss limit* |
 | **1b. Breakout, both sessions** | *Size stop and target to the range*, target size, lots, minimum range |
-| **2. Asia** | range length, how long the order waits, maximum range, *Min volume (x average)*, *Use the MSS entry* and its settings |
+| **2. Asia** | range length, how long the order waits, maximum range, *Min volume (x average)*, *Skip breakouts on the first candle*, *Use the MSS entry* and its settings |
 | **3a. New York 8am momentum** | on/off, signal and closing time, minimum move, last minutes that must agree, wait before entry, stop, lots |
 | **3. New York** | (breakout) range length, last entry time, *Enter at the close (market order)*, maximum range, Asia range filter |
 | **4. / 5.** | swings, FVG, breaker and unicorn for the optional MSS entry |
