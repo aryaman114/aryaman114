@@ -56,7 +56,7 @@ Turn it off with *Trade the 8am momentum* in **3a. New York 8am momentum**. *Wai
 
 **Days:** Asia on Sunday, Tuesday, Wednesday and Thursday evening, 8am on Tuesday to Friday. **No trade on Monday.** To change the days, use *Trade on Sunday evening* and *Trade on Monday* in **1. Sessions**. *Trade New York* in the same group turns the New York breakout on, but only while *Trade the 8am momentum* is off.
 
-**Weekly loss limit:** after losing $500 in a week (Sunday evening to Friday, closed trades before commission) there is no new trade until the next week. Both entries count. It never blocked a trade in the data below, and it does not cap the week at $500: it only stops the next trade, and one trade can lose more than that by itself. The worst week was -$414. After a restart the week is counted again from the trades replayed on the chart, not from your account. Set it in **1. Sessions**; 0 turns it off.
+**No daily or weekly loss limit.** The bot takes at most two trades in a trading day (18:00 to 17:00): one Asia, one 8am. In the data below the worst day was -$476 and the worst week -$414 per lot, after costs.
 
 **Risk, 8am:** the SL was about $192 for a typical trade, but **$435 in 2026** and up to $1,147; the largest loss was $476.
 
@@ -156,7 +156,7 @@ If an older version is already on a chart, remove it and add it again so it pick
 
 | Group | What is in it |
 |---|---|
-| **1. Sessions** | session times, *Trade Asia*, *Trade New York*, *Trade on Sunday evening*, *Trade on Monday*, *Stop for the day after a winning trade*, *Weekly loss limit* |
+| **1. Sessions** | session times, *Trade Asia*, *Trade New York*, *Trade on Sunday evening*, *Trade on Monday*, *Stop for the day after a winning trade* |
 | **1b. Breakout, both sessions** | *Size stop and target to the range*, target size, lots, minimum range |
 | **2. Asia** | range length, how long the order waits, maximum range, *Min volume (x average)*, *Skip breakouts on the first candle*, *Use the MSS entry* and its settings |
 | **3a. New York 8am momentum** | on/off, signal and closing time, minimum move, last minutes that must agree, wait before entry, stop, lots |
@@ -165,9 +165,9 @@ If an older version is already on a chart, remove it and add it again so it pick
 
 **To go back to the version without the 8am entry:** *Trade the 8am momentum* off.
 
-**To go back to the version before that:** the same, and *Min volume* 0, *Weekly loss limit* 0.
+**To go back to the version before that:** the same, and *Min volume* 0.
 
-**To go back to the first version:** *Trade the 8am momentum* off, *Min volume* 0, *Weekly loss limit* 0, *Trade New York* on, *Trade on Sunday evening* and *Trade on Monday* off, *Stop for the day after a winning trade* on, New York start 830, Asia *Breakout order works for* 30, *Size stop and target to the range* off, *Min opening range* 0, Asia *Max opening range* 15, *Use the MSS entry* on, New York *Enter at the close* off, New York *Max opening range* 30, *No trade if the Asia range is over* 30.
+**To go back to the first version:** *Trade the 8am momentum* off, *Min volume* 0, *Trade New York* on, *Trade on Sunday evening* and *Trade on Monday* off, *Stop for the day after a winning trade* on, New York start 830, Asia *Breakout order works for* 30, *Size stop and target to the range* off, *Min opening range* 0, Asia *Max opening range* 15, *Use the MSS entry* on, New York *Enter at the close* off, New York *Max opening range* 30, *No trade if the Asia range is over* 30.
 
 ## Before trading it live
 

@@ -15,7 +15,6 @@
 //    A range under 0.40% of the price -> no trade.
 //  Asia volume check: the opening range needs 1.2 x its average volume of the last 20 evenings. The chart
 //    has to hold that many days: with fewer than 10 there is no trade.
-//  Weekly loss limit: after losing $500 in a week (Sunday evening to Friday) no new trade until the next.
 //
 //  Optional, off by default
 //    - no Asia trade if the first candle after the range already breaks out ("Skip breakouts on the first candle")
@@ -182,8 +181,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         private Trade trade;
         private int tradeCount;
         private DateTime wonDay = DateTime.MinValue;     // trading day that already has a winning trade
-        private DateTime resultWeek = DateTime.MinValue; // week the result below belongs to
-        private double weekResult;                       // closed trades, in dollars, before costs
         // drawing
         private Brush textBrush;
         private readonly Dictionary<Brush, Brush> faded = new Dictionary<Brush, Brush>();
@@ -226,7 +223,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TradeSunday = true;
                 TradeMonday = false;
                 StopAfterWin = false;
-                WeeklyLossLimit = 500;
 
                 OrbSizeToRange = true;
                 OrbTargetRanges = 1;
@@ -368,13 +364,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ses.DoneText = "done for the day, the first trade won";
                 Note(ses.Name + ": " + ses.DoneText);
             }
-            if (inSession && WeeklyLossLimit > 0 && !ses.Done && trade == null && Week(ses.StartTime) == resultWeek
-                && weekResult <= -WeeklyLossLimit)
-            {
-                ses.Done = true;
-                ses.DoneText = "done for the week, loss limit reached";
-                Note(ses.Name + ": " + ses.DoneText);
-            }
             if (inSession)
             {
                 UpdateOpeningRange(elapsed);
@@ -400,13 +389,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 if (PointsWon(trade) > 1e-9)
                     wonDay = TradingDay(trade.Session.StartTime);
-                DateTime week = Week(trade.Session.StartTime);
-                if (week != resultWeek)
-                {
-                    resultWeek = week;
-                    weekResult = 0;
-                }
-                weekResult += PointsWon(trade) * Instrument.MasterInstrument.PointValue;
                 trade = null;
             }
         }
@@ -415,13 +397,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         private static DateTime TradingDay(DateTime ny)
         {
             return ny.AddHours(6).Date;
-        }
-
-        /// <summary>Monday of the trading week. Sunday evening already belongs to it.</summary>
-        private static DateTime Week(DateTime ny)
-        {
-            DateTime day = TradingDay(ny);
-            return day.AddDays(-(((int)day.DayOfWeek + 6) % 7));
         }
 
         /// <summary>Result of a closed trade, all lots together, before costs.</summary>
@@ -1523,11 +1498,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Stop for the day after a winning trade", Description = "On: if the Asia trade made money, no trade in the New York session after it.", Order = 10, GroupName = "1. Sessions (New York time)")]
         public bool StopAfterWin { get; set; }
-
-        [NinjaScriptProperty]
-        [Range(0, 1000000)]
-        [Display(Name = "Weekly loss limit ($)", Description = "After losing this much in a week (Sunday evening to Friday), no new trade until the next week. Closed trades before commission. 0 = off.", Order = 11, GroupName = "1. Sessions (New York time)")]
-        public double WeeklyLossLimit { get; set; }
 
         // ---------- Breakout, both sessions ----------
         [NinjaScriptProperty]
