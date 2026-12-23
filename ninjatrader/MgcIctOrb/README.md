@@ -1,10 +1,10 @@
 # MgcIctOrbStrategy: NinjaTrader 8 strategy for MGC
 
-Opening range breakout on a **5-minute MGC** (Micro Gold) chart, buys and sells. **At most two trades a day: one in Asia, one in New York.** All times are New York time; the strategy converts bar times itself, so your PC time zone does not matter.
+Opening range breakout on a **5-minute MGC** (Micro Gold) chart, buys and sells. **It trades the Asia session only, at most one trade a day.** New York is built in but off by default, because it did not hold up in testing (see the results). All times are New York time; the strategy converts bar times itself, so your PC time zone does not matter.
 
 ## Entry, SL and target
 
-| | Asia | New York |
+| | Asia | New York (off by default) |
 |---|---|---|
 | **Opening range** | 20:00–20:30 | 08:00–08:30 |
 | **No trade if** | the range is under **0.35% of the price** (14 points at 4000) | the same |
@@ -27,38 +27,47 @@ One order a session: if it is not filled or stops out, there is no second one on
 | **New York buy** | 4000–4020 | close at 4023 | 4023 | 4000 | 4043 |
 | **New York sell** | 4000–4020 | close at 3997 | 3997 | 4020 | 3977 |
 
-**Days:** every trading day, from the Sunday evening Asia session to the Friday New York session. New York is traded whether the Asia trade won or lost. To skip days or to stop after a win, use *Trade on Sunday evening*, *Trade on Monday* and *Stop for the day after a winning trade* in **1. Sessions**.
+**Days:** every evening from Sunday to Thursday. To skip days, use *Trade on Sunday evening* and *Trade on Monday* in **1. Sessions**. *Trade New York* in the same group turns New York on.
 
-**Risk:** one MGC point is $10 per lot, and the SL is as wide as the range or a little more. On the 2026 data below that was **$235 for a typical trade, $283 on average and up to $918** on one very volatile day. To cap it, set *Max opening range (points)* in **2. Asia** and **3. New York**: 40 skips ranges above 40 points. That lowered the largest risk to $600 (New York can enter well past the edge of the range, which adds to the SL distance) and the total profit from $7,230 to $3,935.
+**Risk:** one MGC point is $10 per lot, and the SL is as wide as the range. On the 2026 data below that was **$236 for a typical trade, $305 on average and up to $1,072** on one very volatile day; the largest actual loss was $406. To cap it, set *Max opening range (points)* in **2. Asia**: 40 kept the risk under $400, but lowered the total profit from $6,743 to $2,133.
 
 ## Results on real data
 
-One-minute MGC prices from NinjaTrader for parts of 2026: 1–23 January, 2–27 March, 1–27 May, 1–28 July and 1 September–26 November. After $2.50 commission per lot and slippage ($1 on market entries, $2 on stops and closing at the session end):
+Five-minute MGC prices for 1 January to 30 November 2026, 1 lot, after $2.50 commission per lot and slippage ($1 on market entries, $2 on stops and closing at the session end):
 
 | | Trades | Won | Net | Profit factor | Largest drawdown |
 |---|---|---|---|---|---|
-| **Previous rules** (fixed 12-point stops, MSS entry, maximum range limits) | 66 | 33% | -$1,659 | 0.71 | $2,604 |
-| **These rules** | 111 | 64% | +$7,230 | 1.93 | $1,149 |
-| – January to July | 71 | 68% | +$6,041 | 2.28 | $882 |
-| – **September to November** | 40 | 58% | **+$1,189** | 1.39 | $1,149 |
-| – Asia | 48 | 60% | +$2,222 | 1.70 | $689 |
-| – New York | 63 | 67% | +$5,008 | 2.10 | $696 |
+| **This bot (Asia only)** | 83 | 59% | **+$6,743** | 2.29 | $808 |
+| – buys | 43 | 53% | +$2,524 | 1.86 | $914 |
+| – sells | 40 | 65% | +$4,219 | 2.86 | $361 |
+| New York (now off) | 116 | 53% | +$676 | 1.05 | $2,995 |
+| Asia and New York together | 199 | 56% | +$7,419 | 1.41 | $1,671 |
+| First version (fixed 12-point stops, MSS entry, maximum range limits) | 108 | 37% | +$417 | 1.05 | $1,347 |
 
-By month: January +$376, March +$3,440, May +$1,120, July +$1,105, September +$695, October -$528, November +$1,022.
+Asia by month: January +$2,192, February +$1,485, March +$705, April +$29, May +$15, June +$1,175, July +$1,193, August -$226, September +$23, October -$524, November +$1,037.
+
+**Why New York is off:** its rules were chosen on parts of the year and made money there. On the dates not used for that (February, April, June, August and a few other days) the two sessions went opposite ways:
+
+| Dates not used to choose the rules | Trades | Won | Net |
+|---|---|---|---|
+| **Asia** | 34 | 56% | **+$4,441** |
+| **New York** | 49 | 37% | **-$4,315** |
+
+Of 64 New York variants (start time, entry, stop, target, minimum range), one made money on both sets of dates.
 
 **How to read this:**
 
-* The entry, SL, target and range rules were chosen on January to July, so expect less than that. September to November is the better guide: about **$400 a month** with 1 lot.
-* September to November is not a fully fresh test either. Trading on Sunday evening and Monday, trading after an Asia win and the 21:30 cancel time were chosen after looking at all the months.
-* March, a very volatile month, made almost half of the profit. Without the three best trades the total is about $5,060.
-* New York enters on the 08:30 news. With $20 slippage per trade instead of $1, the total falls to about $6,030.
-* These numbers come from a test engine that runs this file on 1-minute prices, not from NinjaTrader. A second, separate calculation found 109 of the 111 trades; the other two fall on the last evening of a data file, which it leaves out.
+* The average is about $610 a month with 1 lot, but it is uneven: April, May and September made almost nothing, and August and October lost.
+* From August to November together it made only about $310.
+* Without the three best trades the total is about $4,200.
+* New York was turned off after looking at the whole year, so no unused data is left. Only new prices or Sim101 can test this version properly.
+* These numbers come from a test engine that runs this file, not from NinjaTrader. A second, separate calculation found the same trades, apart from one on the last evening of the file, which it leaves out.
 
 **What the data showed**
 
-* Small opening ranges lost and big ones won, in both sessions. The previous limits did the opposite.
+* In Asia, trades on small opening ranges added little or lost money; the bigger ranges made the profit.
 * Fixed 12-point and half-range stops sit inside gold's normal movement: a normal 5-minute candle is about 5 points in Asia and 7.5 in New York.
-* The Asia MSS entry (FVG, breaker, unicorn) lost with almost every stop and target tried, so it is off.
+* Turning on the Asia MSS entry (FVG, breaker, unicorn) lowered the full-year profit to $4,681 and doubled the drawdown, so it is off.
 * Moving the stop to breakeven early lowered the result.
 
 ## On the chart
@@ -66,7 +75,7 @@ By month: January +$376, March +$3,440, May +$1,120, July +$1,105, September +$6
 | | Buy | Sell |
 |---|---|---|
 | **Asia** | ![Asia buy](asia-breakout-buy.png) | ![Asia sell](asia-breakout-sell.png) |
-| **New York** | ![New York buy](newyork-breakout-buy.png) | ![New York sell](newyork-breakout-sell.png) |
+| **New York (off by default)** | ![New York buy](newyork-breakout-buy.png) | ![New York sell](newyork-breakout-sell.png) |
 
 *Real 2026 prices, drawn from the strategy's own drawing calls in the test engine. They are not NinjaTrader screenshots, and all four are winning trades picked to show the rules.*
 
@@ -85,16 +94,16 @@ If an older version is already on a chart, remove it and add it again so it pick
 
 | Group | What is in it |
 |---|---|
-| **1. Sessions** | session times, *Trade on Sunday evening*, *Trade on Monday*, *Stop for the day after a winning trade* |
+| **1. Sessions** | session times, *Trade Asia*, *Trade New York*, *Trade on Sunday evening*, *Trade on Monday*, *Stop for the day after a winning trade* |
 | **1b. Breakout, both sessions** | *Size stop and target to the range*, target size, lots, minimum range |
 | **2. Asia** | range length, how long the order waits, maximum range, *Use the MSS entry* and its settings |
 | **3. New York** | range length, last entry time, *Enter at the close (market order)*, maximum range, Asia range filter |
 | **4. / 5.** | swings, FVG, breaker and unicorn for the optional MSS entry |
 
-**To go back to the previous rules:** *Trade on Sunday evening* and *Trade on Monday* off, *Stop for the day after a winning trade* on, New York start 830, Asia *Breakout order works for* 30, *Size stop and target to the range* off, *Min opening range* 0, Asia *Max opening range* 15, *Use the MSS entry* on, New York *Enter at the close* off, New York *Max opening range* 30, *No trade if the Asia range is over* 30.
+**To go back to the first version:** *Trade New York* on, *Trade on Sunday evening* and *Trade on Monday* off, *Stop for the day after a winning trade* on, New York start 830, Asia *Breakout order works for* 30, *Size stop and target to the range* off, *Min opening range* 0, Asia *Max opening range* 15, *Use the MSS entry* on, New York *Enter at the close* off, New York *Max opening range* 30, *No trade if the Asia range is over* 30.
 
 ## Before trading it live
 
-Run it in the **Strategy Analyzer** on data not used above, then on **Sim101** for at least a few weeks, and compare the fills around 08:30 with the slippage assumed here.
+Run it in the **Strategy Analyzer** on data not used above, then on **Sim101** for at least a few weeks, and compare the fills with the slippage assumed here.
 
 *Trading futures carries substantial risk. Past results do not predict future results. This code is a tool for testing, not financial advice.*

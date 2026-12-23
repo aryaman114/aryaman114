@@ -1,11 +1,12 @@
 // =====================================================================================
 //  MgcIctOrbStrategy  -  NinjaTrader 8 strategy for MGC (Micro Gold), 5-minute chart
-//  All times are New York time. One trade per session, so at most two a day.
+//  All times are New York time. One trade per session. Only Asia is on by default, so at most one a day.
 //
 //  ASIA 20:00-00:00: opening range 20:00-20:30. After the first 5-minute close outside it, a limit
 //    order at the range high (buy) / low (sell) waits for the pullback. Not filled by 21:30 -> cancelled.
-//  NEW YORK 08:00-11:00: opening range 08:00-08:30, so the breakout comes with the 08:30 US news. Market
-//    order after the first 5-minute close outside it, up to 10:00. Everything closed at 11:00.
+//  NEW YORK 08:00-11:00, off by default ("Trade New York"): opening range 08:00-08:30, so the breakout
+//    comes with the 08:30 US news. Market order after the first 5-minute close outside it, up to
+//    10:00. Everything closed at 11:00.
 //  Both: stop at the other side of the range, target the same distance as the range, 1 lot.
 //    A range under 0.35% of the price -> no trade.
 //
@@ -168,7 +169,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (State == State.SetDefaults)
             {
                 Description = "MGC 5-minute. Asia (20:00-00:00): opening range breakout, otherwise MSS + first FVG / breaker. "
-                            + "New York (08:30-11:00): opening range breakout. One trade per session.";
+                            + "New York (08:00-11:00, off by default): opening range breakout. One trade per session.";
                 Name = "MgcIctOrbStrategy";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -190,7 +191,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TradeAsia = true;
                 AsiaStart = 2000;
                 AsiaEnd = 2400;
-                TradeNewYork = true;
+                TradeNewYork = false;
                 NewYorkStart = 800;
                 NewYorkEnd = 1100;
                 FlattenAtSessionEnd = true;
