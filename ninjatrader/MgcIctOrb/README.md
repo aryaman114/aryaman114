@@ -15,7 +15,7 @@ Two separate entries on a **5-minute MGC** (Micro Gold) chart, buys and sells: a
 | **SL** | the other side of the range, but at most $250 (25 points) from the entry | the same |
 | **Target** | as far from the entry as the range is high (1 x range) | the same |
 | **Lots** | 1 | 1 |
-| **No entry after** | 21:45 (a waiting order is cancelled) | 10:00 |
+| **No entry after** | 21:15 (a waiting order is cancelled) | 10:00 |
 | **Open trade closed** | 00:00 | 11:00 |
 
 One order a session: if it is not filled or stops out, there is no second one on the other side.
@@ -65,7 +65,7 @@ Turn it off with *Trade the 8am momentum* in **3a. New York 8am momentum**. *Wai
 * With 2 lots set this to 700 and *Max loss per trade* to 500, with 3 lots to 1050 and 750. Otherwise the SL becomes much tighter than tested.
 * After a restart the day is counted from the trades replayed on the chart, not from your account.
 
-**Max loss per trade: $250** (25 points with 1 lot), also all lots together and before commission. Set it with *Max loss per trade ($)* in **1. Sessions**; 0 = off. If the normal SL risks more, it is moved closer to the entry, and the chart shows *SL (max loss)*. The target stays where it was. This happens often when gold moves a lot: on about 60 of the 162 trades below, most of them in 2026. The real entry price can differ a little from the price the SL was worked out from, so the risk can end up a few dollars above $250.
+**Max loss per trade: $250** (25 points with 1 lot), also all lots together and before commission. Set it with *Max loss per trade ($)* in **1. Sessions**; 0 = off. If the normal SL risks more, it is moved closer to the entry, and the chart shows *SL (max loss)*. The target stays where it was. This happens often when gold moves a lot: on about 60 of the 157 trades below, most of them in 2026. The real entry price can differ a little from the price the SL was worked out from, so the risk can end up a few dollars above $250.
 
 There is no weekly loss limit.
 
@@ -79,34 +79,36 @@ There is no weekly loss limit.
 
 | | Asia breakout | 8am momentum | Both |
 |---|---|---|---|
-| **Trades** | 52 | 110 | 162 |
-| **Won** | 73% | 57% | 62% |
-| **Losing trades** | 14 | 47 | 61 |
-| **Net** | +$7,251 | +$5,657 | **+$12,908** |
+| **Trades** | 47 | 110 | 157 |
+| **Won** | 72% | 57% | 62% |
+| **Losing trades** | 13 | 47 | 60 |
+| **Net** | +$6,503 | +$5,657 | **+$12,159** |
 | – 2023 | +$29 | +$842 | +$871 |
 | – 2024 | -$22 | +$1,033 | +$1,010 |
-| – 2025 | +$1,445 | +$1,119 | +$2,564 |
-| – 2026 (to November) | +$5,799 | +$2,663 | +$8,462 |
-| **Average a month** | $154 | $120 | $275 |
-| **Profit factor** | 4.08 | 2.03 | 2.65 |
-| **Largest drawdown** | $764 | $903 | $764 |
+| – 2025 | +$1,117 | +$1,119 | +$2,236 |
+| – 2026 (to November) | +$5,378 | +$2,663 | +$8,042 |
+| **Average a month** | $138 | $120 | $259 |
+| **Profit factor** | 4.09 | 2.03 | 2.61 |
+| **Largest drawdown** | $509 | $903 | $573 |
 | **Losing months (of 47)** | 5 | 15 | 14 |
 | **Worst day** | -$254 | -$257 | -$358 |
 
-**Maximum Asia range:** *Max opening range (x average)* in **2. Asia**, 4 by default, 0 = off. It grows and shrinks with the market: with an average range of 10 points the maximum is 40. It is only a brake for extreme evenings. With a maximum loss of $350 a trade it skipped 2 trades and cost $320 (without it: 164 trades, +$13,944). Smaller values cost more: 3 x gave +$12,228, 2 x +$11,024, because large ranges made most of the profit.
+**Asia entry until 21:15:** *Breakout order works for (minutes)* in **2. Asia**, 45 by default. 75 (until 21:45) gives +$12,908 with 162 trades and a largest drawdown of $764; 15 (until 20:45) leaves only +$108 for Asia, because the best entries come after 20:45.
 
-**Size of the SL:** change *Max loss per trade ($)* in **1. Sessions**. $250 costs $716 of the profit over almost four years against $350, and the drawdown was larger, but one loss is up to $100 smaller.
+**Maximum Asia range:** *Max opening range (x average)* in **2. Asia**, 4 by default, 0 = off. It grows and shrinks with the market: with an average range of 10 points the maximum is 40. It is only a brake for extreme evenings. With the entry until 21:15 it changes no trade in this data. Smaller values cost money (tested with the entry until 21:45 and a maximum loss of $350 a trade: 4 x +$13,624, 3 x +$12,228, 2 x +$11,024), because large ranges made most of the profit.
+
+**Size of the SL:** change *Max loss per trade ($)* in **1. Sessions**. $250 costs $389 of the profit over almost four years against $350, but one loss is up to $100 smaller.
 
 | Largest SL, 1 lot | Net | Won | Largest drawdown |
 |---|---|---|---|
-| $350, 35 points | +$13,624 | 64% | $573 |
-| $300, 30 points | +$12,977 | 64% | $573 |
-| **$250, 25 points (default)** | **+$12,908** | 62% | $764 |
-| $200, 20 points | +$11,424 | 60% | $784 |
-| $150, 15 points | +$11,063 | 57% | $619 |
-| $100, 10 points | +$6,548 | 44% | $725 |
+| $350, 35 points | +$12,548 | 63% | $573 |
+| $300, 30 points | +$11,901 | 62% | $573 |
+| **$250, 25 points (default)** | **+$12,159** | 62% | $573 |
+| $200, 20 points | +$10,626 | 59% | $784 |
+| $150, 15 points | +$10,215 | 56% | $619 |
+| $100, 10 points | +$5,649 | 43% | $725 |
 
-**What the daily loss limit and the 8am target change** (without the maximum Asia range, and with a maximum loss of $350 a trade):
+**What the daily loss limit and the 8am target change** (tested without the maximum Asia range, with a maximum loss of $350 a trade and the Asia entry until 21:45):
 
 | | Net | Won | Losing trades | Largest drawdown | Worst day |
 |---|---|---|---|---|---|
@@ -154,7 +156,7 @@ What 2024 to 2026 give with one thing changed:
 * **The bot earns when gold moves a lot and does little when it is quiet.** 2026 made 80% of the profit. The average is $250 a month over all 35 months, $637 in 2026 and $149 in 2025.
 * Without the three best trades the total is about $6,210.
 * **The fairest test is an earlier version** (0.35% minimum range, order until 21:30, no volume check)**:** its rules were fixed using 2026 prices and then run unchanged on 2025 (+$1,245 on 32 trades) and 2024 (-$164 on 7 trades).
-* The 0.40% minimum, the 21:45 cancel time and the volume check were then chosen using this data, so expect less in real trading. The volume check was the best of about 40 filters; the chance that it is only luck is about 3%. New prices or Sim101 are the real test.
+* The 0.40% minimum, the cancel time and the volume check were then chosen using this data, so expect less in real trading. The volume check was the best of about 40 filters; the chance that it is only luck is about 3%. New prices or Sim101 are the real test.
 * The data has no prices for 6–15 April 2023, 20–27 May 2023, 22–28 January 2024, 18–24 November 2024 and 12–25 November 2025. One trade was open when a gap began, and is closed here at the last price before it.
 * These numbers come from a test engine that runs this file, not from NinjaTrader.
 

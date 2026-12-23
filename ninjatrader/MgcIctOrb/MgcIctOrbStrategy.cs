@@ -3,7 +3,7 @@
 //  All times are New York time. One trade per session, so at most two a day.
 //
 //  ASIA 20:00-00:00: opening range 20:00-20:30. After the first 5-minute close outside it, a limit
-//    order at the range high (buy) / low (sell) waits for the pullback. Not filled by 21:45 -> cancelled.
+//    order at the range high (buy) / low (sell) waits for the pullback. Not filled by 21:15 -> cancelled.
 //  NEW YORK MOMENTUM 08:00 ("Trade the 8am momentum"): if price has moved at least 3 average candles since
 //    18:00 and the last hour went the same way, that is the side. At 08:20 a market order, but only if
 //    price is further that way than at 08:00. Stop 6 average candles away, target 1.25 x that, closed at 11:00.
@@ -255,7 +255,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 OrbMinRangePercent = 0.4;
 
                 AsiaRangeMinutes = 30;
-                AsiaOrderMinutes = 75;
+                AsiaOrderMinutes = 45;
                 AsiaMaxRangePoints = 0;
                 AsiaMinVolume = 1.2;
                 AsiaVolumeDays = 20;
@@ -1761,7 +1761,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(5, 180)]
-        [Display(Name = "Breakout order works for (minutes)", Description = "After the opening range. 75 = 20:30-21:45.", Order = 2, GroupName = "2. Asia")]
+        [Display(Name = "Breakout order works for (minutes)", Description = "After the opening range. 45 = 20:30-21:15.", Order = 2, GroupName = "2. Asia")]
         public int AsiaOrderMinutes { get; set; }
 
         [NinjaScriptProperty]
