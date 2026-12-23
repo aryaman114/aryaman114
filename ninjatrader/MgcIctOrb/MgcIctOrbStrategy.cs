@@ -299,6 +299,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowDrawings = true;
                 ShowSessions = true;
                 ShowAsiaBox = true;
+                ShowNewYorkBox = true;
                 ShowOpeningRange = true;
                 ShowMss = true;
                 ShowZones = true;
@@ -1272,8 +1273,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DrawLabel(k + "eT", ses.Name + " end", 0, High[0], 4);
             }
 
-            // Asia: a box from the start to the end of the session, as high and low as its candles
-            if (ShowAsiaBox && ses.Asia)
+            // a box from the start to the end of the session, as high and low as its candles
+            if (ses.Asia ? ShowAsiaBox : ShowNewYorkBox)
             {
                 ses.High = Math.Max(ses.High, High[0]);
                 ses.Low = Math.Min(ses.Low, Low[0]);
@@ -1879,6 +1880,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [Display(Name = "Show Asia session box", Description = "Box around the whole Asia session, from its high to its low. Colour: Session lines.", Order = 4, GroupName = "6. Display")]
         public bool ShowAsiaBox { get; set; }
+
+        [Display(Name = "Show New York session box", Description = "Box around the whole New York session, from its high to its low. Colour: Session lines.", Order = 4, GroupName = "6. Display")]
+        public bool ShowNewYorkBox { get; set; }
 
         [Display(Name = "Show opening range", Order = 5, GroupName = "6. Display")]
         public bool ShowOpeningRange { get; set; }
