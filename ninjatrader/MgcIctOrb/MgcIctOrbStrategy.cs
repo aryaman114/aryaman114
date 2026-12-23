@@ -15,6 +15,7 @@
 //    A range under 0.40% of the price -> no trade.
 //  Asia volume check: the opening range needs 1.2 x its average volume of the last 20 evenings. The chart
 //    has to hold that many days: with fewer than 10 there is no trade.
+//  Asia maximum range: more than 4 x its average of the last 20 evenings -> no trade.
 //  Daily loss limit $350, all lots together: the stop is moved closer if it risks more than is left of it,
 //    and once it is used up there is no new trade until 18:00. One trade never risks more than $350 either.
 //
@@ -182,6 +183,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double rangeVolume;
         private bool rangeVolumeWhole;
         private readonly List<double> pastVolumes = new List<double>();
+        private double rangeTop, rangeBottom;             // the same for the height of the range
+        private readonly List<double> pastRanges = new List<double>();
         // 8am momentum: price at 18:00, and the average 5-minute candle of each of the last mornings
         private DateTime nightDay = DateTime.MinValue, morningDay = DateTime.MinValue;
         private double nightOpen, candleSum;
@@ -250,6 +253,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AsiaMaxRangePoints = 0;
                 AsiaMinVolume = 1.2;
                 AsiaVolumeDays = 20;
+                AsiaMaxRangeTimes = 4;
                 AsiaSkipFirstCandle = false;
                 AsiaLotsPerTarget = 1;
                 AsiaOrbStopPoints = 12;
@@ -566,14 +570,24 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 // a new evening: the one before joins the average
                 if (rangeVolumeWhole)
+                {
                     pastVolumes.Add(rangeVolume);
+                    pastRanges.Add(rangeTop - rangeBottom);
+                }
                 if (pastVolumes.Count > AsiaVolumeDays)
+                {
                     pastVolumes.RemoveAt(0);
+                    pastRanges.RemoveAt(0);
+                }
                 volumeStart = first;
                 rangeVolume = 0;
+                rangeTop = High[0];
+                rangeBottom = Low[0];
                 rangeVolumeWhole = elapsed == 0;
             }
             rangeVolume += Volume[0];
+            rangeTop = Math.Max(rangeTop, High[0]);
+            rangeBottom = Math.Min(rangeBottom, Low[0]);
         }
 
         private void UpdateMorning(DateTime start)
@@ -613,6 +627,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return "range " + Px(x.OrHigh - x.OrLow) + " points is over " + Px(x.MaxRange);
             if (x.OrHigh - x.OrLow < Close[0] * OrbMinRangePercent / 100 - 1e-9)
                 return "range " + Px(x.OrHigh - x.OrLow) + " points is under " + OrbMinRangePercent + "% of the price";
+            // too few evenings on the chart: no average to compare with
+            if (x.Asia && AsiaMaxRangeTimes > 0 && pastRanges.Count > 0 && pastRanges.Count >= Math.Min(MinVolumeDays, AsiaVolumeDays))
+            {
+                double times = (x.OrHigh - x.OrLow) / Math.Max(TickSize, pastRanges.Average());
+                if (times > AsiaMaxRangeTimes)
+                    return "range is " + times.ToString("0.0") + "x average, over " + AsiaMaxRangeTimes + "x";
+            }
             if (x.Asia && AsiaMinVolume > 0)
             {
                 if (pastVolumes.Count < Math.Min(MinVolumeDays, AsiaVolumeDays))
@@ -1671,13 +1692,18 @@ namespace NinjaTrader.NinjaScript.Strategies
         public double AsiaMaxRangePoints { get; set; }
 
         [NinjaScriptProperty]
+        [Range(0, 100)]
+        [Display(Name = "Max opening range (x average)", Description = "Against the average range of the evenings before, so it grows and shrinks with the market. Bigger: no breakout trade. 0 = no limit.", Order = 3, GroupName = "2. Asia")]
+        public double AsiaMaxRangeTimes { get; set; }
+
+        [NinjaScriptProperty]
         [Range(0, 20)]
         [Display(Name = "Min volume (x average)", Description = "Volume of the opening range against its average on the evenings before. Less: no breakout trade. 0 = off.", Order = 3, GroupName = "2. Asia")]
         public double AsiaMinVolume { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 250)]
-        [Display(Name = "Volume average (evenings)", Description = "Load at least 1.5 times as many days on the chart.", Order = 3, GroupName = "2. Asia")]
+        [Display(Name = "Volume average (evenings)", Description = "Also for the average range. Load at least 1.5 times as many days on the chart.", Order = 3, GroupName = "2. Asia")]
         public int AsiaVolumeDays { get; set; }
 
         [NinjaScriptProperty]

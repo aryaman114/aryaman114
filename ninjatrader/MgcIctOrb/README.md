@@ -9,6 +9,7 @@ Two separate entries on a **5-minute MGC** (Micro Gold) chart, buys and sells: a
 | **Opening range** | 20:00–20:30 | 08:00–08:30 |
 | **No trade if** | the range is under **0.40% of the price** (16 points at 4000) | the same |
 | **No trade if** | volume from 20:00 to 20:30 is under **1.2 x its average** of the last 20 evenings | – |
+| **No trade if** | the range is over **4 x its average** of the last 20 evenings | – |
 | **Signal** | first 5-minute close outside the range: above it buy, below it sell | the same |
 | **Entry** | **limit order** at the range high (buy) / low (sell), on the pullback | **market order** right after that close |
 | **SL** | the other side of the range | the other side of the range |
@@ -78,21 +79,34 @@ There is no weekly loss limit.
 
 | | Asia breakout | 8am momentum | Both |
 |---|---|---|---|
-| **Trades** | 54 | 110 | 164 |
-| **Won** | 74% | 59% | 64% |
-| **Losing trades** | 14 | 45 | 59 |
-| **Net** | +$7,796 | +$6,148 | **+$13,944** |
+| **Trades** | 52 | 110 | 162 |
+| **Won** | 75% | 59% | 64% |
+| **Losing trades** | 13 | 45 | 58 |
+| **Net** | +$7,476 | +$6,148 | **+$13,624** |
 | – 2023 | +$29 | +$842 | +$871 |
-| – 2024 | -$49 | +$1,033 | +$984 |
-| – 2025 | +$1,792 | +$1,146 | +$2,937 |
+| – 2024 | -$22 | +$1,033 | +$1,010 |
+| – 2025 | +$1,445 | +$1,146 | +$2,591 |
 | – 2026 (to November) | +$6,024 | +$3,128 | +$9,151 |
-| **Average a month** | $166 | $131 | $297 |
-| **Profit factor** | 4.50 | 2.16 | 2.86 |
+| **Average a month** | $159 | $131 | $290 |
+| **Profit factor** | 4.39 | 2.16 | 2.82 |
 | **Largest drawdown** | $685 | $848 | $573 |
-| **Losing months (of 47)** | 5 | 15 | 14 |
+| **Losing months (of 47)** | 4 | 15 | 14 |
 | **Worst day** | -$354 | -$357 | -$358 |
 
-**What the daily loss limit and the 8am target change:**
+**Maximum Asia range:** *Max opening range (x average)* in **2. Asia**, 4 by default, 0 = off. It grows and shrinks with the market: with an average range of 10 points the maximum is 40. It is only a brake for extreme evenings. It skipped 2 trades and cost $320 (without it: 164 trades, +$13,944). Smaller values cost more: 3 x gives +$12,228, 2 x +$11,024, because large ranges made most of the profit.
+
+**A smaller SL:** lower *Max loss per trade ($)* in **1. Sessions**.
+
+| Largest SL, 1 lot | Net | Won | Largest drawdown |
+|---|---|---|---|
+| **$350, 35 points (default)** | **+$13,624** | 64% | $573 |
+| $300, 30 points | +$12,977 | 64% | $573 |
+| $250, 25 points | +$12,908 | 62% | $764 |
+| $200, 20 points | +$11,424 | 60% | $784 |
+| $150, 15 points | +$11,063 | 57% | $619 |
+| $100, 10 points | +$6,548 | 44% | $725 |
+
+**What the daily loss limit and the 8am target change** (without the maximum Asia range):
 
 | | Net | Won | Losing trades | Largest drawdown | Worst day |
 |---|---|---|---|---|---|
@@ -196,16 +210,16 @@ If an older version is already on a chart, remove it and add it again so it pick
 |---|---|
 | **1. Sessions** | session times, *Trade Asia*, *Trade New York*, *Trade on Sunday evening*, *Trade on Monday*, *Stop for the day after a winning trade*, *Daily loss limit*, *Max loss per trade* |
 | **1b. Breakout, both sessions** | *Size stop and target to the range*, target size, lots, minimum range |
-| **2. Asia** | range length, how long the order waits, maximum range, *Min volume (x average)*, *Skip breakouts on the first candle*, *Use the MSS entry* and its settings |
+| **2. Asia** | range length, how long the order waits, maximum range, *Max opening range (x average)*, *Min volume (x average)*, *Skip breakouts on the first candle*, *Use the MSS entry* and its settings |
 | **3a. New York 8am momentum** | on/off, signal and closing time, minimum move, last minutes that must agree, wait before entry, stop, target, lots |
 | **3. New York** | (breakout) range length, last entry time, *Enter at the close (market order)*, maximum range, Asia range filter |
 | **4. / 5.** | swings, FVG, breaker and unicorn for the optional MSS entry |
 
-**To go back to the version without the 8am entry:** *Trade the 8am momentum* off, *Daily loss limit* and *Max loss per trade* 0.
+**To go back to the version without the 8am entry:** *Trade the 8am momentum* off, *Daily loss limit* and *Max loss per trade* 0, Asia *Max opening range (x average)* 0.
 
 **To go back to the version before that:** the same, and *Min volume* 0.
 
-**To go back to the first version:** *Trade the 8am momentum* off, *Daily loss limit* and *Max loss per trade* 0, *Min volume* 0, *Trade New York* on, *Trade on Sunday evening* and *Trade on Monday* off, *Stop for the day after a winning trade* on, New York start 830, Asia *Breakout order works for* 30, *Size stop and target to the range* off, *Min opening range* 0, Asia *Max opening range* 15, *Use the MSS entry* on, New York *Enter at the close* off, New York *Max opening range* 30, *No trade if the Asia range is over* 30.
+**To go back to the first version:** *Trade the 8am momentum* off, *Daily loss limit* and *Max loss per trade* 0, Asia *Max opening range (x average)* 0, *Min volume* 0, *Trade New York* on, *Trade on Sunday evening* and *Trade on Monday* off, *Stop for the day after a winning trade* on, New York start 830, Asia *Breakout order works for* 30, *Size stop and target to the range* off, *Min opening range* 0, Asia *Max opening range* 15, *Use the MSS entry* on, New York *Enter at the close* off, New York *Max opening range* 30, *No trade if the Asia range is over* 30.
 
 ## Before trading it live
 
