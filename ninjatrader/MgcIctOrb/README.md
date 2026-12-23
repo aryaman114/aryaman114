@@ -54,7 +54,7 @@ Turn it off with *Trade the 8am momentum* in **3a. New York 8am momentum**. *Wai
 
 **How often:** the 8am entry about 2 times a month. Asia only when gold moves enough: it traded once in 2023 and twice in 2024, and in 2026 about 3 times a month. Weeks or months without a trade are normal.
 
-**Days:** Asia on Sunday, Tuesday, Wednesday and Thursday evening, 8am on Tuesday to Friday. **No trade on Monday.** To change the days, use *Trade on Sunday evening* and *Trade on Monday* in **1. Sessions**. *Trade New York* in the same group turns New York on.
+**Days:** Asia on Sunday, Tuesday, Wednesday and Thursday evening, 8am on Tuesday to Friday. **No trade on Monday.** To change the days, use *Trade on Sunday evening* and *Trade on Monday* in **1. Sessions**. *Trade New York* in the same group turns the New York breakout on, but only while *Trade the 8am momentum* is off.
 
 **Weekly loss limit:** after losing $500 in a week (Sunday evening to Friday, closed trades before commission) there is no new trade until the next week. Both entries count. It never blocked a trade in the data below, and it does not cap the week at $500: it only stops the next trade, and one trade can lose more than that by itself. The worst week was -$414. After a restart the week is counted again from the trades replayed on the chart, not from your account. Set it in **1. Sessions**; 0 turns it off.
 
