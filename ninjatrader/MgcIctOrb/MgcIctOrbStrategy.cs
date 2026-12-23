@@ -1,13 +1,16 @@
 // =====================================================================================
 //  MgcIctOrbStrategy  -  NinjaTrader 8 strategy for MGC (Micro Gold), 5-minute chart
-//  All times are New York time. One trade per session. Only Asia is on by default, so at most one a day.
+//  All times are New York time. One trade per session, so at most two a day.
 //
 //  ASIA 20:00-00:00: opening range 20:00-20:30. After the first 5-minute close outside it, a limit
 //    order at the range high (buy) / low (sell) waits for the pullback. Not filled by 21:45 -> cancelled.
-//  NEW YORK 08:00-11:00, off by default ("Trade New York"): opening range 08:00-08:30, so the breakout
+//  NEW YORK MOMENTUM 08:00 ("Trade the 8am momentum"): if price has moved at least 3 average candles since
+//    18:00 and the last hour went the same way, a market order in that direction. Stop 6 average candles
+//    away, no target, closed at 11:00. Average candle: the 5-minute bars 07:00-11:00 of the last 10 mornings.
+//  NEW YORK BREAKOUT 08:00-11:00, off by default ("Trade New York") and only without the momentum: opening range 08:00-08:30, so the breakout
 //    comes with the 08:30 US news. Market order after the first 5-minute close outside it, up to
 //    10:00. Everything closed at 11:00.
-//  Both: stop at the other side of the range, target the same distance as the range, 1 lot.
+//  Both breakouts: stop at the other side of the range, target the same distance as the range, 1 lot.
 //    A range under 0.40% of the price -> no trade.
 //  Asia volume check: the opening range needs 1.2 x its average volume of the last 20 evenings. The chart
 //    has to hold that many days: with fewer than 10 there is no trade.
@@ -56,6 +59,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private const string LongSignal  = "MGC Long";
         private const string ShortSignal = "MGC Short";
+        private const string MomentumLong  = "MGC AM Long";       // own names: no target is set for these
+        private const string MomentumShort = "MGC AM Short";
         private const string FlatSignal  = "MGC Flat";
         private const int BarMin = 5;
 
@@ -94,7 +99,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private class SessionInfo
         {
             public string Name, Tag;
-            public bool Asia;
+            public bool Asia, Momentum;
             public DateTime StartTime;        // New York time
             public bool OrbWatch;             // the range is fine: waiting for a close outside it
             public string Problem;            // why the range rules the breakout out, or null
@@ -134,6 +139,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             public int Dir, OrderBar;
             public bool Orb;                  // breakout trade (no zone)
+            public bool Momentum;             // 8am trade (no zone, no target)
             public TradeState State;
             public double Entry, Stop;
             public bool BreakEven;            // the stop has been moved to the entry
@@ -161,6 +167,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double rangeVolume;
         private bool rangeVolumeWhole;
         private readonly List<double> pastVolumes = new List<double>();
+        // 8am momentum: price at 18:00, and the average 5-minute candle of each of the last mornings
+        private DateTime nightDay = DateTime.MinValue, morningDay = DateTime.MinValue;
+        private double nightOpen, candleSum;
+        private int nightBars, candleCount;
+        private bool nightWhole;
+        private readonly List<double> pastCandles = new List<double>();
         // session and trade
         private SessionInfo ses;
         private Trade trade;
@@ -241,6 +253,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MinFvgTicks = 5;
                 BreakerNeedsSweep = true;
                 MaxBreakerCandles = 5;
+
+                NewYorkMomentum = true;
+                MomentumTime = 800;
+                MomentumEnd = 1100;
+                MomentumMinMove = 3;
+                MomentumConfirmMinutes = 60;
+                MomentumStop = 6;
+                MomentumDays = 10;
+                MomentumLots = 1;
 
                 NewYorkRangeMinutes = 30;
                 NewYorkOrderEnd = 1000;
@@ -325,6 +346,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             DateTime start = ToNy(Time[0]).AddMinutes(-BarMin);     // bar START, New York
             UpdateAsiaRange(start);
             UpdateAsiaVolume(start);
+            UpdateMorning(start);
             if (CurrentBar < 2 * SwingStrength + 3)
                 return;
             UpdateSwings();
@@ -358,6 +380,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 CloseSession();
             else if (trade != null)
                 ManageOrder(elapsed + BarMin);
+            else if (!ses.Done && ses.Momentum)
+                TryMomentum();
             else if (!ses.Done && ses.OrDone)
                 TryEntry(elapsed + BarMin);
 
@@ -406,19 +430,24 @@ namespace NinjaTrader.NinjaScript.Strategies
         private bool UpdateSession(DateTime start, out int elapsed, out int length)
         {
             bool asia = InWindow(start, AsiaStart, AsiaEnd, out elapsed, out length) && TradeAsia;
-            if (!asia && !(InWindow(start, NewYorkStart, NewYorkEnd, out elapsed, out length) && TradeNewYork))
+            // the momentum order goes in at the close of the bar before its time, so its session starts with that bar
+            bool momentum = !asia && NewYorkMomentum
+                            && InWindow(start, Hhmm(Hm(MomentumTime) - BarMin), MomentumEnd, out elapsed, out length);
+            if (!asia && !momentum && !(TradeNewYork && !NewYorkMomentum
+                                        && InWindow(start, NewYorkStart, NewYorkEnd, out elapsed, out length)))
                 return false;
 
-            string tag = "mgc_" + start.AddMinutes(-elapsed).ToString("yyyyMMdd") + (asia ? "A_" : "N_");
+            string tag = "mgc_" + start.AddMinutes(-elapsed).ToString("yyyyMMdd") + (asia ? "A_" : momentum ? "M_" : "N_");
             if (ses == null || ses.Tag != tag)
             {
                 ses = new SessionInfo();
                 ses.Asia = asia;
                 ses.StartTime = start.AddMinutes(-elapsed);
-                ses.Name = asia ? "Asia" : "New York";
+                ses.Momentum = momentum;
+                ses.Name = asia ? "Asia" : momentum ? "NY momentum" : "New York";
                 ses.Tag = tag;
                 ses.StartBar = CurrentBar;
-                ses.RangeMinutes = asia ? AsiaRangeMinutes : NewYorkRangeMinutes;
+                ses.RangeMinutes = asia ? AsiaRangeMinutes : momentum ? 0 : NewYorkRangeMinutes;
                 ses.OrderEnd = asia ? AsiaRangeMinutes + AsiaOrderMinutes : (Hm(NewYorkOrderEnd) - Hm(NewYorkStart) + 1440) % 1440;
                 ses.MaxRange = asia ? AsiaMaxRangePoints : NewYorkMaxRangePoints;
                 ses.Market = !asia && NewYorkMarketEntry;
@@ -499,6 +528,36 @@ namespace NinjaTrader.NinjaScript.Strategies
             rangeVolume += Volume[0];
         }
 
+        private void UpdateMorning(DateTime start)
+        {
+            DateTime day = TradingDay(start);
+            if (day != nightDay)
+            {
+                nightDay = day;
+                nightOpen = Open[0];
+                nightBars = 0;
+                nightWhole = start.Hour == 18;
+            }
+            nightBars++;
+
+            int elapsed, length;
+            if (!InWindow(start, 700, 1100, out elapsed, out length))
+                return;
+            if (day != morningDay)
+            {
+                // a new morning: the one before joins the average, unless bars were missing
+                if (candleCount >= length / BarMin - 2)
+                    pastCandles.Add(candleSum / candleCount);
+                if (pastCandles.Count > MomentumDays)
+                    pastCandles.RemoveAt(0);
+                morningDay = day;
+                candleSum = 0;
+                candleCount = 0;
+            }
+            candleSum += High[0] - Low[0];
+            candleCount++;
+        }
+
         /// <summary>Why this session takes no breakout trade because of its range or volume, or null. Asked when the opening range is complete.</summary>
         private string RangeProblem(SessionInfo x)
         {
@@ -528,7 +587,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
             if (trade.State == TradeState.Working)
                 CancelEntry("session over");
-            else if (trade.State == TradeState.Open && FlattenAtSessionEnd)
+            else if (trade.State == TradeState.Open && (FlattenAtSessionEnd || trade.Momentum))
             {
                 CancelEntry("session over");     // rest of a partly filled entry
                 foreach (Leg leg in trade.Legs)
@@ -868,6 +927,46 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
+        /// <summary>One decision a morning, on the bar that closes at the momentum time: follow the move since 18:00 or do nothing.</summary>
+        private void TryMomentum()
+        {
+            int back = MomentumConfirmMinutes / BarMin;
+            int expected = ((Hm(MomentumTime) - 18 * 60 + 24 * 60) % (24 * 60)) / BarMin;
+            string problem = null;
+            double move = Close[0] - nightOpen;
+            int dir = Math.Sign(move);
+            if (Position.MarketPosition != MarketPosition.Flat)
+                problem = "a position is still open";
+            else if (pastCandles.Count < MomentumDays)
+                problem = "only " + pastCandles.Count + " mornings of data, load more days on the chart";
+            else if (!nightWhole || nightBars < expected * 9 / 10 || CurrentBar < back
+                     || Time[0] - Time[back] != TimeSpan.FromMinutes(back * BarMin))
+                problem = "overnight data missing";
+            else if (dir == 0 || Math.Abs(move) < MomentumMinMove * pastCandles.Average())
+                problem = "overnight move is only " + (Math.Abs(move) / pastCandles.Average()).ToString("0.0") + " candles";
+            else if (back > 0 && (Close[0] - Close[back]) * dir <= 0)
+                problem = "the last " + MomentumConfirmMinutes + " minutes went the other way";
+            if (problem != null)
+            {
+                ses.Done = true;
+                ses.DoneText = "no trade, " + problem;
+                Note(ses.Name + ": " + ses.DoneText);
+                return;
+            }
+
+            Trade t = NewTrade(dir);
+            t.Momentum = true;
+            t.Entry = Close[0];
+            t.Stop = Instrument.MasterInstrument.RoundToTickSize(Close[0] - dir * MomentumStop * pastCandles.Average());
+            AddLeg(t, MomentumLots, double.NaN);
+            Leg leg = t.Legs[0];
+            Note(string.Format("{0}: {1} market {2} x{3}, stop {4}, out at {5:00}:{6:00}", ses.Name, SideName(dir), Px(t.Entry),
+                               leg.Quantity, Px(t.Stop), MomentumEnd / 100, MomentumEnd % 100));
+            SetStopLoss(leg.Signal, CalculationMode.Price, t.Stop, false);
+            if (dir > 0) EnterLong(leg.Quantity, leg.Signal);
+            else EnterShort(leg.Quantity, leg.Signal);
+        }
+
         private double Ticks(double points)
         {
             return Math.Round(points / TickSize);
@@ -906,9 +1005,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void AddLeg(Trade t, int quantity, double target)
         {
             Leg leg = new Leg();
-            leg.Signal = (t.Dir > 0 ? LongSignal : ShortSignal) + " " + (t.Legs.Count + 1);
+            leg.Signal = (t.Momentum ? (t.Dir > 0 ? MomentumLong : MomentumShort) : t.Dir > 0 ? LongSignal : ShortSignal)
+                         + " " + (t.Legs.Count + 1);
             leg.Quantity = quantity;
-            leg.Target = Instrument.MasterInstrument.RoundToTickSize(target);
+            leg.Target = double.IsNaN(target) ? target : Instrument.MasterInstrument.RoundToTickSize(target);
             t.Legs.Add(leg);
         }
 
@@ -945,8 +1045,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (leg == null)
             {
                 // an exit: stop, target, or closing at the end of the session
-                if (filled > 0)
-                    CancelEntry("trade already closing");       // rest of a partly filled entry
                 // an exit counts once it is completely filled: one lot of two at the target leaves the other open
                 if (orderState == OrderState.Filled)
                     foreach (Leg x in t.Legs)
@@ -957,6 +1055,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                             Note(string.Format("{0}: {1} x{2} out at {3} ({4})", t.Session.Name, SideName(t.Dir), x.FilledQuantity, Px(averageFillPrice),
                                                x.ExitKind == 1 ? "target" : x.ExitKind == 2 ? "stop" : "flat"));
                         }
+                // the rest of a partly filled entry, after the exit is noted: if it fills all the same, the trade is open again
+                if (filled > 0 && trade == t)
+                    CancelEntry("trade already closing");
                 return;
             }
             leg.Order = order;
@@ -974,6 +1075,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 t.FillPending = true;
                 t.Session.Done = true;
                 t.Session.DoneText = "trade taken";
+                if (t.Momentum)
+                    t.Entry = averageFillPrice;
                 if (t.Orb)
                 {
                     // the breakout's targets, and a stop in points, are measured from the real fill
@@ -1149,7 +1252,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void DrawTrade(Trade t)
         {
             int a = Ago(t.OrderBar), mid = Ago((t.OrderBar + CurrentBar) / 2);
-            string en = (t.Dir > 0 ? "Buy" : "Sell") + At(t.Entry) + " (" + (t.Orb ? "OR breakout" : KindName(t.Zone.Kind)) + ")";
+            string en = (t.Dir > 0 ? "Buy" : "Sell") + At(t.Entry) + " (" + (t.Orb ? "OR breakout" : t.Momentum ? "momentum" : KindName(t.Zone.Kind)) + ")";
             string sl = "SL" + At(t.Stop);
             if (t.BreakEven && t.BreakEvenBar < 0)
                 t.BreakEvenBar = CurrentBar;
@@ -1171,6 +1274,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Leg leg = t.Legs[i];
                 if (leg.ExitKind != 0 && leg.ExitBar < 0)
                     leg.ExitBar = CurrentBar;
+                if (double.IsNaN(leg.Target))
+                    continue;                   // momentum: no target
                 int end = leg.ExitBar < 0 ? CurrentBar : leg.ExitBar;       // a target's line stops where that lot got out
                 string tp = "TP" + (t.Legs.Count > 1 ? " " + (i + 1) : "") + At(leg.Target) + (leg.ExitKind == 1 ? "  hit" : "");
                 Segment(t.Tag + "tp" + i, a, leg.Target, Ago(end), leg.Target, TargetColour, DashStyleHelper.Solid);
@@ -1286,6 +1391,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         private DateTime ToNy(DateTime t)
         {
             return TimeZoneInfo.ConvertTime(DateTime.SpecifyKind(t, DateTimeKind.Unspecified), Core.Globals.GeneralOptions.TimeZoneInfo, nyTz);
+        }
+
+        private static int Hhmm(int minutes)
+        {
+            minutes = (minutes + 24 * 60) % (24 * 60);
+            return minutes / 60 * 100 + minutes % 60;
         }
 
         private static int Hm(int hhmm)
@@ -1477,6 +1588,46 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "MSS entry: no trade if the nearest swing is closer", Description = "On: skip the trade. Off: use the fixed target.", Order = 14, GroupName = "2. Asia")]
         public bool AsiaSkipNearSwing { get; set; }
+
+        // ---------- New York 8am momentum ----------
+        [NinjaScriptProperty]
+        [Display(Name = "Trade the 8am momentum", Description = "On: one market order at 08:00 in the direction of the night. The New York breakout is not traded then.", Order = 1, GroupName = "3a. New York 8am momentum")]
+        public bool NewYorkMomentum { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Entry time", Description = "HHMM New York.", Order = 2, GroupName = "3a. New York 8am momentum")]
+        public int MomentumTime { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 2359)]
+        [Display(Name = "Close the trade at", Description = "HHMM New York.", Order = 3, GroupName = "3a. New York 8am momentum")]
+        public int MomentumEnd { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 100)]
+        [Display(Name = "Min move since 18:00 (average candles)", Description = "Average candle: the 5-minute bars 07:00-11:00 of the last mornings.", Order = 4, GroupName = "3a. New York 8am momentum")]
+        public double MomentumMinMove { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 600)]
+        [Display(Name = "Last minutes must agree", Description = "Price has to move the same way over these last minutes. In steps of 5. 0 = off.", Order = 5, GroupName = "3a. New York 8am momentum")]
+        public int MomentumConfirmMinutes { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0.5, 100)]
+        [Display(Name = "Stop (average candles)", Order = 6, GroupName = "3a. New York 8am momentum")]
+        public double MomentumStop { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 100)]
+        [Display(Name = "Average candle (mornings)", Order = 7, GroupName = "3a. New York 8am momentum")]
+        public int MomentumDays { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 1000)]
+        [Display(Name = "Lots", Order = 8, GroupName = "3a. New York 8am momentum")]
+        public int MomentumLots { get; set; }
 
         // ---------- New York ----------
         [NinjaScriptProperty]

@@ -1,8 +1,8 @@
 # MgcIctOrbStrategy: NinjaTrader 8 strategy for MGC
 
-Opening range breakout on a **5-minute MGC** (Micro Gold) chart, buys and sells. **It trades the Asia session only, at most one trade a day.** New York is built in but off by default, because it did not hold up in testing (see the results). All times are New York time; the strategy converts bar times itself, so your PC time zone does not matter.
+Two separate entries on a **5-minute MGC** (Micro Gold) chart, buys and sells: an **Asia opening range breakout** and an **8am New York momentum trade**, at most one trade each a day. Each has its own on/off setting. The New York breakout is built in too, but off by default, because it did not hold up in testing. All times are New York time; the strategy converts bar times itself, so your PC time zone does not matter.
 
-## Entry, SL and target
+## Entry, SL and target: breakout
 
 | | Asia | New York (off by default) |
 |---|---|---|
@@ -19,7 +19,26 @@ Opening range breakout on a **5-minute MGC** (Micro Gold) chart, buys and sells.
 
 One order a session: if it is not filled or stops out, there is no second one on the other side.
 
-**Examples** (made-up prices)
+## Entry, SL and target: 8am momentum
+
+| | Rule |
+|---|---|
+| **When** | once, at 08:00 |
+| **Trade only if** | gold has moved at least **3 average candles** since 18:00 |
+| **And** | the last hour (07:00–08:00) went the **same way** |
+| **Entry** | **market order**: buy if gold is up since 18:00, sell if it is down |
+| **SL** | **6 average candles** from the entry |
+| **Target** | none |
+| **Closed at** | 11:00 |
+| **Lots** | 1 |
+
+*Average candle* is the average height of the 5-minute candles from 07:00 to 11:00 on the last 10 mornings, so the SL grows and shrinks with the market. If it is 6 points, gold must have moved 18 points and the SL is 36 points ($360).
+
+Turn it off with *Trade the 8am momentum* in **3a. New York 8am momentum**. While it is on, the New York breakout does not trade.
+
+## Both entries
+
+**Breakout examples** (made-up prices)
 
 | | Range | Signal | Entry | SL | Target |
 |---|---|---|---|---|---|
@@ -28,15 +47,37 @@ One order a session: if it is not filled or stops out, there is no second one on
 | **New York buy** | 4000–4020 | close at 4023 | 4023 | 4000 | 4043 |
 | **New York sell** | 4000–4020 | close at 3997 | 3997 | 4020 | 3977 |
 
-**How often:** only when gold moves enough. It traded once in 2023 and twice in 2024, and in 2026 about 3 times a month. Weeks or months without a trade are normal.
+**How often:** the 8am entry about 5 times a month. Asia only when gold moves enough: it traded once in 2023 and twice in 2024, and in 2026 about 3 times a month. Weeks or months without a trade are normal.
 
-**Days:** Sunday, Tuesday, Wednesday and Thursday evening. **No trade on Monday.** To change the days, use *Trade on Sunday evening* and *Trade on Monday* in **1. Sessions**. *Trade New York* in the same group turns New York on.
+**Days:** Asia on Sunday, Tuesday, Wednesday and Thursday evening, 8am on Tuesday to Friday. **No trade on Monday.** To change the days, use *Trade on Sunday evening* and *Trade on Monday* in **1. Sessions**. *Trade New York* in the same group turns New York on.
 
-**Weekly loss limit:** after losing $500 in a week (Sunday evening to Friday, closed trades before commission) there is no new trade until the next week. It never triggered in the data below. One trade can still lose more than $500, because the SL depends on the range. After a restart the week is counted again from the trades replayed on the chart, not from your account. Set it in **1. Sessions**; 0 turns it off.
+**Weekly loss limit:** after losing $500 in a week (Sunday evening to Friday, closed trades before commission) there is no new trade until the next week. Both entries count. It never blocked a trade in the data below, and it does not cap the week at $500: it only stops the next trade, and one trade can lose more than that by itself. The worst week was -$820. After a restart the week is counted again from the trades replayed on the chart, not from your account. Set it in **1. Sessions**; 0 turns it off.
 
-**Risk:** one MGC point is $10 per lot, and the SL is as wide as the range. In the results below that was **$246 for a typical trade, $334 on average and up to $1,072** on one very volatile day; the largest actual loss was $406. To cap it, set *Max opening range (points)* in **2. Asia**: 40 keeps the risk around $400, but lowered the total profit from $8,752 to $3,846.
+**Risk, 8am:** the SL was about $207 for a typical trade, but **$441 in 2026** and up to $1,151; the largest loss was $936.
 
-## Results on real data
+**Risk, Asia:** one MGC point is $10 per lot, and the SL is as wide as the range. In the results below that was **$246 for a typical trade, $334 on average and up to $1,072** on one very volatile day; the largest actual loss was $406. To cap it, set *Max opening range (points)* in **2. Asia**: 40 keeps the risk around $400, but lowered the total profit from $8,752 to $3,846.
+
+## Results on real data: both entries, 2023 to November 2026
+
+1 lot, after $2.50 commission per lot and slippage ($1 on market entries, $1–2 on exits that are not a target):
+
+| | Asia breakout | 8am momentum | Both |
+|---|---|---|---|
+| **Trades** | 54 | 255 | 309 |
+| **Won** | 76% | 55% | 59% |
+| **Net** | +$8,781 | +$6,025 | **+$14,806** |
+| – 2023 | +$29 | +$1,376 | +$1,405 |
+| – 2024 | -$49 | +$1,085 | +$1,036 |
+| – 2025 | +$1,792 | -$214 | +$1,578 |
+| – 2026 (to November) | +$7,009 | +$3,778 | +$10,787 |
+| **Average a month** | $187 | $128 | $315 |
+| **Largest drawdown** | $469 | $2,357 | $1,857 |
+| **Losing months (of 47)** | 5 | 20 | 17 |
+| **Worst month** | -$211 | -$1,398 | -$1,559 |
+
+**The 8am entry is far less proven than Asia.** It is the best of about 1,900 versions of 10 entry ideas, all tested on this same data, so part of its result is probably luck. It makes about $24 a trade, so slightly worse fills matter, and it is in the market during the 08:30 news. Try it on Sim101 first.
+
+## Results on real data: Asia only
 
 Five-minute MGC prices for January 2024 to November 2026, 1 lot, after $2.50 commission per lot and slippage ($1 on market entries, $2 on stops and closing at the session end):
 
@@ -77,7 +118,8 @@ What 2024 to 2026 give with one thing changed:
 * Almost all of the profit came on high volume: the 31 trades the volume check removes lost $65 in total. Limits from 1.0 x to 1.3 x gave a similar profit.
 * EMA, VWAP, RSI, ADX and the direction of the days before did not help reliably. A weekly profit target lowered the profit.
 * Fixed 12-point and half-range stops sit inside gold's normal movement: a normal 5-minute candle is about 5 points in Asia and 7.5 in New York.
-* New York lost $2,322 over the three years with these rules, so it is off. The Asia MSS entry (FVG, breaker, unicorn) lowered the profit, so it is off too.
+* **Consolidation:** the minimum range and the volume check already keep the Asia entry out of it. Without them it would take 520 more trades, which lost $5,730 together. Also skipping low ADX, a high Choppiness Index, a low efficiency ratio, narrow Bollinger Bands or a narrow 2-hour range did not help either entry: the trades removed made money overall.
+* The New York breakout lost $2,322 over the three years with these rules, so it is off. The Asia MSS entry (FVG, breaker, unicorn) lowered the profit, so it is off too.
 * Moving the stop to breakeven early lowered the result (tested on 2026 only).
 
 ## On the chart
@@ -85,9 +127,10 @@ What 2024 to 2026 give with one thing changed:
 | | Buy | Sell |
 |---|---|---|
 | **Asia** | ![Asia buy](asia-breakout-buy.png) | ![Asia sell](asia-breakout-sell.png) |
-| **New York (off by default)** | ![New York buy](newyork-breakout-buy.png) | ![New York sell](newyork-breakout-sell.png) |
+| **8am momentum** | ![8am buy](newyork-momentum-buy.png) | ![8am sell](newyork-momentum-sell.png) |
+| **New York breakout (off by default)** | ![New York buy](newyork-breakout-buy.png) | ![New York sell](newyork-breakout-sell.png) |
 
-*Real 2026 prices (19 July, 24 June, 10 June and 12 November), drawn from the strategy's own drawing calls in the test engine. They are not NinjaTrader screenshots, and all four are winning trades picked to show the rules.*
+*Real 2026 prices (19 July, 24 June, 3 September, 14 October, 10 June and 12 November), drawn from the strategy's own drawing calls in the test engine. They are not NinjaTrader screenshots, and all six are winning trades picked to show the rules.*
 
 It marks the session start / end, opening range, entry, **SL and TP**, the fill, and a status note at the top left. On a skipped day only the session start / end is drawn, and the status note gives the reason. Everything can be switched off, recoloured or resized in **6. Display** and **7. Colours**.
 
@@ -107,12 +150,15 @@ If an older version is already on a chart, remove it and add it again so it pick
 | **1. Sessions** | session times, *Trade Asia*, *Trade New York*, *Trade on Sunday evening*, *Trade on Monday*, *Stop for the day after a winning trade*, *Weekly loss limit* |
 | **1b. Breakout, both sessions** | *Size stop and target to the range*, target size, lots, minimum range |
 | **2. Asia** | range length, how long the order waits, maximum range, *Min volume (x average)*, *Use the MSS entry* and its settings |
-| **3. New York** | range length, last entry time, *Enter at the close (market order)*, maximum range, Asia range filter |
+| **3a. New York 8am momentum** | on/off, entry and closing time, minimum move, last minutes that must agree, stop, lots |
+| **3. New York** | (breakout) range length, last entry time, *Enter at the close (market order)*, maximum range, Asia range filter |
 | **4. / 5.** | swings, FVG, breaker and unicorn for the optional MSS entry |
 
-**To go back to the previous version:** *Min volume* 0, *Weekly loss limit* 0.
+**To go back to the version without the 8am entry:** *Trade the 8am momentum* off.
 
-**To go back to the first version:** *Min volume* 0, *Weekly loss limit* 0, *Trade New York* on, *Trade on Sunday evening* and *Trade on Monday* off, *Stop for the day after a winning trade* on, New York start 830, Asia *Breakout order works for* 30, *Size stop and target to the range* off, *Min opening range* 0, Asia *Max opening range* 15, *Use the MSS entry* on, New York *Enter at the close* off, New York *Max opening range* 30, *No trade if the Asia range is over* 30.
+**To go back to the version before that:** the same, and *Min volume* 0, *Weekly loss limit* 0.
+
+**To go back to the first version:** *Trade the 8am momentum* off, *Min volume* 0, *Weekly loss limit* 0, *Trade New York* on, *Trade on Sunday evening* and *Trade on Monday* off, *Stop for the day after a winning trade* on, New York start 830, Asia *Breakout order works for* 30, *Size stop and target to the range* off, *Min opening range* 0, Asia *Max opening range* 15, *Use the MSS entry* on, New York *Enter at the close* off, New York *Max opening range* 30, *No trade if the Asia range is over* 30.
 
 ## Before trading it live
 
