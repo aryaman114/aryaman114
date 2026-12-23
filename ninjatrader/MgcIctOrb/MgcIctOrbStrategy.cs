@@ -169,6 +169,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double asiaHigh, asiaLow;
         // volume of the Asia opening range: this evening and the evenings before (also when Asia is not traded)
         private const int MinVolumeDays = 10;
+        private const double MinLossLeft = 0.1;          // less than this part of the daily loss limit left: no new trade
         private DateTime volumeStart = DateTime.MinValue;
         private double rangeVolume;
         private bool rangeVolumeWhole;
@@ -184,8 +185,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private Trade trade;
         private int tradeCount;
         private DateTime wonDay = DateTime.MinValue;     // trading day that already has a winning trade
-        private DateTime resultDay = DateTime.MinValue;  // trading day the result below belongs to
-        private double dayResult;                        // closed trades, in dollars, before costs
+        private readonly List<KeyValuePair<DateTime, double>> results = new List<KeyValuePair<DateTime, double>>();   // closed trades: trading day, dollars before costs
+        private int alertCount;
         // drawing
         private Brush textBrush;
         private readonly Dictionary<Brush, Brush> faded = new Dictionary<Brush, Brush>();
@@ -295,6 +296,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowLabels = true;
                 ShowPrices = false;
                 ShowStatus = true;
+                ShowResults = true;
+                SoundAlerts = true;
                 LineWidth = 1;
                 LineOpacity = 60;
                 ZoneOpacity = 12;
@@ -372,7 +375,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Note(ses.Name + ": " + ses.DoneText);
             }
             // nearly used up counts as used up: the few dollars left would only allow a stop inside the noise
-            if (inSession && DailyLossLimit > 0 && !ses.Done && trade == null && LossLeft() < 0.1 * DailyLossLimit)
+            if (inSession && DailyLossLimit > 0 && !ses.Done && trade == null && LossLeft(TradingDay(ses.StartTime)) < MinLossLeft * DailyLossLimit)
             {
                 ses.Done = true;
                 ses.DoneText = "done for the day, loss limit reached";
@@ -404,14 +407,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (PointsWon(trade) > 1e-9)
                     wonDay = TradingDay(trade.Session.StartTime);
                 DateTime day = TradingDay(trade.Session.StartTime);
-                if (day != resultDay)
-                {
-                    resultDay = day;
-                    dayResult = 0;
-                }
-                dayResult += PointsWon(trade) * Instrument.MasterInstrument.PointValue;
+                results.Add(new KeyValuePair<DateTime, double>(day, PointsWon(trade) * Instrument.MasterInstrument.PointValue));
                 trade = null;
+                if (DailyLossLimit > 0 && LossLeft(day) < MinLossLeft * DailyLossLimit)
+                    Alarm("daily loss limit reached, no new trade until 18:00 New York time", "Alert4.wav");
             }
+            if (ShowDrawings && ShowResults && NearLastBar())
+                DrawResults(TradingDay(start));
         }
 
         /// <summary>The futures day starts at 18:00 New York time: Asia in the evening, New York the next morning.</summary>
@@ -420,10 +422,16 @@ namespace NinjaTrader.NinjaScript.Strategies
             return ny.AddHours(6).Date;
         }
 
-        /// <summary>Dollars this session's trading day can still lose: the limit plus the day's result so far.</summary>
-        private double LossLeft()
+        /// <summary>Dollars of the closed trades since this trading day.</summary>
+        private double ResultSince(DateTime day)
         {
-            return DailyLossLimit + (TradingDay(ses.StartTime) == resultDay ? dayResult : 0);
+            return results.Where(x => x.Key >= day).Sum(x => x.Value);
+        }
+
+        /// <summary>Dollars the latest trading day can still lose: the limit plus the day's result so far.</summary>
+        private double LossLeft(DateTime day)
+        {
+            return DailyLossLimit + ResultSince(day);
         }
 
         /// <summary>Moves the stop closer if a stop-out would lose more than the day can still lose. Call it before the orders go in.</summary>
@@ -431,7 +439,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (DailyLossLimit <= 0)
                 return;
-            double points = LossLeft() / (t.Legs.Sum(x => x.Quantity) * Instrument.MasterInstrument.PointValue);
+            double points = LossLeft(TradingDay(t.Session.StartTime)) / (t.Legs.Sum(x => x.Quantity) * Instrument.MasterInstrument.PointValue);
             points = Math.Max(1, Math.Floor(points / TickSize + 1e-6)) * TickSize;
             if ((t.Entry - t.Stop) * t.Dir <= points + 1e-9)
                 return;
@@ -1119,6 +1127,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                             x.ExitPrice = averageFillPrice;
                             Note(string.Format("{0}: {1} x{2} out at {3} ({4})", t.Session.Name, SideName(t.Dir), x.FilledQuantity, Px(averageFillPrice),
                                                x.ExitKind == 1 ? "target" : x.ExitKind == 2 ? "stop" : "flat"));
+                            Alarm(t.Session.Name + " " + SideName(t.Dir) + (x.ExitKind == 1 ? ": TP hit at " : x.ExitKind == 2 ? ": SL hit at " : ": trade closed at ")
+                                  + Px(averageFillPrice), x.ExitKind == 1 ? "Alert2.wav" : x.ExitKind == 2 ? "Alert3.wav" : "Alert4.wav");
                         }
                 // the rest of a partly filled entry, after the exit is noted: if it fills all the same, the trade is open again
                 if (filled > 0 && trade == t)
@@ -1157,6 +1167,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         x.Target += slip;
                 }
                 Note(string.Format("{0}: {1} filled at {2}", t.Session.Name, SideName(t.Dir), Px(averageFillPrice)));
+                Alarm(t.Session.Name + ": " + SideName(t.Dir) + " opened at " + Px(averageFillPrice), "Alert1.wav");
             }
             if (!Order.IsTerminalState(orderState) || leg.Ended)
                 return;
@@ -1222,7 +1233,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DrawTrade(trade);
             else if (trade != null && trade.FillPending)
                 trade.FillPending = false;
-            if (ShowStatus && (State == State.Realtime || CurrentBar >= Bars.Count - 2))
+            if (ShowStatus && NearLastBar())
                 DrawStatus(inSession);
         }
 
@@ -1375,6 +1386,26 @@ namespace NinjaTrader.NinjaScript.Strategies
                            Brushes.Transparent, Brushes.Transparent, 0);
         }
 
+        private bool NearLastBar()
+        {
+            return State == State.Realtime || CurrentBar >= Bars.Count - 2;
+        }
+
+        /// <summary>The closed trades on this chart, also the ones replayed on its history, as plain text in the top right corner.</summary>
+        private void DrawResults(DateTime day)
+        {
+            int wins = results.Count(x => x.Value > 0.01);
+            string text = "Closed trades on this chart\n(before commission)"
+                        + "\nToday: " + Dollars(ResultSince(day))
+                        + "\nThis week: " + Dollars(ResultSince(day.AddDays(-(int)day.DayOfWeek)))
+                        + "\nThis month: " + Dollars(ResultSince(day.AddDays(1 - day.Day)))
+                        + "\nWin rate: " + (results.Count == 0 ? "no trades yet" : (100.0 * wins / results.Count).ToString("0") + "% (" + wins + " of " + results.Count + ")");
+            if (DailyLossLimit > 0)
+                text += "\nCan still lose today: " + (LossLeft(day) < MinLossLeft * DailyLossLimit ? "nothing, done for the day" : "$" + LossLeft(day).ToString("0"));
+            Draw.TextFixed(this, "mgc_results", text, TextPosition.TopRight, textBrush ?? Brushes.White, statusFont,
+                           Brushes.Transparent, Brushes.Transparent, 0);
+        }
+
         private string StepText()
         {
             if (trade != null && trade.State == TradeState.Working)
@@ -1494,6 +1525,19 @@ namespace NinjaTrader.NinjaScript.Strategies
         private static string KindName(ZoneKind kind)
         {
             return kind == ZoneKind.Fvg ? "FVG" : kind == ZoneKind.Breaker ? "Breaker" : "Unicorn";
+        }
+
+        private static string Dollars(double d)
+        {
+            return (d < -0.5 ? "-$" : d > 0.5 ? "+$" : "$") + Math.Abs(d).ToString("0");
+        }
+
+        /// <summary>Sound and a line in the Alerts Log. Real time only: never for trades replayed on the chart's history.</summary>
+        private void Alarm(string text, string sound)
+        {
+            if (SoundAlerts && State == State.Realtime)
+                Alert("mgc_" + (++alertCount), Priority.High, "MGC bot: " + text, Core.Globals.InstallDir + @"\sounds\" + sound, 0,
+                      Brushes.DimGray, Brushes.White);
         }
 
         private void Note(string text)
@@ -1821,6 +1865,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [Display(Name = "Show status note", Order = 11, GroupName = "6. Display")]
         public bool ShowStatus { get; set; }
+
+        [Display(Name = "Show results box", Description = "Top right: closed trades on this chart, also the ones replayed on its history. Not your account.", Order = 19, GroupName = "6. Display")]
+        public bool ShowResults { get; set; }
+
+        [Display(Name = "Sound alerts", Description = "Trade opened, TP or SL hit, closed by time, daily loss limit reached. Real time only, also written to the Alerts Log.", Order = 20, GroupName = "6. Display")]
+        public bool SoundAlerts { get; set; }
 
         [Range(1, 10)]
         [Display(Name = "Line width (pixels)", Order = 12, GroupName = "6. Display")]

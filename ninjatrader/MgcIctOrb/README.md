@@ -166,6 +166,18 @@ What 2024 to 2026 give with one thing changed:
 
 It marks the session start / end, opening range, entry, **SL and TP**, the fill, and a status note at the top left. On a skipped day only the session start / end is drawn, and the status note gives the reason. Everything can be switched off, recoloured or resized in **6. Display** and **7. Colours**.
 
+**Results box (top right):** profit today, this week and this month, the win rate, and how much the bot can still lose today. A day runs from 18:00 to 17:00.
+
+![Results box](results-box.png)
+
+* It counts the closed trades **on this chart**, including the ones the bot replays on the chart's history when you add it. It is not your account's result.
+* It is before commission, and updates when a 5-minute candle closes.
+* After a winning trade *Can still lose today* is more than $350, because the day's profit is added.
+
+**Sound alerts:** a sound and a line in **New → Alerts Log** when a trade opens, hits TP or SL or is closed by time, and when the daily loss limit is reached. Only in real time, never for old trades on the chart. If you hear nothing, check that NinjaTrader is not muted in the Windows volume mixer.
+
+Neither changes a trade. Switch them off with *Show results box* and *Sound alerts* in **6. Display**.
+
 ## Install
 
 1. Copy `MgcIctOrbStrategy.cs` to `Documents\NinjaTrader 8\bin\Custom\Strategies\`.
