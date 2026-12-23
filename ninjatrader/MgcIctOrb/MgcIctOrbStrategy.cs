@@ -1177,7 +1177,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                         x.Target += slip;
                 }
                 Note(string.Format("{0}: {1} filled at {2}", t.Session.Name, SideName(t.Dir), Px(averageFillPrice)));
-                Alarm(t.Session.Name + ": " + SideName(t.Dir) + " opened at " + Px(averageFillPrice), "Alert1.wav");
+                Alarm(t.Session.Name + ": " + SideName(t.Dir) + " opened at " + Px(averageFillPrice) + ", SL " + Px(t.Stop)
+                      + string.Concat(t.Legs.Where(x => !double.IsNaN(x.Target)).Select(x => ", TP " + Px(x.Target))), "Alert1.wav");
             }
             if (!Order.IsTerminalState(orderState) || leg.Ended)
                 return;
@@ -1350,8 +1351,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void DrawTrade(Trade t)
         {
             int a = Ago(t.OrderBar), mid = Ago((t.OrderBar + CurrentBar) / 2);
-            string en = (t.Dir > 0 ? "Buy" : "Sell") + At(t.Entry) + " (" + (t.Orb ? "OR breakout" : t.Momentum ? "momentum" : KindName(t.Zone.Kind)) + ")";
-            string sl = "SL" + At(t.Stop) + (t.Capped ? " (daily limit)" : "");
+            string where = t.Session.Asia ? "Asia " : "New York ";
+            string en = where + (t.Dir > 0 ? "Buy" : "Sell") + At(t.Entry) + " (" + (t.Orb ? "OR breakout" : t.Momentum ? "momentum" : KindName(t.Zone.Kind)) + ")";
+            string sl = where + "SL" + At(t.Stop) + (t.Capped ? " (daily limit)" : "");
             if (t.BreakEven && t.BreakEvenBar < 0)
                 t.BreakEvenBar = CurrentBar;
             int slEnd = t.BreakEven ? t.BreakEvenBar : CurrentBar;      // the first stop's line ends where it was moved
@@ -1375,7 +1377,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (double.IsNaN(leg.Target))
                     continue;                   // momentum with its target switched off
                 int end = leg.ExitBar < 0 ? CurrentBar : leg.ExitBar;       // a target's line stops where that lot got out
-                string tp = "TP" + (t.Legs.Count > 1 ? " " + (i + 1) : "") + At(leg.Target) + (leg.ExitKind == 1 ? "  hit" : "");
+                string tp = where + "TP" + (t.Legs.Count > 1 ? " " + (i + 1) : "") + At(leg.Target) + (leg.ExitKind == 1 ? "  hit" : "");
                 Segment(t.Tag + "tp" + i, a, leg.Target, Ago(end), leg.Target, TargetColour, DashStyleHelper.Solid);
                 LineText(t.Tag + "tpT" + i, tp, Ago((t.OrderBar + end) / 2), leg.Target, TargetColour);
             }

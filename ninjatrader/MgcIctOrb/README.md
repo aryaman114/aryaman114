@@ -164,7 +164,7 @@ What 2024 to 2026 give with one thing changed:
 
 *Real 2026 prices (19 July, 24 June, 5 August, 30 October, 10 June and 12 November), drawn from the strategy's own drawing calls in the test engine. They are not NinjaTrader screenshots, and all six are winning trades picked to show the rules. The two New York breakout pictures are older and have no prices on the labels.*
 
-It marks the session start / end, a **box around the whole Asia session** (20:00 to midnight, from its high to its low), the opening range as a darker box, entry, **SL and TP with their prices**, the fill, and a status note at the top left. *Show prices on labels* and *Show Asia session box* in **6. Display** switch the prices and the box off. On a day off only the session start / end and the Asia box are drawn, and the status note gives the reason. Everything can be switched off, recoloured or resized in **6. Display** and **7. Colours**.
+It marks the session start / end, a **box around the whole Asia session** (20:00 to midnight, from its high to its low), the opening range as a darker box, entry, **SL and TP with their prices and the session** (*Asia SL 3986.6*, *New York TP 3932.3*), the fill, and a status note at the top left. *Show prices on labels* and *Show Asia session box* in **6. Display** switch the prices and the box off. On a day off only the session start / end and the Asia box are drawn, and the status note gives the reason. Everything can be switched off, recoloured or resized in **6. Display** and **7. Colours**.
 
 **Results box (top right):** profit today, this week and this month, the win rate, and how much the bot can still lose today. A day runs from 18:00 to 17:00.
 
@@ -176,7 +176,7 @@ It marks the session start / end, a **box around the whole Asia session** (20:00
 * It updates when a 5-minute candle closes.
 * After a winning trade *Can still lose today* is more than $350, because the day's profit is added.
 
-**Sound alerts:** a sound and a line in **New → Alerts Log** when a trade opens, hits TP or SL or is closed by time, and when the daily loss limit is reached. Only in real time, never for old trades on the chart. If you hear nothing, check that NinjaTrader is not muted in the Windows volume mixer.
+**Sound alerts:** a sound and a line in **New → Alerts Log** when a trade opens (with its session, SL and TP), hits TP or SL or is closed by time, and when the daily loss limit is reached. Only in real time, never for old trades on the chart. If you hear nothing, check that NinjaTrader is not muted in the Windows volume mixer.
 
 Neither changes a trade. Switch them off with *Show results box* and *Sound alerts* in **6. Display**.
 
