@@ -119,10 +119,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool BreakEven;                        // after target 1
             public int StartBar;
             public double OrHigh = double.MinValue, OrLow = double.MaxValue;
-            public double High = double.MinValue, Low = double.MaxValue;      // whole session so far, for its box
+            public double High = double.MinValue, Low = double.MaxValue;      // whole session so far
             public bool OrDone;
             public bool Done;                 // trade taken, or an order was rejected
             public string DoneText;
+            public string NoEntry;            // why there is no trade this session, or null
+            public bool NoEntryDrawn;
             public int SetupCount;
             public Setup Setup;               // Asia: the current MSS
         }
@@ -322,6 +324,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowTrades = true;
                 ShowLabels = true;
                 ShowPrices = true;
+                ShowNoEntry = true;
                 ShowStatus = true;
                 ShowResults = true;
                 CommissionPerLot = 2.5;
@@ -401,6 +404,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 ses.Done = true;
                 ses.DoneText = "done for the day, the first trade won";
+                ses.NoEntry = "the first trade of the day won";
                 Note(ses.Name + ": " + ses.DoneText);
             }
             // nearly used up counts as used up: the few dollars left would only allow a stop inside the noise
@@ -408,6 +412,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 ses.Done = true;
                 ses.DoneText = "done for the day, loss limit reached";
+                ses.NoEntry = "daily loss limit reached";
                 Note(ses.Name + ": " + ses.DoneText);
             }
             if (inSession)
@@ -525,7 +530,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     // data starts in the middle of the session: there is no true opening range
                     ses.Done = true;
-                    ses.DoneText = "session start missing in the data";
+                    ses.DoneText = ses.NoEntry = "session start missing in the data";
                 }
                 // by the New York day the session starts on: Sunday 20:00, Monday 08:30 and Monday 20:00
                 DayOfWeek day = ses.StartTime.DayOfWeek;
@@ -533,7 +538,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (dayOff)
                 {
                     ses.Done = true;
-                    ses.DoneText = "no trades on " + day;
+                    ses.DoneText = ses.NoEntry = "no trades on " + day;
                 }
                 Note(ses.Name + " session started" + (dayOff ? ", no trades on " + day : ""));
             }
@@ -639,13 +644,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (x.MaxRange > 0 && x.OrHigh - x.OrLow > x.MaxRange + 1e-9)
                 return "range " + Px(x.OrHigh - x.OrLow) + " points is over " + Px(x.MaxRange);
             if (x.OrHigh - x.OrLow < Close[0] * OrbMinRangePercent / 100 - 1e-9)
-                return "range " + Px(x.OrHigh - x.OrLow) + " points is under " + OrbMinRangePercent + "% of the price";
+                return "range " + Px(x.OrHigh - x.OrLow) + " points is too small, needs " + Px(Close[0] * OrbMinRangePercent / 100);
             // too few evenings on the chart: no average to compare with
             if (x.Asia && AsiaMaxRangeTimes > 0 && pastRanges.Count > 0 && pastRanges.Count >= Math.Min(MinVolumeDays, AsiaVolumeDays))
             {
                 double times = (x.OrHigh - x.OrLow) / Math.Max(TickSize, pastRanges.Average());
                 if (times > AsiaMaxRangeTimes)
-                    return "range is " + times.ToString("0.0") + "x average, over " + AsiaMaxRangeTimes + "x";
+                    return "range is " + times.ToString("0.0") + "x average, maximum " + AsiaMaxRangeTimes + "x";
             }
             if (x.Asia && AsiaMinVolume > 0)
             {
@@ -653,7 +658,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     return "only " + pastVolumes.Count + " days of volume, load more days on the chart";
                 double times = rangeVolume / Math.Max(1, pastVolumes.Average());
                 if (times < AsiaMinVolume)
-                    return "volume only " + times.ToString("0.00") + "x average";
+                    return "volume is only " + times.ToString("0.00") + "x average, needs " + AsiaMinVolume + "x";
             }
             // only the Asia session of the night before counts, not an older one
             if (!x.Asia && NewYorkMaxAsiaRange > 0 && x.StartTime - asiaStart < TimeSpan.FromHours(24)
@@ -902,6 +907,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (!ses.OrbOver && minute >= ses.OrderEnd)
                 {
                     ses.OrbOver = true;
+                    ses.NoEntry = "no candle closed outside the range by " + OrderEndTime();
                     Note(ses.Name + ": no close outside the range in time, no breakout trade");
                 }
                 if (!ses.OrbOver)
@@ -913,7 +919,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         ses.OrbOver = true;         // one order a session
                         if (ses.Asia && AsiaSkipFirstCandle && minute == ses.RangeMinutes + BarMin)
                         {
-                            ses.Problem = "first-candle breakout";
+                            ses.Problem = ses.NoEntry = "first-candle breakout";
                             Note(ses.Name + ": " + ses.Problem + ", no trade");
                         }
                         else
@@ -929,7 +935,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         /// <summary>The opening range is complete: wait for a close outside it, unless a range limit rules the breakout out.</summary>
         private void StartBreakout()
         {
-            string problem = ses.Problem = RangeProblem(ses);
+            string problem = ses.Problem = ses.NoEntry = RangeProblem(ses);
             if (problem != null)
             {
                 ses.OrbOver = true;
@@ -1048,6 +1054,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 ses.Done = true;
                 ses.DoneText = "no trade, " + problem;
+                ses.NoEntry = problem;
                 Note(ses.Name + ": " + ses.DoneText);
                 return;
             }
@@ -1085,7 +1092,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 || Time[0] - Time[back] != TimeSpan.FromMinutes(back * BarMin))
                 return "overnight data missing";
             if (dir == 0 || Math.Abs(move) < MomentumMinMove * pastCandles.Average())
-                return "overnight move is only " + (Math.Abs(move) / pastCandles.Average()).ToString("0.0") + " candles";
+                return "gold moved only " + (Math.Abs(move) / pastCandles.Average()).ToString("0.0") + " average candles since 18:00, needs " + MomentumMinMove;
             if (back > 0 && (Close[0] - Close[back]) * dir <= 0)
                 return "the last " + MomentumConfirmMinutes + " minutes went the other way";
             return null;
@@ -1141,14 +1148,25 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             // also when only some of the lots are filled: the rest is not filled later
             if (trade.Orb && minute >= trade.Session.OrderEnd)
+            {
+                if (trade.State == TradeState.Working)
+                    ses.NoEntry = SideName(trade.Dir) + " order" + At(trade.Entry) + " was not filled by " + OrderEndTime();
                 CancelEntry("breakout not filled in time");
+            }
             else if (!trade.Orb && trade.State == TradeState.Working && ses.Setup != trade.Setup)
                 CancelEntry("MSS changed direction");
+        }
+
+        private string OrderEndTime()
+        {
+            return ses.StartTime.AddMinutes(ses.OrderEnd).ToString("H:mm");
         }
 
         private void CancelEntry(string why)
         {
             Trade t = trade;
+            if (t.State == TradeState.Working && t.Session.NoEntry == null)
+                t.Session.NoEntry = why;
             foreach (Leg leg in t.Legs)
             {
                 if (leg.Order == null || leg.Ended || leg.CancelSent)
@@ -1202,6 +1220,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 t.FillPending = true;
                 t.Session.Done = true;
                 t.Session.DoneText = "trade taken";
+                t.Session.NoEntry = null;
                 if (t.Momentum)
                 {
                     foreach (Leg x in t.Legs)
@@ -1370,11 +1389,21 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
 
             // a box from the start to the end of the session, as high and low as its candles
+            ses.High = Math.Max(ses.High, High[0]);
+            ses.Low = Math.Min(ses.Low, Low[0]);
             if (ses.Asia && ShowAsiaBox)
-            {
-                ses.High = Math.Max(ses.High, High[0]);
-                ses.Low = Math.Min(ses.Low, Low[0]);
                 SessionBox(k + "box", ses.StartBar, ses.High, ses.Low, colour);
+
+            // no trade: the reason above the middle of the session. With the MSS entry only at the end, it can still trade until then
+            if (ShowNoEntry && ses.NoEntry != null && (!ses.Asia || !AsiaMss || ses.Done || lastBar))
+            {
+                DrawLabel(k + "no", "No " + (ses.Asia ? "Asia" : "New York") + " entry: " + ses.NoEntry, a / 2, ses.High, 2);
+                ses.NoEntryDrawn = true;
+            }
+            else if (ses.NoEntryDrawn)
+            {
+                RemoveDrawObject(k + "no");         // the order filled after all
+                ses.NoEntryDrawn = false;
             }
 
             // Asia: the breakout filled, so the MSS is not used; otherwise the first zone runs to the session end
@@ -1407,7 +1436,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     // the distance from the high to the low, above the "OR high" label
                     if (ShowPrices)
                         DrawLabel(k + "orrT", "OR range " + Px(ses.OrHigh - ses.OrLow) + " points", lead, ses.OrHigh, 2);
-                    string problem = ses.Problem;
+                    string problem = ShowNoEntry ? null : ses.Problem;
                     DrawLabel(k + "orlT", "OR low" + At(ses.OrLow) + (problem != null ? " (" + problem + ": no breakout trade)" : ""),
                               lead, ses.OrLow, -1);
                 }
@@ -2023,6 +2052,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [Display(Name = "Show prices on labels", Order = 10, GroupName = "6. Display")]
         public bool ShowPrices { get; set; }
+
+        [Display(Name = "Show why there is no entry", Description = "A label above the session with the reason when the bot takes no trade.", Order = 10, GroupName = "6. Display")]
+        public bool ShowNoEntry { get; set; }
 
         [Display(Name = "Show status note", Order = 11, GroupName = "6. Display")]
         public bool ShowStatus { get; set; }
