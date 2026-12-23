@@ -311,6 +311,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowAsiaBox = true;
                 ShowNewYorkBox = true;
                 ShowNewYorkRange = true;
+                NewYorkMarkMinutes = 20;
                 NewYorkBoxStart = 700;
                 NewYorkBoxEnd = 1000;
                 ShowBoxOutline = false;
@@ -1312,7 +1313,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             SessionBox("mgc_" + first.ToString("yyyyMMdd") + "_nybox", boxBar, boxHigh, boxLow, SessionColour);
         }
 
-        /// <summary>New York opening range, 08:00-08:30: a mark on the chart, the 8am trade does not use it.</summary>
+        /// <summary>New York opening range, 08:00-08:20: a mark on the chart, the 8am trade does not use it.</summary>
         private void DrawNewYorkRange(DateTime start)
         {
             int elapsed, length;
@@ -1329,7 +1330,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 nyRangeLow = Low[0];
             }
             string k = "mgc_" + first.ToString("yyyyMMdd") + "_nyor";
-            if (elapsed < NewYorkRangeMinutes)
+            if (elapsed < NewYorkMarkMinutes)
             {
                 nyRangeHigh = Math.Max(nyRangeHigh, High[0]);
                 nyRangeLow = Math.Min(nyRangeLow, Low[0]);
@@ -1339,7 +1340,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             Segment(k + "h", lead, nyRangeHigh, 0, nyRangeHigh, RangeColour, DashStyleHelper.Solid);
             Segment(k + "l", lead, nyRangeLow, 0, nyRangeLow, RangeColour, DashStyleHelper.Solid);
             DrawLabel(k + "hT", "NY OR high" + At(nyRangeHigh), lead, nyRangeHigh, 1);
-            DrawLabel(k + "rT", "NY OR " + first.ToString("H:mm") + "-" + first.AddMinutes(NewYorkRangeMinutes).ToString("H:mm")
+            DrawLabel(k + "rT", "NY OR " + first.ToString("H:mm") + "-" + first.AddMinutes(NewYorkMarkMinutes).ToString("H:mm")
                       + (ShowPrices ? ", " + Px(nyRangeHigh - nyRangeLow) + " points" : ""), lead, nyRangeHigh, 2);
             DrawLabel(k + "lT", "NY OR low" + At(nyRangeLow), lead, nyRangeLow, -1);
         }
@@ -1995,8 +1996,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "New York box: end (hhmm, New York time)", Description = "Drawing only. The trade has its own times in 3a.", Order = 4, GroupName = "6. Display")]
         public int NewYorkBoxEnd { get; set; }
 
-        [Display(Name = "Show New York opening range", Description = "Drawing only: the 8am trade does not use it. Its times are in 3. New York.", Order = 5, GroupName = "6. Display")]
+        [Display(Name = "Show New York opening range", Description = "Drawing only: the 8am trade does not use it. Starts at the New York start time.", Order = 5, GroupName = "6. Display")]
         public bool ShowNewYorkRange { get; set; }
+
+        [Range(5, 120)]
+        [Display(Name = "New York opening range mark (minutes)", Description = "Drawing only. The New York breakout has its own setting in 3. New York.", Order = 5, GroupName = "6. Display")]
+        public int NewYorkMarkMinutes { get; set; }
 
         [Display(Name = "Outline around the session boxes", Order = 4, GroupName = "6. Display")]
         public bool ShowBoxOutline { get; set; }
