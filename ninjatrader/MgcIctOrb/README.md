@@ -56,11 +56,20 @@ Turn it off with *Trade the 8am momentum* in **3a. New York 8am momentum**. *Wai
 
 **Days:** Asia on Sunday, Tuesday, Wednesday and Thursday evening, 8am on Tuesday to Friday. **No trade on Monday.** To change the days, use *Trade on Sunday evening* and *Trade on Monday* in **1. Sessions**. *Trade New York* in the same group turns the New York breakout on, but only while *Trade the 8am momentum* is off.
 
-**No daily or weekly loss limit.** The bot takes at most two trades in a trading day (18:00 to 17:00): one Asia, one 8am. In the data below the worst day was -$476 and the worst week -$414 per lot, after costs.
+**Daily loss limit: $350** for the whole trading day (18:00 to 17:00), all lots together, before commission. Set it in **1. Sessions**; 0 turns it off.
 
-**Risk, 8am:** the SL was about $192 for a typical trade, but **$435 in 2026** and up to $1,147; the largest loss was $476.
+* If a trade's normal SL risks more than is left for the day, the SL is moved closer. The chart then shows *SL (daily limit)*.
+* If the Asia trade loses, the 8am trade can still be taken, but only with what is left: after a $200 loss it can lose $150. If less than $35 (10%) is left, there is no 8am trade.
+* If the Asia trade wins, its profit is added: after a $200 win the 8am trade can lose up to $550, so the day still ends no lower than about -$350.
+* Slippage and commission come on top, so a full loss is about $357.
+* With 2 lots set it to 700, with 3 lots to 1050. Otherwise the SL becomes much tighter than tested.
+* After a restart the day is counted from the trades replayed on the chart, not from your account.
 
-**Risk, Asia:** one MGC point is $10 per lot, and the SL is as wide as the range. In the results below that was **$246 for a typical trade, $334 on average and up to $1,072** on one very volatile day; the largest actual loss was $406. To cap it, set *Max opening range (points)* in **2. Asia**: 40 keeps the risk around $400, but lowered the total profit from $8,752 to $3,846.
+There is no weekly loss limit.
+
+**Risk without the daily limit, 8am:** the SL was about $192 for a typical trade, but **$435 in 2026** and up to $1,147; the largest loss was $476.
+
+**Risk without the daily limit, Asia:** one MGC point is $10 per lot, and the SL is as wide as the range. In the results below that was **$246 for a typical trade, $334 on average and up to $1,072** on one very volatile day; the largest actual loss was $406. To cap it, set *Max opening range (points)* in **2. Asia**: 40 keeps the risk around $400, but lowered the total profit from $8,752 to $3,846.
 
 ## Results on real data: both entries, 2023 to November 2026
 
@@ -80,6 +89,15 @@ Turn it off with *Trade the 8am momentum* in **3a. New York 8am momentum**. *Wai
 | **Largest drawdown** | $469 | $626 | $791 |
 | **Losing months (of 47)** | 5 | 17 | 15 |
 | **Worst month** | -$211 | -$523 | -$233 |
+
+**These are the results without the daily loss limit.** With the default $350 limit: 164 trades, 63% won, 61 losing ones, **+$13,005** (Asia +$7,796, 8am +$5,209), about $277 a month, largest drawdown $791, worst day -$358 instead of -$476. It moved the SL closer on 39 trades and changed the result of 7, all in 2026: 4 losses became smaller and 3 winners became losers.
+
+| Daily limit, 1 lot | Net | Losing trades | Worst day |
+|---|---|---|---|
+| none or $500 | +$14,231 | 58 | -$476 |
+| **$350 (default)** | **+$13,005** | 61 | -$358 |
+| $250 | +$12,204 | 64 | -$260 |
+| $150 | +$11,179 | 70 | -$162 |
 
 **Why the 8am entry waits until 8:20:** entering at 8:00 instead gave 255 trades, 114 losing ones, +$6,025 and a drawdown of $2,357. Waiting removes more losers than winners and costs a little profit. Waiting until 8:10, 8:15, 8:25 or 8:30 also made money in every year, but less than 8:20 ($3,700 to $4,500, drawdown about $1,000 to $1,150), so expect something nearer to that. 8:40 did not work.
 
@@ -156,18 +174,18 @@ If an older version is already on a chart, remove it and add it again so it pick
 
 | Group | What is in it |
 |---|---|
-| **1. Sessions** | session times, *Trade Asia*, *Trade New York*, *Trade on Sunday evening*, *Trade on Monday*, *Stop for the day after a winning trade* |
+| **1. Sessions** | session times, *Trade Asia*, *Trade New York*, *Trade on Sunday evening*, *Trade on Monday*, *Stop for the day after a winning trade*, *Daily loss limit* |
 | **1b. Breakout, both sessions** | *Size stop and target to the range*, target size, lots, minimum range |
 | **2. Asia** | range length, how long the order waits, maximum range, *Min volume (x average)*, *Skip breakouts on the first candle*, *Use the MSS entry* and its settings |
 | **3a. New York 8am momentum** | on/off, signal and closing time, minimum move, last minutes that must agree, wait before entry, stop, lots |
 | **3. New York** | (breakout) range length, last entry time, *Enter at the close (market order)*, maximum range, Asia range filter |
 | **4. / 5.** | swings, FVG, breaker and unicorn for the optional MSS entry |
 
-**To go back to the version without the 8am entry:** *Trade the 8am momentum* off.
+**To go back to the version without the 8am entry:** *Trade the 8am momentum* off, *Daily loss limit* 0.
 
 **To go back to the version before that:** the same, and *Min volume* 0.
 
-**To go back to the first version:** *Trade the 8am momentum* off, *Min volume* 0, *Trade New York* on, *Trade on Sunday evening* and *Trade on Monday* off, *Stop for the day after a winning trade* on, New York start 830, Asia *Breakout order works for* 30, *Size stop and target to the range* off, *Min opening range* 0, Asia *Max opening range* 15, *Use the MSS entry* on, New York *Enter at the close* off, New York *Max opening range* 30, *No trade if the Asia range is over* 30.
+**To go back to the first version:** *Trade the 8am momentum* off, *Daily loss limit* 0, *Min volume* 0, *Trade New York* on, *Trade on Sunday evening* and *Trade on Monday* off, *Stop for the day after a winning trade* on, New York start 830, Asia *Breakout order works for* 30, *Size stop and target to the range* off, *Min opening range* 0, Asia *Max opening range* 15, *Use the MSS entry* on, New York *Enter at the close* off, New York *Max opening range* 30, *No trade if the Asia range is over* 30.
 
 ## Before trading it live
 

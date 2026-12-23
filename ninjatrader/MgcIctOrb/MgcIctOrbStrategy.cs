@@ -15,6 +15,8 @@
 //    A range under 0.40% of the price -> no trade.
 //  Asia volume check: the opening range needs 1.2 x its average volume of the last 20 evenings. The chart
 //    has to hold that many days: with fewer than 10 there is no trade.
+//  Daily loss limit $350, all lots together: the stop is moved closer if it risks more than is left of it,
+//    and once it is used up there is no new trade until 18:00.
 //
 //  Optional, off by default
 //    - no Asia trade if the first candle after the range already breaks out ("Skip breakouts on the first candle")
@@ -152,6 +154,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public Setup Setup;
             public SessionInfo Session;
             public bool FillPending, Rejected;
+            public bool Capped;               // stop moved closer by the daily loss limit
             public string CancelReason;
             public string Tag;
         }
@@ -181,6 +184,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private Trade trade;
         private int tradeCount;
         private DateTime wonDay = DateTime.MinValue;     // trading day that already has a winning trade
+        private DateTime resultDay = DateTime.MinValue;  // trading day the result below belongs to
+        private double dayResult;                        // closed trades, in dollars, before costs
         // drawing
         private Brush textBrush;
         private readonly Dictionary<Brush, Brush> faded = new Dictionary<Brush, Brush>();
@@ -223,6 +228,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TradeSunday = true;
                 TradeMonday = false;
                 StopAfterWin = false;
+                DailyLossLimit = 350;
 
                 OrbSizeToRange = true;
                 OrbTargetRanges = 1;
@@ -364,6 +370,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ses.DoneText = "done for the day, the first trade won";
                 Note(ses.Name + ": " + ses.DoneText);
             }
+            // nearly used up counts as used up: the few dollars left would only allow a stop inside the noise
+            if (inSession && DailyLossLimit > 0 && !ses.Done && trade == null && LossLeft() < 0.1 * DailyLossLimit)
+            {
+                ses.Done = true;
+                ses.DoneText = "done for the day, loss limit reached";
+                Note(ses.Name + ": " + ses.DoneText);
+            }
             if (inSession)
             {
                 UpdateOpeningRange(elapsed);
@@ -389,6 +402,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 if (PointsWon(trade) > 1e-9)
                     wonDay = TradingDay(trade.Session.StartTime);
+                DateTime day = TradingDay(trade.Session.StartTime);
+                if (day != resultDay)
+                {
+                    resultDay = day;
+                    dayResult = 0;
+                }
+                dayResult += PointsWon(trade) * Instrument.MasterInstrument.PointValue;
                 trade = null;
             }
         }
@@ -397,6 +417,26 @@ namespace NinjaTrader.NinjaScript.Strategies
         private static DateTime TradingDay(DateTime ny)
         {
             return ny.AddHours(6).Date;
+        }
+
+        /// <summary>Dollars this session's trading day can still lose: the limit plus the day's result so far.</summary>
+        private double LossLeft()
+        {
+            return DailyLossLimit + (TradingDay(ses.StartTime) == resultDay ? dayResult : 0);
+        }
+
+        /// <summary>Moves the stop closer if a stop-out would lose more than the day can still lose. Call it before the orders go in.</summary>
+        private void CapStop(Trade t)
+        {
+            if (DailyLossLimit <= 0)
+                return;
+            double points = LossLeft() / (t.Legs.Sum(x => x.Quantity) * Instrument.MasterInstrument.PointValue);
+            points = Math.Max(1, Math.Floor(points / TickSize + 1e-6)) * TickSize;
+            if ((t.Entry - t.Stop) * t.Dir <= points + 1e-9)
+                return;
+            t.Stop = Instrument.MasterInstrument.RoundToTickSize(t.Entry - t.Dir * points);
+            t.Capped = true;
+            Note(t.Session.Name + ": stop moved closer to " + Px(t.Stop) + ", daily loss limit");
         }
 
         /// <summary>Result of a closed trade, all lots together, before costs.</summary>
@@ -892,6 +932,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AddLeg(t, ses.Lots, t.Entry + dir * ses.Target1);
                 AddLeg(t, ses.Lots, t.Entry + dir * ses.Target2);
             }
+            CapStop(t);
             Note(string.Format("{0}: breakout {1} {2} {3} x{4}, stop {5}, target {6}", ses.Name, SideName(dir), ses.Market ? "market" : "limit",
                                Px(t.Entry), t.Legs.Sum(x => x.Quantity), Px(t.Stop), string.Join(" / ", t.Legs.Select(x => Px(x.Target)))));
             foreach (Leg leg in t.Legs)
@@ -904,7 +945,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     continue;
                 }
                 // distances from the real fill price; a stop at the range is a fixed price
-                if (ses.StopPoints > 0) SetStopLoss(leg.Signal, CalculationMode.Ticks, Ticks(ses.StopPoints), false);
+                if (ses.StopPoints > 0 && !t.Capped) SetStopLoss(leg.Signal, CalculationMode.Ticks, Ticks(ses.StopPoints), false);
                 else SetStopLoss(leg.Signal, CalculationMode.Price, t.Stop, false);
                 SetProfitTarget(leg.Signal, CalculationMode.Ticks, Ticks((leg.Target - t.Entry) * dir));
                 if (ses.Market && dir > 0) EnterLong(leg.Quantity, leg.Signal);
@@ -956,6 +997,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             t.Entry = Close[0];
             t.Stop = Instrument.MasterInstrument.RoundToTickSize(Close[0] - dir * MomentumStop * pastCandles.Average());
             AddLeg(t, MomentumLots, double.NaN);
+            CapStop(t);
             Leg leg = t.Legs[0];
             Note(string.Format("{0}: {1} market {2} x{3}, stop {4}, out at {5:00}:{6:00}", ses.Name, SideName(dir), Px(t.Entry),
                                leg.Quantity, Px(t.Stop), MomentumEnd / 100, MomentumEnd % 100));
@@ -996,6 +1038,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             t.Entry = z.Entry;
             t.Stop = Instrument.MasterInstrument.RoundToTickSize(z.Entry - s.Dir * risk);
             AddLeg(t, quantity, z.Entry + s.Dir * reward);
+            CapStop(t);
             Leg leg = t.Legs[0];
             Note(string.Format("{0}: {1} limit {2} x{3} ({4}), stop {5}, target {6}", ses.Name, SideName(t.Dir), Px(t.Entry),
                                quantity, KindName(z.Kind), Px(t.Stop), Px(leg.Target)));
@@ -1098,7 +1141,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     // the breakout's targets, and a stop in points, are measured from the real fill
                     double slip = averageFillPrice - t.Entry;
                     t.Entry += slip;
-                    if (t.Session.StopPoints > 0)
+                    if (t.Session.StopPoints > 0 && !t.Capped)
                         t.Stop += slip;
                     foreach (Leg x in t.Legs)
                         x.Target += slip;
@@ -1269,7 +1312,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             int a = Ago(t.OrderBar), mid = Ago((t.OrderBar + CurrentBar) / 2);
             string en = (t.Dir > 0 ? "Buy" : "Sell") + At(t.Entry) + " (" + (t.Orb ? "OR breakout" : t.Momentum ? "momentum" : KindName(t.Zone.Kind)) + ")";
-            string sl = "SL" + At(t.Stop);
+            string sl = "SL" + At(t.Stop) + (t.Capped ? " (daily limit)" : "");
             if (t.BreakEven && t.BreakEvenBar < 0)
                 t.BreakEvenBar = CurrentBar;
             int slEnd = t.BreakEven ? t.BreakEvenBar : CurrentBar;      // the first stop's line ends where it was moved
@@ -1498,6 +1541,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Stop for the day after a winning trade", Description = "On: if the Asia trade made money, no trade in the New York session after it.", Order = 10, GroupName = "1. Sessions (New York time)")]
         public bool StopAfterWin { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 1000000)]
+        [Display(Name = "Daily loss limit ($)", Description = "All lots together, 18:00 to 17:00, before commission. The stop is moved closer if it risks more than is left, and once it is used up there is no new trade that day. 0 = off.", Order = 11, GroupName = "1. Sessions (New York time)")]
+        public double DailyLossLimit { get; set; }
 
         // ---------- Breakout, both sessions ----------
         [NinjaScriptProperty]
