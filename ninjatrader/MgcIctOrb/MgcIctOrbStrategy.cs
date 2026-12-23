@@ -270,7 +270,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 LineOpacity = 60;
                 ZoneOpacity = 12;
                 RangeOpacity = 3;
-                BoxOpacity = 15;
+                BoxOpacity = 50;
                 SessionColour = Brushes.SteelBlue;
                 PremiumColour = Brushes.IndianRed;
                 DiscountColour = Brushes.SeaGreen;
@@ -283,6 +283,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EntryColour = Brushes.Gold;
                 StopColour = Brushes.Red;
                 TargetColour = Brushes.LimeGreen;
+                LabelBoxColour = Brushes.DimGray;
                 LabelTextSize = 7;
                 StatusTextSize = 8;
             }
@@ -1063,21 +1064,21 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Segment(k + "rh", Ago(ses.RangeHighBar), hi, 0, hi, PremiumColour, DashStyleHelper.Dash);
                 Segment(k + "rl", Ago(ses.RangeLowBar), lo, 0, lo, DiscountColour, DashStyleHelper.Dash);
                 Segment(k + "eq", left, eq, 0, eq, EquilibriumColour, DashStyleHelper.Dash);
-                DrawLabel(k + "rhT", "1H high" + At(hi) + " (premium: sell)", left, hi, 1, PremiumColour);
-                DrawLabel(k + "rlT", "1H low" + At(lo) + " (discount: buy)", left, lo, -1, DiscountColour);
-                DrawLabel(k + "eqT", "50%" + At(eq), left, eq, 1, EquilibriumColour);
+                DrawLabel(k + "rhT", "1H high" + At(hi) + " (premium: sell)", left, hi, 1);
+                DrawLabel(k + "rlT", "1H low" + At(lo) + " (discount: buy)", left, lo, -1);
+                DrawLabel(k + "eqT", "50%" + At(eq), left, eq, 1);
             }
 
             // session start / end
             if (ShowSessions && CurrentBar == ses.StartBar)
             {
                 Draw.VerticalLine(this, k + "s", 0, Faded(SessionColour), DashStyleHelper.Dash, LineWidth);
-                DrawLabel(k + "sT", ses.Name + " start", 0, High[0], 4, SessionColour);
+                DrawLabel(k + "sT", ses.Name + " start", 0, High[0], 4);
             }
             if (ShowSessions && lastBar)
             {
                 Draw.VerticalLine(this, k + "e", 0, Faded(SessionColour), DashStyleHelper.Dash, LineWidth);
-                DrawLabel(k + "eT", ses.Name + " end", 0, High[0], 4, SessionColour);
+                DrawLabel(k + "eT", ses.Name + " end", 0, High[0], 4);
             }
 
             // Asia: the breakout filled, so the MSS is not used; otherwise the first zone runs to the session end
@@ -1106,10 +1107,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                     int lead = Ago(ses.StartBar - 5);
                     Segment(k + "orh", lead, ses.OrHigh, 0, ses.OrHigh, RangeColour, DashStyleHelper.Solid);
                     Segment(k + "orl", lead, ses.OrLow, 0, ses.OrLow, RangeColour, DashStyleHelper.Solid);
-                    DrawLabel(k + "orhT", "OR high" + At(ses.OrHigh), lead, ses.OrHigh, 1, RangeColour);
+                    DrawLabel(k + "orhT", "OR high" + At(ses.OrHigh), lead, ses.OrHigh, 1);
                     string problem = RangeProblem(ses);
                     DrawLabel(k + "orlT", "OR low" + At(ses.OrLow) + (problem != null ? " (" + problem + ": no breakout trade)" : ""),
-                              lead, ses.OrLow, -1, RangeColour);
+                              lead, ses.OrLow, -1);
                 }
             }
 
@@ -1120,7 +1121,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (ShowMss && s.MssBar == CurrentBar)
             {
                 Segment(s.Tag + "mss", Ago(s.SwingBar), s.Level, 0, s.Level, MssColour, DashStyleHelper.Solid);
-                DrawLabel(s.Tag + "mssT", "MSS" + At(s.Level), Ago(s.SwingBar), s.Level, s.Dir, MssColour);
+                DrawLabel(s.Tag + "mssT", "MSS" + At(s.Level), Ago(s.SwingBar), s.Level, s.Dir);
             }
         }
 
@@ -1150,7 +1151,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Brush c = z.Kind == ZoneKind.Fvg ? FvgColour : z.Kind == ZoneKind.Breaker ? BreakerColour : UnicornColour;
                 Draw.Rectangle(this, z.Tag, false, Ago(z.StartBar), z.Top, 0, z.Bottom, Brushes.Transparent, c, ZoneOpacity);
                 double y = s.Dir > 0 ? z.Bottom : z.Top;
-                DrawLabel(z.Tag + "T", KindName(z.Kind), Ago(z.StartBar), y, -s.Dir, c);
+                DrawLabel(z.Tag + "T", KindName(z.Kind), Ago(z.StartBar), y, -s.Dir);
             }
         }
 
@@ -1262,14 +1263,14 @@ namespace NinjaTrader.NinjaScript.Strategies
             return f;
         }
 
-        /// <summary>A label in a box of its own colour (no border), in a row above (+) or below (-) the price.</summary>
-        private void DrawLabel(string tag, string text, int barsAgo, double y, int row, Brush colour)
+        /// <summary>A label in a plain box, the same colour for every label, in a row above (+) or below (-) the price.</summary>
+        private void DrawLabel(string tag, string text, int barsAgo, double y, int row)
         {
             if (!ShowLabels)
                 return;
             int off = Math.Sign(row) * (LabelTextSize + 3 + (Math.Abs(row) - 1) * (LabelTextSize + 7));
             Draw.Text(this, tag, false, text, barsAgo, y, off, textBrush ?? Brushes.White, labelFont,
-                      System.Windows.TextAlignment.Center, Brushes.Transparent, colour, BoxOpacity);
+                      System.Windows.TextAlignment.Center, Brushes.Transparent, LabelBoxColour, BoxOpacity);
         }
 
         /// <summary>Text written on a line, in the line's colour, no box.</summary>
@@ -1726,6 +1727,17 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             get { return Serialize.BrushToString(TargetColour); }
             set { TargetColour = Serialize.StringToBrush(value); }
+        }
+
+        [XmlIgnore]
+        [Display(Name = "Label box", Order = 13, GroupName = "7. Colours")]
+        public Brush LabelBoxColour { get; set; }
+
+        [Browsable(false)]
+        public string LabelBoxColourText
+        {
+            get { return Serialize.BrushToString(LabelBoxColour); }
+            set { LabelBoxColour = Serialize.StringToBrush(value); }
         }
 
         #endregion

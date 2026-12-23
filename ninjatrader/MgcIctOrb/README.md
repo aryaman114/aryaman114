@@ -111,8 +111,8 @@ It marks the session start / end, 1-hour premium / discount and 50%, opening ran
 
 **Everything can be changed** in the strategy settings:
 
-* **6. Display:** switch each drawing on or off, show prices on the labels, line width (default 1 pixel), line opacity (60%), box opacity (12%), premium / discount opacity (3%), label opacity (15%), label text size (7), status note text size (8).
-* **7. Colours:** a colour for each drawing.
+* **6. Display:** switch each drawing on or off, show prices on the labels, line width (default 1 pixel), line opacity (60%), box opacity (12%), premium / discount opacity (3%), label box opacity (50%), label text size (7), status note text size (8).
+* **7. Colours:** a colour for each drawing, and one plain colour (grey) for the box behind the labels.
 
 ## Install
 
