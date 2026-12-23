@@ -186,6 +186,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         private DateTime boxStart;                        // New York box on the chart
         private int boxBar;
         private double boxHigh, boxLow;
+        private DateTime nyRangeStart;                    // New York opening range on the chart
+        private int nyRangeBar;
+        private double nyRangeHigh, nyRangeLow;
         private double rangeTop, rangeBottom;             // the same for the height of the range
         private readonly List<double> pastRanges = new List<double>();
         // 8am momentum: price at 18:00, and the average 5-minute candle of each of the last mornings
@@ -307,6 +310,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowSessions = true;
                 ShowAsiaBox = true;
                 ShowNewYorkBox = true;
+                ShowNewYorkRange = true;
                 NewYorkBoxStart = 700;
                 NewYorkBoxEnd = 1000;
                 ShowBoxOutline = false;
@@ -1277,6 +1281,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (ShowNewYorkBox)
                 DrawNewYorkBox(start);
+            if (ShowNewYorkRange && !(TradeNewYork && !NewYorkMomentum))     // the New York breakout draws its own
+                DrawNewYorkRange(start);
             if (inSession)
                 DrawSession(lastBar);
             if (trade != null && ShowTrades)
@@ -1304,6 +1310,38 @@ namespace NinjaTrader.NinjaScript.Strategies
             boxHigh = Math.Max(boxHigh, High[0]);
             boxLow = Math.Min(boxLow, Low[0]);
             SessionBox("mgc_" + first.ToString("yyyyMMdd") + "_nybox", boxBar, boxHigh, boxLow, SessionColour);
+        }
+
+        /// <summary>New York opening range, 08:00-08:30: a mark on the chart, the 8am trade does not use it.</summary>
+        private void DrawNewYorkRange(DateTime start)
+        {
+            int elapsed, length;
+            if (!InWindow(start, NewYorkStart, NewYorkOrderEnd, out elapsed, out length))
+                return;
+            DateTime first = start.AddMinutes(-elapsed);
+            if (first != nyRangeStart)
+            {
+                if (elapsed > 0)
+                    return;         // the first candle is missing: no range that day
+                nyRangeStart = first;
+                nyRangeBar = CurrentBar;
+                nyRangeHigh = High[0];
+                nyRangeLow = Low[0];
+            }
+            string k = "mgc_" + first.ToString("yyyyMMdd") + "_nyor";
+            if (elapsed < NewYorkRangeMinutes)
+            {
+                nyRangeHigh = Math.Max(nyRangeHigh, High[0]);
+                nyRangeLow = Math.Min(nyRangeLow, Low[0]);
+                Draw.Rectangle(this, k, false, Ago(nyRangeBar), nyRangeHigh, 0, nyRangeLow, Brushes.Transparent, RangeColour, ZoneOpacity);
+            }
+            int lead = Ago(nyRangeBar - 5);
+            Segment(k + "h", lead, nyRangeHigh, 0, nyRangeHigh, RangeColour, DashStyleHelper.Solid);
+            Segment(k + "l", lead, nyRangeLow, 0, nyRangeLow, RangeColour, DashStyleHelper.Solid);
+            DrawLabel(k + "hT", "NY OR high" + At(nyRangeHigh), lead, nyRangeHigh, 1);
+            DrawLabel(k + "rT", "NY OR " + first.ToString("H:mm") + "-" + first.AddMinutes(NewYorkRangeMinutes).ToString("H:mm")
+                      + (ShowPrices ? ", " + Px(nyRangeHigh - nyRangeLow) + " points" : ""), lead, nyRangeHigh, 2);
+            DrawLabel(k + "lT", "NY OR low" + At(nyRangeLow), lead, nyRangeLow, -1);
         }
 
         private void SessionBox(string tag, int startBar, double high, double low, Brush colour)
@@ -1956,6 +1994,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(0, 2400)]
         [Display(Name = "New York box: end (hhmm, New York time)", Description = "Drawing only. The trade has its own times in 3a.", Order = 4, GroupName = "6. Display")]
         public int NewYorkBoxEnd { get; set; }
+
+        [Display(Name = "Show New York opening range", Description = "Drawing only: the 8am trade does not use it. Its times are in 3. New York.", Order = 5, GroupName = "6. Display")]
+        public bool ShowNewYorkRange { get; set; }
 
         [Display(Name = "Outline around the session boxes", Order = 4, GroupName = "6. Display")]
         public bool ShowBoxOutline { get; set; }
