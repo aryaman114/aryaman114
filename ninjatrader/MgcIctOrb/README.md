@@ -28,7 +28,7 @@ One order a session: if it is not filled or stops out, there is no second one on
 | **New York buy** | 4000–4020 | close at 4023 | 4023 | 4000 | 4043 |
 | **New York sell** | 4000–4020 | close at 3997 | 3997 | 4020 | 3977 |
 
-**How often:** only when gold moves enough. In 2024 it traded twice all year, in 2026 about 3 times a month. Weeks or months without a trade are normal.
+**How often:** only when gold moves enough. It traded once in 2023 and twice in 2024, and in 2026 about 3 times a month. Weeks or months without a trade are normal.
 
 **Days:** Sunday, Tuesday, Wednesday and Thursday evening. **No trade on Monday.** To change the days, use *Trade on Sunday evening* and *Trade on Monday* in **1. Sessions**. *Trade New York* in the same group turns New York on.
 
@@ -49,7 +49,9 @@ Five-minute MGC prices for January 2024 to November 2026, 1 lot, after $2.50 com
 | – buys | 29 | 72% | +$3,818 | 3.42 | $469 |
 | – sells | 24 | 79% | +$4,933 | 15.03 | $152 |
 
-What the same three years give with one thing changed:
+**2023, tested afterwards with these exact rules:** 1 trade, +$29. Only 2 evenings all year had a range of 0.40% or more. It shows that the bot stays out of a quiet market (with no minimum range and no volume check, 2023 gives 134 trades and -$1,048), but one trade says nothing about how good its trades are. All four years together: 54 trades, +$8,781, about $187 a month.
+
+What 2024 to 2026 give with one thing changed:
 
 | | Trades | Won | Net | Largest drawdown |
 |---|---|---|---|---|
@@ -66,7 +68,7 @@ What the same three years give with one thing changed:
 * Without the three best trades the total is about $6,210.
 * **The fairest test is an earlier version** (0.35% minimum range, order until 21:30, no volume check)**:** its rules were fixed using 2026 prices and then run unchanged on 2025 (+$1,245 on 32 trades) and 2024 (-$164 on 7 trades).
 * The 0.40% minimum, the 21:45 cancel time and the volume check were then chosen using this data, so expect less in real trading. The volume check was the best of about 40 filters; the chance that it is only luck is about 3%. New prices or Sim101 are the real test.
-* The data has no prices for 22–28 January 2024, 18–24 November 2024 and 12–25 November 2025. One trade was open when a gap began, and is closed here at the last price before it.
+* The data has no prices for 6–15 April 2023, 20–27 May 2023, 22–28 January 2024, 18–24 November 2024 and 12–25 November 2025. One trade was open when a gap began, and is closed here at the last price before it.
 * These numbers come from a test engine that runs this file, not from NinjaTrader.
 
 **What the data showed**
