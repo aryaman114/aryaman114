@@ -304,6 +304,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ShowSessions = true;
                 ShowAsiaBox = true;
                 ShowNewYorkBox = true;
+                ShowBoxOutline = false;
+                SessionBoxOpacity = 12;
                 ShowOpeningRange = true;
                 ShowMss = true;
                 ShowZones = true;
@@ -319,6 +321,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ZoneOpacity = 12;
                 BoxOpacity = 50;
                 SessionColour = Brushes.SteelBlue;
+                AsiaColour = Brushes.MediumPurple;
                 RangeColour = Brushes.DodgerBlue;
                 MssColour = Brushes.Aqua;
                 FvgColour = Brushes.Gold;
@@ -1281,16 +1284,17 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             string k = ses.Tag;
             int a = Ago(ses.StartBar);
+            Brush colour = ses.Asia ? AsiaColour : SessionColour;
 
             // session start / end
             if (ShowSessions && CurrentBar == ses.StartBar)
             {
-                Draw.VerticalLine(this, k + "s", 0, Faded(SessionColour), DashStyleHelper.Dash, LineWidth);
+                Draw.VerticalLine(this, k + "s", 0, Faded(colour), DashStyleHelper.Dash, LineWidth);
                 DrawLabel(k + "sT", ses.Name + " start", 0, High[0], 4);
             }
             if (ShowSessions && lastBar)
             {
-                Draw.VerticalLine(this, k + "e", 0, Faded(SessionColour), DashStyleHelper.Dash, LineWidth);
+                Draw.VerticalLine(this, k + "e", 0, Faded(colour), DashStyleHelper.Dash, LineWidth);
                 DrawLabel(k + "eT", ses.Name + " end", 0, High[0], 4);
             }
 
@@ -1299,7 +1303,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 ses.High = Math.Max(ses.High, High[0]);
                 ses.Low = Math.Min(ses.Low, Low[0]);
-                Draw.Rectangle(this, k + "box", false, a, ses.High, 0, ses.Low, Faded(SessionColour), SessionColour, ZoneOpacity / 2);
+                Draw.Rectangle(this, k + "box", false, a, ses.High, 0, ses.Low,
+                               ShowBoxOutline ? Faded(colour) : Brushes.Transparent, colour, SessionBoxOpacity);
             }
 
             // Asia: the breakout filled, so the MSS is not used; otherwise the first zone runs to the session end
@@ -1904,11 +1909,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Show session lines", Order = 3, GroupName = "6. Display")]
         public bool ShowSessions { get; set; }
 
-        [Display(Name = "Show Asia session box", Description = "Box around the whole Asia session, from its high to its low. Colour: Session lines.", Order = 4, GroupName = "6. Display")]
+        [Display(Name = "Show Asia session box", Description = "Box around the whole Asia session, from its high to its low. Colour: Asia session.", Order = 4, GroupName = "6. Display")]
         public bool ShowAsiaBox { get; set; }
 
-        [Display(Name = "Show New York session box", Description = "Box around the whole New York session, from its high to its low. Colour: Session lines.", Order = 4, GroupName = "6. Display")]
+        [Display(Name = "Show New York session box", Description = "Box around the whole New York session, from its high to its low. Colour: New York session.", Order = 4, GroupName = "6. Display")]
         public bool ShowNewYorkBox { get; set; }
+
+        [Display(Name = "Outline around the session boxes", Order = 4, GroupName = "6. Display")]
+        public bool ShowBoxOutline { get; set; }
 
         [Display(Name = "Show opening range", Order = 5, GroupName = "6. Display")]
         public bool ShowOpeningRange { get; set; }
@@ -1954,6 +1962,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int ZoneOpacity { get; set; }
 
         [Range(0, 100)]
+        [Display(Name = "Session box opacity (%)", Order = 15, GroupName = "6. Display")]
+        public int SessionBoxOpacity { get; set; }
+
+        [Range(0, 100)]
         [Display(Name = "Label box opacity (%)", Order = 16, GroupName = "6. Display")]
         public int BoxOpacity { get; set; }
 
@@ -1966,7 +1978,18 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int StatusTextSize { get; set; }
 
         [XmlIgnore]
-        [Display(Name = "Session lines", Order = 1, GroupName = "7. Colours")]
+        [Display(Name = "Asia session", Description = "Box and start / end lines.", Order = 1, GroupName = "7. Colours")]
+        public Brush AsiaColour { get; set; }
+
+        [Browsable(false)]
+        public string AsiaColourText
+        {
+            get { return Serialize.BrushToString(AsiaColour); }
+            set { AsiaColour = Serialize.StringToBrush(value); }
+        }
+
+        [XmlIgnore]
+        [Display(Name = "New York session", Description = "Box and start / end lines.", Order = 2, GroupName = "7. Colours")]
         public Brush SessionColour { get; set; }
 
         [Browsable(false)]
