@@ -216,6 +216,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 NewYorkStart = 830;
                 NewYorkEnd = 1100;
                 FlattenAtSessionEnd = true;
+                TradeMonday = false;
 
                 AsiaRangeMinutes = 30;
                 AsiaOrderMinutes = 30;
@@ -446,7 +447,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                     ses.Done = true;
                     ses.DoneText = "session start missing in the data";
                 }
-                Note(ses.Name + " session started");
+                // by the New York day the session starts on: Monday 08:30 and Monday 20:00
+                bool monday = !TradeMonday && ses.StartTime.DayOfWeek == DayOfWeek.Monday;
+                if (monday)
+                {
+                    ses.Done = true;
+                    ses.DoneText = "no trades on Monday";
+                }
+                Note(ses.Name + " session started" + (monday ? ", no trades on Monday" : ""));
             }
             return true;
         }
@@ -1364,6 +1372,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Close the trade at session end", Description = "Off: the trade runs on to its stop or target.", Order = 7, GroupName = "1. Sessions (New York time)")]
         public bool FlattenAtSessionEnd { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Trade on Monday", Description = "Off: no trade in a session that starts on a Monday, New York time. Sunday evening's Asia session is still traded.", Order = 8, GroupName = "1. Sessions (New York time)")]
+        public bool TradeMonday { get; set; }
 
         // ---------- Asia ----------
         [NinjaScriptProperty]
