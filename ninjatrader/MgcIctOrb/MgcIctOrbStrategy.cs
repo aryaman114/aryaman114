@@ -4,15 +4,15 @@
 //
 //  ASIA 20:00-00:00: opening range 20:00-20:30. After the first 5-minute close outside it, a limit
 //    order at the range high (buy) / low (sell) waits for the pullback. Not filled by 21:15 -> cancelled.
-//  NEW YORK MOMENTUM 08:00 ("Trade the 8am momentum"): if price has moved at least 3 average candles since
-//    18:00 and the last hour went the same way, that is the side. At 08:20 a market order, but only if
-//    price is further that way than at 08:00. Stop 6 average candles away, target 1.25 x that, closed at 11:00.
-//    Average candle: the 5-minute bars 07:00-11:00 of the last 10 mornings.
-//  NEW YORK BREAKOUT 08:00-11:00, off by default ("Trade New York") and only without the momentum:
-//    opening range 08:00-08:30, so the breakout comes with the 08:30 US news. Market order after the
-//    first 5-minute close outside it, up to 10:00. Everything closed at 11:00.
+//  NEW YORK 08:00-11:00 ("Trade New York"): opening range 08:00-08:20. After the first 5-minute close outside
+//    it, up to 08:45, a limit order at the range high (buy) / low (sell) waits for the pullback. Not filled
+//    in 20 minutes -> cancelled. Everything closed at 11:00. A range under 0.20% of the price -> no trade.
 //  Both breakouts: stop at the other side of the range, target the same distance as the range, 1 lot.
-//    A range under 0.40% of the price -> no trade.
+//    Asia: a range under 0.40% of the price -> no trade.
+//  NEW YORK MOMENTUM 08:00, off by default ("Trade the 8am momentum"), replaces the New York breakout: if price
+//    has moved at least 3 average candles since 18:00 and the last hour went the same way, that is the side. At
+//    08:20 a market order, but only if price is further that way than at 08:00. Stop 6 average candles away,
+//    target 1.25 x that, closed at 11:00. Average candle: the 5-minute bars 07:00-11:00 of the last 10 mornings.
 //  Volume is not used. Optional: "Min volume (x average)" in 2. Asia, for example 1.2.
 //  Asia maximum range: more than 4 x its average of the last 20 evenings -> no trade.
 //  Daily loss limit $350, all lots together: the stop is moved closer if it risks more than is left of it,
@@ -111,6 +111,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool OrbOver;              // the breakout order was sent or skipped
             // breakout rules of this session
             public int RangeMinutes, OrderEnd;            // minutes from the session start
+            public int OrderMinutes;                      // the order is cancelled this long after it was sent, 0 = at OrderEnd
+            public int OrderMinute;                       // when it was sent
             public bool Market;                           // enter at the close outside the range, not on the pullback
             public double MaxRange, Target1, Target2;
             public double StopPoints;                     // 0 = the middle of the opening range
@@ -240,7 +242,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TradeAsia = true;
                 AsiaStart = 2000;
                 AsiaEnd = 2400;
-                TradeNewYork = false;
+                TradeNewYork = true;
                 NewYorkStart = 800;
                 NewYorkEnd = 1100;
                 FlattenAtSessionEnd = true;
@@ -282,7 +284,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BreakerNeedsSweep = true;
                 MaxBreakerCandles = 5;
 
-                NewYorkMomentum = true;
+                NewYorkMomentum = false;
                 MomentumTime = 800;
                 MomentumEnd = 1100;
                 MomentumMinMove = 3;
@@ -293,9 +295,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MomentumDays = 10;
                 MomentumLots = 1;
 
-                NewYorkRangeMinutes = 30;
-                NewYorkOrderEnd = 1000;
-                NewYorkMarketEntry = true;
+                NewYorkRangeMinutes = 20;
+                NewYorkMinRangePercent = 0.2;
+                NewYorkOrderEnd = 845;
+                NewYorkOrderMinutes = 20;
+                NewYorkMarketEntry = false;
                 NewYorkMaxRangePoints = 0;
                 NewYorkMaxAsiaRange = 0;
                 NewYorkLotsPerTarget = 1;
@@ -518,6 +522,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ses.StartBar = CurrentBar;
                 ses.RangeMinutes = asia ? AsiaRangeMinutes : momentum ? 0 : NewYorkRangeMinutes;
                 ses.OrderEnd = asia ? AsiaRangeMinutes + AsiaOrderMinutes : (Hm(NewYorkOrderEnd) - Hm(NewYorkStart) + 1440) % 1440;
+                ses.OrderMinutes = asia ? 0 : NewYorkOrderMinutes;
                 ses.MaxRange = asia ? AsiaMaxRangePoints : NewYorkMaxRangePoints;
                 ses.Market = !asia && NewYorkMarketEntry;
                 ses.StopPoints = asia && !OrbSizeToRange ? AsiaOrbStopPoints : 0;
@@ -642,8 +647,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (x.MaxRange > 0 && x.OrHigh - x.OrLow > x.MaxRange + 1e-9)
                 return "range " + Px(x.OrHigh - x.OrLow) + " points is over " + Px(x.MaxRange);
-            if (x.OrHigh - x.OrLow < Close[0] * OrbMinRangePercent / 100 - 1e-9)
-                return "range " + Px(x.OrHigh - x.OrLow) + " points is too small, needs " + Px(Close[0] * OrbMinRangePercent / 100);
+            double percent = x.Asia ? OrbMinRangePercent : NewYorkMinRangePercent;
+            if (x.OrHigh - x.OrLow < Close[0] * percent / 100 - 1e-9)
+                return "range " + Px(x.OrHigh - x.OrLow) + " points is too small, needs " + Px(Close[0] * percent / 100);
             // too few evenings on the chart: no average to compare with
             if (x.Asia && AsiaMaxRangeTimes > 0 && pastRanges.Count > 0 && pastRanges.Count >= Math.Min(MinVolumeDays, AsiaVolumeDays))
             {
@@ -922,7 +928,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                             Note(ses.Name + ": " + ses.Problem + ", no trade");
                         }
                         else
+                        {
+                            ses.OrderMinute = minute;
                             PlaceBreakout(dir);
+                        }
                     }
                     return;
                 }
@@ -1146,10 +1155,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void ManageOrder(int minute)
         {
             // also when only some of the lots are filled: the rest is not filled later
-            if (trade.Orb && minute >= trade.Session.OrderEnd)
+            if (trade.Orb && minute >= (ses.OrderMinutes > 0 ? ses.OrderMinute + ses.OrderMinutes : ses.OrderEnd))
             {
                 if (trade.State == TradeState.Working)
-                    ses.NoEntry = SideName(trade.Dir) + " order" + At(trade.Entry) + " was not filled by " + OrderEndTime();
+                    ses.NoEntry = SideName(trade.Dir) + " order" + At(trade.Entry) + " was not filled "
+                                + (ses.OrderMinutes > 0 ? "in " + ses.OrderMinutes + " minutes" : "by " + OrderEndTime());
                 CancelEntry("breakout not filled in time");
             }
             else if (!trade.Orb && trade.State == TradeState.Working && ses.Setup != trade.Setup)
@@ -1300,7 +1310,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (ShowNewYorkBox)
                 DrawNewYorkBox(start);
-            if (ShowNewYorkRange && !(TradeNewYork && !NewYorkMomentum))     // the New York breakout draws its own
+            if (ShowNewYorkRange)
                 DrawNewYorkRange(start);
             if (inSession)
                 DrawSession(lastBar);
@@ -1331,12 +1341,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             SessionBox("mgc_" + first.ToString("yyyyMMdd") + "_nybox", boxBar, boxHigh, boxLow, SessionColour);
         }
 
-        /// <summary>New York opening range, 08:00-08:20: a mark on the chart, the 8am trade does not use it.</summary>
+        /// <summary>New York opening range, 08:00-08:20. The breakout trades it, for the 8am trade it is only a mark.</summary>
         private void DrawNewYorkRange(DateTime start)
         {
             int elapsed, length;
-            if (!InWindow(start, NewYorkStart, NewYorkOrderEnd, out elapsed, out length))
+            if (!InWindow(start, NewYorkStart, NewYorkBoxEnd, out elapsed, out length))
                 return;
+            int minutes = TradeNewYork && !NewYorkMomentum ? NewYorkRangeMinutes : NewYorkMarkMinutes;
             DateTime first = start.AddMinutes(-elapsed);
             if (first != nyRangeStart)
             {
@@ -1348,7 +1359,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 nyRangeLow = Low[0];
             }
             string k = "mgc_" + first.ToString("yyyyMMdd") + "_nyor";
-            if (elapsed < NewYorkMarkMinutes)
+            if (elapsed < minutes)
             {
                 nyRangeHigh = Math.Max(nyRangeHigh, High[0]);
                 nyRangeLow = Math.Min(nyRangeLow, Low[0]);
@@ -1358,7 +1369,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             Segment(k + "h", lead, nyRangeHigh, 0, nyRangeHigh, RangeColour, DashStyleHelper.Solid);
             Segment(k + "l", lead, nyRangeLow, 0, nyRangeLow, RangeColour, DashStyleHelper.Solid);
             DrawLabel(k + "hT", "NY OR high" + At(nyRangeHigh), lead, nyRangeHigh, 1);
-            DrawLabel(k + "rT", "NY OR " + first.ToString("H:mm") + "-" + first.AddMinutes(NewYorkMarkMinutes).ToString("H:mm")
+            DrawLabel(k + "rT", "NY OR " + first.ToString("H:mm") + "-" + first.AddMinutes(minutes).ToString("H:mm")
                       + (ShowPrices ? ", " + Px(nyRangeHigh - nyRangeLow) + " points" : ""), lead, nyRangeHigh, 2);
             DrawLabel(k + "lT", "NY OR low" + At(nyRangeLow), lead, nyRangeLow, -1);
         }
@@ -1422,7 +1433,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
 
             // opening range: box while it forms, its high / low carried on while the breakout order can work
-            if (ShowOpeningRange && ses.OrHigh > ses.OrLow)
+            if (ShowOpeningRange && ses.Asia && ses.OrHigh > ses.OrLow)
             {
                 if (CurrentBar < ses.StartBar + ses.RangeMinutes / BarMin)
                     Draw.Rectangle(this, k + "or", false, a, ses.OrHigh, 0, ses.OrLow, Brushes.Transparent, RangeColour, ZoneOpacity);
@@ -1722,7 +1733,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int AsiaEnd { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Trade New York", Order = 4, GroupName = "1. Sessions (New York time)")]
+        [Display(Name = "Trade New York", Description = "The breakout of 3. New York. Not used when the 8am momentum is on.", Order = 4, GroupName = "1. Sessions (New York time)")]
         public bool TradeNewYork { get; set; }
 
         [NinjaScriptProperty]
@@ -1778,7 +1789,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(0, 10)]
-        [Display(Name = "Min opening range (% of price)", Description = "Smaller range: no breakout trade. 0.4 = 16 points at 4000. 0 = off.", Order = 4, GroupName = "1b. Breakout, both sessions")]
+        [Display(Name = "Asia: min opening range (% of price)", Description = "Smaller range: no breakout trade. 0.4 = 16 points at 4000. 0 = off. New York has its own in 3. New York.", Order = 4, GroupName = "1b. Breakout, both sessions")]
         public double OrbMinRangePercent { get; set; }
 
         // ---------- Asia ----------
@@ -1926,13 +1937,23 @@ namespace NinjaTrader.NinjaScript.Strategies
         // ---------- New York ----------
         [NinjaScriptProperty]
         [Range(5, 180)]
-        [Display(Name = "Opening range (minutes)", Description = "From the New York start, in steps of 5. 30 = 08:00-08:30.", Order = 1, GroupName = "3. New York")]
+        [Display(Name = "Opening range (minutes)", Description = "From the New York start, in steps of 5. 20 = 08:00-08:20.", Order = 1, GroupName = "3. New York")]
         public int NewYorkRangeMinutes { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2400)]
-        [Display(Name = "No entry after", Description = "HHMM New York. A waiting limit order is cancelled.", Order = 2, GroupName = "3. New York")]
+        [Display(Name = "No entry after", Description = "HHMM New York. Last close outside the range that counts.", Order = 2, GroupName = "3. New York")]
         public int NewYorkOrderEnd { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 180)]
+        [Display(Name = "Cancel the limit order after (minutes)", Description = "From the time the order was sent, in steps of 5. 0 = at \"No entry after\".", Order = 2, GroupName = "3. New York")]
+        public int NewYorkOrderMinutes { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 10)]
+        [Display(Name = "Min opening range (% of price)", Description = "Smaller range: no trade. 0.2 = 8 points at 4000. 0 = off.", Order = 2, GroupName = "3. New York")]
+        public double NewYorkMinRangePercent { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "Enter at the close (market order)", Description = "On: market order after the 5-minute close outside the range. Off: limit order at the range edge, on the pullback.", Order = 2, GroupName = "3. New York")]
@@ -2024,17 +2045,17 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "New York box: end (hhmm, New York time)", Description = "Drawing only. The trade has its own times in 3a.", Order = 4, GroupName = "6. Display")]
         public int NewYorkBoxEnd { get; set; }
 
-        [Display(Name = "Show New York opening range", Description = "Drawing only: the 8am trade does not use it. Starts at the New York start time.", Order = 5, GroupName = "6. Display")]
+        [Display(Name = "Show New York opening range", Description = "The range of the New York breakout. For the 8am momentum it is only a mark.", Order = 5, GroupName = "6. Display")]
         public bool ShowNewYorkRange { get; set; }
 
         [Range(5, 120)]
-        [Display(Name = "New York opening range mark (minutes)", Description = "Drawing only. The New York breakout has its own setting in 3. New York.", Order = 5, GroupName = "6. Display")]
+        [Display(Name = "New York opening range mark (minutes)", Description = "Only with the 8am momentum. The breakout uses its own opening range from 3. New York.", Order = 5, GroupName = "6. Display")]
         public int NewYorkMarkMinutes { get; set; }
 
         [Display(Name = "Outline around the session boxes", Order = 4, GroupName = "6. Display")]
         public bool ShowBoxOutline { get; set; }
 
-        [Display(Name = "Show opening range", Order = 5, GroupName = "6. Display")]
+        [Display(Name = "Show Asia opening range", Order = 5, GroupName = "6. Display")]
         public bool ShowOpeningRange { get; set; }
 
         [Display(Name = "Show MSS", Order = 6, GroupName = "6. Display")]
