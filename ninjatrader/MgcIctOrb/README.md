@@ -2,7 +2,7 @@
 
 Trades buys and sells on a **5-minute MGC** chart. **At most two trades a day: one in Asia, one in New York.** All times are New York time; the strategy converts bar times itself, so your PC time zone does not matter.
 
-**No trades on Monday:** the Monday New York session (08:30) and the Monday evening Asia session (20:00) are skipped, by New York date. The Asia session on **Sunday evening** is still traded. To trade Mondays, turn on *Trade on Monday* in **1. Sessions**.
+**No trades on Sunday evening or Monday** (New York date): the Sunday Asia session (20:00), the Monday New York session (08:30) and the Monday Asia session (20:00) are skipped. That leaves New York on Tuesday to Friday and Asia on Tuesday to Thursday evening. To trade them, turn on *Trade on Sunday evening* or *Trade on Monday* in **1. Sessions**.
 
 **Bias:** the latest **1-hour swing high and low** are the range (a swing is higher / lower than the 2 candles on each side). Above 50% is **premium: sell**. Below 50% is **discount: buy**. If price trades past the swing, the range stretches to the new high / low.
 
@@ -127,7 +127,7 @@ All the numbers above are settings, in **1. Sessions**, **2. Asia**, **3. New Yo
 
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API. A bar-by-bar test engine ran it on **made-up 5-minute data** (24 runs of 8 weeks, including setting variants, 384 trades: 181 buys and 203 sells, with both in every setup). A separate check on the raw candles found no broken rule for: one trade per session and two a day, no trades on Monday, order and fill times, range limits, breakout side against the bias, a close outside the range before the order, the limit price, stops, targets, breakeven, and at most one MSS change. Rejected orders and a wrong chart timeframe were tested too. Zone choice was checked by eye on charts.
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API. A bar-by-bar test engine ran it on **made-up 5-minute data** (24 runs of 8 weeks, including setting variants, 323 trades: 146 buys and 177 sells, with both in every setup). A separate check on the raw candles found no broken rule for: one trade per session and two a day, no trades on Sunday evening or Monday, order and fill times, range limits, breakout side against the bias, a close outside the range before the order, the limit price, stops, targets, breakeven, and at most one MSS change. Rejected orders and a wrong chart timeframe were tested too. Zone choice was checked by eye on charts.
 
 Made-up prices say nothing about whether it makes money. Test it in the **Strategy Analyzer** on real MGC data, then on **Sim101**, before trading live. On 5-minute bars the Strategy Analyzer has to guess whether the stop or target came first inside a candle, so use Market Replay for the closest result.
 

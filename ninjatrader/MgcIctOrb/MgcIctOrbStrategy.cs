@@ -216,6 +216,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 NewYorkStart = 830;
                 NewYorkEnd = 1100;
                 FlattenAtSessionEnd = true;
+                TradeSunday = false;
                 TradeMonday = false;
 
                 AsiaRangeMinutes = 30;
@@ -447,14 +448,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                     ses.Done = true;
                     ses.DoneText = "session start missing in the data";
                 }
-                // by the New York day the session starts on: Monday 08:30 and Monday 20:00
-                bool monday = !TradeMonday && ses.StartTime.DayOfWeek == DayOfWeek.Monday;
-                if (monday)
+                // by the New York day the session starts on: Sunday 20:00, Monday 08:30 and Monday 20:00
+                DayOfWeek day = ses.StartTime.DayOfWeek;
+                bool dayOff = (!TradeSunday && day == DayOfWeek.Sunday) || (!TradeMonday && day == DayOfWeek.Monday);
+                if (dayOff)
                 {
                     ses.Done = true;
-                    ses.DoneText = "no trades on Monday";
+                    ses.DoneText = "no trades on " + day;
                 }
-                Note(ses.Name + " session started" + (monday ? ", no trades on Monday" : ""));
+                Note(ses.Name + " session started" + (dayOff ? ", no trades on " + day : ""));
             }
             return true;
         }
@@ -1374,7 +1376,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool FlattenAtSessionEnd { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Trade on Monday", Description = "Off: no trade in a session that starts on a Monday, New York time. Sunday evening's Asia session is still traded.", Order = 8, GroupName = "1. Sessions (New York time)")]
+        [Display(Name = "Trade on Sunday evening", Description = "Off: no trade in the Asia session that starts on Sunday, New York time.", Order = 8, GroupName = "1. Sessions (New York time)")]
+        public bool TradeSunday { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Trade on Monday", Description = "Off: no trade in a session that starts on a Monday, New York time.", Order = 9, GroupName = "1. Sessions (New York time)")]
         public bool TradeMonday { get; set; }
 
         // ---------- Asia ----------
