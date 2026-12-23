@@ -31,15 +31,15 @@ One order a session: if it is not filled or stops out, there is no second one on
 | **Side** | buy if gold is up since 18:00, sell if it is down |
 | **Entry** | **market order at 08:20**, only if price is further in that direction than at 08:00. Otherwise no trade that day |
 | **SL** | **6 average candles** from the entry |
-| **Target** | none |
+| **Target** | **1.25 x the normal SL distance** (7.5 average candles) |
 | **Closed at** | 11:00 |
 | **Lots** | 1 |
 
-*Average candle* is the average height of the 5-minute candles from 07:00 to 11:00 on the last 10 mornings, so the SL grows and shrinks with the market. If it is 6 points, gold must have moved 18 points and the SL is 36 points ($360).
+*Average candle* is the average height of the 5-minute candles from 07:00 to 11:00 on the last 10 mornings, so the SL grows and shrinks with the market. If it is 6 points, gold must have moved 18 points and the SL is 36 points ($360) and the target 45 points.
 
-**Example** (made-up prices): gold is up since 18:00 and the last hour rose, 4000 at 08:00. At 08:20 it is 4004: buy at 4004, SL 3968. If it is 3999 at 08:20, no trade.
+**Example** (made-up prices): gold is up since 18:00 and the last hour rose, 4000 at 08:00. At 08:20 it is 4004: buy at 4004, SL 3968, target 4049. If it is 3999 at 08:20, no trade.
 
-Turn it off with *Trade the 8am momentum* in **3a. New York 8am momentum**. *Wait before entry (minutes)* 0 enters at 08:00 again. While it is on, the New York breakout does not trade.
+Turn it off with *Trade the 8am momentum* in **3a. New York 8am momentum**. *Wait before entry (minutes)* 0 enters at 08:00 again, *Target (x stop)* 0 removes the target. While it is on, the New York breakout does not trade.
 
 ## Both entries
 
@@ -78,26 +78,31 @@ There is no weekly loss limit.
 | | Asia breakout | 8am momentum | Both |
 |---|---|---|---|
 | **Trades** | 54 | 110 | 164 |
-| **Won** | 76% | 59% | 65% |
-| **Losing trades** | 13 | 45 | 58 |
-| **Net** | +$8,781 | +$5,450 | **+$14,231** |
-| – 2023 | +$29 | +$893 | +$922 |
-| – 2024 | -$49 | +$817 | +$768 |
-| – 2025 | +$1,792 | +$1,080 | +$2,871 |
-| – 2026 (to November) | +$7,009 | +$2,661 | +$9,670 |
-| **Average a month** | $187 | $116 | $303 |
-| **Largest drawdown** | $469 | $626 | $791 |
-| **Losing months (of 47)** | 5 | 17 | 15 |
-| **Worst month** | -$211 | -$523 | -$233 |
+| **Won** | 74% | 59% | 64% |
+| **Losing trades** | 14 | 45 | 59 |
+| **Net** | +$7,796 | +$6,148 | **+$13,944** |
+| – 2023 | +$29 | +$842 | +$871 |
+| – 2024 | -$49 | +$1,033 | +$984 |
+| – 2025 | +$1,792 | +$1,146 | +$2,937 |
+| – 2026 (to November) | +$6,024 | +$3,128 | +$9,151 |
+| **Average a month** | $166 | $131 | $297 |
+| **Profit factor** | 4.50 | 2.16 | 2.86 |
+| **Largest drawdown** | $685 | $848 | $573 |
+| **Losing months (of 47)** | 5 | 15 | 14 |
+| **Worst day** | -$354 | -$357 | -$358 |
 
-**These are the results without the daily loss limit.** With the default $350 limit: 164 trades, 63% won, 61 losing ones, **+$13,005** (Asia +$7,796, 8am +$5,209), about $277 a month, largest drawdown $791, worst day -$358 instead of -$476. It moved the SL closer on 39 trades and changed the result of 7, all in 2026: 4 losses became smaller and 3 winners became losers.
+**What the daily loss limit and the 8am target change:**
 
-| Daily limit, 1 lot | Net | Losing trades | Worst day |
-|---|---|---|---|
-| none or $500 | +$14,231 | 58 | -$476 |
-| **$350 (default)** | **+$13,005** | 61 | -$358 |
-| $250 | +$12,204 | 64 | -$260 |
-| $150 | +$11,179 | 70 | -$162 |
+| | Net | Won | Losing trades | Largest drawdown | Worst day |
+|---|---|---|---|---|---|
+| **Both on (default)** | **+$13,944** | 64% | 59 | $573 | -$358 |
+| No daily loss limit | +$15,170 | 66% | 56 | $704 | -$476 |
+| No 8am target | +$13,005 | 63% | 61 | $791 | -$358 |
+| Neither | +$14,231 | 65% | 58 | $791 | -$476 |
+
+**The 8am target rests on few trades.** Only 20 trades reached it: 11 earned more than they would have without it, 9 earned less, and most of the gain comes from two of them. It also earned more at the other waiting times tested (8:05 to 8:35), but expect a small gain at best.
+
+*The numbers from here on are without the daily loss limit and without the 8am target.*
 
 **Why the 8am entry waits until 8:20:** entering at 8:00 instead gave 255 trades, 114 losing ones, +$6,025 and a drawdown of $2,357. Waiting removes more losers than winners and costs a little profit. Waiting until 8:10, 8:15, 8:25 or 8:30 also made money in every year, but less than 8:20 ($3,700 to $4,500, drawdown about $1,000 to $1,150), so expect something nearer to that. 8:40 did not work.
 
@@ -177,7 +182,7 @@ If an older version is already on a chart, remove it and add it again so it pick
 | **1. Sessions** | session times, *Trade Asia*, *Trade New York*, *Trade on Sunday evening*, *Trade on Monday*, *Stop for the day after a winning trade*, *Daily loss limit* |
 | **1b. Breakout, both sessions** | *Size stop and target to the range*, target size, lots, minimum range |
 | **2. Asia** | range length, how long the order waits, maximum range, *Min volume (x average)*, *Skip breakouts on the first candle*, *Use the MSS entry* and its settings |
-| **3a. New York 8am momentum** | on/off, signal and closing time, minimum move, last minutes that must agree, wait before entry, stop, lots |
+| **3a. New York 8am momentum** | on/off, signal and closing time, minimum move, last minutes that must agree, wait before entry, stop, target, lots |
 | **3. New York** | (breakout) range length, last entry time, *Enter at the close (market order)*, maximum range, Asia range filter |
 | **4. / 5.** | swings, FVG, breaker and unicorn for the optional MSS entry |
 

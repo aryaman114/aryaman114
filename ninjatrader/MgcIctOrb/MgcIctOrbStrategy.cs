@@ -6,7 +6,7 @@
 //    order at the range high (buy) / low (sell) waits for the pullback. Not filled by 21:45 -> cancelled.
 //  NEW YORK MOMENTUM 08:00 ("Trade the 8am momentum"): if price has moved at least 3 average candles since
 //    18:00 and the last hour went the same way, that is the side. At 08:20 a market order, but only if
-//    price is further that way than at 08:00. Stop 6 average candles away, no target, closed at 11:00.
+//    price is further that way than at 08:00. Stop 6 average candles away, target 1.25 x that, closed at 11:00.
 //    Average candle: the 5-minute bars 07:00-11:00 of the last 10 mornings.
 //  NEW YORK BREAKOUT 08:00-11:00, off by default ("Trade New York") and only without the momentum:
 //    opening range 08:00-08:30, so the breakout comes with the 08:30 US news. Market order after the
@@ -62,7 +62,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private const string LongSignal  = "MGC Long";
         private const string ShortSignal = "MGC Short";
-        private const string MomentumLong  = "MGC AM Long";       // own names: no target is set for these
+        private const string MomentumLong  = "MGC AM Long";       // own names: the target can be off for these
         private const string MomentumShort = "MGC AM Short";
         private const string FlatSignal  = "MGC Flat";
         private const int BarMin = 5;
@@ -144,7 +144,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             public int Dir, OrderBar;
             public bool Orb;                  // breakout trade (no zone)
-            public bool Momentum;             // 8am trade (no zone, no target)
+            public bool Momentum;             // 8am trade (no zone)
             public TradeState State;
             public double Entry, Stop;
             public bool BreakEven;            // the stop has been moved to the entry
@@ -268,6 +268,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MomentumConfirmMinutes = 60;
                 MomentumWaitMinutes = 20;
                 MomentumStop = 6;
+                MomentumTarget = 1.25;
                 MomentumDays = 10;
                 MomentumLots = 1;
 
@@ -995,13 +996,18 @@ namespace NinjaTrader.NinjaScript.Strategies
             Trade t = NewTrade(dir);
             t.Momentum = true;
             t.Entry = Close[0];
-            t.Stop = Instrument.MasterInstrument.RoundToTickSize(Close[0] - dir * MomentumStop * pastCandles.Average());
-            AddLeg(t, MomentumLots, double.NaN);
+            double stop = MomentumStop * pastCandles.Average();
+            t.Stop = Instrument.MasterInstrument.RoundToTickSize(Close[0] - dir * stop);
+            // from the normal stop, also if the daily loss limit moves the stop closer
+            AddLeg(t, MomentumLots, MomentumTarget > 0 ? Close[0] + dir * stop * MomentumTarget : double.NaN);
             CapStop(t);
             Leg leg = t.Legs[0];
-            Note(string.Format("{0}: {1} market {2} x{3}, stop {4}, out at {5:00}:{6:00}", ses.Name, SideName(dir), Px(t.Entry),
-                               leg.Quantity, Px(t.Stop), MomentumEnd / 100, MomentumEnd % 100));
+            Note(string.Format("{0}: {1} market {2} x{3}, stop {4}, {5}out at {6:00}:{7:00}", ses.Name, SideName(dir), Px(t.Entry),
+                               leg.Quantity, Px(t.Stop), MomentumTarget > 0 ? "target " + Px(leg.Target) + ", " : "",
+                               MomentumEnd / 100, MomentumEnd % 100));
             SetStopLoss(leg.Signal, CalculationMode.Price, t.Stop, false);
+            if (MomentumTarget > 0)
+                SetProfitTarget(leg.Signal, CalculationMode.Ticks, Ticks((leg.Target - t.Entry) * dir));     // from the real fill
             if (dir > 0) EnterLong(leg.Quantity, leg.Signal);
             else EnterShort(leg.Quantity, leg.Signal);
         }
@@ -1135,7 +1141,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 t.Session.Done = true;
                 t.Session.DoneText = "trade taken";
                 if (t.Momentum)
+                {
+                    foreach (Leg x in t.Legs)
+                        x.Target += averageFillPrice - t.Entry;      // stays "no number" without a target
                     t.Entry = averageFillPrice;
+                }
                 if (t.Orb)
                 {
                     // the breakout's targets, and a stop in points, are measured from the real fill
@@ -1334,7 +1344,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (leg.ExitKind != 0 && leg.ExitBar < 0)
                     leg.ExitBar = CurrentBar;
                 if (double.IsNaN(leg.Target))
-                    continue;                   // momentum: no target
+                    continue;                   // momentum with its target switched off
                 int end = leg.ExitBar < 0 ? CurrentBar : leg.ExitBar;       // a target's line stops where that lot got out
                 string tp = "TP" + (t.Legs.Count > 1 ? " " + (i + 1) : "") + At(leg.Target) + (leg.ExitKind == 1 ? "  hit" : "");
                 Segment(t.Tag + "tp" + i, a, leg.Target, Ago(end), leg.Target, TargetColour, DashStyleHelper.Solid);
@@ -1690,13 +1700,18 @@ namespace NinjaTrader.NinjaScript.Strategies
         public double MomentumStop { get; set; }
 
         [NinjaScriptProperty]
+        [Range(0, 100)]
+        [Display(Name = "Target (x stop)", Description = "Times the normal stop distance, also when the daily loss limit moves the stop closer. 0 = no target, the trade runs to the closing time.", Order = 8, GroupName = "3a. New York 8am momentum")]
+        public double MomentumTarget { get; set; }
+
+        [NinjaScriptProperty]
         [Range(1, 100)]
-        [Display(Name = "Average candle (mornings)", Order = 8, GroupName = "3a. New York 8am momentum")]
+        [Display(Name = "Average candle (mornings)", Order = 9, GroupName = "3a. New York 8am momentum")]
         public int MomentumDays { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Lots", Order = 9, GroupName = "3a. New York 8am momentum")]
+        [Display(Name = "Lots", Order = 10, GroupName = "3a. New York 8am momentum")]
         public int MomentumLots { get; set; }
 
         // ---------- New York ----------
