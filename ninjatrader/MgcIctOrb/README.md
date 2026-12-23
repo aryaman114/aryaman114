@@ -162,9 +162,9 @@ What 2024 to 2026 give with one thing changed:
 | **8am momentum** | ![8am buy](newyork-momentum-buy.png) | ![8am sell](newyork-momentum-sell.png) |
 | **New York breakout (off by default)** | ![New York buy](newyork-breakout-buy.png) | ![New York sell](newyork-breakout-sell.png) |
 
-*Real 2026 prices (19 July, 24 June, 5 August, 30 October, 10 June and 12 November), drawn from the strategy's own drawing calls in the test engine. They are not NinjaTrader screenshots, and all six are winning trades picked to show the rules.*
+*Real 2026 prices (19 July, 24 June, 5 August, 30 October, 10 June and 12 November), drawn from the strategy's own drawing calls in the test engine. They are not NinjaTrader screenshots, and all six are winning trades picked to show the rules. The two New York breakout pictures are older and have no prices on the labels.*
 
-It marks the session start / end, opening range, entry, **SL and TP**, the fill, and a status note at the top left. On a skipped day only the session start / end is drawn, and the status note gives the reason. Everything can be switched off, recoloured or resized in **6. Display** and **7. Colours**.
+It marks the session start / end, a **box around the whole Asia session** (20:00 to midnight, from its high to its low), the opening range as a darker box, entry, **SL and TP with their prices**, the fill, and a status note at the top left. *Show prices on labels* and *Show Asia session box* in **6. Display** switch the prices and the box off. On a day off only the session start / end and the Asia box are drawn, and the status note gives the reason. Everything can be switched off, recoloured or resized in **6. Display** and **7. Colours**.
 
 **Results box (top right):** profit today, this week and this month, the win rate, and how much the bot can still lose today. A day runs from 18:00 to 17:00.
 

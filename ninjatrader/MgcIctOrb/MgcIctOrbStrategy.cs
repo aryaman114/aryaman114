@@ -118,6 +118,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool BreakEven;                        // after target 1
             public int StartBar;
             public double OrHigh = double.MinValue, OrLow = double.MaxValue;
+            public double High = double.MinValue, Low = double.MaxValue;      // whole session so far, for its box
             public bool OrDone;
             public bool Done;                 // trade taken, or an order was rejected
             public string DoneText;
@@ -295,12 +296,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                 PrintEvents = true;
                 ShowDrawings = true;
                 ShowSessions = true;
+                ShowAsiaBox = true;
                 ShowOpeningRange = true;
                 ShowMss = true;
                 ShowZones = true;
                 ShowTrades = true;
                 ShowLabels = true;
-                ShowPrices = false;
+                ShowPrices = true;
                 ShowStatus = true;
                 ShowResults = true;
                 CommissionPerLot = 2.5;
@@ -1262,6 +1264,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DrawLabel(k + "eT", ses.Name + " end", 0, High[0], 4);
             }
 
+            // Asia: a box from the start to the end of the session, as high and low as its candles
+            if (ShowAsiaBox && ses.Asia)
+            {
+                ses.High = Math.Max(ses.High, High[0]);
+                ses.Low = Math.Min(ses.Low, Low[0]);
+                Draw.Rectangle(this, k + "box", false, a, ses.High, 0, ses.Low, Faded(SessionColour), SessionColour, ZoneOpacity / 2);
+            }
+
             // Asia: the breakout filled, so the MSS is not used; otherwise the first zone runs to the session end
             if (ses.Setup != null)
             {
@@ -1852,6 +1862,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [Display(Name = "Show session lines", Order = 3, GroupName = "6. Display")]
         public bool ShowSessions { get; set; }
+
+        [Display(Name = "Show Asia session box", Description = "Box around the whole Asia session, from its high to its low. Colour: Session lines.", Order = 4, GroupName = "6. Display")]
+        public bool ShowAsiaBox { get; set; }
 
         [Display(Name = "Show opening range", Order = 5, GroupName = "6. Display")]
         public bool ShowOpeningRange { get; set; }
