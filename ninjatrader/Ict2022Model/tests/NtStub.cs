@@ -39,7 +39,7 @@ namespace NinjaTrader.NinjaScript.DrawingTools { using System.Windows.Media; usi
 namespace NinjaTrader.NinjaScript.Strategies { using NinjaTrader.Cbi; using NinjaTrader.Data; using NinjaTrader.NinjaScript.Indicators;
  public enum EntryHandling{AllEntries} public enum OrderFillResolution{Standard} public enum StartBehavior{WaitUntilFlat} public enum RealtimeErrorHandling{StopCancelClose} public enum StopTargetHandling{PerEntryExecution}
  public struct Bar{public DateTime Ny;public double O,H,L,C;}
- public class Ser<T>{ public Func<int,T> F; public T this[int i]{get{ if(i<0||i>255) throw new Exception("lookback "+i); return F(i);}} }
+ public class Ser<T>{ public T[] A; public Strategy S; public T this[int i]{get{ if(i<0||i>255) throw new Exception("lookback "+i); return A[S.CurrentBar-i];}} }
  public class Trade{public int Dir,Qty;public double E,S,T,X;public DateTime In,Out,Sent;public string Why;}
  // Managed-order engine: entry limits live one bar unless re-sent; opposite entries are refused while one works.
  public class Strategy{
@@ -64,7 +64,8 @@ namespace NinjaTrader.NinjaScript.Strategies { using NinjaTrader.Cbi; using Ninj
   public void Run(List<Bar> bars,TimeZoneInfo pc,Action<Strategy> cfg){ B=bars;tz=pc;Core.Globals.GeneralOptions.TimeZoneInfo=pc;
    State=State.SetDefaults;OnStateChange(); if(cfg!=null)cfg(this);
    atr=new double[B.Count]; for(int i=0;i<B.Count;i++){double tr=i==0?B[i].H-B[i].L:Math.Max(B[i].H,B[i-1].C)-Math.Min(B[i].L,B[i-1].C);int n=Math.Min(i+1,14);atr[i]=i==0?tr:(atr[i-1]*(n-1)+tr)/n;}
-   Open=new Ser<double>{F=i=>B[CurrentBar-i].O};High=new Ser<double>{F=i=>B[CurrentBar-i].H};Low=new Ser<double>{F=i=>B[CurrentBar-i].L};Close=new Ser<double>{F=i=>B[CurrentBar-i].C};Time=new Ser<DateTime>{F=i=>TimeZoneInfo.ConvertTime(B[CurrentBar-i].Ny,ny,tz)};
+   Open=new Ser<double>{S=this,A=B.Select(b=>b.O).ToArray()};High=new Ser<double>{S=this,A=B.Select(b=>b.H).ToArray()};Low=new Ser<double>{S=this,A=B.Select(b=>b.L).ToArray()};Close=new Ser<double>{S=this,A=B.Select(b=>b.C).ToArray()};
+   Time=new Ser<DateTime>{S=this,A=B.Select(b=>tz.Id==ny.Id||tz.Id=="Eastern Standard Time"?b.Ny:TimeZoneInfo.ConvertTime(b.Ny,ny,tz)).ToArray()};
    State=State.DataLoaded;OnStateChange();
    for(CurrentBar=0;CurrentBar<B.Count;CurrentBar++){ Bar b=B[CurrentBar];
     if(exit!=null&&T!=null) Out(b.O,exit); exit=null;

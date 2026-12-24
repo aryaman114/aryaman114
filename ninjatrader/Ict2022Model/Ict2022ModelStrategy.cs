@@ -128,6 +128,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private SessionRange asia, london, day;
         private DateTime tradingDay = DateTime.MinValue;
         private int daysSeen;
+        private readonly List<double> dayCloses = new List<double>();   // for the trend filter
         private int tradesToday;
 
         private Setup active;               // setup waiting for its fill
@@ -199,6 +200,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 TradeLongs = true;
                 TradeShorts = true;
+                TrendDays = 0;
                 Contracts = 1;
                 MaxRiskPerTrade = 200;
                 MaxTradesPerDay = 2;
@@ -307,6 +309,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 // the first day on the chart can be incomplete, so its high / low is not used
                 if (UsePreviousDay && day.HasData && daysSeen > 2)
                     Publish(day);
+                if (day.HasData)
+                {
+                    dayCloses.Add(Close[1]);
+                    if (dayCloses.Count > 250)
+                        dayCloses.RemoveAt(0);
+                }
                 day.Reset(); asia.Reset(); london.Reset();
                 sell.Swept = false; buy.Swept = false;
                 active = null;
@@ -426,6 +434,17 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
+        /// <summary>Trend filter: yesterday's close above (buy) or below (sell) the average of the last TrendDays closes.</summary>
+        private bool WithTrend(Side s)
+        {
+            if (TrendDays <= 0)
+                return true;
+            if (dayCloses.Count < TrendDays)
+                return false;
+            double average = dayCloses.Skip(dayCloses.Count - TrendDays).Average();
+            return s.Dir * (dayCloses[dayCloses.Count - 1] - average) > 0;
+        }
+
         /// <summary>Steps 2 and 3: displacement candle, FVG and market structure shift on the last three candles.</summary>
         private void FindSetup(Side s)
         {
@@ -444,7 +463,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
 
             Swing w = FindBrokenSwing(s);
-            if (w == null)
+            if (w == null || !WithTrend(s))
                 return;
 
             double ext = Real(s, s.Ext);
@@ -881,6 +900,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Take sells", Order = 4, GroupName = "4. Entry")]
         public bool TradeShorts { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 200)]
+        [Display(Name = "Trend filter (days, 0 = off)", Order = 5, GroupName = "4. Entry")]
+        public int TrendDays { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
