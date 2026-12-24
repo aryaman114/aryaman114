@@ -5,8 +5,9 @@
 //    Bias    : the last completed day (or week) against the one before it.
 //                closed above the old high, or ran the old low and closed back inside -> buy
 //                closed below the old low, or ran the old high and closed back inside -> sell
-//    Sweep   : after midnight New York price runs a liquidity level against the bias:
-//              previous day / previous week / Asia / London low for a buy, high for a sell.
+//    Sweep   : after midnight New York price runs a 1D liquidity level against the bias: the
+//              low (buy) / high (sell) of one of the last 20 days that has not been taken yet.
+//              Option: previous day, previous week, Asia and London levels instead.
 //    MSS     : a candle closes through the last swing before the sweep extreme, and the move
 //              leaves a fair value gap (displacement).
 //    Entry   : limit order in the OTE zone (62-79% retracement of the sweep-to-high/low leg),
@@ -49,6 +50,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         Off             // no bias filter: first valid setup, either direction
     }
 
+    public enum OsokLiquidity
+    {
+        Daily1D,        // untaken highs / lows of the last 20 daily candles
+        DayWeekSessions // previous day, previous week, Asia and London
+    }
+
     public enum OsokOneShot
     {
         PerDay,
@@ -64,6 +71,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private const string FlatSignal  = "OSOK flat";
         private const int SessionStartMin = 18 * 60;   // the CME trading day starts at 18:00 New York
         private const int AsiaStartMin    = 20 * 60;   // Asia range 20:00-00:00
+        private const int DailyLookback  = 20;        // daily candles whose untaken highs / lows count
         private const double OteShallow = 0.62, OteDeep = 0.79;
 
         private enum Step { Idle, Swept, Shifted, Ready, InTrade }
@@ -74,6 +82,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public double Price;
             public bool IsHigh;
             public bool Weekly;
+            public int DayNo;              // trading day it was added on
             public int FromBar;
             public int TakenBar = -1;      // bar that traded through it
         }
@@ -125,7 +134,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private int dailyBias, weeklyBias;
         private double asiaHigh, asiaLow, londonHigh, londonLow;
         private bool asiaDone, londonDone;
-        private int dayStartBar;
+        private int dayStartBar, dayCount;
 
         private bool shotUsed;             // the one trade of this day / week has been taken
         private Side working;              // side whose order or position is live
@@ -172,6 +181,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 OnlyInstrument = "MGC";
                 OneShot = OsokOneShot.PerDay;
                 BiasMode = OsokBias.Daily;
+                Liquidity = OsokLiquidity.Daily1D;
 
                 SwingStrength = 2;
                 MaxSetupBars = 24;
@@ -314,17 +324,22 @@ namespace NinjaTrader.NinjaScript.Strategies
             DateTime w = d.AddDays(-(((int)d.DayOfWeek + 6) % 7));           // Monday of that week
             bool newWeek = w != tradingWeek;
 
-            levels.RemoveAll(l => !l.Weekly || newWeek);
+            bool only1D = Liquidity == OsokLiquidity.Daily1D;
+            dayCount++;
+            if (only1D)
+                levels.RemoveAll(l => l.TakenBar >= 0 || dayCount - l.DayNo > DailyLookback);
+            else
+                levels.RemoveAll(l => !l.Weekly || newWeek);
             if (day != null)
             {
                 dailyBias = NextBias(dailyBias, prevDay, day);
                 if (day.Complete)
-                    AddLevelPair("Prev day", day.High, day.Low, false);
+                    AddLevelPair(only1D ? "1D " + tradingDay.ToString("MM-dd") : "Prev day", day.High, day.Low, false);
             }
             if (newWeek && week != null)
             {
                 weeklyBias = NextBias(weeklyBias, prevWeek, week);
-                if (week.Complete)
+                if (week.Complete && !only1D)
                     AddLevelPair("Prev week", week.High, week.Low, true);
             }
             if (newWeek)
@@ -388,12 +403,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                 l.IsHigh = isHigh;
                 l.Weekly = weekly;
                 l.FromBar = CurrentBar;
+                l.DayNo = dayCount;
                 levels.Add(l);
             }
         }
 
         private void AddSessionLevels(int startMin)
         {
+            if (Liquidity == OsokLiquidity.Daily1D)
+                return;
             bool evening = startMin >= SessionStartMin;
             if (!evening && !asiaDone)
             {
@@ -1039,6 +1057,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Bias from", Order = 3, GroupName = "1. One shot one kill")]
         public OsokBias BiasMode { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Liquidity from", Description = "Levels for the sweep and the target. Daily1D: untaken highs / lows of the last 20 daily candles.", Order = 4, GroupName = "1. One shot one kill")]
+        public OsokLiquidity Liquidity { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10)]

@@ -1,6 +1,6 @@
 # IctOneShotStrategy: ICT One Shot One Kill for MGC (NinjaTrader 8)
 
-One trade a day (or a week) on **Micro Gold (MGC)**, buys and sells, on a **5-minute or 15-minute** chart, with risk limits for a funded account. All times are New York time; the strategy converts bar times itself.
+One trade a day (or a week) on **Micro Gold (MGC)**, buys and sells, with the setup from the **1D** time frame and the entry on a **5-minute or 15-minute** chart, and risk limits for a funded account. All times are New York time; the strategy converts bar times itself.
 
 **It has not been run on real gold prices.** The logic is tested, the profitability is not. Backtest it, then run it on Sim101, before a funded account.
 
@@ -8,12 +8,12 @@ One trade a day (or a week) on **Micro Gold (MGC)**, buys and sells, on a **5-mi
 
 | Step | Buy (sell is the mirror image) |
 |---|---|
-| 1. Bias | The last completed day closed **above** the day before's high, or ran its low and closed back inside. An inside day, or one that ran both sides, keeps the previous bias. |
-| 2. Sweep | After midnight, price trades below the **previous day, previous week, Asia (20:00–00:00) or London low**. |
-| 3. MSS | A candle closes above the last swing high before the sweep low, within 24 candles, and the move leaves a **fair value gap** (displacement). |
-| 4. Entry | Limit order in the **OTE zone** (62–79% retracement of the sweep-to-high leg): at the gap's edge if a gap overlaps the zone, otherwise at 70.5%. If the leg goes higher, the order moves with it. |
+| 1. Bias (1D) | The last completed day closed **above** the day before's high, or ran its low and closed back inside. An inside day, or one that ran both sides, keeps the previous bias. |
+| 2. Sweep (1D) | After midnight, price trades below the **low of one of the last 20 daily candles** that has not been taken yet (yesterday's low is the usual one). |
+| 3. MSS (5/15 min) | A candle closes above the last swing high before the sweep low, within 24 candles, and the move leaves a **fair value gap** (displacement). |
+| 4. Entry (5/15 min) | Limit order in the **OTE zone** (62–79% retracement of the sweep-to-high leg): at the gap's edge if a gap overlaps the zone, otherwise at 70.5%. If the leg goes higher, the order moves with it. |
 | 5. Stop | 10 ticks ($1.00 in price) below the sweep low. |
-| 6. Target | The first untaken high between **2R and 3R**; 3R if the next one is further away; 2R if there is none. |
+| 6. Target (1D) | The first untaken daily high between **2R and 3R**; 3R if the next one is further away; 2R if there is none. |
 | 7. Done | **One shot**: win or lose, no more trades that day. Flat at 15:55. |
 
 Entry orders work only in the **London (02:00–05:00)** and **New York (07:00–10:00)** kill zones, and never from **08:25 to 08:35** (US data). If price reaches the entry outside those times, the setup is dropped, not chased. A setup is also dropped if it is not filled within 24 candles of the MSS, or if all the highs above have been taken. A new low sends it back to step 3.
@@ -21,7 +21,9 @@ Entry orders work only in the **London (02:00–05:00)** and **New York (07:00�
 ![Buy](buy-setup.png)
 ![Sell](sell-setup.png)
 
-*Drawn from the strategy's own drawing calls in the test engine, on made-up prices. Not NinjaTrader screenshots.*
+*The sweeps shown are of an Asia low and a London high (**Liquidity from = DayWeekSessions**); with the default 1D setting the swept level is a daily low or high, and the rest is the same. Drawn from the strategy's own drawing calls in the test engine, on made-up prices. Not NinjaTrader screenshots.*
+
+**1D liquidity makes trades rare.** On the made-up test data it traded about once in 21 trading days. Setting **Liquidity from = DayWeekSessions** (previous day, previous week, Asia 20:00–00:00 and London levels) gave about ten times as many. Real gold will differ; compare both in the Strategy Analyzer.
 
 **Classic weekly version:** the original One Shot One Kill is one trade a *week* on a *weekly* bias. Set **One shot = PerWeek** and **Bias from = Weekly**.
 
@@ -44,7 +46,7 @@ The defaults suit a typical 50K account; change them to your firm's numbers. The
 
 1. Copy `IctOneShotStrategy.cs` to `Documents\NinjaTrader 8\bin\Custom\Strategies\`.
 2. **New → NinjaScript Editor**, open the file, press **F5** to compile.
-3. Open an **MGC** chart (current front month), **5 Minute** or **15 Minute**, with **30 or more days to load**. The bias needs completed days and weeks. Use the default full-session (ETH) trading hours.
+3. Open an **MGC** chart (current front month), **5 Minute** or **15 Minute**, with **40 or more days to load**. The setup needs 20 completed daily candles. Use the default full-session (ETH) trading hours.
 4. Backtest in the **Strategy Analyzer** with your commission set. Slippage is preset to 1 tick.
 5. On the chart: **Strategies → IctOneShotStrategy**, account **Sim101**, enable.
 
