@@ -11,8 +11,8 @@
 //             that formed before the sweep extreme
 //   Zone    : FVGs between the swing and the MSS candle - first & last are marked,
 //             entry at the MIDPOINT of the last one. If a BREAKER block (run of same-type
-//             candles at the broken swing, wick to wick) has its 50% beyond that FVG,
-//             enter there instead. No FVG -> IFVG, entry at its starting point.
+//             candles at the broken swing, wick to wick) has its EDGE (first touch: its
+//             high for a buy, its low for a sell) beyond that FVG, enter there instead. No FVG -> IFVG, entry at its starting point.
 //   Entry   : limit order only inside the entry window (A 10:00-10:30, B 10:00-10:20).
 //             A: if the entry is not reached and price prints a NEW FVG (or IFVG) further
 //             along (optionally within a min / max distance), the order moves to the new
@@ -313,7 +313,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 FvgEntry = MnqIctWwFvgEntry.Midpoint;
                 IfvgEntry = MnqIctWwIfvgEntry.StartingPoint;
                 UseBreaker = true;
-                BreakerEntry = MnqIctWwBreakerEntry.Midpoint;
+                BreakerEntry = MnqIctWwBreakerEntry.Edge;   // first touch: breaker high (buy) / low (sell)
                 BreakerLookback = 5;
                 ZoneSearchBars = 20;
                 IfvgLookback = 20;

@@ -161,17 +161,17 @@ td:first-child{font-weight:600}
         <text x="270" y="182" font-size="14" text-anchor="end" style="fill:var(--entry)">entry 50%</text>
       </svg>
       <figcaption>Default: the last FVG before the MSS, entry at its midpoint.</figcaption></figure>
-    <figure><h3>2. Breaker deeper: breaker 50%</h3>
-      <svg viewBox="0 0 300 250" role="img" aria-label="Breaker block above the FVG; its 50 percent level is beyond the FVG so the entry moves to the breaker midpoint.">
+    <figure><h3>2. Breaker deeper: breaker edge</h3>
+      <svg viewBox="0 0 300 250" role="img" aria-label="Breaker block above the FVG; its low edge is beyond the FVG so the sell entry moves to the breaker low, the first price a pullback touches.">
         <rect x="40" y="50" width="240" height="60" fill="var(--brk)" fill-opacity=".18" stroke="var(--brk)"/>
         <rect x="40" y="140" width="240" height="30" fill="var(--fvg)" fill-opacity=".22" stroke="var(--fvg)"/>
-        <line x1="40" y1="80" x2="280" y2="80" stroke="var(--entry)" stroke-width="2.5" stroke-dasharray="7 4"/>
+        <line x1="40" y1="110" x2="280" y2="110" stroke="var(--entry)" stroke-width="2.5" stroke-dasharray="7 4"/>
         <text x="48" y="42" font-size="14" style="fill:var(--brk)">breaker</text>
-        <text x="270" y="72" font-size="14" text-anchor="end" style="fill:var(--entry)">entry 50%</text>
+        <text x="270" y="130" font-size="14" text-anchor="end" style="fill:var(--entry)">entry: edge</text>
         <text x="272" y="192" font-size="14" text-anchor="end" style="fill:var(--fvg)">FVG (not used)</text>
-        <path d="M60 230 L120 120 L160 200" fill="none" stroke="var(--mute)" stroke-width="2"/>
+        <path d="M60 230 L120 112 L160 200" fill="none" stroke="var(--mute)" stroke-width="2"/>
       </svg>
-      <figcaption>If the breaker's 50% is further into the pullback than the FVG, the order goes there instead.</figcaption></figure>
+      <figcaption>If the breaker's edge (its low for a sell, its high for a buy) is further into the pullback than the FVG, the order goes at that edge instead.</figcaption></figure>
     <figure><h3>3. No FVG: IFVG starting point</h3>
       <svg viewBox="0 0 300 250" role="img" aria-label="An up gap that price closes down through becomes an IFVG; the entry is its lower edge, the side price reaches first.">
         <rect x="40" y="120" width="240" height="45" fill="var(--ifvg)" fill-opacity=".16" stroke="var(--ifvg)"/>

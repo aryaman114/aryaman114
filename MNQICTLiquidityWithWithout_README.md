@@ -52,8 +52,9 @@ A swing broken before the setup's MSS start time does not count.
 1. **FVG** – a 3-candle gap. The *last* FVG (nearest the MSS) is used by default;
    entry at its **midpoint**. The first and last FVGs are both drawn.
 2. **Breaker block** – the run of same-colour candles at the swing the MSS broke,
-   measured wick to wick. If its 50% level is *beyond* the FVG (deeper into the
-   pullback), the entry moves to the breaker instead.
+   measured wick to wick. If its **edge** – the first price a pullback touches: its low
+   for a sell, its high for a buy – is *beyond* the FVG (deeper into the pullback), the
+   entry moves to the breaker edge instead.
 3. **IFVG** – only if there is no FVG: an opposite FVG that price body-closed through.
    Entry at its **starting point** (the edge price reaches first).
 
@@ -149,7 +150,7 @@ new IFVG: on · New FVG min / max distance: 0 / 0
 **3. Trade rules** – Contracts (A): 1 · Target (A): 130 · Max stop (A, FVG/breaker): 130
 · Max stop (A, IFVG): 130 · Stop buffer: 0 ticks · Swing: 2 · Enter from FVG: Last ·
 FVG entry: Midpoint · IFVG entry: Starting point · Use breaker: on · Breaker entry:
-Midpoint · Breaker search: 5 candles · Bars to find a zone after MSS: 20 · IFVG
+**Edge** · Breaker search: 5 candles · Bars to find a zone after MSS: 20 · IFVG
 lookback: 20 · Cancel order if target hit before fill: on · Flatten (A/B): 1159 · Max
 trades per day: 2 · Max trades per setup: 1
 
@@ -220,6 +221,8 @@ Times are entered as HHMM (e.g. 1030 = 10:30).
    **100 pts** (was 130), and **2 contracts with two targets: 90 pts and 250 pts** (was one
    contract, one target of 130).
 9. **Setup B is off by default** (*Enable Setup B* unticked). Tick it to trade Setup B.
+10. **Breaker entry: Edge** by default (was Midpoint). The breaker is used when its edge
+    is beyond the FVG, and the order goes at that edge.
 
 Apart from these changes, the setup rules (ranges, sweeps, MSS, zones and stops) are
 unchanged.

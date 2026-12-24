@@ -35,7 +35,7 @@ All values are the **default settings**. Prices are examples on MNQ, not real tr
 | **Sweep extreme** | The furthest price reached beyond the range. It moves if price keeps going |
 | **MSS** | A 1-minute candle **body close** through the last swing that formed **before** the sweep extreme (sell: below a swing low; buy: above a swing high) |
 | **FVG** | 3-candle gap between the sweep and the MSS. Default entry: **midpoint of the last FVG** |
-| **Breaker** | Same-colour candle run at the swing the MSS broke (wick to wick). Used if its 50% is deeper in the pullback than the FVG |
+| **Breaker** | Same-colour candle run at the swing the MSS broke (wick to wick). Used if its **edge** (first touch: its low for a sell, its high for a buy) is deeper in the pullback than the FVG; entry at that edge |
 | **IFVG** | Used only if there is no FVG: an old opposite gap that price closed through. Entry at its **starting point** (the edge price reaches first) |
 | **Setup side** | Each setup has a BUY side and a SELL side that run separately (A-BUY, A-SELL, …) |
 
@@ -80,7 +80,7 @@ back inside, the MSS closes **above** a swing high, SL at the sweep low, TP entr
 | A5 | After the zone is found but **before the order is sent**, price goes above the sweep high | Starts again: waits for a new MSS from the new high |
 | A6 | **No FVG** between sweep and MSS | Uses an **IFVG**, entry at its starting point (A IFVG max stop 130) |
 | A7 | No FVG and **no IFVG within 20 bars** of the MSS | A-SELL done for the day: *no FVG/IFVG after MSS* |
-| A8 | **Breaker** 50% is higher than the FVG (sell) | Entry moves to the breaker 50% instead of the FVG midpoint |
+| A8 | The whole **breaker** is above the FVG (sell): its low is higher than the FVG top | Entry moves to the **breaker low (edge)** instead of the FVG midpoint |
 | A9 | Sweep high **too far**: sweep 21,150, entry 20,980 (170 pts) | SL **capped** at entry + 130 = **21,110**. TP 20,850 |
 | A10 | Entry **not reached**; price falls and leaves a **new FVG** 20,935–20,945 | Order **moved** to 20,940. SL 21,020 (80 pts), TP **20,810** |
 | A11 | Price reaches the **target before the fill** | Order cancelled, A-SELL done: *target reached before entry* |
@@ -245,6 +245,6 @@ Buy is the mirror image from the range **low** (TP1 = entry + 90, TP2 = entry + 
 | All | Max trades per day / per setup | 2 / 1 |
 | All | Contracts (A, B, C) | 1 / 1 / **2** (1 at target 1 + 1 at target 2) |
 | All | Swing strength / bars to find a zone | 2 / 20 |
-| All | FVG entry / IFVG entry / breaker entry | Midpoint / Starting point / Midpoint |
+| All | FVG entry / IFVG entry / breaker entry | Midpoint / Starting point / **Edge** |
 
 Times are typed as HHMM (1010 = 10:10).
