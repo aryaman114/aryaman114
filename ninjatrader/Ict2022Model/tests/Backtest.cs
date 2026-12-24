@@ -1,6 +1,7 @@
 // Backtest on real 1-minute bars.
 //   input : CSV, one bar per line, New York time, bar CLOSE stamp:  yyyy-MM-dd HH:mm:ss,open,high,low,close
 //   output: a table per setting variant, by year; the trades of the default settings go to the second path
+//   A third argument (0-4) runs one variant only, so they can run in parallel.
 //   costs : $1.50 round-trip commission per contract, 1 tick slippage on stops and timed exits
 //   build : mcs -main:Backtest -r:System.ComponentModel.DataAnnotations.dll -out:bt.exe tests/NtStub.cs tests/Backtest.cs Ict2022ModelStrategy.cs
 using System;
@@ -55,8 +56,10 @@ static class Backtest
             { "target opposing liquidity, flat 15:55", x => { x.TargetMode = Ict2022Target.OpposingLiquidity; x.FlattenTime = 1555; } },
         };
         bool first = true;
+        int only = a.Length > 2 ? int.Parse(a[2]) : -1, index = 0;     // third argument: run one variant only
         foreach (var v in variants)
         {
+            if (only >= 0 && index++ != only) continue;
             var s = new Ict2022ModelStrategy();
             s.Run(bars, ny, x => { var y = (Ict2022ModelStrategy)x; y.PrintEvents = false; v.Value(y); });
             Console.WriteLine("\n== " + v.Key);

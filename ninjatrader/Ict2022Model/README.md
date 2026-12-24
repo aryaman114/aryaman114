@@ -74,15 +74,38 @@ The picture gives no numbers for these, so they are settings. Test them before y
 * Only the two-trade limit and the risk per trade cap the day's loss. There is no separate daily loss limit, and slippage comes on top.
 * Do not run it with another strategy on the same account and instrument: their positions net against each other.
 
+## Backtest on real MNQ data
+
+**With these settings the strategy lost money. Do not trade it live.** MNQ 1-minute bars, 3 January 2021 to 22 December 2026, 1 contract, $1.50 commission a trade, 1 tick slippage on stops and timed exits. Run in the test engine in `tests/`, not in NinjaTrader.
+
+| Year | Trades | Win rate | Net | Profit factor | Max drawdown |
+|---|---|---|---|---|---|
+| 2021 | 22 | 32% | -$355 | 0.51 | $362 |
+| 2022 | 21 | 29% | -$133 | 0.86 | $316 |
+| 2023 | 19 | 37% | +$217 | 1.39 | $126 |
+| 2024 | 24 | 38% | +$110 | 1.13 | $450 |
+| 2025 | 24 | 46% | +$345 | 1.35 | $356 |
+| 2026 | 17 | 18% | -$847 | 0.35 | $1,045 |
+| **All** | **127** | **34%** | **-$663** | **0.88** | **$1,159** |
+
+| Version | Trades | Net | Profit factor |
+|---|---|---|---|
+| HTF PDA off | 322 | -$2,591 | 0.80 |
+| Flat 15:55 | 127 | -$232 | 0.96 |
+| HTF PDA off, flat 15:55 | 322 | -$2,520 | 0.82 |
+| Next liquidity level as target, flat 15:55 | 124 | -$626 | 0.90 |
+
+Before costs the default settings lost $424, so costs are not the main reason. Buys made $717 (53 trades) and sells lost $1,380 (74 trades). That split was seen after the fact on few trades, so it is an idea to test, not a result. The data is not adjusted at contract rolls, which can distort levels on about four days a year.
+
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled in NinjaTrader yet** and has **not been tested on real market data**. It compiles as C# 5 against a stand-in for the NinjaTrader API. A bar-by-bar test engine ran:
+NinjaTrader only runs on Windows, so this file has **not been compiled in NinjaTrader yet**. It compiles as C# 5 against a stand-in for the NinjaTrader API. A bar-by-bar test engine ran:
 
 * scripted days: a sell and its mirrored buy, too early, too late, and no retrace;
 * 84 runs of 6 weeks of random prices over 7 setting variants: every order inside the window, risk and reward / risk within the settings, max trades a day, flat on time, and every sweep inside a 60-minute FVG when that filter is on;
 * the same prices upside down, where buys must match sells exactly;
 * a PC set to Indian time, which gave the same trades as New York time.
 
-On driftless random prices 30% of trades reach the 2R target and the average result is close to zero, as it should be for any strategy there. That shows the test does not look into the future. It says **nothing about whether the model makes money**; only a backtest on real data can. If NinjaTrader reports a compile error, send the message.
+On driftless random prices 30% of trades reach the 2R target and the average result is close to zero, as it should be for any strategy there. That shows the test does not look into the future. Every trade of the real-data backtest was also checked against the raw bars by a separate script. If NinjaTrader reports a compile error, send the message.
 
 *Trading futures carries substantial risk. This code is a tool for testing, not financial advice.*
