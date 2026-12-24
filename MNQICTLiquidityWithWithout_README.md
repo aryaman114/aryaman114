@@ -1,18 +1,18 @@
-# MNQICTLiquiditySweepAryaV2 – NinjaTrader 8 strategy
+# MNQICTLiquidityWithWithout – NinjaTrader 8 strategy
 
 An automated MNQ (Micro Nasdaq futures) strategy built on ICT ideas. It waits for a
 **liquidity sweep** of a session range, then a **market structure shift (MSS)** on the
 1-minute chart, then enters with a **limit order** in the fair value gap (FVG), breaker
 block or inverse FVG (IFVG) the move left behind. It trades buys and sells, has three
-setups (A, B and C), and is flat by 11:59 New York time every day.
+setups (A, B and C; **Setup B is off by default**), and is flat by 11:59 New York time every day.
 
-File: `MNQICTLiquiditySweepAryaV2.cs`
+File: `MNQICTLiquidityWithWithout.cs`
 
 ---
 
 ## 1. Installation
 
-1. Copy `MNQICTLiquiditySweepAryaV2.cs` to
+1. Copy `MNQICTLiquidityWithWithout.cs` to
    `Documents\NinjaTrader 8\bin\Custom\Strategies\`
 2. In NinjaTrader: **New → NinjaScript Editor**, then press **F5** to compile.
 3. Only one copy of this strategy may be in the Strategies folder. If you get
@@ -79,6 +79,9 @@ new stop and target computed the same way).
 | Target | **130 pts** |
 
 ### Setup B – 8 am candle range, 9 am candle sweep
+
+**Off by default.** Tick *Enable Setup B* in the strategy settings to use it.
+
 | Step | Rule |
 |---|---|
 | Range | High / low of the 8:00–9:00 candle |
@@ -97,8 +100,10 @@ new stop and target computed the same way).
 | Range | Built live from 10:00; the sell side follows each new range high, the buy side each new range low |
 | MSS | From 10:00, after the range high (sell) / low (buy) |
 | Entry window | 10:10–11:00 |
-| Stop | Range high (sell) / range low (buy), capped at **100 pts** |
-| Target | **100 pts** |
+| Stop | Range high (sell) / range low (buy), capped at **100 pts** – the same stop for both contracts |
+| Contracts | **2**: one limit order per target, same entry and stop, counted as **one trade** |
+| Target 1 | **90 pts** (1 contract) |
+| Target 2 | **250 pts** (1 contract) |
 | Breaker | Marked on the chart even when the entry is an FVG |
 
 ---
@@ -108,10 +113,14 @@ new stop and target computed the same way).
 - Entries are **limit orders only**, and only inside each setup's entry window. An
   unfilled order is cancelled when its window closes.
 - Stop loss and take profit are sent with the entry and **never move** once filled.
+- **Setup C has two targets:** it sends two orders at the same entry and stop, signal
+  names ending in `a` (target 1, 90 pts) and `b` (target 2, 250 pts). They move and are
+  cancelled together and count as one trade. After target 1 fills, the second contract
+  stays open with the same stop until target 2, the stop or 11:59.
 - **Flat at 11:59** (Setup A/B and Setup C each have their own flatten-time setting).
-- **Max 2 trades per day across all setups, max 1 per setup.** With three setups,
-  Setup C only gets a slot if A or B did not use one – raise *Max trades per day* to 3
-  if you want all three.
+- **Max 2 trades per day across all setups, max 1 per setup.** With Setup B off (the
+  default), A and C can each take their trade. If you turn B on, Setup C only gets a slot
+  if A or B did not use one – raise *Max trades per day* to 3 if you want all three.
 - An order is cancelled if its target is reached before it fills.
 - **One direction at a time:** while a position or a working entry order is long, sell
   setups wait (and the reverse). Same-direction setups can add while in a trade.
@@ -126,14 +135,15 @@ new stop and target computed the same way).
 1000–1030 · Move entry to a new FVG: on · Move entry to a new IFVG: on · New FVG
 min / max distance: 0 / 0 (0 = no limit)
 
-**2. Setup B** – Enable: on · Range candle 0800–0900 · Sweep candle 0900–1000 · MSS
+**2. Setup B** – Enable: **off** · Range candle 0800–0900 · Sweep candle 0900–1000 · MSS
 from 0930 · Entry window 1000–1020 · MSS candle must close inside 8 am range: on ·
 Cancel if 9 am candle closes outside: on · Trade only after 9 am candle closed inside:
 on · Disable B for the day if target hit before entry: on · SL / TP from the hourly
 candles: on · Max stop: 130 · Contracts: 1
 
 **2b. Setup C** – Enable: on · Range 1000–1200 · Entry window 1010–1100 · Flatten 1159 ·
-Target 100 · Max stop 100 · Contracts 1 · Move entry to a 2nd/new FVG: on · Move to a
+Max stop 100 · Target 1: 90 · Contracts at target 1: 1 · Target 2: 250 · Contracts at
+target 2: 1 (0 = one target only) · Move entry to a 2nd/new FVG: on · Move to a
 new IFVG: on · New FVG min / max distance: 0 / 0
 
 **3. Trade rules** – Contracts (A): 1 · Target (A): 130 · Max stop (A, FVG/breaker): 130
@@ -190,7 +200,7 @@ Times are entered as HHMM (e.g. 1030 = 10:30).
 
 ---
 
-## 10. Changes in V2 (vs. the original MNQICTLiquiditySweepArya)
+## 10. Changes (vs. the original MNQICTLiquiditySweepArya)
 
 1. **Opposite-direction orders** – only one direction of entry orders works at a time.
    NinjaTrader silently ignores an entry opposite to a working entry while flat; the
@@ -204,10 +214,12 @@ Times are entered as HHMM (e.g. 1030 = 10:30).
    of its entry is still working; the unfilled rest is cancelled at the end of the entry
    window or at exit.
 6. A position still open on a later day is closed at the next bar.
-7. Renamed to `MNQICTLiquiditySweepAryaV2` (class and option lists) so it compiles next
-   to an older copy. Saved settings of the old strategy do not carry over.
-8. Setup C defaults: entry window now **10:10–11:00** (was 10:20–11:00), target and
-   max stop now **100 pts** (were 130).
+7. Renamed to `MNQICTLiquidityWithWithout` (class, file and option lists), so it compiles
+   next to an older copy. Saved settings of an older version do not carry over.
+8. Setup C defaults: entry window now **10:10–11:00** (was 10:20–11:00), max stop
+   **100 pts** (was 130), and **2 contracts with two targets: 90 pts and 250 pts** (was one
+   contract, one target of 130).
+9. **Setup B is off by default** (*Enable Setup B* unticked). Tick it to trade Setup B.
 
-Apart from these Setup C defaults, the setup rules (ranges, sweeps, MSS, zones, stops,
-targets) are unchanged.
+Apart from these changes, the setup rules (ranges, sweeps, MSS, zones and stops) are
+unchanged.

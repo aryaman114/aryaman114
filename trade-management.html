@@ -74,7 +74,7 @@ td:first-child{font-weight:600}
 <header class="band top">
   <div class="wrap">
     <h1>How the strategy manages a trade</h1>
-    <p class="lede">MNQICTLiquiditySweepAryaV2: every trade goes the same way: sweep, MSS, zone, limit order, then exit at TP, SL or 11:59. These pictures show each step, using the colours the strategy draws on your chart. Prices in the pictures are examples.</p>
+    <p class="lede">MNQICTLiquidityWithWithout: every trade goes the same way: sweep, MSS, zone, limit order, then exit at TP, SL or 11:59. Setup B is off by default. These pictures show each step, using the colours the strategy draws on your chart. Prices in the pictures are examples.</p>
     <div class="scroll hero" style="margin-top:20px">
       <svg id="hero" viewBox="0 62 900 306" role="img" aria-label="A full Setup A sell trade: price sweeps above the 7 to 10 range high, closes back inside, breaks the last swing low (MSS), leaves an FVG; the sell limit at the FVG midpoint fills on the pullback and the trade reaches the 130 point target. Stop at the sweep high.">
         <rect x="52" y="160" width="290" height="130" fill="var(--ra)" fill-opacity=".10" stroke="var(--ra)" stroke-opacity=".6"/>
@@ -196,10 +196,10 @@ td:first-child{font-weight:600}
         <line x1="20" y1="260" x2="280" y2="260" stroke="var(--tgt)" stroke-width="2.5"/>
         <text x="276" y="52" font-size="13" text-anchor="end" style="fill:var(--stop)">SL = sweep high</text>
         <text x="276" y="122" font-size="13" text-anchor="end" style="fill:var(--entry)">sell entry</text>
-        <text x="276" y="282" font-size="13" text-anchor="end" style="fill:var(--tgt)">TP = entry − 130 (C: 100)</text>
+        <text x="276" y="282" font-size="13" text-anchor="end" style="fill:var(--tgt)">TP = entry − 130 (C: 90 / 250)</text>
         <text x="200" y="100" font-size="12" style="fill:var(--mute)">risk 70</text>
       </svg>
-      <figcaption>Setup C uses the range high (sell) or low (buy) as the sweep, and its own target of 100 pts. Buffer ticks can be added beyond it.</figcaption></figure>
+      <figcaption>Setup C uses the range high (sell) or low (buy) as the sweep. It trades 2 contracts with two targets, 90 and 250 pts, and the same stop. Buffer ticks can be added beyond it.</figcaption></figure>
     <figure><h3>Sweep too far: stop capped</h3>
       <svg viewBox="0 0 300 300" role="img" aria-label="When the sweep high is 180 points away the stop is capped at 130 points above entry.">
         <path d="M20 220 L70 20 L140 200 L190 180 L280 262" fill="none" stroke="var(--mute)" stroke-width="2"/>
@@ -301,10 +301,10 @@ td:first-child{font-weight:600}
 
 <section id="exits" class="band"><div class="wrap">
   <h2>Three ways out</h2>
-  <p>Once filled, the trade only ends at its target, its stop or the flatten time. Nothing trails or moves.</p>
+  <p>Once filled, the trade only ends at its target, its stop or the flatten time. Nothing trails or moves. Setup C sends two orders at the same price: one contract closes at TP1 (90 pts), the other stays open with the same stop until TP2 (250 pts), the stop or 11:59. Together they count as one trade.</p>
   <div class="trio" style="margin-top:16px">
     <figure><h3 style="color:var(--tgt)">Target hit</h3>
-      <svg viewBox="0 0 300 180" role="img" aria-label="Sell trade falls to the target line."><line x1="20" y1="40" x2="280" y2="40" stroke="var(--stop)" stroke-width="2"/><line x1="20" y1="70" x2="280" y2="70" stroke="var(--entry)" stroke-width="2"/><line x1="20" y1="150" x2="280" y2="150" stroke="var(--tgt)" stroke-width="2"/><path d="M20 90 L70 70 L130 110 L170 95 L240 150" fill="none" stroke="var(--ink)" stroke-width="2.5"/><circle cx="240" cy="150" r="6" fill="none" stroke="var(--tgt)" stroke-width="2.5"/><text x="150" y="174" font-size="13" text-anchor="middle" style="fill:var(--mute)">TP fills: +130 pts (A), +100 pts (C)</text></svg></figure>
+      <svg viewBox="0 0 300 180" role="img" aria-label="Sell trade falls to the target line."><line x1="20" y1="40" x2="280" y2="40" stroke="var(--stop)" stroke-width="2"/><line x1="20" y1="70" x2="280" y2="70" stroke="var(--entry)" stroke-width="2"/><line x1="20" y1="150" x2="280" y2="150" stroke="var(--tgt)" stroke-width="2"/><path d="M20 90 L70 70 L130 110 L170 95 L240 150" fill="none" stroke="var(--ink)" stroke-width="2.5"/><circle cx="240" cy="150" r="6" fill="none" stroke="var(--tgt)" stroke-width="2.5"/><text x="150" y="174" font-size="13" text-anchor="middle" style="fill:var(--mute)">TP fills: +130 (A); C: +90 and +250</text></svg></figure>
     <figure><h3 style="color:var(--stop)">Stop hit</h3>
       <svg viewBox="0 0 300 180" role="img" aria-label="Sell trade rises to the stop line."><line x1="20" y1="40" x2="280" y2="40" stroke="var(--stop)" stroke-width="2"/><line x1="20" y1="70" x2="280" y2="70" stroke="var(--entry)" stroke-width="2"/><line x1="20" y1="150" x2="280" y2="150" stroke="var(--tgt)" stroke-width="2"/><path d="M20 90 L70 70 L120 95 L170 60 L230 40" fill="none" stroke="var(--ink)" stroke-width="2.5"/><circle cx="230" cy="40" r="6" fill="none" stroke="var(--stop)" stroke-width="2.5"/><text x="150" y="174" font-size="13" text-anchor="middle" style="fill:var(--mute)">stop order fills: loss = the planned risk</text></svg></figure>
     <figure><h3>11:59 time exit</h3>
@@ -330,7 +330,7 @@ sg.innerHTML=st.map((s,i)=>{const x=60+i*130,c=i==4?'var(--entry)':i==5?'var(--t
 // timeline: minutes from 7:00 over 300
 const P=m=>((m-420)/300*100).toFixed(2);
 const rows=[['Setup A'],['Range','7:00–10:00',420,600,'var(--ra)'],['Sweep candle','10:00–10:20',600,620,'var(--brk)'],['Order works','10:00–10:30',600,630,'var(--entry)'],
-['Setup B'],['8 am range','8:00–9:00',480,540,'var(--rb)'],['9 am sweep','9:00–10:00',540,600,'var(--brk)'],['MSS allowed','from 9:30',570,600,'var(--mss)'],['Order works','10:00–10:20',600,620,'var(--entry)'],
+['Setup B (off by default)'],['8 am range','8:00–9:00',480,540,'var(--rb)'],['9 am sweep','9:00–10:00',540,600,'var(--brk)'],['MSS allowed','from 9:30',570,600,'var(--mss)'],['Order works','10:00–10:20',600,620,'var(--entry)'],
 ['Setup C'],['Range (live)','10:00–12:00',600,720,'var(--rc)'],['Order works','10:10–11:00',610,660,'var(--entry)']];
 const ax=[7,8,9,10,11,12].map(h=>`<i style="left:${P(h*60)}%">${h}:00</i>`).join('');
 document.getElementById('tl').innerHTML=rows.map(r=>r.length==1?`<div class="grp">${r[0]}</div>`:`<div class="lab"><b>${r[0]}</b> <span>${r[1]}</span></div><div class="track"><div class="seg" style="left:${P(r[2])}%;width:${(P(r[3])-P(r[2])).toFixed(2)}%;background:${r[4]}"></div><div class="flat"></div></div>`).join('')+`<div></div><div class="axis">${ax}</div>`;

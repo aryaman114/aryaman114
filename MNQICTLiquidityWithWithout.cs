@@ -1,11 +1,12 @@
-// MNQ ICT Liquidity Sweep - NinjaTrader 8 strategy (Setup A + Setup B + Setup C, buy and sell)
+// MNQ ICT Liquidity With/Without - NinjaTrader 8 strategy (Setup A + Setup B + Setup C, buy and sell)
 //
 // Same rules as the Python bot in this repository:
 //   Setup A : 7:00-10:00 range, 5m candle sweeps it 10:00-10:20 and closes back inside
-//   Setup B : 8am 1h candle is the range, 9am 1h candle sweeps it, MSS from 9:30
+//   Setup B : (OFF by default) 8am 1h candle is the range, 9am 1h candle sweeps it, MSS from 9:30
 //   Setup C : 10:00-12:00 range built live. SELL: after the range high, the 1m MSS and its
 //             FVG (same zone rules as A). BUY: mirror from the range low.
-//             Orders 10:10-11:00, SL = range high / low (max 100), TP 100. Breaker block marked.
+//             Orders 10:10-11:00, SL = range high / low (max 100). 2 contracts: 1 at TP1 90,
+//             1 at TP2 250 (two orders, one trade). Breaker block marked.
 //   MSS     : a 1m candle BODY-closes through the last swing (2 candles before & after)
 //             that formed before the sweep extreme
 //   Zone    : FVGs between the swing and the MSS candle - first & last are marked,
@@ -51,12 +52,12 @@ using NinjaTrader.NinjaScript.DrawingTools;
 
 namespace NinjaTrader.NinjaScript.Strategies
 {
-    public enum MnqIctAryaV2FvgPick { Last, First }
-    public enum MnqIctAryaV2FvgEntry { Midpoint, Edge }
-    public enum MnqIctAryaV2IfvgEntry { StartingPoint, Midpoint }
-    public enum MnqIctAryaV2BreakerEntry { Midpoint, Edge }
+    public enum MnqIctWwFvgPick { Last, First }
+    public enum MnqIctWwFvgEntry { Midpoint, Edge }
+    public enum MnqIctWwIfvgEntry { StartingPoint, Midpoint }
+    public enum MnqIctWwBreakerEntry { Midpoint, Edge }
 
-    public class MNQICTLiquiditySweepAryaV2 : Strategy
+    public class MNQICTLiquidityWithWithout : Strategy
     {
         #region Internal types
         // setup states
@@ -178,18 +179,21 @@ namespace NinjaTrader.NinjaScript.Strategies
             public IctZone IctZone, First, Last, Breaker;
             public bool HasOrder;
             public double Entry = double.NaN, Stop = double.NaN, Target = double.NaN;
+            public double Target2 = double.NaN;   // Setup C second target (NaN = one target)
             public int ReadySeq;
             public string CancelReason;
             public bool Traded;
             public int ZoneSetIdx = -1;     // bar index at which the current zone was chosen
             public bool Replaced;           // order moved to a newer FVG
-            public IctOrder CurOrder;       // the entry order currently working for this setup
+            public string CurGroup;         // the entry (group of 1 or 2 orders) currently working for this setup
             public string Name { get { return Setup + (Side == 1 ? "-BUY" : "-SELL"); } }
         }
 
         private class IctOrder
         {
             public string Signal, Setup, Kind;
+            public string Group;            // one trade: a single order, or Setup C's two target legs
+            public int Leg;                 // 0 = single order, 1 = target 1 leg, 2 = target 2 leg
             public IctTracker Tr;
             public int Side;
             public double Entry, Stop, Target;
@@ -229,6 +233,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private DateTime aBoxStart, bBoxStart, cBoxStart;
         private List<IctOrder> pendingOrders = new List<IctOrder>();
         private Dictionary<string, IctOrder> ordersBySignal = new Dictionary<string, IctOrder>();
+        private HashSet<string> filledGroups = new HashSet<string>();   // trades (groups) filled today
         private List<IctPos> openPositions = new List<IctPos>();
         private bool drawOk;
         private string P;   // drawing tag prefix (date)
@@ -243,7 +248,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 Description = "MNQ ICT liquidity sweep: Setup A (7-10 range, 5m sweep), Setup B (8am range, 9am sweep) "
                     + "and Setup C (10-12 range reversal). FVG / breaker / IFVG limit entries, all flat 11:59.";
-                Name = "MNQICTLiquiditySweepAryaV2";
+                Name = "MNQICTLiquidityWithWithout";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 10;
                 EntryHandling = EntryHandling.AllEntries;
@@ -271,7 +276,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ANewFvgMinDistance = 0;
                 ANewFvgMaxDistance = 0;
                 // Setup B
-                EnableSetupB = true;
+                EnableSetupB = false;   // off by default: tick "Enable Setup B" to use it
                 BRangeStart = 800; BRangeEnd = 900;
                 BSweepStart = 900; BSweepEnd = 1000;
                 BMssStart = 930;
@@ -288,9 +293,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 CRangeStart = 1000; CRangeEnd = 1200;
                 CEntryStart = 1010; CEntryEnd = 1100;
                 CFlattenTime = 1159;
-                CTargetPoints = 100;
+                CTargetPoints = 90;         // target 1
                 CMaxStopPoints = 100;
-                CContracts = 1;
+                CContracts = 1;             // contracts at target 1
+                CTarget2Points = 250;       // target 2
+                CContractsTarget2 = 1;      // contracts at target 2 (0 = one target)
                 CFollowNewFvg = true;
                 CFollowNewIfvg = true;
                 CNewFvgMinDistance = 0;
@@ -302,11 +309,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 IfvgMaxStopPoints = 130;
                 StopBufferTicks = 0;
                 SwingStrength = 2;
-                FvgPick = MnqIctAryaV2FvgPick.Last;
-                FvgEntry = MnqIctAryaV2FvgEntry.Midpoint;
-                IfvgEntry = MnqIctAryaV2IfvgEntry.StartingPoint;
+                FvgPick = MnqIctWwFvgPick.Last;
+                FvgEntry = MnqIctWwFvgEntry.Midpoint;
+                IfvgEntry = MnqIctWwIfvgEntry.StartingPoint;
                 UseBreaker = true;
-                BreakerEntry = MnqIctAryaV2BreakerEntry.Midpoint;
+                BreakerEntry = MnqIctWwBreakerEntry.Midpoint;
                 BreakerLookback = 5;
                 ZoneSearchBars = 20;
                 IfvgLookback = 20;
@@ -335,7 +342,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 etZone = FindEasternZone();
                 barsOk = BarsPeriod.BarsPeriodType == BarsPeriodType.Minute && BarsPeriod.Value == 1;
                 if (!barsOk)
-                    Print("MNQICTLiquiditySweepAryaV2: run this strategy on a 1-MINUTE chart. It is idle on other bar types.");
+                    Print("MNQICTLiquidityWithWithout: run this strategy on a 1-MINUTE chart. It is idle on other bar types.");
                 ResetDay(DateTime.MinValue);
                 opCache = new Dictionary<Brush, Brush>();
             }
@@ -349,9 +356,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                     if (o.NtOrder != null) continue;
                     pendingOrders.Remove(o);
                     o.Terminal = true;
-                    if (o.Tr != null && o.Tr.CurOrder == o)
+                    if (o.Tr != null && o.Tr.CurGroup == o.Group)
                     {
-                        o.Tr.CurOrder = null;
+                        o.Tr.CurGroup = null;
                         if (o.Tr.State == PD)
                         {
                             o.Tr.State = RD;
@@ -397,10 +404,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void ResetDay(DateTime d)
         {
             day = d;
-            P = "ICTA2" + d.ToString("yyyyMMdd");
+            P = "ICTWW" + d.ToString("yyyyMMdd");
             bars = new List<IctBar>();
             swings = new IctSwingTracker(SwingStrength);
             tradesToday = tradesA = tradesB = tradesC = readyCounter = orderSeq = 0;
+            filledGroups = new HashSet<string>();
             aHi = double.NegativeInfinity; aLo = double.PositiveInfinity;
             bHi = double.NegativeInfinity; bLo = double.PositiveInfinity;
             bLast = double.NaN;
@@ -468,12 +476,21 @@ namespace NinjaTrader.NinjaScript.Strategies
             return side == 1 ? px <= stop : px >= stop;
         }
 
+        // working entries counted as trades: Setup C's two target legs are one trade
         private int PendingCountFor(string setup)
         {
-            int n = 0;
+            HashSet<string> g = new HashSet<string>();
             foreach (IctOrder o in pendingOrders)
-                if (o.Setup == setup) n++;
-            return n;
+                if (setup == null || o.Setup == setup) g.Add(o.Group);
+            return g.Count;
+        }
+
+        private List<IctOrder> PendingInGroup(string group)
+        {
+            List<IctOrder> res = new List<IctOrder>();
+            foreach (IctOrder o in pendingOrders)
+                if (o.Group == group) res.Add(o);
+            return res;
         }
 
         private IctPos FindOpenPos(string signal)
@@ -499,7 +516,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             DateTime etOpen = ToEt(Time[0]).AddMinutes(-1);
             if (etOpen.Date != day)
             {
-                if (openPositions.Count > 0) Print("MNQICTLiquiditySweepAryaV2: new day with an open position - still managing it");
+                if (openPositions.Count > 0) Print("MNQICTLiquidityWithWithout: new day with an open position - still managing it");
                 ResetDay(etOpen.Date);
             }
             IctBar bar = new IctBar();
@@ -542,6 +559,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             int activeSide = ActivePositionSide();
             foreach (IctOrder o in new List<IctOrder>(pendingOrders))
             {
+                if (!pendingOrders.Contains(o)) continue;   // already cancelled with its other leg
                 IctTracker t = o.Tr;
                 string why = null;
                 bool revertToReady = false;
@@ -558,7 +576,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     t.Replaced = false;
                     if (PastStop(t.Side, t.Stop, bar.C)) why = "price already through the new stop";
-                    else AmendEntry(o, t);
+                    else foreach (IctOrder leg in PendingInGroup(o.Group)) AmendEntry(leg, t);
                 }
                 if (why != null)
                 {
@@ -587,7 +605,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 ready.Sort((a, b) => a.ReadySeq.CompareTo(b.ReadySeq));
                 foreach (IctTracker t in ready)
                 {
-                    if (tradesToday + pendingOrders.Count >= MaxTradesPerDay) break;
+                    if (tradesToday + PendingCountFor(null) >= MaxTradesPerDay) break;
                     if (TradesFor(t.Setup) + PendingCountFor(t.Setup) >= MaxTradesPerSetup) continue;
                     if (lockSide != 0 && t.Side != lockSide) continue;   // an earlier one this bar set the side
                     if (PlaceEntry(t)) lockSide = t.Side;
@@ -912,9 +930,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             IctZone z = ch.Entry;
             string mode;
-            if (z.Kind == "FVG") mode = FvgEntry == MnqIctAryaV2FvgEntry.Midpoint ? "ce" : "edge";
-            else if (z.Kind == "IFVG") mode = IfvgEntry == MnqIctAryaV2IfvgEntry.Midpoint ? "ce" : "edge";
-            else mode = BreakerEntry == MnqIctAryaV2BreakerEntry.Midpoint ? "ce" : "edge";
+            if (z.Kind == "FVG") mode = FvgEntry == MnqIctWwFvgEntry.Midpoint ? "ce" : "edge";
+            else if (z.Kind == "IFVG") mode = IfvgEntry == MnqIctWwIfvgEntry.Midpoint ? "ce" : "edge";
+            else mode = BreakerEntry == MnqIctWwBreakerEntry.Midpoint ? "ce" : "edge";
             double entry = RoundPx(z.EntryPrice(mode));
             int sgn = t.Side;
             double stop, target;
@@ -955,15 +973,30 @@ namespace NinjaTrader.NinjaScript.Strategies
             t.Entry = entry;
             t.Stop = stop;
             t.Target = RoundPx(target);
+            t.Target2 = SecondTarget(t, entry);
             t.HasOrder = true;
             t.State = RD;
             readyCounter++;
             t.ReadySeq = readyCounter;
             Note(string.Format("{0}: {1} [{2}-{3}] -> entry {4} ({5}) stop {6} target {7}", t.Name, z.Kind, z.Bot, z.Top,
-                entry, mode == "ce" ? "midpoint" : "edge", stop, t.Target));
+                entry, mode == "ce" ? "midpoint" : "edge", stop, TargetText(t)));
             if (drawOk) DrawZones(t);
         }
         #endregion
+
+        // Setup C with two targets: 1st leg at CTargetPoints, 2nd leg at CTarget2Points
+        private bool CTwoTargets { get { return CContractsTarget2 > 0; } }
+
+        private double SecondTarget(IctTracker t, double entry)
+        {
+            if (t.Setup != "C" || !CTwoTargets) return double.NaN;
+            return RoundPx(entry + t.Side * CTarget2Points);
+        }
+
+        private static string TargetText(IctTracker t)
+        {
+            return double.IsNaN(t.Target2) ? t.Target.ToString() : t.Target + " / " + t.Target2;
+        }
 
         // Setup A / Setup C: if the first entry was not reached and price moved on, printing a
         // 2nd / new FVG (or IFVG) beyond the current entry -> move the order to that new zone.
@@ -986,8 +1019,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             foreach (IctZone z in cands)
             {
                 if (z.ActiveIdx <= t.ZoneSetIdx) continue;   // formed / inverted before the current zone
-                string mode = z.Kind == "FVG" ? (FvgEntry == MnqIctAryaV2FvgEntry.Midpoint ? "ce" : "edge")
-                                              : (IfvgEntry == MnqIctAryaV2IfvgEntry.Midpoint ? "ce" : "edge");
+                string mode = z.Kind == "FVG" ? (FvgEntry == MnqIctWwFvgEntry.Midpoint ? "ce" : "edge")
+                                              : (IfvgEntry == MnqIctWwIfvgEntry.Midpoint ? "ce" : "edge");
                 double e = RoundPx(z.EntryPrice(mode));
                 double dist = (e - t.Entry) * sgn;
                 if (dist <= 0) continue;   // not beyond the current entry
@@ -1011,8 +1044,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             t.Entry = bestEntry;
             t.Stop = stop;
             t.Target = RoundPx(bestEntry + sgn * tgtPts);
+            t.Target2 = SecondTarget(t, bestEntry);
             Note(string.Format("{0}: entry not reached, new {1} [{2}-{3}] -> entry moved to {4} stop {5} target {6}",
-                t.Name, best.Kind, best.Bot, best.Top, t.Entry, t.Stop, t.Target));
+                t.Name, best.Kind, best.Bot, best.Top, t.Entry, t.Stop, TargetText(t)));
             if (drawOk) DrawZones(t);
             return true;
         }
@@ -1114,7 +1148,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 IctChoice ch = new IctChoice();
                 ch.First = fvgs[0];
                 ch.Last = fvgs[fvgs.Count - 1];
-                IctZone fvg = FvgPick == MnqIctAryaV2FvgPick.Last ? ch.Last : ch.First;
+                IctZone fvg = FvgPick == MnqIctWwFvgPick.Last ? ch.Last : ch.First;
                 ch.Entry = fvg;
                 if (UseBreaker)
                 {
@@ -1123,7 +1157,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     {
                         ch.Breaker = brk;
                         // breaker entry price (50% or first touch) beyond the FVG
-                        double be = brk.EntryPrice(BreakerEntry == MnqIctAryaV2BreakerEntry.Midpoint ? "ce" : "edge");
+                        double be = brk.EntryPrice(BreakerEntry == MnqIctWwBreakerEntry.Midpoint ? "ce" : "edge");
                         bool beyond = side == 1 ? be <= fvg.Bot : be >= fvg.Top;
                         if (beyond)
                             ch.Entry = brk;
@@ -1159,46 +1193,78 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return false;
             }
             orderSeq++;
+            string grp = string.Format("{0}{1}{2}-{3}", t.Setup, t.Side == 1 ? "L" : "S", day.ToString("MMdd"), orderSeq);
+            // one trade = one order, or for Setup C with two targets one order per target (same entry
+            // and stop; each leg has its own profit target)
+            List<IctOrder> legs = new List<IctOrder>();
+            if (t.Setup == "C" && CTwoTargets && !double.IsNaN(t.Target2))
+            {
+                legs.Add(NewLeg(t, grp + "a", grp, 1, CContracts, t.Target));
+                legs.Add(NewLeg(t, grp + "b", grp, 2, CContractsTarget2, t.Target2));
+            }
+            else
+            {
+                int qty = t.Setup == "B" ? BContracts : t.Setup == "C" ? CContracts : Contracts;
+                legs.Add(NewLeg(t, grp, grp, 0, qty, t.Target));
+            }
+            t.State = PD;
+            t.CancelReason = null;
+            t.CurGroup = grp;
+            bool ignored = false;
+            foreach (IctOrder o in legs)
+            {
+                pendingOrders.Add(o);
+                ordersBySignal[o.Signal] = o;
+                Note(string.Format("place {0} {1} {2} @ {3} SL {4} TP {5} ({6})", o.Signal, t.Side == 1 ? "BUY LIMIT" : "SELL LIMIT",
+                    o.Qty, o.Entry, o.Stop, o.Target, o.Kind));
+                SetStopLoss(o.Signal, CalculationMode.Price, o.Stop, false);
+                SetProfitTarget(o.Signal, CalculationMode.Price, o.Target);
+                Order sent = t.Side == 1
+                    ? EnterLongLimit(0, true, o.Qty, o.Entry, o.Signal)
+                    : EnterShortLimit(0, true, o.Qty, o.Entry, o.Signal);
+                if (sent == null) { ignored = true; break; }
+                if (!o.Terminal) o.NtOrder = sent;
+            }
+            if (ignored)
+            {
+                // NinjaTrader ignored an order (managed order rules): pull the whole entry so nothing
+                // half-placed is left working - the setup stays ready and is tried again on a later bar
+                foreach (IctOrder o in legs)
+                {
+                    pendingOrders.Remove(o);
+                    ordersBySignal.Remove(o.Signal);
+                    if (!o.Terminal && o.NtOrder != null) CancelOrder(o.NtOrder);
+                    o.Terminal = true;
+                }
+                if (t.CurGroup == grp)
+                {
+                    t.CurGroup = null;
+                    if (t.State == PD) t.State = RD;
+                }
+                Note("entry order " + grp + " was not accepted by NinjaTrader - setup stays ready");
+                return false;
+            }
+            if (t.CurGroup != grp || t.State != PD) return false;   // rejected at once (handled in OnOrderUpdate)
+            if (drawOk) foreach (IctOrder o in legs) DrawOrder(o, Time[0]);
+            return true;
+        }
+
+        private IctOrder NewLeg(IctTracker t, string signal, string grp, int leg, int qty, double target)
+        {
             IctOrder o = new IctOrder();
-            o.Signal = string.Format("{0}{1}{2}-{3}", t.Setup, t.Side == 1 ? "L" : "S", day.ToString("MMdd"), orderSeq);
+            o.Signal = signal;
+            o.Group = grp;
+            o.Leg = leg;
             o.Setup = t.Setup;
             o.Side = t.Side;
             o.Tr = t;
             o.Entry = t.Entry;
             o.Stop = t.Stop;
-            o.Target = t.Target;
+            o.Target = target;
             o.Kind = t.IctZone.Kind;
             o.PlacedTime = Time[0];
-            o.Qty = t.Setup == "B" ? BContracts : t.Setup == "C" ? CContracts : Contracts;
-            t.State = PD;
-            t.CancelReason = null;
-            t.CurOrder = o;
-            pendingOrders.Add(o);
-            ordersBySignal[o.Signal] = o;
-            Note(string.Format("place {0} {1} {2} @ {3} SL {4} TP {5} ({6})", o.Signal, t.Side == 1 ? "BUY LIMIT" : "SELL LIMIT",
-                o.Qty, o.Entry, o.Stop, o.Target, o.Kind));
-            SetStopLoss(o.Signal, CalculationMode.Price, o.Stop, false);
-            SetProfitTarget(o.Signal, CalculationMode.Price, o.Target);
-            Order sent = t.Side == 1
-                ? EnterLongLimit(0, true, o.Qty, o.Entry, o.Signal)
-                : EnterShortLimit(0, true, o.Qty, o.Entry, o.Signal);
-            if (sent == null)
-            {
-                // NinjaTrader ignored the order (managed order rules): nothing is working, so do not
-                // count it - the setup stays ready and is tried again on a later bar
-                if (o.Terminal || !pendingOrders.Contains(o)) return false;   // already handled by OnOrderUpdate
-                pendingOrders.Remove(o);
-                ordersBySignal.Remove(o.Signal);
-                o.Terminal = true;
-                t.CurOrder = null;
-                if (t.State == PD) t.State = RD;
-                Note("entry order " + o.Signal + " was not accepted by NinjaTrader - setup stays ready");
-                return false;
-            }
-            if (o.Terminal) return false;   // rejected / done at once (handled in OnOrderUpdate)
-            o.NtOrder = sent;
-            if (drawOk) DrawOrder(o, Time[0]);
-            return true;
+            o.Qty = qty;
+            return o;
         }
 
         // Move the working entry: same signal name with a new price modifies the live order
@@ -1206,7 +1272,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             o.Entry = t.Entry;
             o.Stop = t.Stop;
-            o.Target = t.Target;
+            o.Target = o.Leg == 2 ? t.Target2 : t.Target;
             o.Kind = t.IctZone.Kind;
             Note(string.Format("move {0} -> @ {1} SL {2} TP {3}", o.Signal, o.Entry, o.Stop, o.Target));
             SetStopLoss(o.Signal, CalculationMode.Price, o.Stop, false);
@@ -1217,15 +1283,20 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (sent != null && !o.Terminal) o.NtOrder = sent;
         }
 
+        // Cancels the order together with its other target leg (one trade = one group)
         private void CancelPendingOrder(IctOrder o, string why, bool revertToReady)
         {
-            Note("cancel " + o.Signal + ": " + why);
-            o.RevertToReadyOnCancel = revertToReady;
-            pendingOrders.Remove(o);
-            if (o.NtOrder != null) CancelOrder(o.NtOrder);
-            if (o.Tr != null && o.Tr.CurOrder == o && o.Tr.State == PD)
+            List<IctOrder> legs = PendingInGroup(o.Group);
+            foreach (IctOrder leg in legs)
             {
-                o.Tr.CurOrder = null;
+                Note("cancel " + leg.Signal + ": " + why);
+                leg.RevertToReadyOnCancel = revertToReady;
+                pendingOrders.Remove(leg);
+            }
+            // update the setup first, so the cancel confirmations that follow do not touch it again
+            if (o.Tr != null && o.Tr.CurGroup == o.Group && o.Tr.State == PD)
+            {
+                o.Tr.CurGroup = null;
                 if (revertToReady)
                 {
                     o.Tr.State = RD;
@@ -1236,6 +1307,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                     Finish(o.Tr, why);
                 }
             }
+            foreach (IctOrder leg in legs)
+                if (leg.NtOrder != null) CancelOrder(leg.NtOrder);
         }
 
         private void ExitAtMarket(IctPos p, string why)
@@ -1257,7 +1330,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             statTrades++;
             if (pts > 0) statWins++;
             statPoints += pts;
-            Note(string.Format("CLOSED {0} @ {1} ({2}) {3:+0.00;-0.00} pts | total {4} trades, {5} wins, {6:+0.00;-0.00} pts",
+            Note(string.Format("CLOSED {0} @ {1} ({2}) {3:+0.00;-0.00} pts | total {4} closed, {5} wins, {6:+0.00;-0.00} pts",
                 p.Ord.Signal, px, why, pts, statTrades, statWins, statPoints));
             if (drawOk) DrawExit(p, px, why, pts);
             IctTracker t = p.Ord.Tr;
@@ -1282,9 +1355,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 IctTracker t = o.Tr;
                 // only touch the setup if this is still its current order (a late cancel of an
                 // older order must not disturb a newer one)
-                if (t != null && t.CurOrder == o)
+                if (t != null && t.CurGroup == o.Group)
                 {
-                    t.CurOrder = null;
+                    t.CurGroup = null;
                     if (t.State == PD)
                     {
                         if (o.RevertToReadyOnCancel)
@@ -1334,7 +1407,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     bool wasPending = pendingOrders.Remove(entryOrd);
                     if (!wasPending) Note("late fill for cancelled order " + entryOrd.Signal + " - managing the position");
                     IctTracker t = entryOrd.Tr;
-                    if (t != null) { t.State = IT; t.Traded = true; t.CurOrder = entryOrd; }
+                    if (t != null) { t.State = IT; t.Traded = true; t.CurGroup = entryOrd.Group; }
                     p = new IctPos();
                     p.Ord = entryOrd;
                     p.Entry = price;
@@ -1343,13 +1416,19 @@ namespace NinjaTrader.NinjaScript.Strategies
                     p.EntryTime = Time[0];
                     p.EntryDay = day;
                     openPositions.Add(p);
-                    tradesToday++;
-                    if (entryOrd.Setup == "A") tradesA++; else if (entryOrd.Setup == "B") tradesB++; else tradesC++;
+                    // a trade counts once, even when Setup C's two target legs both fill
+                    if (filledGroups.Add(entryOrd.Group))
+                    {
+                        tradesToday++;
+                        if (entryOrd.Setup == "A") tradesA++; else if (entryOrd.Setup == "B") tradesB++; else tradesC++;
+                    }
                     Note(string.Format("FILLED {0} @ {1}", entryOrd.Signal, price));
 
                     // Block opposite-direction entries while this position is open; enforce MaxTradesPerDay
+                    // (never cancel the other target leg of this same trade)
                     foreach (IctOrder po in new List<IctOrder>(pendingOrders))
                     {
+                        if (po.Group == entryOrd.Group || !pendingOrders.Contains(po)) continue;
                         if (tradesToday >= MaxTradesPerDay)
                             CancelPendingOrder(po, "max trades per day reached", false);
                         else if (po.Side != entryOrd.Side)
@@ -1468,10 +1547,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             if (t.Last != null)
                 DrawZoneRect(P + t.Name + "z2", t.Last, end, FvgBrush, t.Setup + (two ? " last FVG" : " FVG")
-                    + (!brk && FvgPick == MnqIctAryaV2FvgPick.Last ? " (entry " + t.Entry + ")" : ""), false);
+                    + (!brk && FvgPick == MnqIctWwFvgPick.Last ? " (entry " + t.Entry + ")" : ""), false);
             if (two)
                 DrawZoneRect(P + t.Name + "z3", t.First, end, FvgBrush, t.Setup + " first FVG"
-                    + (!brk && FvgPick == MnqIctAryaV2FvgPick.First ? " (entry " + t.Entry + ")" : ""), false);
+                    + (!brk && FvgPick == MnqIctWwFvgPick.First ? " (entry " + t.Entry + ")" : ""), false);
         }
 
         private void RemoveZoneDrawings(IctTracker t)
@@ -1490,7 +1569,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
             Draw.Text(this, tg + "st", false, "SL " + o.Stop, end, o.Stop, 0, StopBrush, font,
                 TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
-            Draw.Text(this, tg + "tt", false, "TP " + o.Target, end, o.Target, 0, TargetBrush, font,
+            Draw.Text(this, tg + "tt", false, (o.Leg == 0 ? "TP " : "TP" + o.Leg + " ") + o.Target, end, o.Target, 0, TargetBrush, font,
                 TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
         }
 
@@ -1684,35 +1763,45 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(1, double.MaxValue)]
-        [Display(Name = "Target (points)", GroupName = "2b. Setup C (10-12 range reversal)", Order = 7)]
+        [Display(Name = "Target 1 (points)", Description = "Profit target of the first Setup C order (the 'Contracts at target 1').", GroupName = "2b. Setup C (10-12 range reversal)", Order = 8)]
         public double CTargetPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, double.MaxValue)]
-        [Display(Name = "Max stop (points)", Description = "Stop = range high (sell) / range low (buy), capped at this many points.", GroupName = "2b. Setup C (10-12 range reversal)", Order = 8)]
+        [Display(Name = "Max stop (points)", Description = "Stop = range high (sell) / range low (buy), capped at this many points. Same stop for both targets.", GroupName = "2b. Setup C (10-12 range reversal)", Order = 7)]
         public double CMaxStopPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, int.MaxValue)]
-        [Display(Name = "Contracts", Description = "Contracts per Setup C trade.", GroupName = "2b. Setup C (10-12 range reversal)", Order = 9)]
+        [Display(Name = "Contracts at target 1", Description = "Contracts that exit at target 1.", GroupName = "2b. Setup C (10-12 range reversal)", Order = 9)]
         public int CContracts { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Move entry to a 2nd / new FVG", Description = "If the first FVG entry is not reached and price prints a new FVG further along, move the Setup C order to the new FVG.", GroupName = "2b. Setup C (10-12 range reversal)", Order = 10)]
+        [Range(1, double.MaxValue)]
+        [Display(Name = "Target 2 (points)", Description = "Profit target of the second Setup C order.", GroupName = "2b. Setup C (10-12 range reversal)", Order = 10)]
+        public double CTarget2Points { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, int.MaxValue)]
+        [Display(Name = "Contracts at target 2", Description = "Contracts that exit at target 2. 0 = one target only (target 1).", GroupName = "2b. Setup C (10-12 range reversal)", Order = 11)]
+        public int CContractsTarget2 { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Move entry to a 2nd / new FVG", Description = "If the first FVG entry is not reached and price prints a new FVG further along, move the Setup C order to the new FVG.", GroupName = "2b. Setup C (10-12 range reversal)", Order = 12)]
         public bool CFollowNewFvg { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Move entry to a new IFVG", Description = "If the first entry is not reached and an IFVG forms further along, move the Setup C order to the IFVG.", GroupName = "2b. Setup C (10-12 range reversal)", Order = 11)]
+        [Display(Name = "Move entry to a new IFVG", Description = "If the first entry is not reached and an IFVG forms further along, move the Setup C order to the IFVG.", GroupName = "2b. Setup C (10-12 range reversal)", Order = 13)]
         public bool CFollowNewIfvg { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, double.MaxValue)]
-        [Display(Name = "New FVG min distance (points)", Description = "Move Setup C only if the new FVG entry is at least this far beyond the current entry. 0 = any distance.", GroupName = "2b. Setup C (10-12 range reversal)", Order = 12)]
+        [Display(Name = "New FVG min distance (points)", Description = "Move Setup C only if the new FVG entry is at least this far beyond the current entry. 0 = any distance.", GroupName = "2b. Setup C (10-12 range reversal)", Order = 14)]
         public double CNewFvgMinDistance { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, double.MaxValue)]
-        [Display(Name = "New FVG max distance (points)", Description = "Move Setup C only if the new FVG entry is at most this far beyond the current entry. 0 = no limit.", GroupName = "2b. Setup C (10-12 range reversal)", Order = 13)]
+        [Display(Name = "New FVG max distance (points)", Description = "Move Setup C only if the new FVG entry is at most this far beyond the current entry. 0 = no limit.", GroupName = "2b. Setup C (10-12 range reversal)", Order = 15)]
         public double CNewFvgMaxDistance { get; set; }
 
         [NinjaScriptProperty]
@@ -1747,15 +1836,15 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Display(Name = "Enter from FVG", Description = "FVGs between the swing and the MSS candle: Last = nearest the MSS, First = nearest the swing.", GroupName = "3. Trade rules", Order = 7)]
-        public MnqIctAryaV2FvgPick FvgPick { get; set; }
+        public MnqIctWwFvgPick FvgPick { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "FVG entry price", GroupName = "3. Trade rules", Order = 8)]
-        public MnqIctAryaV2FvgEntry FvgEntry { get; set; }
+        public MnqIctWwFvgEntry FvgEntry { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "IFVG entry price", Description = "Used only when there is no FVG. Starting point = the edge price reaches first.", GroupName = "3. Trade rules", Order = 9)]
-        public MnqIctAryaV2IfvgEntry IfvgEntry { get; set; }
+        public MnqIctWwIfvgEntry IfvgEntry { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "Use breaker block", Description = "Breaker = wick to wick. Buy: its entry below the FVG -> enter at the breaker. Sell: mirror image.", GroupName = "3. Trade rules", Order = 10)]
@@ -1763,7 +1852,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Display(Name = "Breaker entry price", Description = "Midpoint = 50% of the breaker's wick-to-wick range. Edge = first touch (its high for a buy, its low for a sell).", GroupName = "3. Trade rules", Order = 11)]
-        public MnqIctAryaV2BreakerEntry BreakerEntry { get; set; }
+        public MnqIctWwBreakerEntry BreakerEntry { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 20)]

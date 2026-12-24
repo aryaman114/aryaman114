@@ -1,4 +1,4 @@
-# MNQICTLiquiditySweepAryaV2 – complete note with situations
+# MNQICTLiquidityWithWithout – complete note with situations
 
 What the strategy does in every situation it can meet, setup by setup, with worked
 examples. All times are **New York time** (India time in brackets, US winter time).
@@ -12,16 +12,16 @@ All values are the **default settings**. Prices are examples on MNQ, not real tr
 |---|---|
 | Market and chart | MNQ, **1-minute** chart, **CME US Index Futures ETH** trading hours |
 | Idea | Wait for a **liquidity sweep** of a range, then a **market structure shift (MSS)**, then enter with a **limit order** in the FVG / breaker / IFVG the move left behind |
-| Setups | **A** (7–10 range, 5-minute sweep), **B** (8 am candle range, 9 am candle sweep), **C** (10–12 range reversal). Each one trades buy and sell |
-| Orders | Limit entries only, inside each setup's entry window. SL and TP go in with the entry and **never move** |
+| Setups | **A** (7–10 range, 5-minute sweep), **B** (8 am candle range, 9 am candle sweep), **C** (10–12 range reversal). Each one trades buy and sell. **Setup B is off by default** |
+| Orders | Limit entries only, inside each setup's entry window. SL and TP go in with the entry and **never move**. Setup C trades **2 contracts with two targets** (90 and 250 pts) |
 | Daily limits | **2 trades per day** in total, **1 per setup**, one direction at a time |
 | End of day | Everything flat at **11:59** (22:29 IST) |
 
 | Setup | Range | Sweep | MSS from | Order window | Stop | Target |
 |---|---|---|---|---|---|---|
 | **A** | 7:00–10:00 | 5-min candle 10:00–10:20 closes back inside | 10:00 | **10:00–10:30** | sweep extreme, max **130** | **130** |
-| **B** | 8 am candle | 9 am candle | 9:30 | **10:00–10:20** | 9 am candle high / low (skip if > 130) | 8 am candle low / high |
-| **C** | 10:00–12:00 (live) | each new range high / low | 10:00 | **10:10–11:00** | range high / low, max **100** | **100** |
+| **B** (off by default) | 8 am candle | 9 am candle | 9:30 | **10:00–10:20** | 9 am candle high / low (skip if > 130) | 8 am candle low / high |
+| **C** | 10:00–12:00 (live) | each new range high / low | 10:00 | **10:10–11:00** | range high / low, max **100** | 2 contracts: **TP1 90** + **TP2 250** |
 
 ![Daily timetable](daily-timetable.png)
 
@@ -63,7 +63,7 @@ A-SELL: MSS close 20955 through swing 20960
 A-SELL: FVG [20975-20985] -> entry 20980 (midpoint) stop 21020 target 20850
 place AS1222-1 SELL LIMIT 1 @ 20980 SL 21020 TP 20850 (FVG)
 FILLED AS1222-1 @ 20980
-CLOSED AS1222-1 @ 20850 (Target) +130.00 pts | total 1 trades, 1 wins, +130.00 pts
+CLOSED AS1222-1 @ 20850 (Target) +130.00 pts | total 1 closed, 1 wins, +130.00 pts
 A-SELL: done (trade closed: Target)
 ```
 
@@ -89,6 +89,9 @@ back inside, the MSS closes **above** a swing high, SL at the sweep low, TP entr
 ---
 
 ## 4. Setup B situations
+
+**Setup B is off by default.** These situations apply only when *Enable Setup B* is ticked
+in the strategy settings.
 
 ### B1. Normal sell trade
 
@@ -124,7 +127,7 @@ B orders **never move** to a new FVG (only A and C do).
 
 ## 5. Setup C situations
 
-### C1. Normal sell trade (new defaults: 10:10 window, 100 pts)
+### C1. Normal sell trade (10:10 window, 2 contracts, TP1 90 / TP2 250)
 
 | Time | What happens | Price |
 |---|---|---|
@@ -132,22 +135,51 @@ B orders **never move** to a new FVG (only A and C do).
 | 10:12 | New range high (this is C's "sweep") | **21,050** |
 | 10:16 | MSS: close below the last swing low before 21,050 | swing 21,010, close **21,005** |
 | 10:17 | FVG found → order sent (window 10:10–11:00 is open) | FVG 21,020–21,030 → **sell limit 21,025** |
-| 10:17 | Stop and target | SL **21,050** (25 pts), TP **20,925** (100 pts) |
-| 10:22 | Pullback to 21,025 | filled, then TP or SL |
+| 10:17 | Two sell limits at the same price, same stop | SL **21,050** (25 pts) for both |
+| 10:17 | Order **a**: 1 contract, target 1 | TP1 **20,935** (90 pts) |
+| 10:17 | Order **b**: 1 contract, target 2 | TP2 **20,775** (250 pts) |
+| 10:22 | Pullback to 21,025 | **both filled** – counts as **one** trade |
+| 10:40 | Price falls to 20,935 | contract **a** closed at TP1, **+90** |
+| 10:40 → | Contract **b** keeps running with the **same stop 21,050** | until TP2, SL or 11:59 |
+| 11:20 | Price falls to 20,775 | contract **b** closed at TP2, **+250** |
 
-Buy is the mirror image from the range **low**.
+NinjaScript Output (Print events on):
 
-### C2–C8. Other Setup C situations
+```
+C-SELL: FVG [21020-21030] -> entry 21025 (midpoint) stop 21050 target 20935 / 20775
+place CS1222-1a SELL LIMIT 1 @ 21025 SL 21050 TP 20935 (FVG)
+place CS1222-1b SELL LIMIT 1 @ 21025 SL 21050 TP 20775 (FVG)
+FILLED CS1222-1a @ 21025
+FILLED CS1222-1b @ 21025
+CLOSED CS1222-1a @ 20935 (Target) +90.00 pts | total 1 closed, 1 wins, +90.00 pts
+C-SELL: done (trade closed: Target)
+CLOSED CS1222-1b @ 20775 (Target) +250.00 pts | total 2 closed, 2 wins, +340.00 pts
+```
+
+Possible results of this trade (2 contracts, risk 25 pts each):
+
+| What happens after the fill | Contract a | Contract b | Total |
+|---|---|---|---|
+| TP1, then TP2 | +90 | +250 | **+340 pts** |
+| TP1, then price comes back to the stop | +90 | −25 | **+65 pts** |
+| Stop before TP1 | −25 | −25 | **−50 pts** |
+| TP1, then 11:59 before TP2 or the stop | +90 | whatever price is at 11:59 | – |
+
+Buy is the mirror image from the range **low** (TP1 = entry + 90, TP2 = entry + 250).
+
+### C2–C10. Other Setup C situations
 
 | # | Situation | What the strategy does |
 |---|---|---|
 | C2 | Price makes a **new range high** before the order is sent | Starts again from the new high (new MSS needed) |
 | C3 | MSS and zone found **before 10:10** | Waits; order sent at 10:10 if the setup is still valid |
 | C4 | At 10:10 price is **already through the stop** | Order **not sent**, C-SELL done: *already through the stop - not sent* |
-| C5 | Range high **too far**: 21,140, entry 21,025 (115 pts) | SL **capped** at entry + 100 = **21,125**. TP 20,925 |
-| C6 | Entry not reached, **new FVG** further down | Order moved (stop and target worked out again, 100 / 100) |
-| C7 | **11:00** and not filled | Order cancelled, C done |
+| C5 | Range high **too far**: 21,140, entry 21,025 (115 pts) | SL **capped** at entry + 100 = **21,125** for both contracts. TP1 20,935, TP2 20,775 |
+| C6 | Entry not reached, **new FVG** further down | **Both** orders moved together (stop worked out again with the 100 cap; TP1 90 and TP2 250 from the new entry) |
+| C7 | **11:00** and not filled | **Both** orders cancelled, C done |
 | C8 | A breaker exists at the broken swing | Drawn on the chart (orange) even when the entry is the FVG |
+| C9 | Target 1 reached **before the fill** | **Both** orders cancelled, C done: *target reached before entry* |
+| C10 | *Contracts at target 2* set to **0** | One order only, closing at target 1 (90 pts) |
 
 ---
 
@@ -168,7 +200,7 @@ Buy is the mirror image from the range **low**.
 | M11 | Strategy **enabled during the session** | Working orders are matched to live orders; any without one are resent |
 | M12 | A position is somehow **still open the next day** | Closed at the next bar. NinjaTrader's exit on session close also protects |
 
-### Example morning with all three setups
+### Example morning with all three setups (Setup B turned on)
 
 | Time | Event | Trades today |
 |---|---|---|
@@ -177,9 +209,10 @@ Buy is the mirror image from the range **low**.
 | 10:12 | A-BUY **filled** | 1 |
 | 10:20 | B window closes – B-SELL done without a trade | 1 |
 | 10:25 | C-BUY order sent (same direction allowed) | 1 |
-| 10:31 | C-BUY **filled** – nothing else can be sent today | 2 |
+| 10:31 | C-BUY **filled** (2 contracts, one trade) – nothing else can be sent today | 2 |
 | 10:40 | A-BUY hits TP **+130** | 2 |
-| 10:55 | C-BUY hits TP **+100** | 2 |
+| 10:55 | C-BUY contract a hits TP1 **+90** | 2 |
+| 11:30 | C-BUY contract b hits TP2 **+250** | 2 |
 
 ---
 
@@ -187,7 +220,7 @@ Buy is the mirror image from the range **low**.
 
 | Situation | What to do |
 |---|---|
-| Installing or updating | Copy `MNQICTLiquiditySweepAryaV2.cs` to `Documents\NinjaTrader 8\bin\Custom\Strategies\`, open the NinjaScript Editor, press **F5** |
+| Installing or updating | Copy `MNQICTLiquidityWithWithout.cs` to `Documents\NinjaTrader 8\bin\Custom\Strategies\`, open the NinjaScript Editor, press **F5** |
 | Error **CS0101 "already contains a definition"** | Two files hold the same strategy. Keep only one copy in the Strategies folder |
 | You updated the file but the chart still uses old values | Saved settings stay on a running strategy. **Remove and re-add** it, or change the values in its settings |
 | Strategy does nothing | Check the chart is **1-minute** MNQ with **ETH** hours (Setup A needs bars from 7:00) |
@@ -203,13 +236,14 @@ Buy is the mirror image from the range **low**.
 |---|---|---|
 | Setup A | Range / sweep / entry window | 0700–1000 / 1000–1020 / 1000–1030 |
 | Setup A | Target / max stop (FVG, breaker) / max stop (IFVG) | 130 / 130 / 130 |
+| Setup B | Enable Setup B | **off** |
 | Setup B | 8 am range / 9 am sweep / MSS from / entry window | 0800–0900 / 0900–1000 / 0930 / 1000–1020 |
 | Setup B | Max stop (skip if wider) | 130 |
 | Setup C | Range / entry window | 1000–1200 / **1010–1100** |
-| Setup C | Target / max stop | **100 / 100** |
+| Setup C | Max stop / target 1 / target 2 | **100 / 90 / 250** |
 | All | Flatten time (A/B and C) | 1159 / 1159 |
 | All | Max trades per day / per setup | 2 / 1 |
-| All | Contracts (A, B, C) | 1 / 1 / 1 |
+| All | Contracts (A, B, C) | 1 / 1 / **2** (1 at target 1 + 1 at target 2) |
 | All | Swing strength / bars to find a zone | 2 / 20 |
 | All | FVG entry / IFVG entry / breaker entry | Midpoint / Starting point / Midpoint |
 
