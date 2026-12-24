@@ -14,6 +14,8 @@
 //                 Orders work only from 09:00 to 11:59.
 //    6. Exit    : stop above the sweep high, target 2R by default, flat at 11:59.
 //
+//  Chart: every step is drawn with 1-pixel lines at 50% opacity (both are settings).
+//
 //  Run it on a 1-minute chart with ETH trading hours: Asian, London and previous-day levels
 //  need the overnight bars. Bar times are converted to New York time, so your PC time zone
 //  does not matter.
@@ -25,6 +27,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
+using System.Windows;
 using System.Windows.Media;
 using NinjaTrader.Cbi;
 using NinjaTrader.Data;
@@ -57,6 +60,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             public string Name;
             public double Price;
             public bool IsHigh;
+            public DateTime Since;          // chart time the level was published (for drawing)
+            public string Tag;
         }
 
         /// <summary>High and low of a time window, published as two levels when the window ends.</summary>
@@ -75,6 +80,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             public int Dir;                 // -1 bearish, +1 bullish
             public double Top, Bottom;
+            public DateTime Since;          // chart time (for drawing)
         }
 
         private class Swing
@@ -111,6 +117,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public double Entry, Stop, Target;
             public int Qty;
             public int OrderBar = -1;       // bar the order was first sent
+            public HtfGap Htf;              // higher-timeframe FVG the sweep ran into (null = none)
         }
 
         private TimeZoneInfo nyTz;
@@ -134,8 +141,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         private readonly List<double> htfLows = new List<double>();
         private DateTime htfBucket = DateTime.MinValue;
         private double htfHigh, htfLow, htfClose;
+        private DateTime htfSince;
 
         private string lastEvent = "";
+        private Brush gold, red, green, aqua, orange, blue, gray, violet;   // drawing colours with the opacity setting
+        private SimpleFont labelFont;
 
         #endregion
 
@@ -199,6 +209,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 PrintEvents = true;
                 ShowDrawings = true;
+                DrawingOpacity = 50;
+                LineWidth = 1;
             }
             else if (State == State.DataLoaded)
             {
@@ -211,6 +223,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 london = new SessionRange { Name = "London", Start = LondonStart, End = LondonEnd };
                 day = new SessionRange { Name = "Previous day" };
                 asia.Reset(); london.Reset(); day.Reset();
+
+                gold = Faded(Brushes.Gold); red = Faded(Brushes.Red); green = Faded(Brushes.LimeGreen);
+                aqua = Faded(Brushes.Aqua); orange = Faded(Brushes.Orange); blue = Faded(Brushes.DodgerBlue);
+                gray = Faded(Brushes.Gray); violet = Faded(Brushes.Violet);
+                labelFont = new SimpleFont("Arial", 10);
             }
         }
 
@@ -237,6 +254,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (CurrentBar < Math.Max(BarsRequiredToTrade, 2 * SwingStrength + 3))
                 return;
 
+            if (Drawing)
+                DrawLevelsAndTimes(nyClose);
             UpdateSwings(sell);
             UpdateSwings(buy);
             UpdateSweeps(sell);
@@ -271,7 +290,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     Work(canEnter);
             }
 
-            if (ShowDrawings)
+            if (Drawing)
                 DrawStatus(canEnter);
         }
 
@@ -313,8 +332,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void Publish(SessionRange r)
         {
-            levels.Add(new Level { Name = r.Name + " high", Price = r.High, IsHigh = true });
-            levels.Add(new Level { Name = r.Name + " low", Price = r.Low, IsHigh = false });
+            string tag = "ict22_lv_" + CurrentBar + "_" + r.Name;
+            levels.Add(new Level { Name = r.Name + " high", Price = r.High, IsHigh = true, Since = Time[0], Tag = tag + "H" });
+            levels.Add(new Level { Name = r.Name + " low", Price = r.Low, IsHigh = false, Since = Time[0], Tag = tag + "L" });
             r.Published = true;
         }
 
@@ -342,14 +362,15 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (k >= 2)
                 {
                     if (htfLows[k - 2] > htfHighs[k])
-                        htfGaps.Add(new HtfGap { Dir = -1, Top = htfLows[k - 2], Bottom = htfHighs[k] });
+                        htfGaps.Add(new HtfGap { Dir = -1, Top = htfLows[k - 2], Bottom = htfHighs[k], Since = htfSince });
                     else if (htfHighs[k - 2] < htfLows[k])
-                        htfGaps.Add(new HtfGap { Dir = 1, Top = htfLows[k], Bottom = htfHighs[k - 2] });
+                        htfGaps.Add(new HtfGap { Dir = 1, Top = htfLows[k], Bottom = htfHighs[k - 2], Since = htfSince });
                     htfHighs.RemoveAt(0);
                     htfLows.RemoveAt(0);
                 }
             }
             htfBucket = bucket;
+            htfSince = Time[0];
             htfHigh = High[0]; htfLow = Low[0]; htfClose = Close[0];
         }
 
@@ -400,9 +421,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 s.SweptName = v.Name;
                 levels.RemoveAt(i);
                 Note(v.Name + " swept at " + Txt(v.Price));
-                if (ShowDrawings)
-                    Draw.Text(this, "ict22_sw_" + CurrentBar + "_" + i, v.Name + " swept", 0,
-                              Real(s, H(s, 0) + 6 * TickSize), s.Dir < 0 ? Brushes.Orange : Brushes.DodgerBlue);
+                if (Drawing)
+                    Label(v.Tag + "t", v.Name + " swept", 1, v.Price, s.Dir < 0 ? -10 : 10, s.Dir < 0 ? orange : blue, TextAlignment.Right);
             }
         }
 
@@ -427,15 +447,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (w == null)
                 return;
 
-            if (RequireHtfPda)
+            double ext = Real(s, s.Ext);
+            HtfGap htf = htfGaps.LastOrDefault(g => g.Dir == s.Dir && ext >= g.Bottom && ext <= g.Top);
+            if (RequireHtfPda && htf == null)
             {
-                double ext = Real(s, s.Ext);
-                if (!htfGaps.Any(g => g.Dir == s.Dir && ext >= g.Bottom && ext <= g.Top))
-                {
-                    Note(SideName(s) + " MSS skipped: sweep was not inside a higher-timeframe FVG");
-                    s.Swept = false;
-                    return;
-                }
+                Note(SideName(s) + " MSS skipped: sweep was not inside a higher-timeframe FVG");
+                s.Swept = false;
+                return;
             }
 
             double low = double.MaxValue;
@@ -448,7 +466,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 Side = s, Id = ++setupCount, Bar = CurrentBar, SweptName = s.SweptName,
                 Ext = s.Ext, ExtBar = s.ExtBar, Mss = w.Price, MssBar = w.Bar,
-                RangeLow = low, FvgTop = top, FvgBottom = bottom
+                RangeLow = low, FvgTop = top, FvgBottom = bottom, Htf = htf
             };
             s.Swept = false;    // one setup per sweep
             Note(SideName(s) + " MSS through " + Txt(Real(s, w.Price)) + " with FVG "
@@ -589,7 +607,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             Note(SideName(active.Side) + " setup dropped: " + reason);
             string k = Tag(active);
-            foreach (string t in new[] { "en", "sl", "tp", "ent", "slt", "tpt" })
+            foreach (string t in new[] { "en", "sl", "tp", "ent", "slt", "tpt", "f0", "f50", "fe", "f100", "f0t", "f50t", "fet", "f100t" })
                 RemoveDrawObject(k + t);
             active = null;
         }
@@ -634,42 +652,110 @@ namespace NinjaTrader.NinjaScript.Strategies
                       + " NY  " + text);
         }
 
+        /// <summary>Drawings are skipped where there is no chart, such as the Strategy Analyzer's optimizer.</summary>
+        private bool Drawing { get { return ShowDrawings && ChartControl != null; } }
+
+        private Brush Faded(Brush b)
+        {
+            Brush c = b.Clone();
+            c.Opacity = DrawingOpacity / 100.0;
+            c.Freeze();
+            return c;
+        }
+
+        /// <summary>Plain text beside a bar: Left starts at the bar, Right ends at it. The offset is in pixels, up is positive.</summary>
+        private void Label(string tag, string text, int barsAgo, double price, int offset, Brush c, TextAlignment align)
+        {
+            Draw.Text(this, tag, false, text, barsAgo, price, offset, c, labelFont, align, Brushes.Transparent, Brushes.Transparent, 0);
+        }
+
+        /// <summary>Untouched liquidity levels up to the current bar, and the session times.</summary>
+        private void DrawLevelsAndTimes(DateTime nyClose)
+        {
+            foreach (Level v in levels)
+            {
+                Brush c = v.IsHigh ? orange : blue;
+                Draw.Line(this, v.Tag, false, v.Since, v.Price, Time[0], v.Price, c, DashStyleHelper.Dash, LineWidth);
+                Label(v.Tag + "t", v.Name, 0, v.Price, 0, c, TextAlignment.Left);
+            }
+            int now = Minutes(nyClose);
+            if (now == Hm(EntryStart)) TimeLine(nyClose, "start", "Entries open", green);
+            if (now == Hm(EntryEnd)) TimeLine(nyClose, "end", EntryEnd == FlattenTime ? "Entries closed, flat" : "Entries closed", red);
+            if (now == Hm(FlattenTime) && FlattenTime != EntryEnd) TimeLine(nyClose, "flat", "Flat", red);
+        }
+
+        private void TimeLine(DateTime nyClose, string key, string label, Brush c)
+        {
+            string k = "ict22_" + nyClose.ToString("yyyyMMdd") + key;
+            Draw.VerticalLine(this, k, 0, c, DashStyleHelper.Dash, LineWidth);
+            Label(k + "t", " " + label + " " + nyClose.ToString("HH:mm"), 0, High[0], 40, c, TextAlignment.Left);
+        }
+
         private void DrawSetup(Setup a)
         {
-            if (!ShowDrawings)
+            if (!Drawing)
+                return;
+            string k = Tag(a);
+            double mss = Real(a.Side, a.Mss);
+            Draw.Line(this, k + "mss", false, Ago(a.MssBar), mss, 0, mss, aqua, DashStyleHelper.Solid, LineWidth);
+            Label(k + "msst", "MSS " + Txt(mss) + " ", Ago(Math.Min(a.MssBar, a.ExtBar)), mss, a.Side.Dir < 0 ? -12 : 12, aqua, TextAlignment.Right);
+            DrawZones(a);
+        }
+
+        /// <summary>The 1-minute FVG, the higher-timeframe FVG and the fib lines, extended bar by bar.</summary>
+        private void DrawZones(Setup a)
+        {
+            if (!Drawing)
                 return;
             Side s = a.Side;
             string k = Tag(a);
-            double mss = Real(s, a.Mss);
-            Draw.Line(this, k + "mss", false, Ago(a.MssBar), mss, 0, mss, Brushes.Aqua, DashStyleHelper.Solid, 1);
-            Draw.Text(this, k + "msst", "MSS", Ago(a.MssBar), mss, Brushes.Aqua);
-            DrawFvg(a);
+            Brush solid = s.Dir < 0 ? Brushes.IndianRed : Brushes.SeaGreen;
+            Outline(Draw.Rectangle(this, k + "fvg", false, Ago(a.Bar - 2), Real(s, a.FvgTop), 0, Real(s, a.FvgBottom),
+                                   gray, solid, DrawingOpacity));
+            Label(k + "fvgt", " FVG", Ago(a.Bar - 2), Real(s, (a.FvgTop + a.FvgBottom) / 2), 0, gold, TextAlignment.Left);
+            if (a.Htf != null)
+            {
+                Outline(Draw.Rectangle(this, k + "htf", false, a.Htf.Since, a.Htf.Top, Time[0], a.Htf.Bottom,
+                                       gray, Brushes.SlateGray, DrawingOpacity));
+                Label(k + "htft", HtfMinutes + "m FVG (HTF PDA) ", Ago(a.ExtBar), s.Dir < 0 ? a.Htf.Top : a.Htf.Bottom,
+                      s.Dir < 0 ? 12 : -12, gray, TextAlignment.Right);
+            }
+            FibLine(a, "f100", 100);
+            FibLine(a, "fe", EntryFibPercent);
+            if (EntryFibPercent > 50) FibLine(a, "f50", 50);
+            FibLine(a, "f0", 0);
         }
 
-        private void DrawFvg(Setup a)
+        private void Outline(Rectangle r)
         {
-            Side s = a.Side;
-            Draw.Rectangle(this, Tag(a) + "fvg", false, Ago(a.Bar - 2), Real(s, a.FvgTop), 0, Real(s, a.FvgBottom),
-                           Brushes.Transparent, s.Dir < 0 ? Brushes.IndianRed : Brushes.SeaGreen, 30);
+            if (r != null)
+                r.OutlineStroke = new Stroke(gray, DashStyleHelper.Solid, LineWidth);
+        }
+
+        private void FibLine(Setup a, string key, double percent)
+        {
+            double p = Real(a.Side, a.RangeLow + (a.Ext - a.RangeLow) * percent / 100.0);
+            Draw.Line(this, Tag(a) + key, false, Ago(a.ExtBar), p, 0, p, violet, DashStyleHelper.Dot, LineWidth);
+            Label(Tag(a) + key + "t", percent.ToString("0.#") + "% ", Ago(a.ExtBar), p, 0, violet, TextAlignment.Right);
         }
 
         /// <summary>Entry, stop and target lines with their prices, extended bar by bar.</summary>
         private void DrawTrade(Setup a)
         {
-            if (!ShowDrawings)
+            if (!Drawing)
                 return;
-            DrawFvg(a);
-            PriceLine(a, "en", SideName(a.Side), a.Entry, Brushes.Gold);
-            PriceLine(a, "sl", "Stop", a.Stop, Brushes.Red);
-            PriceLine(a, "tp", "Target", a.Target, Brushes.LimeGreen);
+            DrawZones(a);
+            PriceLine(a, "en", SideName(a.Side), a.Entry, gold);
+            PriceLine(a, "sl", "Stop", a.Stop, red);
+            PriceLine(a, "tp", "Target", a.Target, green);
         }
 
         private void PriceLine(Setup a, string key, string label, double mirrored, Brush colour)
         {
             double p = Real(a.Side, mirrored);
             string k = Tag(a) + key;
-            Draw.Line(this, k, false, Ago(a.OrderBar), p, 0, p, colour, DashStyleHelper.Solid, 1);
-            Draw.Text(this, k + "t", label + " " + Txt(p), Ago(a.OrderBar), p, colour);
+            Draw.Line(this, k, false, Ago(a.OrderBar), p, 0, p, colour, DashStyleHelper.Solid, LineWidth);
+            Label(k + "t", " " + label + " " + Txt(p), 0, p, 0, colour, TextAlignment.Left);
         }
 
         private void DrawStatus(bool canEnter)
@@ -835,6 +921,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [Display(Name = "Show drawings", Order = 2, GroupName = "6. Display")]
         public bool ShowDrawings { get; set; }
+
+        [Range(5, 100)]
+        [Display(Name = "Drawing opacity (%)", Order = 3, GroupName = "6. Display")]
+        public int DrawingOpacity { get; set; }
+
+        [Range(1, 10)]
+        [Display(Name = "Line width", Order = 4, GroupName = "6. Display")]
+        public int LineWidth { get; set; }
 
         #endregion
     }

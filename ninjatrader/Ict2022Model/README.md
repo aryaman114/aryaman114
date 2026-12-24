@@ -26,6 +26,27 @@ The **ICT 2022 Mentorship Model** for buys and sells on a **1-minute** chart. En
 * **Max 2 trades a day**, one at a time.
 * **Max risk $200 a trade.** If one contract risks more than that, the trade is skipped. With `Contracts (max)` above 1, the size is reduced to fit.
 
+## On the chart
+
+Every line is **1 pixel wide** and every line, box and label is **50% opaque**. Both are settings (`Line width`, `Drawing opacity (%)`), and `Show drawings` turns everything off.
+
+| Drawing | What it shows |
+|---|---|
+| Orange / blue dashed line | Untouched highs / lows: previous day, Asian, London. The line stops where price sweeps it (*London high swept*) |
+| Slate box, *60m FVG (HTF PDA)* | The 60-minute FVG the sweep ran into |
+| Aqua line, *MSS* | The swing the MSS closed through |
+| Red / green box, *FVG* | The 1-minute sell / buy FVG |
+| Violet dotted lines | Fib 0%, 50%, 62% (entry level) and 100% |
+| Gold, red, green line | Entry, stop and target with their prices |
+| Green / red dashed vertical line | 09:00 entries open / 11:59 entries closed and flat |
+| Status text, top left | What each side is waiting for, trades today, last event (normal text, not faded) |
+
+The entry, stop, target and fib lines of a setup that never became a trade are removed.
+
+![Chart drawings](chart-drawings.png)
+
+*Drawn from the strategy's own drawing calls on made-up prices. It is not a NinjaTrader screenshot, so text positions can differ a little.*
+
 ## Choices the model leaves open
 
 The picture gives no numbers for these, so they are settings. Test them before you trust them.

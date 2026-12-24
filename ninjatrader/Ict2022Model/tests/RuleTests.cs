@@ -34,6 +34,8 @@ static class P{
      foreach(var t in s.Trades){c++;if(t.Why=="Profit target")cw++;if(t.Why=="Stop loss"){cs++;if(t.In==t.Out)sb++;}double k=Math.Abs(t.E-t.S);risk+=k;r+=(t.X-t.E)*t.Dir/k;}}
    Console.WriteLine("RES {0} {1} {2} {3} {4} {5} {6}",c,cw,cs,sb,h,r,risk);return;}
   foreach(bool f in new[]{false,true}){ var s=Go(Script(Sell(0,20053),f),"America/New_York"); Show(f?"BUY (mirror)":"SELL",s); Check(s.Trades.Count==1&&s.Trades[0].Why=="Profit target"&&s.Trades[0].Dir==(f?1:-1),"scenario"); }
+  { NinjaTrader.NinjaScript.DrawingTools.Draw.Record=true; NinjaTrader.NinjaScript.DrawingTools.Draw.Marks.Clear(); var bars=Script(Sell(0,20053),false); Go(bars,"America/New_York"); NinjaTrader.NinjaScript.DrawingTools.Draw.Record=false; var m=NinjaTrader.NinjaScript.DrawingTools.Draw.Marks.Values.ToList();
+    Check(m.Count>20&&m.All(x=>x.Width==1&&Math.Abs(x.Opacity-0.5)<1e-9&&(x.Rect==null||(x.Rect.OutlineStroke.Width==1&&x.Rect.OutlineStroke.Brush.Opacity==0.5))),"drawings"); Console.WriteLine(m.Count+" drawings, all width 1 and 50% opacity"); }
   { var a=Go(Script(Sell(0,20053),false),"America/New_York");var b=Go(Script(Sell(0,20053),false),"Asia/Kolkata"); Check(a.Log.SequenceEqual(b.Log),"time zone"); Console.WriteLine("PC time zone India = New York: same result");}
   { var s=Go(Script(Sell(-60,20053),false),"America/New_York"); Show("too early (sweep 08:30)",s); Check(s.Trades.Count==0,"early"); }
   { var s=Go(Script(Sell(148,20053),false),"America/New_York"); Show("too late (retest after 11:59)",s); Check(s.Trades.Count==0,"late"); }
