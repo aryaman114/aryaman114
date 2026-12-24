@@ -1,7 +1,7 @@
 // Backtest on real 1-minute bars.
 //   input : CSV, one bar per line, New York time, bar CLOSE stamp:  yyyy-MM-dd HH:mm:ss,open,high,low,close
 //   output: a table per setting variant, by year; the trades of the default settings go to the second path
-//   A third argument (0-4) runs one variant only, so they can run in parallel.
+//   A third argument (0-5) runs one variant only, so they can run in parallel.
 //   costs : $1.50 round-trip commission per contract, 1 tick slippage on stops and timed exits
 //   build : mcs -main:Backtest -r:System.ComponentModel.DataAnnotations.dll -out:bt.exe tests/NtStub.cs tests/Backtest.cs Ict2022ModelStrategy.cs
 using System;
@@ -54,6 +54,8 @@ static class Backtest
             { "flat 15:55", x => x.FlattenTime = 1555 },
             { "HTF PDA off, flat 15:55", x => { x.RequireHtfPda = false; x.FlattenTime = 1555; } },
             { "target opposing liquidity, flat 15:55", x => { x.TargetMode = Ict2022Target.OpposingLiquidity; x.FlattenTime = 1555; } },
+            // picked by tests/Optimize.cs on 2021-2024 only; 2025-2026 is the unseen test
+            { "GRID WINNER 2021-2024: HTF PDA off, trend 20, from 09:30, flat 15:55, 50% entry, 3R", x => { x.RequireHtfPda = false; x.TrendDays = 20; x.EntryStart = 930; x.FlattenTime = 1555; x.EntryFibPercent = 50; x.RewardRisk = 3; } },
         };
         bool first = true;
         int only = a.Length > 2 ? int.Parse(a[2]) : -1, index = 0;     // third argument: run one variant only
@@ -67,6 +69,8 @@ static class Backtest
             Row("ALL", s.Trades);
             Row("buys", s.Trades.Where(t => t.Dir > 0).ToList());
             Row("sells", s.Trades.Where(t => t.Dir < 0).ToList());
+            Row("2021-24", s.Trades.Where(t => t.In.Year < 2025).ToList());
+            Row("2025-26", s.Trades.Where(t => t.In.Year >= 2025).ToList());
             if (first && a.Length > 1)
                 File.WriteAllLines(a[1], new[] { "entry_time,side,qty,entry,stop,target,exit,exit_time,reason,usd" }.Concat(s.Trades.Select(t =>
                     string.Format(Ci, "{0:yyyy-MM-dd HH:mm},{1},{2},{3},{4},{5},{6},{7:HH:mm},{8},{9:0.00}", t.In, t.Dir > 0 ? "BUY" : "SELL", t.Qty, t.E, t.S, t.T, t.X, t.Out, t.Why, Usd(t)))));

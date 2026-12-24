@@ -97,6 +97,19 @@ The picture gives no numbers for these, so they are settings. Test them before y
 
 Before costs the default settings lost $424, so costs are not the main reason. Buys made $717 (53 trades) and sells lost $1,380 (74 trades). That split was seen after the fact on few trades, so it is an idea to test, not a result. The data is not adjusted at contract rolls, which can distort levels on about four days a year.
 
+### Attempt to improve it: failed
+
+768 combinations of settings (HTF PDA, direction or daily trend filter, start time, flat time, entry level, displacement, target) were run on **2021-2024 only** with `tests/Optimize.cs`. The winner was chosen by rules fixed beforehand: at least 80 trades, 3 of 4 years profitable, similar settings also profitable, then the most reliable average. It was then run once on 2025-2026.
+
+Winner: HTF PDA off, 20-day trend filter, entries from 09:30, flat 15:55, 50% entry level, 3R target.
+
+| Period | Trades | Win rate | Net | Profit factor | Max drawdown |
+|---|---|---|---|---|---|
+| 2021-2024 (used to choose) | 82 | 32% | +$1,154 | 1.31 | $1,038 |
+| **2025-2026 (unseen)** | **47** | **19%** | **-$1,354** | **0.66** | **$2,222** |
+
+Only 351 of the 768 combinations made money even on 2021-2024. The defaults were left as they are, and the trend filter is off. 2025-2026 has now been used, so it can no longer serve as an unseen test for this strategy.
+
 ## How it was checked
 
 NinjaTrader only runs on Windows, so this file has **not been compiled in NinjaTrader yet**. It compiles as C# 5 against a stand-in for the NinjaTrader API. A bar-by-bar test engine ran:
