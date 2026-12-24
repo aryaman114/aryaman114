@@ -2,7 +2,7 @@
 
 One trade a day (or a week) on **Micro Gold (MGC)**, buys and sells, with the setup from the **1D** time frame and the entry on a **5-minute or 15-minute** chart, and risk limits for a funded account. All times are New York time; the strategy converts bar times itself.
 
-**It has not been run on real gold prices.** The logic is tested, the profitability is not. Backtest it, then run it on Sim101, before a funded account.
+**No proven edge.** The backtest below has too few trades to show that it makes money. Backtest it on real MGC data, then run it on Sim101, before a funded account.
 
 ## How it trades
 
@@ -23,7 +23,7 @@ Entry orders work only in the **London (02:00–05:00)** and **New York (07:00�
 
 *The sweeps shown are of an Asia low and a London high (**Liquidity from = DayWeekSessions**); with the default 1D setting the swept level is a daily low or high, and the rest is the same. Drawn from the strategy's own drawing calls in the test engine, on made-up prices. Not NinjaTrader screenshots.*
 
-**1D liquidity makes trades rare.** On the made-up test data it traded about once in 21 trading days. Setting **Liquidity from = DayWeekSessions** (previous day, previous week, Asia 20:00–00:00 and London levels) gave about ten times as many. Real gold will differ; compare both in the Strategy Analyzer.
+**1D liquidity makes trades rare:** 3 or 4 a year in the backtest below. **Liquidity from = DayWeekSessions** (previous day, previous week, Asia 20:00–00:00 and London levels) trades more often.
 
 **Classic weekly version:** the original One Shot One Kill is one trade a *week* on a *weekly* bias. Set **One shot = PerWeek** and **Bias from = Weekly**.
 
@@ -41,6 +41,29 @@ Entry orders work only in the **London (02:00–05:00)** and **New York (07:00�
 The defaults suit a typical 50K account; change them to your firm's numbers. The daily limit counts only this strategy's trades, not your manual ones. The drawdown guard needs your connection to report the cash balance; if it does not, the status note says so and no trades are taken.
 
 **Check your firm's rules on bots first.** They differ by firm and between evaluation and funded accounts, and they change. Some firms ban full automation on funded accounts. Ask support in writing.
+
+## Backtest
+
+Run in the test engine described below, not in NinjaTrader. MGC futures data was not available, so the prices are gold proxies on 1-minute bars, limited to MGC trading hours:
+
+* **Dec 2025 – Dec 2026:** Binance gold contract XAUUSDT. The better proxy.
+* **Jan 2024 – Dec 2025:** PAXG, a gold-backed token. Thinner trading, so a rougher check.
+
+$200 risk per trade, default settings, $1.50 commission per contract round trip, 1 tick slippage on stops and flat exits.
+
+| Liquidity | Chart | Period | Trades | Won | Net | Profit factor | Max drawdown |
+|---|---|---|---|---|---|---|---|
+| **Daily1D** (default) | 5 min | Dec 2025 – Dec 2026 | 3 | 33% | +$234 | 1.82 | $285 |
+| | | 2024 – 2025 | 11 | 27% | +$409 | 1.35 | $775 |
+| **Daily1D** (default) | 15 min | Dec 2025 – Dec 2026 | 4 | 50% | +$865 | 4.28 | $264 |
+| | | 2024 – 2025 | 7 | 14% | −$508 | 0.47 | $966 |
+| DayWeekSessions | 5 min | Dec 2025 – Dec 2026 | 50 | 30% | +$1,260 | 1.22 | **$2,367** |
+| | | 2024 – 2025 | 63 | 32% | +$573 | 1.08 | $1,672 |
+| DayWeekSessions | 15 min | Dec 2025 – Dec 2026 | 31 | 35% | +$1,522 | 1.50 | $680 |
+| | | 2024 – 2025 | 46 | 24% | −$2,173 | 0.62 | **$2,806** |
+
+* No row is statistically different from zero. The largest sample (5 min, sessions, 113 trades) averages +0.09R per trade with an error of ±0.16R.
+* **Bold drawdowns** are over $2,000, enough to fail a typical 50K account. The live drawdown guard is not active in a backtest. Drawdown is measured on closed trades, so the real trailing figure would be higher.
 
 ## Install
 
@@ -61,7 +84,7 @@ The status note (top left) shows the bias, what each side is waiting for, today'
 
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file **has not been compiled inside NinjaTrader yet**. It compiles as C# 5 against a stand-in for the NinjaTrader API, and a test engine ran it on **made-up** 1-minute prices:
+NinjaTrader only runs on Windows, so this file **has not been compiled inside NinjaTrader yet**. It compiles as C# 5 against a stand-in for the NinjaTrader API, and a test engine ran it on **made-up** 1-minute prices (the backtest above uses real ones):
 
 * 5- and 15-minute charts, several settings, with late cancels and part-fills like a live account: every order inside the kill zones, risk within the limit, reward:risk in range, one shot respected, flat on time.
 * Buys and sells are exact mirror images: flipping the prices upside down gives the same trades the other way round.
