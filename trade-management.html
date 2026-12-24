@@ -54,7 +54,8 @@ ul.rules li{margin-bottom:8px}
 .tl .lab span{color:var(--mute);white-space:nowrap}
 .track{position:relative;height:24px;background:#0f161d;border-radius:4px}
 .seg{position:absolute;top:3px;bottom:3px;border-radius:3px}
-.flat{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--stop);left:99.67%}
+.flat{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--stop)}
+.axis i:last-child{transform:translateX(-100%)}
 .axis{position:relative;height:18px;color:var(--mute);font-size:12px}
 .axis i{position:absolute;transform:translateX(-50%);font-style:normal;white-space:nowrap}
 .grp{grid-column:1/-1;margin-top:10px;font:600 14px Inter,sans-serif;color:var(--mute)}
@@ -74,7 +75,7 @@ td:first-child{font-weight:600}
 <header class="band top">
   <div class="wrap">
     <h1>How the strategy manages a trade</h1>
-    <p class="lede">MNQICTLiquidityWithWithout: every trade goes the same way: sweep, MSS, zone, limit order, then exit at TP, SL or 11:59. Setup B is off by default. These pictures show each step, using the colours the strategy draws on your chart. Prices in the pictures are examples.</p>
+    <p class="lede">MNQICTLiquidityWithWithout: every trade goes the same way: sweep, MSS, zone, limit order, then exit at TP, SL or the flatten time (11:59; Setup C 15:00). Setup B is off by default. These pictures show each step, using the colours the strategy draws on your chart. Prices in the pictures are examples.</p>
     <div class="scroll hero" style="margin-top:20px">
       <svg id="hero" viewBox="0 62 900 306" role="img" aria-label="A full Setup A sell trade: price sweeps above the 7 to 10 range high, closes back inside, breaks the last swing low (MSS), leaves an FVG; the sell limit at the FVG midpoint fills on the pullback and the trade reaches the 130 point target. Stop at the sweep high.">
         <rect x="52" y="160" width="290" height="130" fill="var(--ra)" fill-opacity=".10" stroke="var(--ra)" stroke-opacity=".6"/>
@@ -111,12 +112,12 @@ td:first-child{font-weight:600}
   <div>
     <h2>Every setup has a fixed window</h2>
     <p>Ranges are built first, then a sweep has to happen in its own window, then the limit order may only work inside the <b style="color:var(--entry)">entry window</b>. An order that hasn't filled when its window ends is cancelled.</p>
-    <p>At <b style="color:var(--stop)">11:59</b> everything still open is closed at market and any working order is cancelled. All times are New York time.</p>
-    <p class="note"><span class="k" style="background:var(--ra)"></span>range <span class="k" style="background:var(--brk);margin-left:10px"></span>sweep window <span class="k" style="background:var(--entry);margin-left:10px"></span>entry window <span class="k" style="background:var(--stop);margin-left:10px;width:3px"></span>11:59 flat</p>
+    <p>Open Setup A and B trades are closed at market at <b style="color:var(--stop)">11:59</b>; Setup C trades can run until <b style="color:var(--stop)">15:00</b>. All times are New York time.</p>
+    <p class="note"><span class="k" style="background:var(--ra)"></span>range <span class="k" style="background:var(--brk);margin-left:10px"></span>sweep window <span class="k" style="background:var(--entry);margin-left:10px"></span>entry window <span class="k" style="background:var(--stop);margin-left:10px;width:3px"></span>time exit</p>
   </div>
   <figure>
     <div class="tl" id="tl"></div>
-    <figcaption>7:00 to 12:00 New York time, default settings.</figcaption>
+    <figcaption>7:00 to 15:00 New York time, default settings. Red line: that setup's time exit.</figcaption>
   </figure>
 </div></section>
 
@@ -139,7 +140,7 @@ td:first-child{font-weight:600}
         <text x="385" y="150" font-size="12" text-anchor="middle" style="fill:var(--brk)">zone broken</text>
         <text x="580" y="84" font-size="12" text-anchor="middle" style="fill:var(--tgt)">moves to a new FVG</text>
         <g font-size="12" text-anchor="middle" style="fill:var(--mute)">
-          <text x="125" y="160" style="fill:var(--mute)">sweep</text><text x="255" y="160" style="fill:var(--mute)">MSS</text><text x="515" y="160" style="fill:var(--mute)">window opens</text><text x="645" y="160" style="fill:var(--mute)">fill</text><text x="775" y="160" style="fill:var(--mute)">TP · SL · 11:59</text>
+          <text x="125" y="160" style="fill:var(--mute)">sweep</text><text x="255" y="160" style="fill:var(--mute)">MSS</text><text x="515" y="160" style="fill:var(--mute)">window opens</text><text x="645" y="160" style="fill:var(--mute)">fill</text><text x="775" y="160" style="fill:var(--mute)">TP · SL · time</text>
         </g>
         <g id="stations"></g>
       </svg>
@@ -301,14 +302,14 @@ td:first-child{font-weight:600}
 
 <section id="exits" class="band"><div class="wrap">
   <h2>Three ways out</h2>
-  <p>Once filled, the trade only ends at its target, its stop or the flatten time. Nothing trails or moves. Setup C sends two orders at the same price: one contract closes at TP1 (90 pts), the other stays open with the same stop until TP2 (250 pts), the stop or 11:59. Together they count as one trade.</p>
+  <p>Once filled, the trade only ends at its target, its stop or the flatten time. Nothing trails or moves. Setup C sends two orders at the same price: one contract closes at TP1 (90 pts), the other stays open with the same stop until TP2 (250 pts), the stop or 15:00. Together they count as one trade.</p>
   <div class="trio" style="margin-top:16px">
     <figure><h3 style="color:var(--tgt)">Target hit</h3>
       <svg viewBox="0 0 300 180" role="img" aria-label="Sell trade falls to the target line."><line x1="20" y1="40" x2="280" y2="40" stroke="var(--stop)" stroke-width="2"/><line x1="20" y1="70" x2="280" y2="70" stroke="var(--entry)" stroke-width="2"/><line x1="20" y1="150" x2="280" y2="150" stroke="var(--tgt)" stroke-width="2"/><path d="M20 90 L70 70 L130 110 L170 95 L240 150" fill="none" stroke="var(--ink)" stroke-width="2.5"/><circle cx="240" cy="150" r="6" fill="none" stroke="var(--tgt)" stroke-width="2.5"/><text x="150" y="174" font-size="13" text-anchor="middle" style="fill:var(--mute)">TP fills: +130 (A); C: +90 and +250</text></svg></figure>
     <figure><h3 style="color:var(--stop)">Stop hit</h3>
       <svg viewBox="0 0 300 180" role="img" aria-label="Sell trade rises to the stop line."><line x1="20" y1="40" x2="280" y2="40" stroke="var(--stop)" stroke-width="2"/><line x1="20" y1="70" x2="280" y2="70" stroke="var(--entry)" stroke-width="2"/><line x1="20" y1="150" x2="280" y2="150" stroke="var(--tgt)" stroke-width="2"/><path d="M20 90 L70 70 L120 95 L170 60 L230 40" fill="none" stroke="var(--ink)" stroke-width="2.5"/><circle cx="230" cy="40" r="6" fill="none" stroke="var(--stop)" stroke-width="2.5"/><text x="150" y="174" font-size="13" text-anchor="middle" style="fill:var(--mute)">stop order fills: loss = the planned risk</text></svg></figure>
-    <figure><h3>11:59 time exit</h3>
-      <svg viewBox="0 0 300 180" role="img" aria-label="Sell trade still open at 11:59 is closed at market."><line x1="20" y1="40" x2="280" y2="40" stroke="var(--stop)" stroke-width="2"/><line x1="20" y1="70" x2="280" y2="70" stroke="var(--entry)" stroke-width="2"/><line x1="20" y1="150" x2="280" y2="150" stroke="var(--tgt)" stroke-width="2"/><line x1="220" y1="20" x2="220" y2="160" stroke="var(--stop)" stroke-width="2" stroke-dasharray="5 4"/><text x="226" y="30" font-size="13">11:59</text><path d="M20 90 L70 70 L120 100 L170 85 L220 105" fill="none" stroke="var(--ink)" stroke-width="2.5"/><circle cx="220" cy="105" r="6" fill="none" stroke="var(--ink)" stroke-width="2.5" class="pulse"/><text x="150" y="174" font-size="13" text-anchor="middle" style="fill:var(--mute)">closed at market, whatever the result</text></svg></figure>
+    <figure><h3>Time exit: 11:59 (A, B) / 15:00 (C)</h3>
+      <svg viewBox="0 0 300 180" role="img" aria-label="Sell trade still open at the flatten time is closed at market."><line x1="20" y1="40" x2="280" y2="40" stroke="var(--stop)" stroke-width="2"/><line x1="20" y1="70" x2="280" y2="70" stroke="var(--entry)" stroke-width="2"/><line x1="20" y1="150" x2="280" y2="150" stroke="var(--tgt)" stroke-width="2"/><line x1="220" y1="20" x2="220" y2="160" stroke="var(--stop)" stroke-width="2" stroke-dasharray="5 4"/><text x="214" y="30" font-size="13" text-anchor="end">11:59 / 15:00</text><path d="M20 90 L70 70 L120 100 L170 85 L220 105" fill="none" stroke="var(--ink)" stroke-width="2.5"/><circle cx="220" cy="105" r="6" fill="none" stroke="var(--ink)" stroke-width="2.5" class="pulse"/><text x="150" y="174" font-size="13" text-anchor="middle" style="fill:var(--mute)">closed at market, whatever the result</text></svg></figure>
   </div>
   <p class="note" style="margin-top:16px">A position still open the next day (should never happen) is closed on the next bar. NinjaTrader's own exit on session close is also on as a last safety net.</p>
 </div></section>
@@ -328,12 +329,14 @@ const sg=document.getElementById('stations');
 sg.innerHTML=st.map((s,i)=>{const x=60+i*130,c=i==4?'var(--entry)':i==5?'var(--tgt)':'var(--ink)';return `<circle cx="${x}" cy="170" r="12" fill="var(--panel)" stroke="${c}" stroke-width="4"/><text x="${x}" y="204" font-size="14" font-weight="600" text-anchor="middle">${s[0]}</text><text x="${x}" y="222" font-size="13" text-anchor="middle" style="fill:var(--mute)">${s[1]}</text>`}).join('');
 
 // timeline: minutes from 7:00 over 300
-const P=m=>((m-420)/300*100).toFixed(2);
-const rows=[['Setup A'],['Range','7:00–10:00',420,600,'var(--ra)'],['Sweep candle','10:00–10:20',600,620,'var(--brk)'],['Order works','10:00–10:30',600,630,'var(--entry)'],
-['Setup B (off by default)'],['8 am range','8:00–9:00',480,540,'var(--rb)'],['9 am sweep','9:00–10:00',540,600,'var(--brk)'],['MSS allowed','from 9:30',570,600,'var(--mss)'],['Order works','10:00–10:20',600,620,'var(--entry)'],
-['Setup C'],['Range (live)','10:00–12:00',600,720,'var(--rc)'],['Order works','10:10–11:00',610,660,'var(--entry)']];
-const ax=[7,8,9,10,11,12].map(h=>`<i style="left:${P(h*60)}%">${h}:00</i>`).join('');
-document.getElementById('tl').innerHTML=rows.map(r=>r.length==1?`<div class="grp">${r[0]}</div>`:`<div class="lab"><b>${r[0]}</b> <span>${r[1]}</span></div><div class="track"><div class="seg" style="left:${P(r[2])}%;width:${(P(r[3])-P(r[2])).toFixed(2)}%;background:${r[4]}"></div><div class="flat"></div></div>`).join('')+`<div></div><div class="axis">${ax}</div>`;
+const P=m=>((m-420)/480*100).toFixed(2);
+const TR='color-mix(in srgb,var(--tgt) 35%,#0f161d)';
+const rows=[['Setup A',719],['Range','7:00–10:00',420,600,'var(--ra)'],['Sweep candle','10:00–10:20',600,620,'var(--brk)'],['Order works','10:00–10:30',600,630,'var(--entry)'],['Trade may run','until 11:59',600,719,TR],
+['Setup B (off by default)',719],['8 am range','8:00–9:00',480,540,'var(--rb)'],['9 am sweep','9:00–10:00',540,600,'var(--brk)'],['MSS allowed','from 9:30',570,600,'var(--mss)'],['Order works','10:00–10:20',600,620,'var(--entry)'],['Trade may run','until 11:59',600,719,TR],
+['Setup C',900],['Range (live)','10:00–12:00',600,720,'var(--rc)'],['Order works','10:10–11:00',610,660,'var(--entry)'],['Trade may run','until 15:00',610,900,TR]];
+const ax=[7,8,9,10,11,12,13,14,15].map(h=>`<i style="left:${P(h*60)}%">${h}:00</i>`).join('');
+let fl=719;
+document.getElementById('tl').innerHTML=rows.map(r=>{if(r.length==2){fl=r[1];return `<div class="grp">${r[0]}</div>`}return `<div class="lab"><b>${r[0]}</b> <span>${r[1]}</span></div><div class="track"><div class="seg" style="left:${P(r[2])}%;width:${(P(r[3])-P(r[2])).toFixed(2)}%;background:${r[4]}"></div><div class="flat" style="left:${P(fl)}%"></div></div>`}).join('')+`<div></div><div class="axis">${ax}</div>`;
 
 const cx=[
 ['Entry window closes before the fill','A, B, C','<span class="tag t-done">setup done</span>'],
@@ -344,7 +347,7 @@ const cx=[
 ['New FVG / IFVG further along while waiting','A, C','<span class="tag t-move">order moved</span>'],
 ['Opposite position fills','A, B, C','<span class="tag t-again">tries again</span> resent when flat'],
 ['2 trades already taken today','A, B, C','<span class="tag t-done">setup done</span>'],
-['11:59 flatten time','A, B, C','<span class="tag t-done">setup done</span>'],
+['Flatten time: 11:59 (A, B), 15:00 (C)','A, B, C','<span class="tag t-done">setup done</span>'],
 ['Price already through the stop when the window opens','A, B, C','<span class="tag t-done">not sent</span>'],
 ['9 am candle closes outside the 8 am range','B','<span class="tag t-done">setup done</span>'],
 ['9 am-candle stop more than 130 pts from entry','B','<span class="tag t-done">skipped</span>']];

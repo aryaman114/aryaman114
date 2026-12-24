@@ -15,7 +15,7 @@ All values are the **default settings**. Prices are examples on MNQ, not real tr
 | Setups | **A** (7–10 range, 5-minute sweep), **B** (8 am candle range, 9 am candle sweep), **C** (10–12 range reversal). Each one trades buy and sell. **Setup B is off by default** |
 | Orders | Limit entries only, inside each setup's entry window. SL and TP go in with the entry and **never move**. Setup C trades **2 contracts with two targets** (90 and 250 pts) |
 | Daily limits | **2 trades per day** in total, **1 per setup**, one direction at a time |
-| End of day | Everything flat at **11:59** (22:29 IST) |
+| End of day | Setup A / B trades flat at **11:59** (22:29 IST), Setup C trades at **15:00** (01:30 IST, next day) |
 
 | Setup | Range | Sweep | MSS from | Order window | Stop | Target |
 |---|---|---|---|---|---|---|
@@ -140,7 +140,7 @@ B orders **never move** to a new FVG (only A and C do).
 | 10:17 | Order **b**: 1 contract, target 2 | TP2 **20,775** (250 pts) |
 | 10:22 | Pullback to 21,025 | **both filled** – counts as **one** trade |
 | 10:40 | Price falls to 20,935 | contract **a** closed at TP1, **+90** |
-| 10:40 → | Contract **b** keeps running with the **same stop 21,050** | until TP2, SL or 11:59 |
+| 10:40 → | Contract **b** keeps running with the **same stop 21,050** | until TP2, SL or **15:00** |
 | 11:20 | Price falls to 20,775 | contract **b** closed at TP2, **+250** |
 
 NinjaScript Output (Print events on):
@@ -163,7 +163,7 @@ Possible results of this trade (2 contracts, risk 25 pts each):
 | TP1, then TP2 | +90 | +250 | **+340 pts** |
 | TP1, then price comes back to the stop | +90 | −25 | **+65 pts** |
 | Stop before TP1 | −25 | −25 | **−50 pts** |
-| TP1, then 11:59 before TP2 or the stop | +90 | whatever price is at 11:59 | – |
+| TP1, then 15:00 before TP2 or the stop | +90 | whatever price is at 15:00 | – |
 
 Buy is the mirror image from the range **low** (TP1 = entry + 90, TP2 = entry + 250).
 
@@ -180,6 +180,7 @@ Buy is the mirror image from the range **low** (TP1 = entry + 90, TP2 = entry + 
 | C8 | A breaker exists at the broken swing | Drawn on the chart (orange) even when the entry is the FVG |
 | C9 | Target 1 reached **before the fill** | **Both** orders cancelled, C done: *target reached before entry* |
 | C10 | *Contracts at target 2* set to **0** | One order only, closing at target 1 (90 pts) |
+| C11 | A Setup C contract is **still open at 15:00** | Closed at market: *Time exit* |
 
 ---
 
@@ -193,8 +194,8 @@ Buy is the mirror image from the range **low** (TP1 = entry + 90, TP2 = entry + 
 | M4 | A-BUY and B-BUY orders both working | Both count toward the 2-trade limit, so **C cannot send** an order even if ready |
 | M5 | The **2nd trade fills** | All other working orders are cancelled: *max trades per day reached* |
 | M6 | A trade from Setup A **closes** | The other A side is done (**1 trade per setup**) |
-| M7 | **11:59** | Open trades closed at market (*Time exit*), all orders cancelled |
-| M8 | Target and stop **never move** | No trailing, no break-even. Exit only at TP, SL or 11:59 |
+| M7 | **11:59** / **15:00** | Open Setup A and B trades closed at market at 11:59, Setup C trades at 15:00 (*Time exit*) |
+| M8 | Target and stop **never move** | No trailing, no break-even. Exit only at TP, SL or the flatten time (11:59 A / B, 15:00 C) |
 | M9 | Contracts **more than 1** and the entry fills partly | Position tracked as one trade; the unfilled rest is cancelled at the window end or at exit |
 | M10 | NinjaTrader **ignores** an order | *not accepted by NinjaTrader - setup stays ready*; tried again on a later bar |
 | M11 | Strategy **enabled during the session** | Working orders are matched to live orders; any without one are resent |
@@ -241,7 +242,7 @@ Buy is the mirror image from the range **low** (TP1 = entry + 90, TP2 = entry + 
 | Setup B | Max stop (skip if wider) | 130 |
 | Setup C | Range / entry window | 1000–1200 / **1010–1100** |
 | Setup C | Max stop / target 1 / target 2 | **100 / 90 / 250** |
-| All | Flatten time (A/B and C) | 1159 / 1159 |
+| All | Flatten time (A/B and C) | 1159 / **1500** |
 | All | Max trades per day / per setup | 2 / 1 |
 | All | Contracts (A, B, C) | 1 / 1 / **2** (1 at target 1 + 1 at target 2) |
 | All | Swing strength / bars to find a zone | 2 / 20 |

@@ -4,7 +4,8 @@ An automated MNQ (Micro Nasdaq futures) strategy built on ICT ideas. It waits fo
 **liquidity sweep** of a session range, then a **market structure shift (MSS)** on the
 1-minute chart, then enters with a **limit order** in the fair value gap (FVG), breaker
 block or inverse FVG (IFVG) the move left behind. It trades buys and sells, has three
-setups (A, B and C; **Setup B is off by default**), and is flat by 11:59 New York time every day.
+setups (A, B and C; **Setup B is off by default**), and is flat by 11:59 (Setups A and B) or 15:00
+(Setup C) New York time every day.
 
 File: `MNQICTLiquidityWithWithout.cs`
 
@@ -105,6 +106,7 @@ new stop and target computed the same way).
 | Contracts | **2**: one limit order per target, same entry and stop, counted as **one trade** |
 | Target 1 | **90 pts** (1 contract) |
 | Target 2 | **250 pts** (1 contract) |
+| Time exit | **15:00** – a Setup C trade still open is closed at market |
 | Breaker | Marked on the chart even when the entry is an FVG |
 
 ---
@@ -117,8 +119,9 @@ new stop and target computed the same way).
 - **Setup C has two targets:** it sends two orders at the same entry and stop, signal
   names ending in `a` (target 1, 90 pts) and `b` (target 2, 250 pts). They move and are
   cancelled together and count as one trade. After target 1 fills, the second contract
-  stays open with the same stop until target 2, the stop or 11:59.
-- **Flat at 11:59** (Setup A/B and Setup C each have their own flatten-time setting).
+  stays open with the same stop until target 2, the stop or 15:00.
+- **Time exit:** open Setup A and B trades are closed at market at **11:59**, Setup C
+  trades at **15:00** (each has its own flatten-time setting).
 - **Max 2 trades per day across all setups, max 1 per setup.** With Setup B off (the
   default), A and C can each take their trade. If you turn B on, Setup C only gets a slot
   if A or B did not use one – raise *Max trades per day* to 3 if you want all three.
@@ -142,7 +145,7 @@ Cancel if 9 am candle closes outside: on · Trade only after 9 am candle closed 
 on · Disable B for the day if target hit before entry: on · SL / TP from the hourly
 candles: on · Max stop: 130 · Contracts: 1
 
-**2b. Setup C** – Enable: on · Range 1000–1200 · Entry window 1010–1100 · Flatten 1159 ·
+**2b. Setup C** – Enable: on · Range 1000–1200 · Entry window 1010–1100 · Flatten **1500** ·
 Max stop 100 · Target 1: 90 · Contracts at target 1: 1 · Target 2: 250 · Contracts at
 target 2: 1 (0 = one target only) · Move entry to a 2nd/new FVG: on · Move to a
 new IFVG: on · New FVG min / max distance: 0 / 0
@@ -223,6 +226,7 @@ Times are entered as HHMM (e.g. 1030 = 10:30).
 9. **Setup B is off by default** (*Enable Setup B* unticked). Tick it to trade Setup B.
 10. **Breaker entry: Edge** by default (was Midpoint). The breaker is used when its edge
     is beyond the FVG, and the order goes at that edge.
+11. **Setup C flatten time 15:00** (was 11:59). Setups A and B still close at 11:59.
 
 Apart from these changes, the setup rules (ranges, sweeps, MSS, zones and stops) are
 unchanged.

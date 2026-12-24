@@ -22,7 +22,7 @@
 //             FVG / breaker and IFVG entries each have their own setting).
 //             Setup B: buy SL = 9am candle low, TP = 8am candle high (sell: the reverse);
 //             if that SL is more than 130 pts from the entry the setup is ignored.
-//             Everything flat at 11:59 (A / B and C each have a setting). Max 2 trades per day across
+//             Setup A / B flat at 11:59, Setup C flat at 15:00 (each has a setting). Max 2 trades per day across
 //             all setups, max 1 per setup (both are settings).
 //             SL / TP never move.
 //   Orders  : entry orders of only ONE direction work at a time (NinjaTrader's managed order rules
@@ -292,7 +292,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EnableSetupC = true;
                 CRangeStart = 1000; CRangeEnd = 1200;
                 CEntryStart = 1010; CEntryEnd = 1100;
-                CFlattenTime = 1159;
+                CFlattenTime = 1500;        // Setup C trades may run until 15:00
                 CTargetPoints = 90;         // target 1
                 CMaxStopPoints = 100;
                 CContracts = 1;             // contracts at target 1
