@@ -3,7 +3,8 @@
 //  ICT 2022 Mentorship Model, buys and sells, 1-minute entries, New York AM session.
 //
 //  SELL (a buy is the exact mirror image). All times New York:
-//    1. Sweep   : price trades above buyside liquidity: previous day, Asian or London high.
+//    1. Sweep   : price trades above buyside liquidity (previous day, Asian or London high)
+//                 inside a bearish 60-minute FVG (HTF PDA).
 //    2. MSS     : a 1-minute candle closes below a swing low...
 //    3. FVG     : ...with displacement that leaves a bearish FVG, and the swing low is level
 //                 with one of the three FVG candles.
@@ -11,7 +12,7 @@
 //                 or better.
 //    5. Entry   : sell limit inside the FVG, at the 62% (OTE) level or the nearest FVG edge.
 //                 Orders work only from 09:00 to 11:59.
-//    6. Exit    : stop above the sweep high, target 2R by default, flat at 15:55.
+//    6. Exit    : stop above the sweep high, target 2R by default, flat at 11:59.
 //
 //  Run it on a 1-minute chart with ETH trading hours: Asian, London and previous-day levels
 //  need the overnight bars. Bar times are converted to New York time, so your PC time zone
@@ -164,7 +165,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 EntryStart = 900;
                 EntryEnd = 1159;
-                FlattenTime = 1555;
+                FlattenTime = 1159;
 
                 UsePreviousDay = true;
                 UseAsia = true;
@@ -180,7 +181,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DisplacementAtr = 1.0;
                 DisplacementBodyPercent = 50;
                 MinFvgTicks = 4;
-                RequireHtfPda = false;
+                RequireHtfPda = true;
                 HtfMinutes = 60;
 
                 EntryFibPercent = 62;

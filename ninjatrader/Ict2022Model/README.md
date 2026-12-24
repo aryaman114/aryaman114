@@ -1,12 +1,12 @@
 # Ict2022ModelStrategy: NinjaTrader 8 strategy
 
-The **ICT 2022 Mentorship Model** for buys and sells on a **1-minute** chart. Entries only in the New York AM session, **09:00 to 11:59**. Intraday only: it is always flat by 15:55. All times are New York time; the strategy converts bar times itself, so your PC time zone does not matter.
+The **ICT 2022 Mentorship Model** for buys and sells on a **1-minute** chart. Entries only in the New York AM session, **09:00 to 11:59**. Intraday only: any open trade is closed at 11:59. All times are New York time; the strategy converts bar times itself, so your PC time zone does not matter.
 
 ## How it trades
 
 | Step | Sell | Buy |
 |---|---|---|
-| 1. Liquidity sweep | Price trades above the previous day, Asian (20:00-00:00) or London (02:00-05:00) **high** | Price trades below one of those **lows** |
+| 1. Liquidity sweep in an HTF PDA | Price trades above the previous day, Asian (20:00-00:00) or London (02:00-05:00) **high**, and the sweep high is inside a **bearish 60-minute FVG** | Price trades below one of those **lows**, inside a **bullish 60-minute FVG** |
 | 2. Displacement + FVG | A strong down candle (body at least 1 x ATR 14 and half of the candle) leaves a bearish FVG | A strong up candle leaves a bullish FVG |
 | 3. MSS | Those candles **close below a swing low**, and that swing low is level with one of the three FVG candles | They **close above a swing high** that is level with one of the FVG candles |
 | 4. 50% fib | From the sweep high to the low of the move: the FVG must reach the 50% line or higher | From the sweep low to the high of the move: the FVG must reach the 50% line or lower |
@@ -17,6 +17,8 @@ The **ICT 2022 Mentorship Model** for buys and sells on a **1-minute** chart. En
 **Details**
 
 * The MSS must come within 60 bars of the sweep. Each sweep gives one setup, and each level is used once a day.
+* A 60-minute FVG counts until a 60-minute candle closes through it.
+* A trade filled late in the window has little time to reach its target, because everything is closed at 11:59.
 * The swing can form before or after the sweep; both are valid in the model.
 * While the order waits, the fib follows the move if price extends, so the entry price can change.
 * The order is **cancelled** at 11:59, after 30 bars without a fill, or if price takes out the sweep high / low first. A newer setup replaces an unfilled one.
@@ -31,10 +33,10 @@ The picture gives no numbers for these, so they are settings. Test them before y
 | Setting | Default | Alternatives |
 |---|---|---|
 | Target | `RiskMultiple` (2R) | `OpposingLiquidity`: nearest untouched opposite level at least 2R away, otherwise 2R. `StdDevProjection`: the -2.5 level in the picture |
-| Sweep must be inside an HTF FVG | off | On adds the "HTF PDA" step of the checklist, using 60-minute FVGs. Far fewer trades |
+| Sweep must be inside an HTF FVG | on | The "HTF PDA" step of the checklist. Off gave about 3 times as many trades on random prices |
 | Entry fib level | 62 | 50 fills more often with a wider stop; 70.5 fills less often with a tighter one |
 | Displacement body | 1.0 x ATR | Lower gives more, weaker setups |
-| Flatten time | 1555 | 1159 to be out when the session ends |
+| Flatten time | 1159 | 1555 lets open trades run into the afternoon |
 
 ## Install
 
@@ -56,10 +58,10 @@ The picture gives no numbers for these, so they are settings. Test them before y
 NinjaTrader only runs on Windows, so this file has **not been compiled in NinjaTrader yet** and has **not been tested on real market data**. It compiles as C# 5 against a stand-in for the NinjaTrader API. A bar-by-bar test engine ran:
 
 * scripted days: a sell and its mirrored buy, too early, too late, and no retrace;
-* 84 runs of 6 weeks of random prices over 7 setting variants: every order inside the window, risk and reward / risk within the settings, max trades a day, flat on time;
+* 84 runs of 6 weeks of random prices over 7 setting variants: every order inside the window, risk and reward / risk within the settings, max trades a day, flat on time, and every sweep inside a 60-minute FVG when that filter is on;
 * the same prices upside down, where buys must match sells exactly;
 * a PC set to Indian time, which gave the same trades as New York time.
 
-On driftless random prices it wins 31% of trades at 2R and loses slightly, as any strategy should there. That shows the test does not look into the future. It says **nothing about whether the model makes money**; only a backtest on real data can. If NinjaTrader reports a compile error, send the message.
+On driftless random prices 30% of trades reach the 2R target and the average result is close to zero, as it should be for any strategy there. That shows the test does not look into the future. It says **nothing about whether the model makes money**; only a backtest on real data can. If NinjaTrader reports a compile error, send the message.
 
 *Trading futures carries substantial risk. This code is a tool for testing, not financial advice.*
