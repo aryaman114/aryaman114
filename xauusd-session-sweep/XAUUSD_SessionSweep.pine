@@ -1,0 +1,403 @@
+//@version=6
+// =====================================================================================
+//  XAUUSD Session Sweep: gold, 5-minute chart, buys and sells
+//    New York : 5-9am range, sweep 9-10:30, entry 10-11 (New York time)
+//    Asia     : the same clock times in Asia time (UTC+8)
+//  1H EMA 14 bias -> sweep -> 5m MSS with FVG -> limit at the FVG midpoint,
+//  stop behind the sweep wick, target 2R. Same rules as XAUUSD_SessionSweep.mq5.
+//
+//  Use: 5-minute XAUUSD chart (e.g. OANDA:XAUUSD), Pine Editor, paste, "Add to chart".
+//  Alerts: Create alert, condition "Session Sweep", "alert() function calls only".
+// =====================================================================================
+strategy("XAUUSD Session Sweep", shorttitle = "Session Sweep", overlay = true, initial_capital = 10000,
+     currency = currency.USD, pyramiding = 0, slippage = 30, margin_long = 1, margin_short = 1, max_bars_back = 500,
+     max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
+
+// ---------------------------------------------------------------- inputs
+gS = "Sessions"
+useNY    = input.bool(true, "Trade New York", group = gS)
+useAS    = input.bool(true, "Trade Asia", group = gS)
+asiaTZ   = input.string("Asia/Shanghai", "Asia clock", options = ["Asia/Shanghai", "Asia/Tokyo"], group = gS, tooltip = "Shanghai = China, Hong Kong, Singapore (UTC+8). Tokyo = UTC+9.")
+maxDay   = input.int(1, "Max trades a day, both sessions together", minval = 1, maxval = 2, group = gS)
+
+gT = "Times (HHMM), the same in New York and Asia time"
+iR0 = input.int(500,  "Range start", group = gT)
+iR1 = input.int(900,  "Range end = sweep window start", group = gT)
+iS1 = input.int(1030, "Sweep window end", group = gT)
+iE0 = input.int(1000, "Entry window start", group = gT)
+iE1 = input.int(1100, "Entry window end", group = gT)
+iFl = input.int(1555, "Close an open trade at", group = gT)
+
+gE = "Setup"
+emaLen   = input.int(14, "1H EMA period", minval = 1, group = gE)
+swingK   = input.int(2, "MSS swing: candles on each side", minval = 1, maxval = 10, group = gE)
+strongX  = input.float(1.0, "Strong candle: height at least x average candle", minval = 0, step = 0.1, group = gE)
+strongB  = input.float(0.5, "Strong candle: body at least this part of the height", minval = 0, maxval = 1, step = 0.1, group = gE)
+
+gR = "Stop, target and size (gold price, 10 = $10 move)"
+slBuf    = input.float(0.5, "Stop beyond the sweep wick", minval = 0, step = 0.1, group = gR)
+maxStop  = input.float(15.0, "No trade if the stop is wider than", minval = 0.1, step = 1, group = gR)
+rr       = input.float(2.0, "Target (x risk)", minval = 0.1, step = 0.5, group = gR)
+needLiq  = input.bool(true, "Need untouched liquidity at or beyond the target", group = gR)
+riskPct  = input.float(0.5, "Risk per trade (% of equity)", minval = 0.01, step = 0.1, group = gR)
+
+gN = "News"
+skipNews = input.bool(true, "No trades on CPI, NFP and FOMC days", group = gN)
+extra    = input.string("", "More dates to skip (YYYY-MM-DD, comma separated)", group = gN)
+
+gV = "Display"
+showDraw  = input.bool(true, "Draw ranges and setups", group = gV)
+showPanel = input.bool(true, "Show the status text", group = gV)
+
+// CPI, NFP (Employment Situation) and FOMC decision days, New York dates.
+// Schedules change: check bls.gov and federalreserve.gov, and add new dates in the settings.
+CPI = "2024-01-11,2024-02-13,2024-03-12,2024-04-10,2024-05-15,2024-06-12,2024-07-11,2024-08-14,2024-09-11,2024-10-10,2024-11-13,2024-12-11,2025-01-15,2025-02-12,2025-03-12,2025-04-10,2025-05-13,2025-06-11,2025-07-15,2025-08-12,2025-09-11,2025-10-24,2025-12-18,2026-01-13,2026-02-13,2026-03-11,2026-04-10,2026-05-12,2026-06-10,2026-07-14,2026-08-12,2026-09-11,2026-10-14,2026-11-10,2026-12-10,2027-01-13,2027-02-11,2027-03-10,2027-04-13,2027-05-12,2027-06-10,2027-07-14,2027-08-11,2027-09-14,2027-10-14,2027-11-10,2027-12-10"
+NFP = "2024-01-05,2024-02-02,2024-03-08,2024-04-05,2024-05-03,2024-06-07,2024-07-05,2024-08-02,2024-09-06,2024-10-04,2024-11-01,2024-12-06,2025-01-10,2025-02-07,2025-03-07,2025-04-04,2025-05-02,2025-06-06,2025-07-03,2025-08-01,2025-09-05,2025-11-20,2025-12-16,2026-01-09,2026-02-11,2026-03-06,2026-04-03,2026-05-08,2026-06-05,2026-07-02,2026-08-07,2026-09-04,2026-10-02,2026-11-06,2026-12-04,2027-01-08,2027-02-05,2027-03-05,2027-04-02,2027-05-07,2027-06-04,2027-07-02,2027-08-06,2027-09-03,2027-10-08,2027-11-05,2027-12-03"
+FOMC = "2024-01-31,2024-03-20,2024-05-01,2024-06-12,2024-07-31,2024-09-18,2024-11-07,2024-12-18,2025-01-29,2025-03-19,2025-05-07,2025-06-18,2025-07-30,2025-09-17,2025-10-29,2025-12-10,2026-01-28,2026-03-18,2026-04-29,2026-06-17,2026-07-29,2026-09-16,2026-10-28,2026-12-09,2027-01-27,2027-03-17,2027-04-28,2027-06-09,2027-07-28,2027-09-15,2027-11-17"
+LAST_NEWS_YEAR = 2027
+
+if barstate.isfirst and (timeframe.period != "5" or not (str.contains(syminfo.ticker, "XAU") or str.contains(syminfo.ticker, "GOLD")))
+    runtime.error("Use this on a 5-minute XAUUSD chart.")
+
+// ---------------------------------------------------------------- types
+type Lvl
+    string name
+    float  hi  = na
+    float  lo  = na
+    int    day = 0
+    bool   tHi = false
+    bool   tLo = false
+
+type Side
+    bool   swept  = false
+    bool   broke  = false
+    bool   sig    = false
+    float  ext    = na
+    float  swing  = na
+    float  entry  = na
+    float  gHi    = na
+    float  gLo    = na
+    float  price  = na
+    int    extBar = 0
+    int    swBar  = 0
+    int    mssBar = 0
+    int    gapBar = 0
+    string name   = ""
+
+type Sess
+    string name
+    string tz
+    int    day   = 0
+    bool   valid = false
+    bool   done  = false
+    float  mid   = na
+    Lvl    rng
+    Side   buy
+    Side   sell
+
+// ---------------------------------------------------------------- helpers
+mins(int hhmm) => int(hhmm / 100) * 60 + hhmm % 100
+dayKey(int t, string tz) => year(t, tz) * 10000 + month(t, tz) * 100 + dayofmonth(t, tz)
+minOf(int t, string tz) => hour(t, tz) * 60 + minute(t, tz)
+
+r0 = mins(iR0), r1 = mins(iR1), s1 = mins(iS1), e0 = mins(iE0), e1 = mins(iE1), fl = mins(iFl)
+if barstate.isfirst and not (r0 < r1 and r1 < s1 and r1 <= e0 and e0 < e1 and s1 <= e1 and e1 < fl)
+    runtime.error("Check the times: range start < range end < sweep end <= entry end < close time.")
+
+avgCandle = ta.sma(ta.tr(true), 14)
+
+// a high / low that is being built while "inside", then watched until price takes it
+track(Lvl v, bool inside, int day) =>
+    if inside
+        if v.day != day
+            v.day := day
+            v.hi := high
+            v.lo := low
+            v.tHi := false
+            v.tLo := false
+        else
+            v.hi := math.max(v.hi, high)
+            v.lo := math.min(v.lo, low)
+    else if v.day != 0
+        if high > v.hi
+            v.tHi := true
+        if low < v.lo
+            v.tLo := true
+    v.day
+
+newExtreme(Side z, int dir) =>
+    z.ext := dir > 0 ? low : high
+    z.extBar := bar_index
+    z.broke := false
+    z.sig := false
+    z.swing := na
+    for o = swingK to 99
+        if not na(z.swing) or bar_index - o <= swingK
+            break
+        p = dir > 0 ? high[o] : low[o]
+        ok = true
+        for k = 1 to swingK
+            left  = dir > 0 ? high[o + k] : low[o + k]
+            right = dir > 0 ? high[o - k] : low[o - k]
+            if (p - left) * dir <= 0 or (p - right) * dir < 0
+                ok := false
+        if ok
+            z.swing := p
+            z.swBar := bar_index - o
+    z.extBar
+
+takes(Side z, Lvl v, int dir) =>
+    if not z.swept and v.day != 0 and (dir > 0 ? not v.tLo and low < v.lo : not v.tHi and high > v.hi)
+        z.swept := true
+        z.name := v.name
+        z.price := dir > 0 ? v.lo : v.hi
+    z.swept
+
+// one closed bar: sweep -> MSS (first close beyond the last swing) -> FVG of a strong candle in that move
+step(Side z, int dir, bool sweepTime, Lvl a, Lvl b, Lvl c) =>
+    ext = dir > 0 ? low : high
+    if not z.swept
+        if sweepTime
+            takes(z, a, dir)
+            takes(z, b, dir)
+            takes(z, c, dir)
+            if z.swept
+                newExtreme(z, dir)
+    else if (ext - z.ext) * dir < 0
+        newExtreme(z, dir)
+    if z.swept and not z.broke and not na(z.swing) and bar_index - 1 >= z.extBar and (close[1] - z.swing) * dir > 0
+        z.broke := true
+        z.mssBar := bar_index - 1
+        for o = 1 to bar_index - z.extBar            // o = middle candle of the gap, newest first
+            far  = dir > 0 ? high[o + 1] : low[o + 1]
+            near = dir > 0 ? low[o - 1] : high[o - 1]
+            size = high[o] - low[o]
+            if (near - far) * dir > 0 and size >= strongX * avgCandle[o + 1] and (close[o] - open[o]) * dir >= strongB * size
+                z.sig := true
+                z.gapBar := bar_index - o
+                z.gHi := math.max(near, far)
+                z.gLo := math.min(near, far)
+                z.entry := math.round_to_mintick((near + far) / 2)
+                break
+    z.sig
+
+beyond(Lvl v, int dir, float tp) => v.day != 0 and (dir > 0 ? not v.tHi and v.hi >= tp : not v.tLo and v.lo <= tp)
+
+newsDay(string d) =>
+    str.contains(extra, d) ? "date in your list" : not skipNews ? "" : str.contains(CPI, d) ? "CPI day" : str.contains(NFP, d) ? "NFP day" : str.contains(FOMC, d) ? "FOMC day" : str.tonumber(str.substring(d, 0, 4)) > LAST_NEWS_YEAR ? "news dates end in 2027" : ""
+
+// ---------------------------------------------------------------- 1H EMA from completed hours, built from the 5-minute closes
+var float ema = na
+var float emaPrev = na
+var int hours = 0
+var int hourDone = 0
+int hNow  = int(time / 3600000)
+int hNext = int(time_close / 3600000)
+addHour(float c) => na(ema) ? c : ema + (c - ema) * 2 / (emaLen + 1)
+if bar_index > 0
+    int hLast = int(time[1] / 3600000)
+    if hLast != hNow and hourDone != hLast           // the hour ended without its last 5-minute candle
+        emaPrev := ema
+        ema := addHour(close[1])
+        hours += 1
+        hourDone := hLast
+if hNext != hNow
+    emaPrev := ema
+    ema := addHour(close)
+    hours += 1
+    hourDone := hNow
+bias = hours <= emaLen * 4 or na(emaPrev) ? 0 : ema > emaPrev ? 1 : ema < emaPrev ? -1 : 0
+
+// ---------------------------------------------------------------- state
+NYTZ = "America/New_York"
+var Lvl asiaL = Lvl.new("Asia")
+var Lvl lonL  = Lvl.new("London")
+var Lvl nyL   = Lvl.new("New York")
+var Lvl today = Lvl.new("Today")
+var Lvl prevL = Lvl.new("Previous day")
+var Sess ny = Sess.new("New York", NYTZ, rng = Lvl.new("Range"), buy = Side.new(), sell = Side.new())
+var Sess asia = Sess.new("Asia", asiaTZ, rng = Lvl.new("Range"), buy = Side.new(), sell = Side.new())
+var int ordDir = 0             // the one working order: direction, session (1 New York, 2 Asia), stop, target
+var int ordSess = 0
+var float ordSL = na
+var float ordTP = na
+var int tradesToday = 0
+var string noteNY = "waiting for the session"
+var string noteAS = "waiting for the session"
+
+int nyMin = minOf(time, NYTZ)
+int tradingDay = dayKey(time + 6 * 3600000, NYTZ)      // 18:00 to 17:00 New York
+if today.day != 0 and today.day != tradingDay
+    tradesToday := 0
+
+// a trade that opened on this bar (also when it closed on the same bar)
+int total = strategy.closedtrades + strategy.opentrades
+if total > nz(total[1]) and ordSess != 0
+    tradesToday += total - nz(total[1])
+    if ordSess == 1
+        ny.done := true
+    else
+        asia.done := true
+    ordDir := 0
+
+// ---------------------------------------------------------------- one session, one closed bar: replay the setup
+advance(Sess s, Lvl a, Lvl b) =>
+    d = dayKey(time, s.tz)
+    m = minOf(time, s.tz)
+    if m >= r1 and s.day != d                          // first bar after the range
+        s.day := d
+        s.valid := s.rng.day == d and m < r1 + 30
+        s.done := false
+        s.mid := (s.rng.hi + s.rng.lo) / 2
+        s.buy := Side.new()
+        s.sell := Side.new()
+    if s.valid and s.day == d and m >= r1
+        step(s.buy, 1, m < s1, s.rng, a, b)
+        step(s.sell, -1, m < s1, s.rng, a, b)
+    track(s.rng, m >= r0 and m < r1, d)
+    s.valid and s.day == d and m >= r1
+
+liveNY = advance(ny, asiaL, lonL)
+liveAS = advance(asia, lonL, nyL)
+
+// levels are updated after the setups, so a bar is compared with the levels as they were before it
+track(asiaL, nyMin >= 1200, tradingDay)
+track(lonL, nyMin >= 120 and nyMin < 300, tradingDay)
+track(nyL, nyMin >= 480 and nyMin < 1020, tradingDay)
+if today.day != 0 and today.day != tradingDay
+    prevL.day := today.day
+    prevL.hi := today.hi
+    prevL.lo := today.lo
+    prevL.tHi := false
+    prevL.tLo := false
+track(prevL, false, 0)
+track(today, true, tradingDay)
+
+// ---------------------------------------------------------------- orders
+closeMin(string tz) => minOf(time_close, tz)
+
+drawSetup(Sess s, Side z, int dir, float sl, float tp) =>
+    if showDraw
+        right = bar_index + 12
+        line.new(math.max(z.extBar - 12, 0), z.price, z.extBar, z.price, color = color.blue, style = line.style_dashed)
+        label.new(z.extBar, z.ext, z.name + (dir > 0 ? " low swept" : " high swept"), color = color.new(color.white, 100), textcolor = color.blue, size = size.small, style = dir > 0 ? label.style_label_up : label.style_label_down)
+        line.new(z.swBar, z.swing, z.mssBar, z.swing, color = color.aqua)
+        label.new(z.swBar, z.swing, "MSS", color = color.new(color.white, 100), textcolor = color.aqua, size = size.small, style = dir > 0 ? label.style_label_down : label.style_label_up)
+        box.new(z.gapBar - 1, z.gHi, bar_index, z.gLo, border_color = na, bgcolor = color.new(dir > 0 ? color.green : color.red, 70))
+        line.new(bar_index, z.entry, right, z.entry, color = color.orange)
+        line.new(bar_index, sl, right, sl, color = color.red)
+        line.new(bar_index, tp, right, tp, color = color.green)
+        label.new(right, z.entry, s.name + (dir > 0 ? " buy " : " sell ") + str.tostring(z.entry, format.mintick), color = color.new(color.white, 100), textcolor = color.orange, size = size.small, style = label.style_label_left)
+        label.new(right, sl, "SL " + str.tostring(sl, format.mintick), color = color.new(color.white, 100), textcolor = color.red, size = size.small, style = label.style_label_left)
+        label.new(right, tp, "TP " + str.tostring(tp, format.mintick), color = color.new(color.white, 100), textcolor = color.green, size = size.small, style = label.style_label_left)
+    0
+
+// returns [status, direction to order (0 = none), stop, target, size]
+decide(Sess s, bool on, bool live, Lvl a, Lvl b) =>
+    string msg = "waiting for the session"
+    int dir = 0
+    float sl = na
+    float tp = na
+    float qty = na
+    m = closeMin(s.tz)
+    if not on
+        msg := "off"
+    else if live and m < e1 and dayKey(time_close, s.tz) == s.day
+        z = bias > 0 ? s.buy : s.sell
+        side = bias > 0 ? "buy" : "sell"
+        news = newsDay(str.format_time(time_close, "yyyy-MM-dd", s.tz))
+        if s.done
+            msg := "done for this session"
+        else if tradesToday >= maxDay
+            msg := "max trades for the day reached"
+        else if news != ""
+            msg := "no trade: " + news
+        else if bias == 0
+            msg := "1H EMA is flat or has too little history"
+        else if not z.swept
+            msg := side + ": waiting for the sweep"
+        else if not z.sig
+            msg := side + (z.broke ? ": MSS without a strong FVG, no trade" : ": swept " + z.name + ", waiting for the MSS")
+        else if m < e0
+            msg := side + ": setup ready, waiting for the entry window"
+        else
+            sl := math.round_to_mintick(z.ext - bias * slBuf)
+            risk = (z.entry - sl) * bias
+            tp := math.round_to_mintick(z.entry + bias * rr * risk)
+            qty := math.floor(strategy.equity * riskPct / 100 / (risk * syminfo.pointvalue))
+            if (z.entry - s.mid) * bias > 0
+                msg := side + ": entry is in the wrong half of the range"
+            else if risk > maxStop
+                msg := side + ": stop needs " + str.tostring(risk, "#.##") + ", too wide"
+            else if needLiq and not beyond(s.rng, bias, tp) and not beyond(a, bias, tp) and not beyond(b, bias, tp) and not beyond(prevL, bias, tp)
+                msg := side + ": no untouched liquidity beyond the target"
+            else if (close - z.entry) * bias <= 0
+                msg := side + ": price is already through the entry"
+            else if qty < 1
+                msg := side + ": the smallest size (1 oz) risks more than the setting allows"
+            else
+                dir := bias
+                msg := side + " limit " + str.tostring(z.entry, format.mintick) + ", stop " + str.tostring(sl, format.mintick) + ", target " + str.tostring(tp, format.mintick)
+    [msg, dir, sl, tp, qty]
+
+// a waiting order is cancelled at the end of its window, or when the sweep wick is taken out
+if ordDir != 0 and strategy.position_size == 0
+    Sess o = ordSess == 1 ? ny : asia
+    Side z = ordDir > 0 ? o.buy : o.sell
+    int m = closeMin(o.tz)
+    if m >= e1 or m < e0 or not z.sig
+        strategy.cancel("Long")
+        strategy.cancel("Short")
+        ordDir := 0
+        ordSess := 0
+
+if strategy.position_size != 0
+    int m = closeMin(ordSess == 1 ? ny.tz : asia.tz)
+    if m >= fl or m < e0
+        strategy.close_all("Time")
+
+[msgNY, dirNY, slNY, tpNY, qNY] = decide(ny, useNY, liveNY, asiaL, lonL)
+[msgAS, dirAS, slAS, tpAS, qAS] = decide(asia, useAS, liveAS, lonL, nyL)
+noteNY := msgNY
+noteAS := msgAS
+
+if ordDir == 0 and strategy.position_size == 0 and (dirNY != 0 or dirAS != 0)
+    ordSess := dirNY != 0 ? 1 : 2
+    ordDir := dirNY != 0 ? dirNY : dirAS
+    ordSL := dirNY != 0 ? slNY : slAS
+    ordTP := dirNY != 0 ? tpNY : tpAS
+    float qty = dirNY != 0 ? qNY : qAS
+    Sess o = ordSess == 1 ? ny : asia
+    Side z = ordDir > 0 ? o.buy : o.sell
+    string id = ordDir > 0 ? "Long" : "Short"
+    strategy.entry(id, ordDir > 0 ? strategy.long : strategy.short, qty = qty, limit = z.entry, comment = o.name)
+    strategy.exit("Exit " + id, from_entry = id, stop = ordSL, limit = ordTP, comment_profit = "Target", comment_loss = "Stop")
+    drawSetup(o, z, ordDir, ordSL, ordTP)
+    alert("XAUUSD " + o.name + ": " + (ordSess == 1 ? noteNY : noteAS), alert.freq_once_per_bar_close)
+
+// ---------------------------------------------------------------- range box, 50% line and status
+drawRange(Sess s, bool on, color col) =>
+    var box bx = na
+    var line md = na
+    d = dayKey(time, s.tz)
+    m = minOf(time, s.tz)
+    if showDraw and on
+        if s.rng.day == d and m >= r0 and m < r1
+            if m < r1 and dayKey(time[1], s.tz) * 10000 + minOf(time[1], s.tz) < d * 10000 + r0
+                bx := box.new(bar_index, high, bar_index, low, border_color = col, bgcolor = na)
+                md := line.new(bar_index, hl2, bar_index, hl2, color = color.gray, style = line.style_dotted)
+            box.set_top(bx, s.rng.hi)
+            box.set_bottom(bx, s.rng.lo)
+            box.set_right(bx, bar_index)
+        if s.rng.day == d and m < e1
+            line.set_xy1(md, box.get_left(bx), (s.rng.hi + s.rng.lo) / 2)
+            line.set_xy2(md, bar_index, (s.rng.hi + s.rng.lo) / 2)
+    0
+drawRange(ny, useNY, color.orange)
+drawRange(asia, useAS, color.purple)
+
+var table panel = table.new(position.top_right, 1, 3)
+if showPanel and barstate.islast
+    table.cell(panel, 0, 0, "1H EMA: " + (bias > 0 ? "rising, buys only" : bias < 0 ? "falling, sells only" : "flat"), text_halign = text.align_left, text_size = size.small, text_color = chart.fg_color)
+    table.cell(panel, 0, 1, "New York: " + (strategy.position_size != 0 and ordSess == 1 ? "in a trade" : noteNY), text_halign = text.align_left, text_size = size.small, text_color = chart.fg_color)
+    table.cell(panel, 0, 2, "Asia: " + (strategy.position_size != 0 and ordSess == 2 ? "in a trade" : noteAS), text_halign = text.align_left, text_size = size.small, text_color = chart.fg_color)
