@@ -5,19 +5,20 @@
 //  ASIA 20:00-00:00: opening range 20:00-20:30. After the first 5-minute close outside it, a limit
 //    order at the range high (buy) / low (sell) waits for the pullback. Not filled by 21:15 -> cancelled.
 //    No trade that evening if the first candle, 20:30-20:35, already closes outside ("Skip breakouts on the first candle").
-//  NEW YORK MOMENTUM 08:00 ("Trade the 8am momentum"): if price has moved at least 3 average candles since
-//    18:00 and the last hour went the same way, that is the side. At 08:20 a limit order at the price of that
-//    moment, but only if price is further that way than at 08:00. Not filled in 20 minutes -> cancelled, no New
-//    York trade that day. Stop 6 average candles away, target 1.25 x that, closed at 11:00.
-//    Average candle: the 5-minute bars 07:00-11:00 of the last 10 mornings.
-//  NEW YORK BREAKOUT 08:00-11:00 ("Trade New York breakout"), only on mornings without a momentum trade:
+//  NEW YORK BREAKOUT 08:00-11:00 ("Trade New York breakout"), every morning:
 //    opening range 08:00-08:20. After the first 5-minute close outside it (the last one that counts closes at
 //    08:40), a limit order at the range high (buy) / low (sell) waits for the pullback. Not filled in 20 minutes
 //    -> cancelled. Everything closed at 11:00. A range under 0.20% of the price -> no trade.
 //    Only with the direction from 06:00 to 08:00: gold rose -> only buys, gold fell -> only sells.
+//  NEW YORK 8:20 ENTRY, off by default ("Trade New York 8:20 entry"): at 08:00, if price has moved at least
+//    3 average candles since 18:00 and the last hour went the same way, that is the side. At 08:20 a limit order at the price of that
+//    moment, but only if price is further that way than at 08:00. Not filled in 20 minutes -> cancelled, no New
+//    York trade that day. Stop 6 average candles away, target 1.25 x that, closed at 11:00.
+//    Average candle: the 5-minute bars 07:00-11:00 of the last 10 mornings.
+//    With it on, the New York breakout only trades on mornings without an 8:20 order.
 //  Both breakouts: stop at the other side of the range, target the same distance as the range.
-//  Lots: 2 in Asia, 1 in New York.
 //    Asia: a range under 0.40% of the price -> no trade.
+//  Lots: 2 in Asia, 1 in New York.
 //  Volume is not used. Optional: "Min volume (x average)" in 2. Asia, for example 1.2.
 //  Asia maximum range: more than 4 x its average of the last 20 evenings -> no trade.
 //  Daily loss limit $350, all lots together: the stop is moved closer if it risks more than is left of it,
@@ -305,7 +306,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BreakerNeedsSweep = true;
                 MaxBreakerCandles = 5;
 
-                NewYorkMomentum = true;
+                NewYorkMomentum = false;
                 MomentumTime = 800;
                 MomentumEnd = 1100;
                 MomentumMinMove = 3;
@@ -1918,48 +1919,52 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int AsiaEnd { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Trade New York breakout", Description = "The breakout of 3. New York, on mornings without an 8am momentum trade. If the momentum in 3a is off: every morning.", Order = 4, GroupName = "1. Sessions (New York time)")]
+        [Display(Name = "Trade New York breakout", Description = "The breakout of 3. New York, every morning. With the 8:20 entry on: only on mornings without an 8:20 order.", Order = 4, GroupName = "1. Sessions (New York time)")]
         public bool TradeNewYork { get; set; }
 
         [NinjaScriptProperty]
+        [Display(Name = "Trade New York 8:20 entry", Description = "On: one order at 08:20 in the direction of the night, settings in 3a. The New York breakout then only trades on mornings without it.", Order = 5, GroupName = "1. Sessions (New York time)")]
+        public bool NewYorkMomentum { get; set; }
+
+        [NinjaScriptProperty]
         [Range(0, 2400)]
-        [Display(Name = "New York start", Description = "HHMM New York. The opening range starts here.", Order = 5, GroupName = "1. Sessions (New York time)")]
+        [Display(Name = "New York start", Description = "HHMM New York. The opening range starts here.", Order = 6, GroupName = "1. Sessions (New York time)")]
         public int NewYorkStart { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2400)]
-        [Display(Name = "New York end", Description = "Open trades are closed here.", Order = 6, GroupName = "1. Sessions (New York time)")]
+        [Display(Name = "New York end", Description = "Open trades are closed here.", Order = 7, GroupName = "1. Sessions (New York time)")]
         public int NewYorkEnd { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Close the trade at session end", Description = "Off: the trade runs on to its stop or target.", Order = 7, GroupName = "1. Sessions (New York time)")]
+        [Display(Name = "Close the trade at session end", Description = "Off: the trade runs on to its stop or target.", Order = 8, GroupName = "1. Sessions (New York time)")]
         public bool FlattenAtSessionEnd { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Trade on Sunday evening", Description = "Off: no trade in the Asia session that starts on Sunday, New York time.", Order = 8, GroupName = "1. Sessions (New York time)")]
+        [Display(Name = "Trade on Sunday evening", Description = "Off: no trade in the Asia session that starts on Sunday, New York time.", Order = 9, GroupName = "1. Sessions (New York time)")]
         public bool TradeSunday { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Trade on Monday", Description = "Off: no trade in a session that starts on a Monday, New York time.", Order = 9, GroupName = "1. Sessions (New York time)")]
+        [Display(Name = "Trade on Monday", Description = "Off: no trade in a session that starts on a Monday, New York time.", Order = 10, GroupName = "1. Sessions (New York time)")]
         public bool TradeMonday { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Stop for the day after a winning trade", Description = "On: if the Asia trade made money, no trade in the New York session after it.", Order = 10, GroupName = "1. Sessions (New York time)")]
+        [Display(Name = "Stop for the day after a winning trade", Description = "On: if the Asia trade made money, no trade in the New York session after it.", Order = 11, GroupName = "1. Sessions (New York time)")]
         public bool StopAfterWin { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 1000000)]
-        [Display(Name = "Daily loss limit ($)", Description = "All lots together, 18:00 to 17:00, before commission. The stop is moved closer if it risks more than is left, and once it is used up there is no new trade that day. 0 = off.", Order = 11, GroupName = "1. Sessions (New York time)")]
+        [Display(Name = "Daily loss limit ($)", Description = "All lots together, 18:00 to 17:00, before commission. The stop is moved closer if it risks more than is left, and once it is used up there is no new trade that day. 0 = off.", Order = 12, GroupName = "1. Sessions (New York time)")]
         public double DailyLossLimit { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 1000000)]
-        [Display(Name = "Max loss per Asia trade ($)", Description = "All lots together, before commission. The stop is moved closer if it risks more. 350 with 2 lots = 17.5 points. 0 = off.", Order = 12, GroupName = "1. Sessions (New York time)")]
+        [Display(Name = "Max loss per Asia trade ($)", Description = "All lots together, before commission. The stop is moved closer if it risks more. 350 with 2 lots = 17.5 points. 0 = off.", Order = 13, GroupName = "1. Sessions (New York time)")]
         public double AsiaMaxTradeLoss { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 1000000)]
-        [Display(Name = "Max loss per New York trade ($)", Description = "All lots together, before commission. The stop is moved closer if it risks more, also when an earlier trade that day made money. 250 with 1 lot = 25 points. 0 = off.", Order = 13, GroupName = "1. Sessions (New York time)")]
+        [Display(Name = "Max loss per New York trade ($)", Description = "All lots together, before commission. The stop is moved closer if it risks more, also when an earlier trade that day made money. 250 with 1 lot = 25 points. 0 = off.", Order = 14, GroupName = "1. Sessions (New York time)")]
         public double MaxTradeLoss { get; set; }
 
         // ---------- Breakout, both sessions ----------
@@ -2079,59 +2084,55 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "MSS entry: no trade if the nearest swing is closer", Description = "On: skip the trade. Off: use the fixed target.", Order = 14, GroupName = "2. Asia")]
         public bool AsiaSkipNearSwing { get; set; }
 
-        // ---------- New York 8am momentum ----------
-        [NinjaScriptProperty]
-        [Display(Name = "Trade the 8am momentum", Description = "On: one order a morning in the direction of the night. On mornings without it the New York breakout can trade.", Order = 1, GroupName = "3a. New York 8am momentum")]
-        public bool NewYorkMomentum { get; set; }
-
+        // ---------- New York 8:20 entry ----------
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Signal time", Description = "HHMM New York. The side is decided here; the order follows after the wait.", Order = 2, GroupName = "3a. New York 8am momentum")]
+        [Display(Name = "Signal time", Description = "HHMM New York. The side is decided here; the order follows after the wait.", Order = 2, GroupName = "3a. New York 8:20 entry")]
         public int MomentumTime { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 2359)]
-        [Display(Name = "Close the trade at", Description = "HHMM New York.", Order = 3, GroupName = "3a. New York 8am momentum")]
+        [Display(Name = "Close the trade at", Description = "HHMM New York.", Order = 3, GroupName = "3a. New York 8:20 entry")]
         public int MomentumEnd { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 100)]
-        [Display(Name = "Min move since 18:00 (average candles)", Description = "Average candle: the 5-minute bars 07:00-11:00 of the last mornings.", Order = 4, GroupName = "3a. New York 8am momentum")]
+        [Display(Name = "Min move since 18:00 (average candles)", Description = "Average candle: the 5-minute bars 07:00-11:00 of the last mornings.", Order = 4, GroupName = "3a. New York 8:20 entry")]
         public double MomentumMinMove { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 600)]
-        [Display(Name = "Last minutes must agree", Description = "Price has to move the same way over these last minutes. In steps of 5. 0 = off.", Order = 5, GroupName = "3a. New York 8am momentum")]
+        [Display(Name = "Last minutes must agree", Description = "Price has to move the same way over these last minutes. In steps of 5. 0 = off.", Order = 5, GroupName = "3a. New York 8:20 entry")]
         public int MomentumConfirmMinutes { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 120)]
-        [Display(Name = "Wait before entry (minutes)", Description = "Enter this long after the signal, and only if price went further that way. In steps of 5. 0 = enter at the signal.", Order = 6, GroupName = "3a. New York 8am momentum")]
+        [Display(Name = "Wait before entry (minutes)", Description = "Enter this long after the signal, and only if price went further that way. In steps of 5. 0 = enter at the signal.", Order = 6, GroupName = "3a. New York 8:20 entry")]
         public int MomentumWaitMinutes { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 120)]
-        [Display(Name = "Cancel the limit order after (minutes)", Description = "The limit order is placed at the price of the entry time. Not filled within this time: cancelled, no New York trade that day. 0 = market order instead.", Order = 6, GroupName = "3a. New York 8am momentum")]
+        [Display(Name = "Cancel the limit order after (minutes)", Description = "The limit order is placed at the price of the entry time. Not filled within this time: cancelled, no New York trade that day. 0 = market order instead.", Order = 6, GroupName = "3a. New York 8:20 entry")]
         public int MomentumOrderMinutes { get; set; }
 
         [NinjaScriptProperty]
         [Range(0.5, 100)]
-        [Display(Name = "Stop (average candles)", Order = 7, GroupName = "3a. New York 8am momentum")]
+        [Display(Name = "Stop (average candles)", Order = 7, GroupName = "3a. New York 8:20 entry")]
         public double MomentumStop { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 100)]
-        [Display(Name = "Target (x stop)", Description = "Times the normal stop distance, also when the daily loss limit moves the stop closer. 0 = no target, the trade runs to the closing time.", Order = 8, GroupName = "3a. New York 8am momentum")]
+        [Display(Name = "Target (x stop)", Description = "Times the normal stop distance, also when the daily loss limit moves the stop closer. 0 = no target, the trade runs to the closing time.", Order = 8, GroupName = "3a. New York 8:20 entry")]
         public double MomentumTarget { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 100)]
-        [Display(Name = "Average candle (mornings)", Order = 9, GroupName = "3a. New York 8am momentum")]
+        [Display(Name = "Average candle (mornings)", Order = 9, GroupName = "3a. New York 8:20 entry")]
         public int MomentumDays { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Lots", Order = 10, GroupName = "3a. New York 8am momentum")]
+        [Display(Name = "Lots", Order = 10, GroupName = "3a. New York 8:20 entry")]
         public int MomentumLots { get; set; }
 
         // ---------- New York ----------
@@ -2250,11 +2251,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "New York box: end (hhmm, New York time)", Description = "Drawing only. The trade has its own times in 3a.", Order = 4, GroupName = "6. Display")]
         public int NewYorkBoxEnd { get; set; }
 
-        [Display(Name = "Show New York opening range", Description = "The range of the New York breakout. For the 8am momentum it is only a mark.", Order = 5, GroupName = "6. Display")]
+        [Display(Name = "Show New York opening range", Description = "The range of the New York breakout. For the 8:20 entry it is only a mark.", Order = 5, GroupName = "6. Display")]
         public bool ShowNewYorkRange { get; set; }
 
         [Range(5, 120)]
-        [Display(Name = "New York opening range mark (minutes)", Description = "Only with the 8am momentum. The breakout uses its own opening range from 3. New York.", Order = 5, GroupName = "6. Display")]
+        [Display(Name = "New York opening range mark (minutes)", Description = "Only if the breakout is off. The breakout uses its own opening range from 3. New York.", Order = 5, GroupName = "6. Display")]
         public int NewYorkMarkMinutes { get; set; }
 
         [Display(Name = "Outline around the session boxes", Order = 4, GroupName = "6. Display")]
