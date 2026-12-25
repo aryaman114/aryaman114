@@ -15,12 +15,14 @@
 //    08:40), a limit order at the range high (buy) / low (sell) waits for the pullback. Not filled in 20 minutes
 //    -> cancelled. Everything closed at 11:00. A range under 0.20% of the price -> no trade.
 //    Only with the direction from 06:00 to 08:00: gold rose -> only buys, gold fell -> only sells.
-//  Both breakouts: stop at the other side of the range, target the same distance as the range, 1 lot.
+//  Both breakouts: stop at the other side of the range, target the same distance as the range.
+//  Lots: 2 in Asia, 1 in New York.
 //    Asia: a range under 0.40% of the price -> no trade.
 //  Volume is not used. Optional: "Min volume (x average)" in 2. Asia, for example 1.2.
 //  Asia maximum range: more than 4 x its average of the last 20 evenings -> no trade.
 //  Daily loss limit $350, all lots together: the stop is moved closer if it risks more than is left of it,
-//    and once it is used up there is no new trade until 18:00. One trade never risks more than $250.
+//    and once it is used up there is no new trade until 18:00. An Asia trade never risks more than $350, a New York
+//    trade never more than $250, all its lots together.
 //
 //  Optional, off by default
 //    - fixed stops and two targets in points instead of the size of the range ("Size stop and target
@@ -138,6 +140,14 @@ namespace NinjaTrader.NinjaScript.Strategies
             public Setup Setup;               // Asia: the current MSS
         }
 
+        /// <summary>What one exit order (target, stop or flat) closed so far.</summary>
+        private class ExitFill
+        {
+            public Order Order;
+            public int Quantity;
+            public double Price;
+        }
+
         /// <summary>One lot size with its own target; a trade has one or two of them.</summary>
         private class Leg
         {
@@ -150,6 +160,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public int ExitKind;              // 0 open, 1 target, 2 stop, 3 flat
             public double FillPrice, ExitPrice;
             public int FilledQuantity;
+            public readonly List<ExitFill> Exits = new List<ExitFill>();     // one per exit order, also partly filled ones
             public int ExitBar = -1;
         }
 
@@ -258,10 +269,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TradeMonday = false;
                 StopAfterWin = false;
                 DailyLossLimit = 350;
+                AsiaMaxTradeLoss = 350;
                 MaxTradeLoss = 250;
 
                 OrbSizeToRange = true;
                 OrbTargetRanges = 1;
+                AsiaLots = 2;
                 OrbLots = 1;
                 OrbMinRangePercent = 0.4;
 
@@ -495,9 +508,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void CapStop(Trade t)
         {
             double left = DailyLossLimit > 0 ? LossLeft(TradingDay(t.Session.StartTime)) : double.MaxValue;
-            bool perTrade = MaxTradeLoss > 0 && MaxTradeLoss < left;
+            double most = t.Session.Asia ? AsiaMaxTradeLoss : MaxTradeLoss;
+            bool perTrade = most > 0 && most <= left;
             if (perTrade)
-                left = MaxTradeLoss;
+                left = most;
             if (left == double.MaxValue)
                 return;
             double points = left / (t.Legs.Sum(x => x.Quantity) * Instrument.MasterInstrument.PointValue);
@@ -513,7 +527,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         /// <summary>Result of a closed trade, all lots together, before costs.</summary>
         private static double PointsWon(Trade t)
         {
-            return t.Legs.Where(x => x.Filled && x.ExitKind != 0).Sum(x => (x.ExitPrice - x.FillPrice) * t.Dir * x.FilledQuantity);
+            // the lots of one trade can leave at different prices: one at the target, the other at the stop
+            return t.Legs.Where(x => x.Filled && x.ExitKind != 0).Sum(x => t.Dir *
+                   (x.Exits.Sum(e => e.Quantity) == x.FilledQuantity ? x.Exits.Sum(e => (e.Price - x.FillPrice) * e.Quantity)
+                                                                     : (x.ExitPrice - x.FillPrice) * x.FilledQuantity));
         }
 
         #region Session, opening range
@@ -1116,7 +1133,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             t.Stop = Instrument.MasterInstrument.RoundToTickSize(OrbSizeToRange ? (dir > 0 ? ses.OrLow : ses.OrHigh)
                    : ses.StopPoints > 0 ? t.Entry - dir * ses.StopPoints : (ses.OrHigh + ses.OrLow) / 2);
             if (OrbSizeToRange)
-                AddLeg(t, OrbLots, t.Entry + dir * size * OrbTargetRanges);
+                AddLeg(t, ses.Asia ? AsiaLots : OrbLots, t.Entry + dir * size * OrbTargetRanges);
             else
             {
                 AddLeg(t, ses.Lots, t.Entry + dir * ses.Target1);
@@ -1331,6 +1348,16 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (leg == null)
             {
                 // an exit: stop, target, or closing at the end of the session
+                if (filled > 0)
+                    foreach (Leg x in t.Legs)
+                        if (x.ExitKind == 0 && (x.Signal == order.FromEntrySignal || string.IsNullOrEmpty(order.FromEntrySignal)))
+                        {
+                            ExitFill e = x.Exits.FirstOrDefault(y => y.Order == order);
+                            if (e == null)
+                                x.Exits.Add(e = new ExitFill { Order = order });
+                            e.Quantity = Math.Min(filled, x.FilledQuantity);
+                            e.Price = averageFillPrice;
+                        }
                 // an exit counts once it is completely filled: one lot of two at the target leaves the other open
                 if (orderState == OrderState.Filled)
                     foreach (Leg x in t.Legs)
@@ -1338,7 +1365,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                         {
                             x.ExitKind = order.Name == "Profit target" ? 1 : order.Name == "Stop loss" ? 2 : 3;
                             x.ExitPrice = averageFillPrice;
-                            Note(string.Format("{0}: {1} x{2} out at {3} ({4})", t.Session.Name, SideName(t.Dir), x.FilledQuantity, Px(averageFillPrice),
+                            Note(string.Format("{0}: {1} x{2} out at {3} ({4})", t.Session.Name, SideName(t.Dir), Math.Min(filled, x.FilledQuantity), Px(averageFillPrice),
                                                x.ExitKind == 1 ? "target" : x.ExitKind == 2 ? "stop" : "flat"));
                             Alarm(t.Session.Name + " " + SideName(t.Dir) + (x.ExitKind == 1 ? ": TP hit at " : x.ExitKind == 2 ? ": SL hit at " : ": trade closed at ")
                                   + Px(averageFillPrice), x.ExitKind == 1 ? "Alert2.wav" : x.ExitKind == 2 ? "Alert3.wav" : "Alert4.wav");
@@ -1355,7 +1382,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (filled > leg.FilledQuantity)
                     leg.ExitKind = 0;            // more lots filled just as the first ones went out: open again
                 leg.FilledQuantity = filled;
-                leg.FillPrice = averageFillPrice;
+                if (averageFillPrice > 0)
+                    leg.FillPrice = averageFillPrice;     // a cancelled rest may come without a price
             }
             if (filled > 0 && t.State == TradeState.Working)
             {
@@ -1926,7 +1954,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(0, 1000000)]
-        [Display(Name = "Max loss per trade ($)", Description = "All lots together, before commission. The stop is moved closer if it risks more, also when an earlier trade that day made money. 0 = off.", Order = 12, GroupName = "1. Sessions (New York time)")]
+        [Display(Name = "Max loss per Asia trade ($)", Description = "All lots together, before commission. The stop is moved closer if it risks more. 350 with 2 lots = 17.5 points. 0 = off.", Order = 12, GroupName = "1. Sessions (New York time)")]
+        public double AsiaMaxTradeLoss { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 1000000)]
+        [Display(Name = "Max loss per New York trade ($)", Description = "All lots together, before commission. The stop is moved closer if it risks more, also when an earlier trade that day made money. 250 with 1 lot = 25 points. 0 = off.", Order = 13, GroupName = "1. Sessions (New York time)")]
         public double MaxTradeLoss { get; set; }
 
         // ---------- Breakout, both sessions ----------
@@ -1941,12 +1974,17 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Lots", Description = "Used when the stop and target are sized to the range.", Order = 3, GroupName = "1b. Breakout, both sessions")]
+        [Display(Name = "Asia: lots", Description = "Used when the stop and target are sized to the range. More lots need a higher Max loss per Asia trade, or the stop gets tighter.", Order = 3, GroupName = "1b. Breakout, both sessions")]
+        public int AsiaLots { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 1000)]
+        [Display(Name = "New York breakout: lots", Description = "Used when the stop and target are sized to the range. The 8:20 trade has its own in 3a.", Order = 4, GroupName = "1b. Breakout, both sessions")]
         public int OrbLots { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 10)]
-        [Display(Name = "Asia: min opening range (% of price)", Description = "Smaller range: no breakout trade. 0.4 = 16 points at 4000. 0 = off. New York has its own in 3. New York.", Order = 4, GroupName = "1b. Breakout, both sessions")]
+        [Display(Name = "Asia: min opening range (% of price)", Description = "Smaller range: no breakout trade. 0.4 = 16 points at 4000. 0 = off. New York has its own in 3. New York.", Order = 5, GroupName = "1b. Breakout, both sessions")]
         public double OrbMinRangePercent { get; set; }
 
         // ---------- Asia ----------

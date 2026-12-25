@@ -17,9 +17,9 @@ For a **5-minute MGC** (Micro Gold) chart, buys and sells, at most one Asia and 
 | **Signal** | first 5-minute close outside the range: above it buy, below it sell |
 | **No trade if** | the first candle, 20:30–20:35, already closes outside the range |
 | **Entry** | **limit order** at the range high (buy) / low (sell), on the pullback |
-| **SL** | the other side of the range, but at most $250 (25 points) from the entry |
+| **SL** | the other side of the range, but at most **$350 for both lots** (17.5 points) from the entry |
 | **Target** | as far from the entry as the range is high (1 x range) |
-| **Lots** | 1 |
+| **Lots** | **2** |
 | **Order cancelled** | at 21:15 |
 | **Open trade closed** | 00:00 |
 
@@ -70,10 +70,12 @@ Its settings are in **3a. New York 8am momentum**. *Cancel the limit order after
 
 | | Range | Signal | Entry | SL | Target |
 |---|---|---|---|---|---|
-| **Asia buy** | 4000–4020 | close at 4023, pullback | 4020 | 4000 | 4040 |
-| **Asia sell** | 4000–4020 | close at 3997, pullback | 4000 | 4020 | 3980 |
+| **Asia buy** | 4000–4020 | close at 4023, pullback | 4020 | 4002.5 | 4040 |
+| **Asia sell** | 4000–4020 | close at 3997, pullback | 4000 | 4017.5 | 3980 |
 | **New York buy** | 4000–4015 | close at 4018, pullback | 4015 | 4000 | 4030 |
 | **New York sell** | 4000–4015 | close at 3997, pullback | 4000 | 4015 | 3985 |
+
+The Asia range here is 20 points, so with 2 lots the SL is moved from 20 to 17.5 points ($350).
 
 **How often:** New York 3 to 4 times a month. Asia only when gold moves enough: it did not trade in 2023, once in 2024, and in 2026 about 3 times a month. Weeks or months without a trade are normal.
 
@@ -82,12 +84,14 @@ Its settings are in **3a. New York 8am momentum**. *Cancel the limit order after
 **Daily loss limit: $350** for the whole trading day (18:00 to 17:00), all lots together, before commission. Set it in **1. Sessions**; 0 turns it off.
 
 * If a trade's normal SL risks more than is left for the day, the SL is moved closer. The chart then shows *SL (daily limit)*.
-* If the Asia trade loses, the New York trade can still be taken, but only with what is left: after a $200 loss it can lose $150. If less than $35 (10%) is left, there is no New York trade.
-* Slippage and commission come on top, so a full day's loss is about $357.
-* With 2 lots set this to 700 and *Max loss per trade* to 500, with 3 lots to 1050 and 750. Otherwise the SL becomes much tighter than tested.
+* If the Asia trade loses, the New York trade can still be taken, but only with what is left: after a $200 loss it can lose $150. If less than $35 (10%) is left, there is no New York trade. A full SL in Asia ($350) uses up the whole day.
+* Slippage and commission come on top, so a full day's loss is about $360.
+* Raise the limits together with the lots, otherwise the SL becomes tighter than tested. Double the lots (4 in Asia, 2 in New York) need 700 here, 700 for an Asia trade and 500 for a New York trade.
 * After a restart the day is counted from the trades replayed on the chart, not from your account.
 
-**Max loss per trade: $250** (25 points with 1 lot), also all lots together and before commission. Set it with *Max loss per trade ($)* in **1. Sessions**; 0 = off. If the normal SL risks more, it is moved closer to the entry, and the chart shows *SL (max loss)*. The target stays where it was. This happens often when gold moves a lot. The real entry price can differ a little from the price the SL was worked out from, so the risk can end up a few dollars above $250.
+**Max loss per trade: $350 in Asia** (17.5 points with 2 lots) **and $250 in New York** (25 points with 1 lot), all lots together and before commission. Set them with *Max loss per Asia trade ($)* and *Max loss per New York trade ($)* in **1. Sessions**; 0 = off. If the normal SL risks more, it is moved closer to the entry, and the chart shows *SL (max loss)*. The target stays where it was. In Asia this is normal: it happened on 38 of the 45 trades below. The real entry price can differ a little from the price the SL was worked out from, so the risk can end up a few dollars higher.
+
+**Lots:** *Asia: lots* and *New York breakout: lots* in **1b**, *Lots* for the 8:20 trade in **3a**.
 
 There is no weekly loss limit.
 
@@ -95,47 +99,53 @@ There is no weekly loss limit.
 
 ## Results on real data: this version, 2023 to November 2026
 
-1 lot, after $2.50 commission per lot and slippage ($2 on stops and closing at the session end):
+2 lots in Asia and 1 in New York, after $2.50 commission per lot and slippage ($2 per lot on stops and closing at the session end):
 
-| | Asia | New York 8:20 | New York breakout | All |
+| | Asia (2 lots) | New York 8:20 | New York breakout | All |
 |---|---|---|---|---|
 | **Trades** | 45 | 106 | 57 | 208 |
-| **Losing trades** | 13 | 46 | 18 | 77 |
-| **Won** | 71% | 57% | 68% | 63% |
-| **Net** | +$6,675 | +$5,253 | +$3,036 | **+$14,963** |
+| **Losing trades** | 15 | 46 | 18 | 79 |
+| **Won** | 67% | 57% | 68% | 62% |
+| **Net** | +$11,667 | +$5,253 | +$3,036 | **+$19,956** |
 | – 2023 | $0 | +$498 | -$5 | +$493 |
-| – 2024 | +$115 | +$1,035 | +$305 | +$1,455 |
-| – 2025 | +$823 | +$927 | +$537 | +$2,288 |
-| – 2026 (to November) | +$5,737 | +$2,793 | +$2,198 | +$10,728 |
-| **Average a month** | $142 | $112 | $65 | $318 |
-| **Profit factor** | 5.48 | 1.98 | 2.63 | 2.72 |
-| **Largest drawdown** | $509 | $898 | $284 | $746 |
+| – 2024 | +$229 | +$1,035 | +$305 | +$1,569 |
+| – 2025 | +$1,646 | +$927 | +$537 | +$3,111 |
+| – 2026 (to November) | +$9,792 | +$2,793 | +$2,198 | +$14,783 |
+| **Average a month** | $248 | $112 | $65 | $425 |
+| **Profit factor** | 4.32 | 1.98 | 2.63 | 2.86 |
+| **Largest drawdown** | $718 | $898 | $284 | $871 |
 
-Worst day -$255, worst month -$321, 16 losing months of 47. The middle month made $99.
+Worst day -$359, worst month -$446, 16 losing months of 47. The middle month made $99.
 
-**The 8:20 limit order** filled on 106 of 110 mornings. A market order made $15,487 in total: the 4 missed trades were winners. The limit order avoids a bad fill in a fast market. A limit order that price only touches counts as not filled here.
+**The second Asia lot** does not make the entries better: it earns more because it risks more. It added $4,993 on only 45 trades, 81% of it in 2026, and nothing in 2023.
 
-**Expect less in real trading.** The rules were found on this same data after trying many ideas, and 2026 made 72% of the profit. The 8:20 signal is the best of about 1,900 versions, and its target rests on only about 20 trades that reached it. The Asia first-candle rule rests on 26 skipped trades (12 losers, 14 winners, -$253 together). The New York breakout made $2,546 in the odd months and only $490 in the even ones.
+**The 8:20 limit order** filled on 106 of 110 mornings. A market order made $20,518 in total: the 4 missed trades were winners. The limit order avoids a bad fill in a fast market. A limit order that price only touches counts as not filled here.
+
+**Expect less in real trading.** The rules were found on this same data after trying many ideas, and 2026 made 74% of the profit. The 8:20 signal is the best of about 1,900 versions, and its target rests on only about 20 trades that reached it. The Asia first-candle rule rests on 26 skipped trades (12 losers, 14 winners, -$253 together with 1 lot). The New York breakout made $2,546 in the odd months and only $490 in the even ones.
 
 **With one setting changed (all entries together):**
 
 | | Trades | Won | Net | Largest drawdown |
 |---|---|---|---|---|
-| **This version** | 208 | 63% | **+$14,963** | $746 |
-| 8:20 trade: market order (0) | 212 | 64% | +$15,487 | $636 |
-| 8:20 trade: limit order works 10 minutes | 206 | 63% | +$14,871 | $691 |
-| 8:20 trade: limit order works 40 minutes | 209 | 63% | +$14,999 | $746 |
-| 8:20 trade: enter at 8:15 | 223 | 61% | +$15,378 | $528 |
-| 8:20 trade: enter at 8:25 | 221 | 60% | +$12,006 | $931 |
-| *Trade New York breakout* off | 151 | 61% | +$11,927 | $534 |
-| *Trade the 8am momentum* off (breakout every morning) | 120 | 67% | +$9,808 | $510 |
-| No New York trade (Asia only) | 45 | 71% | +$6,675 | $509 |
-| Asia first-candle rule off | 234 | 62% | +$14,591 | $738 |
-| Breakout minimum range 0.15% | 251 | 58% | +$14,293 | $927 |
-| *Max loss per trade* $350 | 208 | 64% | +$15,441 | $720 |
-| *Max loss per trade* $300 | 208 | 63% | +$14,721 | $846 |
-| *Max loss per trade* $200 | 208 | 61% | +$12,895 | $626 |
-| *Max loss per trade* $150 | 208 | 57% | +$11,500 | $505 |
+| **This version** | 208 | 62% | **+$19,956** | $871 |
+| Asia 1 lot, *Max loss per Asia trade* $250 (the version before) | 208 | 63% | +$14,963 | $746 |
+| *Max loss per Asia trade* $250, 2 lots | 208 | 60% | +$16,112 | $871 |
+| *Max loss per Asia trade* $300, 2 lots | 208 | 61% | +$18,900 | $871 |
+| *Max loss per Asia trade* and *Daily loss limit* $500 | 208 | 63% | +$21,638 | $1,018 |
+| 8:20 trade: market order (0) | 212 | 63% | +$20,518 | $777 |
+| 8:20 trade: limit order works 10 minutes | 206 | 62% | +$19,864 | $817 |
+| 8:20 trade: limit order works 40 minutes | 209 | 62% | +$19,991 | $871 |
+| 8:20 trade: enter at 8:15 | 223 | 60% | +$20,370 | $780 |
+| 8:20 trade: enter at 8:25 | 221 | 59% | +$16,998 | $1,056 |
+| *Trade New York breakout* off | 151 | 60% | +$16,920 | $774 |
+| *Trade the 8am momentum* off (breakout every morning) | 120 | 65% | +$14,801 | $718 |
+| No New York trade (Asia only) | 45 | 67% | +$11,667 | $718 |
+| Asia first-candle rule off | 232 | 60% | +$19,673 | $1,399 |
+| Breakout minimum range 0.15% | 251 | 57% | +$19,285 | $1,053 |
+| *Max loss per New York trade* $350 | 208 | 63% | +$20,397 | $874 |
+| *Max loss per New York trade* $300 | 208 | 62% | +$19,851 | $971 |
+| *Max loss per New York trade* $200 | 208 | 60% | +$18,455 | $794 |
+| *Max loss per New York trade* $150 | 208 | 58% | +$17,862 | $718 |
 
 **Volume is not used, in Asia or New York.** An Asia check, *Min volume (x average)* in **2. Asia**, is optional and off (0).
 
@@ -199,7 +209,7 @@ What 2024 to 2026 give with one thing changed:
 
 *Real 2026 prices (19 July, 13 August, 5 August, 30 October, 9 July and 27 November), drawn from the strategy's own drawing calls in the test engine. They are not NinjaTrader screenshots, and all six are winning trades picked to show the rules.*
 
-It marks the session start / end, a **box around the whole Asia session** (20:00 to midnight) **and the New York session** (7:00 to 10:00), each from its high to its low, the Asia opening range as a darker box with its high, low and **distance** (*OR range 23.6 points*), entry, **SL and TP with their prices and the session** (*Asia SL 3986.6*, *New York TP 3932.3*), the fill, and a status note at the top left. The Asia box is purple and the New York box orange, without an outline. The New York box is only a drawing: a trade can stay open until 11:00, and the dashed lines mark 8:00 and 11:00. The **New York opening range, 8:00 to 8:20**, is a blue box with its high, low and distance, and its lines run to 10:00. The New York breakout trades it; the 8:20 trade does not use it (*Show New York opening range* in **6. Display**). *New York box: start* and *end*, *Outline around the session boxes* and *Session box opacity (%)* in **6. Display** and the colours *Asia session* and *New York session* in **7. Colours** change that. *Show prices on labels*, *Show Asia session box* and *Show New York session box* in **6. Display** switch them off. **If there is no trade, a label above the session says why**, for example *No Asia entry: buy order 4128.6 was not filled by 21:15* or *No 8:20 entry: the last 60 minutes went the other way*, with a second line for the New York breakout, *No breakout entry: sell order 3500.0 was not filled in 20 minutes* (*Show why there is no entry* in **6. Display**). Everything can be switched off, recoloured or resized in **6. Display** and **7. Colours**.
+It marks the session start / end, a **box around the whole Asia session** (20:00 to midnight) **and the New York session** (7:00 to 10:00), each from its high to its low, the Asia opening range as a darker box with its high, low and **distance** (*OR range 23.6 points*), entry, **SL and TP with their prices and the session** (*Asia SL 3992.7*, *New York TP 3932.3*), the fill, and a status note at the top left. The Asia box is purple and the New York box orange, without an outline. The New York box is only a drawing: a trade can stay open until 11:00, and the dashed lines mark 8:00 and 11:00. The **New York opening range, 8:00 to 8:20**, is a blue box with its high, low and distance, and its lines run to 10:00. The New York breakout trades it; the 8:20 trade does not use it (*Show New York opening range* in **6. Display**). *New York box: start* and *end*, *Outline around the session boxes* and *Session box opacity (%)* in **6. Display** and the colours *Asia session* and *New York session* in **7. Colours** change that. *Show prices on labels*, *Show Asia session box* and *Show New York session box* in **6. Display** switch them off. **If there is no trade, a label above the session says why**, for example *No Asia entry: buy order 4128.6 was not filled by 21:15* or *No 8:20 entry: the last 60 minutes went the other way*, with a second line for the New York breakout, *No breakout entry: sell order 3500.0 was not filled in 20 minutes* (*Show why there is no entry* in **6. Display**). Everything can be switched off, recoloured or resized in **6. Display** and **7. Colours**.
 
 **Results box (top right):** profit today, this week and this month, the win rate, and how much the bot can still lose today. A day runs from 18:00 to 17:00.
 
@@ -209,7 +219,7 @@ It marks the session start / end, a **box around the whole Asia session** (20:00
 * Profit and win rate are **after commission**. Set your broker's fee in *Commission per lot, buy and sell ($)* in **6. Display**; it is $2.50 by default, as in the backtest.
 * *Can still lose today* is before commission, like the daily loss limit itself.
 * It updates when a 5-minute candle closes.
-* After a winning trade *Can still lose today* is more than $350, because the day's profit is added. One trade still risks at most $250.
+* After a winning trade *Can still lose today* is more than $350, because the day's profit is added. One trade still risks at most $350 in Asia and $250 in New York.
 
 **Sound alerts:** a sound and a line in **New → Alerts Log** when a trade opens (with its session, SL and TP), hits TP or SL or is closed by time, and when the daily loss limit is reached. Only in real time, never for old trades on the chart. If you hear nothing, check that NinjaTrader is not muted in the Windows volume mixer.
 
@@ -228,20 +238,20 @@ If an older version is already on a chart, remove it and add it again so it pick
 
 | Group | What is in it |
 |---|---|
-| **1. Sessions** | session times, *Trade Asia*, *Trade New York breakout*, *Trade on Sunday evening*, *Trade on Monday*, *Stop for the day after a winning trade*, *Daily loss limit*, *Max loss per trade* |
-| **1b. Breakout, both sessions** | *Size stop and target to the range*, target size, lots, minimum range for Asia |
+| **1. Sessions** | session times, *Trade Asia*, *Trade New York breakout*, *Trade on Sunday evening*, *Trade on Monday*, *Stop for the day after a winning trade*, *Daily loss limit*, *Max loss per Asia trade*, *Max loss per New York trade* |
+| **1b. Breakout, both sessions** | *Size stop and target to the range*, target size, *Asia: lots*, *New York breakout: lots*, minimum range for Asia |
 | **2. Asia** | range length, how long the order waits, maximum range, *Max opening range (x average)*, *Min volume (x average)*, *Skip breakouts on the first candle*, *Use the MSS entry* and its settings |
 | **3a. New York 8am momentum** | on/off, signal and closing time, minimum move, last minutes that must agree, wait before entry, *Cancel the limit order after (minutes)*, stop, target, lots |
 | **3. New York** | breakout: range length, *No entry after*, *Cancel the limit order after (minutes)*, *Only with the direction of the last (minutes)*, minimum range, *Enter at the close (market order)*, maximum range, Asia range filter |
 | **4. / 5.** | swings, FVG, breaker and unicorn for the optional MSS entry |
 
-**To go back to the version before this one** (only the breakout in New York): *Trade the 8am momentum* off.
+**To go back to 1 lot in Asia:** *Asia: lots* 1 and *Max loss per Asia trade* 250. To trade only the breakout in New York, also *Trade the 8am momentum* off.
 
-**To go back to the older Asia-only version:** *Trade the 8am momentum* and *Trade New York breakout* off, *Skip breakouts on the first candle* off, *Daily loss limit* and *Max loss per trade* 0, Asia *Max opening range (x average)* 0, *Min volume* 1.2 and *Breakout order works for* 75.
+**To go back to the older Asia-only version:** *Trade the 8am momentum* and *Trade New York breakout* off, *Skip breakouts on the first candle* off, *Asia: lots* 1, *Daily loss limit* and both *Max loss* settings 0, Asia *Max opening range (x average)* 0, *Min volume* 1.2 and *Breakout order works for* 75.
 
 **To go back to the version before that:** the same, and *Min volume* 0.
 
-**To go back to the first version:** *Trade the 8am momentum* off, *Skip breakouts on the first candle* off, *Daily loss limit* and *Max loss per trade* 0, Asia *Max opening range (x average)* 0, *Min volume* 0, *Trade New York breakout* on, New York *Opening range (minutes)* 30, *No entry after* 1000, *Cancel the limit order after* 0, *Only with the direction of the last* 0 and *Min opening range* 0, *Trade on Sunday evening* and *Trade on Monday* off, *Stop for the day after a winning trade* on, New York start 830, Asia *Breakout order works for* 30, *Size stop and target to the range* off, *Min opening range* 0, Asia *Max opening range* 15, *Use the MSS entry* on, New York *Enter at the close* off, New York *Max opening range* 30, *No trade if the Asia range is over* 30.
+**To go back to the first version:** *Trade the 8am momentum* off, *Skip breakouts on the first candle* off, *Asia: lots* 1, *Daily loss limit* and both *Max loss* settings 0, Asia *Max opening range (x average)* 0, *Min volume* 0, *Trade New York breakout* on, New York *Opening range (minutes)* 30, *No entry after* 1000, *Cancel the limit order after* 0, *Only with the direction of the last* 0 and *Min opening range* 0, *Trade on Sunday evening* and *Trade on Monday* off, *Stop for the day after a winning trade* on, New York start 830, Asia *Breakout order works for* 30, *Size stop and target to the range* off, *Min opening range* 0, Asia *Max opening range* 15, *Use the MSS entry* on, New York *Enter at the close* off, New York *Max opening range* 30, *No trade if the Asia range is over* 30.
 
 ## Before trading it live
 
