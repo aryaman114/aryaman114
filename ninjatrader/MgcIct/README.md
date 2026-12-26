@@ -106,6 +106,7 @@ Order of testing: **Strategy Analyzer** (set *Trailing drawdown* to 0 to see the
 | | Use EMA filter, EMA period | off, 14 |
 | 3. Stop and target | Stop buffer | 0 ticks (exactly at the STL / STH) |
 | | Target, minimum / fixed reward to risk | opposite liquidity, 1.5 / 2 |
+| | Move stop to entry; move it at | off; 1 x the stop |
 | 4. Hours | Entry sessions | `2000-0000,0700-1000` |
 | | End of day | 1555 |
 | | No-trade windows | empty; for news write `0825-0840,1355-1410` |
@@ -113,11 +114,13 @@ Order of testing: **Strategy Analyzer** (set *Trailing drawdown* to 0 to see the
 | | Mark only STH / STL with an FVG | on |
 | | Draw order block | off |
 
+**Move stop to entry** (off by default): once a 5-minute candle after the fill has gone as far in favour as the stop is away, the stop moves to the entry price. It is checked when a candle closes, not inside the candle. If price is already back at the entry by then, the trade is closed at market. Being out at the entry counts as a trade, but not as a loss, for the daily limits.
+
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as C# 5 against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MGC prices** (16 setting variants, 6 price series of 60 days each, plus 69 more series of 30 days). Separate checks looked at every order, level and zone: left / middle / right swing (and the FVG, when that rule is on) for every STH / STL, the 1-hour direction rebuilt on its own for every order, MSS before every order, entry at the FVG middle, stop on the swept STL / STH, the FVG 2nd-candle rule, at most two zones, zones ending at the fill or the end of the day, risk and contracts within the limits, entries only inside the two sessions and on the right side of the EMA 14 when that filter is on, flat after 15:55.
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as C# 5 against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MGC prices** (20 setting variants, 6 price series of 60 days each, plus 69 more series of 30 days). Separate checks looked at every order, level and zone: left / middle / right swing (and the FVG, when that rule is on) for every STH / STL, the 1-hour direction rebuilt on its own for every order, MSS before every order, entry at the FVG middle, stop on the swept STL / STH, the FVG 2nd-candle rule, at most two zones, zones ending at the fill or the end of the day, risk and contracts within the limits, entries only inside the two sessions and on the right side of the EMA 14 when that filter is on, flat after 15:55. Every trade was also replayed on the candles with separate code, the moved stop included.
 
-**First test on real MGC prices: it lost money.** Default settings, Yahoo 5-minute MGC candles, 15 October to 24 December 2026 (51 trading days), $1.20 cost per contract, run in the same test engine and not in NinjaTrader: 19 trades, 5 wins, **-$1,010**, largest drop $1,709. Trades: [mgc-backtest-trades.csv](mgc-backtest-trades.csv). This is a small sample; test at least 12 months in the Strategy Analyzer before using an account.
+**First test on real MGC prices: it lost money.** Default settings, Yahoo 5-minute MGC candles, 15 October to 24 December 2026 (51 trading days), $1.20 cost per contract, run in the same test engine and not in NinjaTrader: 19 trades, 5 wins, **-$1,010**, largest drop $1,709. Trades: [mgc-backtest-trades.csv](mgc-backtest-trades.csv). With *Move stop to entry* on, the same weeks gave 20 trades: 4 wins, 10 out at the entry, 6 losses, **+$55** (about -$9 with 2 ticks of slippage on each stop or market exit). This is a small sample; test at least 12 months in the Strategy Analyzer before using an account.
 
 One case can go over the daily trade or loss count by one: an entry fills in parts, the first part is stopped out, and the rest fills before the broker processes the cancel. The stop still protects it.
 

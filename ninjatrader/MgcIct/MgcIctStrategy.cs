@@ -142,6 +142,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             public Zone Zone;
             public double Entry, Stop, Target;
             public int Qty;
+            public int MovedBar = -1;   // the stop was moved to the entry at this bar
+            public double MovedStop;
         }
 
         private TimeZoneInfo nyTz;
@@ -243,6 +245,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EmaPeriod = 14;
 
                 StopBufferTicks = 0;
+                MoveStopToEntry = false;
+                MoveStopAtR = 1;
                 TargetMode = MgcTargetMode.OppositeLiquidity;
                 MinRewardRisk = 1.5;
                 FixedRewardRisk = 2;
@@ -361,6 +365,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (tradeOpen && Position.MarketPosition == MarketPosition.Flat && CurrentBar > fillBar + 1)
                 ForgetTrade();
             SyncOrder();
+            if (!dayOver)
+                MoveStop();
 
             if (dayOver && Position.MarketPosition != MarketPosition.Flat)
             {
@@ -947,6 +953,37 @@ namespace NinjaTrader.NinjaScript.Strategies
                                Px(p.Stop), Px(p.Target)));
         }
 
+        /// <summary>Once the trade was up by the size of its stop (x MoveStopAtR), the stop goes to the entry price.</summary>
+        private void MoveStop()
+        {
+            if (!MoveStopToEntry || !tradeOpen || trade == null || trade.MovedBar >= 0 || entryOrder != null
+                || Position.MarketPosition == MarketPosition.Flat)
+                return;
+            // only candles that opened after the fill: the high / low of the fill candle can be from before it
+            if (Time[1] < fillTime)
+                return;
+            int d = trade.Side.Dir;
+            double entry = Position.AveragePrice, risk = (entry - trade.Stop) * d;
+            double best = d > 0 ? High[0] - entry : entry - Low[0];
+            if (risk <= 0 || best < risk * MoveStopAtR - TickSize / 100)
+                return;
+
+            trade.MovedBar = CurrentBar;
+            trade.MovedStop = Round(entry);
+            string signal = d > 0 ? LongSignal : ShortSignal;
+            double market = d > 0 ? Math.Min(Close[0], GetCurrentBid()) : Math.Max(Close[0], GetCurrentAsk());
+            if ((market - trade.MovedStop) * d >= TickSize * 0.99)
+            {
+                SetStopLoss(signal, CalculationMode.Price, trade.MovedStop, false);
+                Note("stop moved to entry " + Px(trade.MovedStop));
+                return;
+            }
+            // price is already back at the entry: a stop there would be rejected
+            Note("back at entry " + Px(trade.MovedStop) + ", closing");
+            if (d > 0) ExitLong(FlatSignal, LongSignal);
+            else ExitShort(FlatSignal, ShortSignal);
+        }
+
         protected override void OnOrderUpdate(Order order, double limitPrice, double stopPrice, int quantity, int filled,
                                               double averageFillPrice, OrderState orderState, DateTime time,
                                               ErrorCode error, string nativeError)
@@ -1004,7 +1041,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 dayPnl += pnl;
                 equity += pnl;
                 peak = Math.Max(peak, equity);
-                if (pnl < 0)
+                // out at the moved stop costs only the fees: not a loss, unless price jumped well past it
+                double small = trade != null && trade.MovedBar >= 0
+                    ? Math.Abs(trade.Entry - trade.Stop) * trade.Qty * PointValue / 4 : 0;
+                if (pnl < -small)
                     lossesToday++;
             }
             closeKind = name == "Profit target" ? 1 : name == "Stop loss" ? 2 : 3;
@@ -1187,10 +1227,13 @@ namespace NinjaTrader.NinjaScript.Strategies
             string k = "mgc_o" + no;
             int a = Ago(fromBar), mid = Ago((fromBar + CurrentBar) / 2);
             Draw.Line(this, k + "en", false, a, p.Entry, 0, p.Entry, Brushes.Gold, DashStyleHelper.Solid, 1);
-            Draw.Line(this, k + "sl", false, a, p.Stop, 0, p.Stop, Brushes.Red, DashStyleHelper.Solid, 1);
+            bool moved = p.MovedBar >= 0;
+            Draw.Line(this, k + "sl", false, a, p.Stop, moved ? Ago(p.MovedBar) : 0, p.Stop, Brushes.Red, DashStyleHelper.Solid, 1);
+            if (moved)
+                Draw.Line(this, k + "be", false, Ago(p.MovedBar), p.MovedStop, 0, p.MovedStop, Brushes.Red, DashStyleHelper.Solid, 1);
             Draw.Line(this, k + "tp", false, a, p.Target, 0, p.Target, Brushes.LimeGreen, DashStyleHelper.Solid, 1);
             LineText(k + "enT", p.Side.Name + " x" + p.Qty + " " + Px(p.Entry) + (exitKind == 3 ? "  flat " + closeText : ""), mid, p.Entry, Brushes.Gold);
-            LineText(k + "slT", "Stop " + Px(p.Stop) + (exitKind == 2 ? "  hit" : ""), mid, p.Stop, Brushes.Red);
+            LineText(k + "slT", "Stop " + Px(p.Stop) + (moved ? "  moved to entry" : "") + (exitKind == 2 ? "  hit" : ""), mid, p.Stop, Brushes.Red);
             LineText(k + "tpT", "Target " + Px(p.Target) + (exitKind == 1 ? "  hit" : ""), mid, p.Target, Brushes.LimeGreen);
         }
 
@@ -1203,7 +1246,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private string StateText(Side s)
         {
             if (tradeOpen && trade != null && trade.Side == s)
-                return "in the trade, x" + trade.Qty + " from " + Px(trade.Entry);
+                return "in the trade, x" + trade.Qty + " from " + Px(trade.Entry) + (trade.MovedBar >= 0 ? ", stop at entry" : "");
             switch (s.State)
             {
                 case Taken: return s.Lvl.Name + " " + Px(s.Lvl.Price) + " taken, waiting for the close back";
@@ -1405,6 +1448,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(0.1, 50)]
         [Display(Name = "Fixed reward / risk", Description = "Used for the fixed target, and when there is no opposite liquidity.", Order = 4, GroupName = "3. Stop and target")]
         public double FixedRewardRisk { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Move stop to entry", Description = "Moves the stop to the entry price once the trade was up far enough. Checked when a 5-minute candle closes.", Order = 5, GroupName = "3. Stop and target")]
+        public bool MoveStopToEntry { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0.1, 50)]
+        [Display(Name = "Move it at (x the stop)", Description = "1 = the trade was up by the size of the stop.", Order = 6, GroupName = "3. Stop and target")]
+        public double MoveStopAtR { get; set; }
 
         // ---------- Hours ----------
         [NinjaScriptProperty]
