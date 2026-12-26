@@ -117,6 +117,8 @@ Order of testing: **Strategy Analyzer** (set *Trailing drawdown* to 0 to see the
 
 NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as C# 5 against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MGC prices** (16 setting variants, 6 price series of 60 days each, plus 69 more series of 30 days). Separate checks looked at every order, level and zone: left / middle / right swing (and the FVG, when that rule is on) for every STH / STL, the 1-hour direction rebuilt on its own for every order, MSS before every order, entry at the FVG middle, stop on the swept STL / STH, the FVG 2nd-candle rule, at most two zones, zones ending at the fill or the end of the day, risk and contracts within the limits, entries only inside the two sessions and on the right side of the EMA 14 when that filter is on, flat after 15:55.
 
+**First test on real MGC prices: it lost money.** Default settings, Yahoo 5-minute MGC candles, 15 October to 24 December 2026 (51 trading days), $1.20 cost per contract, run in the same test engine and not in NinjaTrader: 19 trades, 5 wins, **-$1,010**, largest drop $1,709. Trades: [mgc-backtest-trades.csv](mgc-backtest-trades.csv). This is a small sample; test at least 12 months in the Strategy Analyzer before using an account.
+
 One case can go over the daily trade or loss count by one: an entry fills in parts, the first part is stopped out, and the rest fills before the broker processes the cancel. The stop still protects it.
 
 Made-up prices say nothing about whether it makes money. If NinjaTrader reports a compile error, send the message.
