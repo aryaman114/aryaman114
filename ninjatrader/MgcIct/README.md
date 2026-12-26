@@ -19,7 +19,7 @@ Shown for a buy. A sell is the mirror image. Everything is decided on closed 5-m
 | 7. Target | The nearest opposite STH / ITH that pays at least 1.5 x the risk. If there is none: 2 x the risk. |
 | 8. End of day | Orders cancelled, position closed and zones ended at **15:55**. |
 
-**The levels:** the left, mid and right swing of an STH / STL (5-minute) and an ITH / ITL (1-hour). A line ends where price trades through it.
+**The levels:** the left, mid and right swing of an STH / STL (5-minute) and an ITH / ITL (1-hour). A line ends where price trades through it. On the chart an STH / STL is marked only when there is a valid FVG (gold) from its mid to its right swing.
 
 ![STH, STL, ITH and ITL](sth-stl-ith-itl.png)
 
@@ -48,7 +48,7 @@ The 1-hour levels larger:
 | Drawing | What it shows |
 |---|---|
 | Gold box *FVG*, silver box *Breaker* | The zones of a setup, extended until filled or the end of the day (+ buy, - sell) |
-| Orange line *ITH / ITL*, grey dotted line *STH / STL* | The nearest levels not taken yet |
+| Orange line *ITH / ITL*, grey dotted line *STH / STL* | The nearest levels not taken yet. An STH / STL is marked **only when a valid FVG lies between its middle and right swing**; the others are still traded, their line is just not drawn |
 | Blue ▲ / orange ▼ | The sweep, with its price |
 | EMA line | EMA 14 of the 5-minute closes, only when the EMA filter is on |
 | Orange label *ITL confirmed: buy* / *ITH confirmed: sell* | The moment the 1-hour level was confirmed |
@@ -110,6 +110,7 @@ Order of testing: **Strategy Analyzer** (set *Trailing drawdown* to 0 to see the
 | | End of day | 1555 |
 | | No-trade windows | empty; for news write `0825-0840,1355-1410` |
 | 6. Display | Draw FVG; breaker; levels, sweep and MSS; entry, stop and target; status note | on |
+| | Mark only STH / STL with an FVG | on |
 | | Draw order block | off |
 
 ## How it was checked

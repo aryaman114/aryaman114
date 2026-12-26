@@ -107,6 +107,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public int Bar;
             public double Price;
             public bool Drawn;
+            public bool Marked = true;  // false: an STH / STL without an FVG, traded but not marked on the chart
             public string Name { get { return (Itf ? "IT" : "ST") + (Dir > 0 ? "H" : "L"); } }
         }
 
@@ -265,6 +266,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DrawOrderBlock = false;
                 DrawBreaker = true;
                 DrawStructure = true;
+                MarkFvgOnly = true;
                 DrawTrades = true;
                 ShowStatus = true;
                 LevelsShown = 2;
@@ -410,7 +412,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             AddSwing(list, bar, price);
             if ((itf ? IntermediateType : ShortTermType) == MgcSwingType.ThreeCandles)
             {
-                AddLevel(dir, itf, bar, price);
+                AddLevel(dir, itf, bar, price, true);
                 return;
             }
             if (list.Count < 3)
@@ -418,10 +420,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             Swing left = list[list.Count - 3], mid = list[list.Count - 2], right = list[list.Count - 1];
             if ((mid.Price - left.Price) * dir <= 0 || (mid.Price - right.Price) * dir <= 0)
                 return;
-            // STH / STL: the move from the middle to the right swing must have left an FVG
-            if (!itf && ShortTermNeedsFvg && !HasFvg(-dir, mid.Bar, right.Bar))
+            // STH / STL: did the move from the middle to the right swing leave an FVG?
+            bool fvg = itf || HasFvg(-dir, mid.Bar, right.Bar);
+            if (ShortTermNeedsFvg && !fvg)
                 return;
-            AddLevel(dir, itf, mid.Bar, mid.Price);
+            AddLevel(dir, itf, mid.Bar, mid.Price, fvg || !MarkFvgOnly);
         }
 
         /// <summary>Is there a valid FVG in this direction with all three candles from bar a to bar b?</summary>
@@ -451,7 +454,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 list.RemoveAt(0);
         }
 
-        private void AddLevel(int dir, bool itf, int bar, double price)
+        private void AddLevel(int dir, bool itf, int bar, double price, bool marked)
         {
             // already traded through since it formed: no liquidity left there
             for (int i = 0; i < CurrentBars[0] - bar; i++)
@@ -466,7 +469,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     DropLevel(levels[q]);
                 }
             Level v = new Level();
-            v.Id = ++nextId; v.Dir = dir; v.Itf = itf; v.Bar = bar; v.Price = price;
+            v.Id = ++nextId; v.Dir = dir; v.Itf = itf; v.Bar = bar; v.Price = price; v.Marked = marked;
             levels.Add(v);
             if (itf && HourFirst)
                 ConfirmHourLevel(v);
@@ -1113,7 +1116,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 foreach (bool itf in new[] { true, false })
                 {
                     int n = 0;
-                    foreach (Level v in levels.Where(x => x.Dir == dir && x.Itf == itf).OrderBy(x => x.Price * dir).ToList())
+                    foreach (Level v in levels.Where(x => x.Marked && x.Dir == dir && x.Itf == itf).OrderBy(x => x.Price * dir).ToList())
                     {
                         if (n++ >= LevelsShown)
                         {
@@ -1141,8 +1144,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             string k = "mgc_s" + s.Id;
             int d = s.Dir;
             Brush c = d > 0 ? Brushes.DodgerBlue : Brushes.Orange;
-            Draw.Line(this, k + "lv", false, Ago(s.Lvl.Bar), s.Lvl.Price, Ago(s.ExtBar), s.Lvl.Price, c, DashStyleHelper.Solid, 1);
-            LineText(k + "lvT", s.Lvl.Name + " " + Px(s.Lvl.Price), Ago(s.Lvl.Bar), s.Lvl.Price, c);
+            if (s.Lvl.Marked)
+            {
+                Draw.Line(this, k + "lv", false, Ago(s.Lvl.Bar), s.Lvl.Price, Ago(s.ExtBar), s.Lvl.Price, c, DashStyleHelper.Solid, 1);
+                LineText(k + "lvT", s.Lvl.Name + " " + Px(s.Lvl.Price), Ago(s.Lvl.Bar), s.Lvl.Price, c);
+            }
             if (d > 0) Draw.TriangleUp(this, k + "sw", false, Ago(s.ExtBar), s.Ext - 3 * TickSize, c);
             else Draw.TriangleDown(this, k + "sw", false, Ago(s.ExtBar), s.Ext + 3 * TickSize, c);
             DrawLabel(k + "swT", s.Lvl.Name + " sweep " + Px(s.Ext), Ago(s.ExtBar), s.Ext, -2 * d, c);
@@ -1475,26 +1481,29 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Draw levels, sweep and MSS", Order = 5, GroupName = "6. Display")]
         public bool DrawStructure { get; set; }
 
-        [Display(Name = "Draw entry, stop and target", Order = 6, GroupName = "6. Display")]
+        [Display(Name = "Mark only STH / STL with an FVG", Description = "Drawing only: an STH / STL is marked when a valid FVG lies between its middle and right swing. To trade only those as well, switch on 'STH / STL needs an FVG'.", Order = 6, GroupName = "6. Display")]
+        public bool MarkFvgOnly { get; set; }
+
+        [Display(Name = "Draw entry, stop and target", Order = 7, GroupName = "6. Display")]
         public bool DrawTrades { get; set; }
 
-        [Display(Name = "Show status note", Order = 7, GroupName = "6. Display")]
+        [Display(Name = "Show status note", Order = 8, GroupName = "6. Display")]
         public bool ShowStatus { get; set; }
 
         [Range(0, 20)]
-        [Display(Name = "Levels shown (of each type)", Order = 8, GroupName = "6. Display")]
+        [Display(Name = "Levels shown (of each type)", Order = 9, GroupName = "6. Display")]
         public int LevelsShown { get; set; }
 
         [Range(0, 100)]
-        [Display(Name = "Label box opacity (%)", Order = 9, GroupName = "6. Display")]
+        [Display(Name = "Label box opacity (%)", Order = 10, GroupName = "6. Display")]
         public int BoxOpacity { get; set; }
 
         [Range(6, 30)]
-        [Display(Name = "Label text size", Order = 10, GroupName = "6. Display")]
+        [Display(Name = "Label text size", Order = 11, GroupName = "6. Display")]
         public int LabelTextSize { get; set; }
 
         [Range(6, 30)]
-        [Display(Name = "Status note text size", Order = 11, GroupName = "6. Display")]
+        [Display(Name = "Status note text size", Order = 12, GroupName = "6. Display")]
         public int StatusTextSize { get; set; }
 
         #endregion
