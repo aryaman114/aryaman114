@@ -1,0 +1,88 @@
+# MgcIctStrategy: NinjaTrader 8 strategy for MGC
+
+Trades **MGC (Micro Gold) only**, buys and sells, on a **5-minute chart**. On any other instrument or time frame it shows a red message and does not trade. All times are New York time; your PC time zone does not matter.
+
+## How it trades
+
+Shown for a buy. A sell is the mirror image. Everything is decided on closed 5-minute candles.
+
+| Step | Rule |
+|---|---|
+| 1. Liquidity | **STH / STL** = 5-minute swing (3 candles). **ITH / ITL** = 1-hour swing (3 candles). A level counts until price trades through it. |
+| 2. Sweep | Price goes below an STL or ITL, and a 5-minute candle **closes back above it** within 3 candles. No close back = a real break, no setup. |
+| 3. MSS | A 5-minute candle **closes** above the last STH that formed before the sweep low. **No MSS, no trade.** |
+| 4. Zone | An **FVG**, **order block** or **breaker block** near the swept level (within 1.5 x ATR). Only the **two nearest** are kept. A zone is extended **until it is filled or until the end of the day**. |
+| 5. Entry | Limit order at the zone edge, waiting for price to come back. |
+| 6. Stop | At the **low of the STL the sweep made** (sell: the STH high). |
+| 7. Target | The nearest opposite STH / ITH that pays at least 1.5 x the risk. If there is none: 2 x the risk. |
+| 8. End of day | Orders cancelled, position closed and zones ended at **15:55**. |
+
+**The zones**
+
+* **FVG:** the gap between candle 1 and candle 3. It is valid only if the **2nd candle does not cross the 1st candle's low** (bearish FVG: the 1st candle's high). Filled when price trades to the far side.
+* **Order block:** the last down-close candle at the sweep low, once a candle closes above it. Filled when a candle closes through the far side.
+* **Breaker block:** the **continuous up-close candles** of the swing high between the swept level and the sweep low, once a candle closes above them. Filled like an order block.
+
+**Trade rules:** one order or position at a time; the newest sweep goes first. If price goes beyond the sweep low / high, the setup is dropped and starts again from the sweep. After a trade, that side needs a new sweep and a new MSS.
+
+![Sell example](chart-sell.png)
+
+![Buy example](chart-buy.png)
+
+*Drawn from the strategy's own drawing calls on test data (made-up prices). Blue / orange triangle = sweep, aqua line = MSS, gold box = FVG, purple box = OB, silver box = breaker, arrow = fill.*
+
+## Prop firm limits
+
+Before each order the number of contracts is worked out from the stop, so that a full stop fits **all** of these. If not even one contract fits, there is no trade.
+
+| Setting | Default | |
+|---|---|---|
+| Risk per trade | $200 | 1 MGC contract = $10 per point |
+| Max contracts | 3 | |
+| Daily loss limit | $500 | Set it below your firm's limit: slippage and commission come on top |
+| Stop after daily profit | $1000 | Helps with consistency rules |
+| Max trades / losing trades per day | 3 / 2 | |
+| Trailing drawdown | $2000 | From the highest equity, open profit included. Starts again each time the strategy is enabled |
+| **Account floor** | off | **Set this.** The balance at which your firm closes the account, from your dashboard. Update it when it trails up |
+| Count the account's own day P&L | on | Also counts manual trades and trades before a restart. If Sim101 stays blocked because of old results, turn it off there |
+
+These defaults are a starting point for a 50K account, not any firm's rules. The trading day starts at 18:00. The trade and loss counts start again if you disable and enable the strategy; the account's day P&L does not.
+
+**Ask your firm before you run it.** Some firms ban fully automated trading on funded accounts even if evaluations allow it, and some do not support NinjaTrader at all. A breach can cost the account.
+
+## Install
+
+1. Copy `MgcIctStrategy.cs` to `Documents\NinjaTrader 8\bin\Custom\Strategies\`.
+2. **New → NinjaScript Editor**, open the file, press **F5** to compile.
+3. Open a **5-minute MGC** chart with at least 10 days of data.
+4. **Strategies → MgcIctStrategy**, check the settings, choose **Sim101**, enable it.
+
+Order of testing: **Strategy Analyzer** (set *Trailing drawdown* to 0 to see the whole period, otherwise it stops when $2000 is lost) → **Sim101** for a few weeks → evaluation account.
+
+## Other settings
+
+| Group | Setting | Default |
+|---|---|---|
+| 1. Liquidity and MSS | Sweeps to trade | STH/STL and ITH/ITL (or ITH/ITL only) |
+| | ITH / ITL type | 1-hour swing (or *Nested*: also needs a lower 1-hour swing high on each side) |
+| | Swing strength | 1 candle each side |
+| | STH / STL max age, ITH / ITL max age | 144 bars, 5 days |
+| | Bars to close back, max bars from sweep to MSS | 3, 24 |
+| 2. Entry zones | FVG, order block, breaker block | all on |
+| | Max zones per setup, near the level | 2, 1.5 x ATR |
+| | Min FVG size, bars to find a zone after the MSS | 5 ticks, 12 |
+| | Entry at | zone edge (or middle) |
+| 3. Stop and target | Stop buffer | 0 ticks (exactly at the STL / STH) |
+| | Target, minimum / fixed reward to risk | opposite liquidity, 1.5 / 2 |
+| 4. Hours | Entries from / until, end of day | 0200 / 1530, 1555 |
+| | No-trade windows | empty; for news write `0825-0840,1355-1410` |
+
+## How it was checked
+
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as C# 5 against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MGC prices** (12 setting variants, 6 price series of 60 days each). Separate checks looked at every order and every zone: MSS before every order, stop on the swept STL / STH, the FVG 2nd-candle rule, at most two zones, zones ending at the fill or the end of the day, risk and contracts within the limits, entry hours, flat after 15:55.
+
+One case can go over the daily trade or loss count by one: an entry fills in parts, the first part is stopped out, and the rest fills before the broker processes the cancel. The stop still protects it.
+
+Made-up prices say nothing about whether it makes money. If NinjaTrader reports a compile error, send the message.
+
+*Trading futures carries substantial risk. This code is a tool for testing, not financial advice.*
