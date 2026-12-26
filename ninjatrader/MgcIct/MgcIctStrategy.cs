@@ -234,9 +234,10 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 PrintEvents = true;
                 DrawFvg = true;
-                DrawBlocks = false;
-                DrawStructure = false;
-                DrawTrades = false;
+                DrawOrderBlock = false;
+                DrawBreaker = true;
+                DrawStructure = true;
+                DrawTrades = true;
                 ShowStatus = true;
                 LevelsShown = 2;
                 BoxOpacity = 30;
@@ -971,7 +972,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void DrawAll()
         {
             foreach (Zone z in zones)
-                if (z.Kind == "FVG" ? DrawFvg : DrawBlocks)
+                if (z.Kind == "FVG" ? DrawFvg : z.Kind == "OB" ? DrawOrderBlock : DrawBreaker)
                     DrawZone(z);
             zones.RemoveAll(z => z.EndBar >= 0);        // finished; its box stays on the chart
 
@@ -1338,32 +1339,35 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Draw FVG", Order = 2, GroupName = "6. Display")]
         public bool DrawFvg { get; set; }
 
-        [Display(Name = "Draw order blocks and breakers", Description = "Drawing only. They are traded either way: see 2. Entry zones.", Order = 3, GroupName = "6. Display")]
-        public bool DrawBlocks { get; set; }
+        [Display(Name = "Draw order block", Description = "Drawing only. Order blocks are traded either way: see 2. Entry zones.", Order = 3, GroupName = "6. Display")]
+        public bool DrawOrderBlock { get; set; }
 
-        [Display(Name = "Draw levels, sweep and MSS", Order = 4, GroupName = "6. Display")]
+        [Display(Name = "Draw breaker block", Description = "Drawing only. Breakers are traded either way: see 2. Entry zones.", Order = 4, GroupName = "6. Display")]
+        public bool DrawBreaker { get; set; }
+
+        [Display(Name = "Draw levels, sweep and MSS", Order = 5, GroupName = "6. Display")]
         public bool DrawStructure { get; set; }
 
-        [Display(Name = "Draw entry, stop and target", Order = 5, GroupName = "6. Display")]
+        [Display(Name = "Draw entry, stop and target", Order = 6, GroupName = "6. Display")]
         public bool DrawTrades { get; set; }
 
-        [Display(Name = "Show status note", Order = 6, GroupName = "6. Display")]
+        [Display(Name = "Show status note", Order = 7, GroupName = "6. Display")]
         public bool ShowStatus { get; set; }
 
         [Range(0, 20)]
-        [Display(Name = "Levels shown (of each type)", Order = 7, GroupName = "6. Display")]
+        [Display(Name = "Levels shown (of each type)", Order = 8, GroupName = "6. Display")]
         public int LevelsShown { get; set; }
 
         [Range(0, 100)]
-        [Display(Name = "Label box opacity (%)", Order = 8, GroupName = "6. Display")]
+        [Display(Name = "Label box opacity (%)", Order = 9, GroupName = "6. Display")]
         public int BoxOpacity { get; set; }
 
         [Range(6, 30)]
-        [Display(Name = "Label text size", Order = 9, GroupName = "6. Display")]
+        [Display(Name = "Label text size", Order = 10, GroupName = "6. Display")]
         public int LabelTextSize { get; set; }
 
         [Range(6, 30)]
-        [Display(Name = "Status note text size", Order = 10, GroupName = "6. Display")]
+        [Display(Name = "Status note text size", Order = 11, GroupName = "6. Display")]
         public int StatusTextSize { get; set; }
 
         #endregion

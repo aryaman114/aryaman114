@@ -29,15 +29,21 @@ Shown for a buy. A sell is the mirror image. Everything is decided on closed 5-m
 
 ![Buy example](chart-buy.png)
 
-*Drawn from the strategy's own drawing calls on test data (made-up prices), with **every drawing switched on** to show the rules. Blue / orange triangle = sweep, aqua line = MSS, gold box = FVG, purple box = OB, silver box = breaker, arrow = fill.*
+*Drawn from the strategy's own drawing calls on test data (made-up prices).*
 
 ## On the chart
 
-By default **only the FVG boxes are drawn** (gold, extended until filled or the end of the day), plus the status note at the top left. FVGs drawn are the ones of a setup, near the swept STH / STL / ITH / ITL; one without an MSS is removed again. Order blocks and breakers are still traded. This is the same trade as the first picture, with the default drawings:
+| Drawing | What it shows |
+|---|---|
+| Gold box *FVG*, silver box *Breaker* | The zones of a setup, extended until filled or the end of the day (+ buy, - sell) |
+| Orange line *ITH / ITL*, grey dotted line *STH / STL* | The nearest levels not taken yet |
+| Blue ▲ / orange ▼ | The sweep, with its price |
+| Aqua line *MSS* | The swing the MSS closed through |
+| Gold / red / green line | Entry, stop, target; the one that was hit says *hit* |
+| Green ▲ / red ▼ arrow | The fill |
+| Note, top left | Each side's step, trades, day P&L, and why there is no new order |
 
-![Default drawings: FVG only](chart-fvg-only.png)
-
-The other drawings can be switched on under *6. Display*: order blocks and breakers; levels, sweep and MSS; entry, stop and target.
+**Order blocks are traded but not drawn.** Each drawing has its own switch under *6. Display*. To stop trading order blocks as well, turn off *Use order block* under *2. Entry zones*.
 
 ## Prop firm limits
 
@@ -84,8 +90,8 @@ Order of testing: **Strategy Analyzer** (set *Trailing drawdown* to 0 to see the
 | | Target, minimum / fixed reward to risk | opposite liquidity, 1.5 / 2 |
 | 4. Hours | Entries from / until, end of day | 0200 / 1530, 1555 |
 | | No-trade windows | empty; for news write `0825-0840,1355-1410` |
-| 6. Display | Draw FVG, show status note | on |
-| | Draw order blocks and breakers; levels, sweep and MSS; entry, stop and target | off |
+| 6. Display | Draw FVG; breaker; levels, sweep and MSS; entry, stop and target; status note | on |
+| | Draw order block | off |
 
 ## How it was checked
 
