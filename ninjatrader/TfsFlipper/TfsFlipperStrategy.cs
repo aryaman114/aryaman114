@@ -25,7 +25,8 @@
 //                        low for a sell, the range high for a buy, as it stands when the order
 //                        fills. It follows the live range until the fill, then stays fixed.
 //              Stop = the sweep low (buy) / sweep high (sell) if it is within 100 points of the
-//              entry, otherwise 100 points from the entry. Flat at 11:59.
+//              entry, otherwise 100 points from the entry. When lot 1 hits its target, lot 2's
+//              stop moves to its entry price. Flat at 11:59.
 //    Rules   : max 2 trades a day (2 lots = one trade). After a trade closes, that side waits for a new range high /
 //              low (a new sweep) before it can trade again. One direction at a time; an order is
 //              cancelled if price runs 100 points from the entry before it fills, and not sent if
@@ -187,6 +188,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public double CancelAt;           // an unfilled order is cancelled if price runs this far
             public int[] ExitKind = new int[2];   // per lot: 0 open, 1 target, 2 stop, 3 flattened
             public double FlatPrice;
+            public bool StopMoved;            // lot 2's stop is at its entry price (lot 1 hit its target)
             public double ZoneTop, ZoneBottom;
             public string Model;
             public double RearmLevel;         // range high / low when its last trade closed
@@ -215,6 +217,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private Side working;                 // side whose entry order is working
         private readonly Order[] entryOrders = new Order[2];   // working entry order of each lot
         private readonly bool[] lotFilled = new bool[2];
+        private double lot2FillPrice;
         // drawing
         private string dayKey = "";
         private int rangeStartBar = -1;
@@ -257,6 +260,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EntryEnd = 1100;
                 FlattenTime = 1159;
                 Lot1TargetPoints = 35;
+                MoveLot2StopToEntry = true;
                 MaxStopPoints = 100;
                 StopBufferTicks = 0;
                 ContractsPerLot = 1;
@@ -586,6 +590,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 working = s;
                 s.PricedBar = CurrentBar;
                 s.FlatPrice = 0;
+                s.StopMoved = false;
                 for (int i = 0; i < 2; i++)
                 {
                     entryOrders[i] = null;
@@ -932,14 +937,17 @@ namespace NinjaTrader.NinjaScript.Strategies
             string sl = "Stop " + Px(s.Stop);
             string tp = "Target 1  " + Px(s.Target1) + (s.ExitKind[0] == 1 ? "  hit" : "");
             string t2 = "Target 2 CRT  " + Px(s.Target2) + (s.ExitKind[1] == 1 ? "  hit" : "");
-            if (s.ExitKind[0] == 2 || s.ExitKind[1] == 2) sl += "  hit";
+            if (s.StopMoved) en += s.ExitKind[1] == 2 ? "  lot 2 stop hit" : "  lot 2 stop";
+            else if (s.ExitKind[0] == 2 || s.ExitKind[1] == 2) sl += "  hit";
             if (s.ExitKind[0] == 3 || s.ExitKind[1] == 3) en += "  flat at " + Px(s.FlatPrice);
             Draw.Line(this, k + "en", false, a, s.Entry, 0, s.Entry, Brushes.Gold, DashStyleHelper.Solid, 1);
-            Draw.Line(this, k + "sl", false, a, s.Stop, 0, s.Stop, Brushes.Red, DashStyleHelper.Solid, 1);
+            if (!s.StopMoved)   // the first stop's line ends where lot 2's stop moved to the entry
+                Draw.Line(this, k + "sl", false, a, s.Stop, 0, s.Stop, Brushes.Red, DashStyleHelper.Solid, 1);
             Draw.Line(this, k + "tp", false, a, s.Target1, 0, s.Target1, Brushes.LimeGreen, DashStyleHelper.Solid, 1);
             Draw.Line(this, k + "t2", false, a, s.Target2, 0, s.Target2, Brushes.LimeGreen, DashStyleHelper.Solid, 1);
             LineText(k + "enT", en, mid, s.Entry, Brushes.Gold);
-            LineText(k + "slT", sl, mid, s.Stop, Brushes.Red);
+            if (!s.StopMoved)
+                LineText(k + "slT", sl, mid, s.Stop, Brushes.Red);
             LineText(k + "tpT", tp, mid, s.Target1, Brushes.LimeGreen);
             LineText(k + "t2T", t2, mid, s.Target2, Brushes.LimeGreen);
         }
@@ -1033,6 +1041,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                     working.ExitKind[exitLot] = kind;
                     if (kind == 3) working.FlatPrice = averageFillPrice;
                     Note(working.Name + ": lot " + (exitLot + 1) + (kind == 1 ? " target" : kind == 2 ? " stop" : " flatten") + " at " + averageFillPrice);
+                    if (exitLot == 0 && kind == 1)
+                        ProtectLot2(working);
                 }
             }
 
@@ -1053,6 +1063,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (lotFilled[lot])
                     return;
                 lotFilled[lot] = true;
+                if (lot == 1) lot2FillPrice = averageFillPrice;
                 Note(working.Name + ": lot " + (lot + 1) + " filled at " + averageFillPrice);
                 if (working.State == IT)
                     return;   // second lot of the same trade
@@ -1066,6 +1077,17 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             else if (terminal && working.State != IT && entryOrders[0] == null && entryOrders[1] == null)
                 working = null;   // both lots cancelled / rejected without a fill
+        }
+
+        /// <summary>Lot 1 hit its target: move lot 2's stop to lot 2's own fill price, if lot 2 is still open.</summary>
+        private void ProtectLot2(Side s)
+        {
+            if (!MoveLot2StopToEntry || !lotFilled[1] || s.ExitKind[1] != 0)
+                return;
+            s.StopMoved = true;
+            double stop = Instrument.MasterInstrument.RoundToTickSize(lot2FillPrice);
+            SetStopLoss(Signals(s)[1], CalculationMode.Price, stop, false);
+            Note(s.Name + ": lot 2 stop moved to entry " + Px(stop));
         }
 
         /// <summary>0 / 1 for the entry signal of lot 1 / lot 2, -1 for any other name.</summary>
@@ -1181,6 +1203,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(1, 10000)]
         [Display(Name = "Lot 1 target (points)", Description = "Lot 2 targets the opposite end of the CRT (10:00) range.", Order = 6, GroupName = "1. Setup C")]
         public double Lot1TargetPoints { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Move lot 2 stop to entry after lot 1 target", Order = 15, GroupName = "1. Setup C")]
+        public bool MoveLot2StopToEntry { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10000)]

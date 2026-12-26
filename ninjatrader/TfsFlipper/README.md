@@ -14,7 +14,7 @@ Everything else from the earlier versions (order flow, sweep window, dealing ran
 | 4. Order | A **limit order at the edge of the IFVG / breaker** (the edge price reaches first on the retest). Orders work only from **10:10:00 to 11:00:00**: they go in at the close of the candle that ends at 10:10 or later, so **nothing can fill before 10:10**. **No entry before 10:10:** if price comes back to the entry price before 10:10, that entry is **not taken late**; the strategy waits for a new entry model. If no entry model appears within 20 bars of the MSS, that side is done for the day. |
 | 5. Stop | Set by the situation: if the **sweep low** (buy) / **sweep high** (sell) is **within 100 points** of the entry, the stop goes **there**; otherwise the stop is **100 points** from the entry. |
 | 6. Targets | Every trade is **2 lots** (2 contracts) with the same entry and stop:<br>**Lot 1:** **35 points**.<br>**Lot 2:** the **opposite end of the CRT range** (the 10:00 range): the **range low** for a sell, the **range high** for a buy. It follows the live range until the order fills, then stays fixed. |
-| 7. Exit | Each lot closes at its own target, at the stop, or **flat at 11:59**. The stop does not move after lot 1 closes. |
+| 7. Exit | Each lot closes at its own target, at the stop, or **flat at 11:59**. When **lot 1 hits its 35-point target, lot 2's stop moves to its entry price**. |
 
 ![Setup C entry](setup-c-entry.png)
 
@@ -45,7 +45,7 @@ With **Show drawings** on, the strategy draws each step as it happens:
 | Violet line, *CISD* | The CISD level |
 | Silver box *Breaker* / gold box *IFVG* | The entry model's zone (the name is inside the zone) |
 | **Gold line** *Buy / Sell price* | Entry |
-| **Red line** *Stop price* | Stop loss |
+| **Red line** *Stop price* | Stop loss. It ends when lot 2's stop moves to the entry; the entry line then says *lot 2 stop* |
 | **Green lines** *Target 1 price*, *Target 2 CRT price* | Lot 1's 35-point target and lot 2's target at the opposite end of the range |
 | Red ▼ / green ▲ arrow | The fill |
 | Status note, top left | Each side's step (a setup that is ready before 10:10 shows *ready, order at 10:10*), trades today (n / 2) and the last event |
@@ -74,6 +74,7 @@ Test it in the **Strategy Analyzer** first, then on **Sim101**, before trading l
 | | Entry window start / end | 1010 / 1100 |
 | | Flatten time | 1159 |
 | | Lot 1 target (points) | 35 |
+| | Move lot 2 stop to entry after lot 1 target | on |
 | | Max stop (points) | 100 |
 | | Stop buffer (ticks) | 0 |
 | | Contracts per lot (every trade is 2 lots) | 1 |
@@ -98,6 +99,6 @@ With **Print events** on, the NinjaScript Output window shows each step: range s
 
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API, and a simple bar-by-bar test engine ran the 2-lot version on **real MNQ 1-minute data** (20 trading days, 27 Nov to 24 Dec 2026, 8 trades) and on made-up data (6 runs of 20 weeks). No rule breaks: fills only 10:10–11:00, both lots with the same entry and stop, lot 1 at 35 points, lot 2 at the opposite end of the range, stops no more than 100 points away, at most 2 trades a day, flat by 11:59. The first entry of each day was the same as in the single-target version. Eight trades say nothing about whether it makes money. If NinjaTrader reports a compile error, send the message.
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as **C# 5** against a stand-in for the NinjaTrader API, and a simple bar-by-bar test engine ran the 2-lot version on **real MNQ 1-minute data** (20 trading days, 27 Nov to 24 Dec 2026, 9 trades) and on made-up data (6 runs of 20 weeks). No rule breaks: fills only 10:10–11:00, both lots with the same entry and stop, lot 1 at 35 points, lot 2 at the opposite end of the range, lot 2's stop moved to the entry only after lot 1's target, stops no more than 100 points away, at most 2 trades a day, flat by 11:59. The first entry of each day was the same as in the single-target version. Nine trades say nothing about whether it makes money. If NinjaTrader reports a compile error, send the message.
 
 *Trading futures carries substantial risk. This code is a tool for testing, not financial advice.*
