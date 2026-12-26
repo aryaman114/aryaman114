@@ -3,7 +3,8 @@
 //
 //  Buy (a sell is the mirror image). All decisions are made on closed 5-minute candles.
 //    1. Liquidity : STL = three 5-minute swing lows, the middle one lower than the left and the right one
-//                   (STH: three swing highs, the middle one highest). ITH / ITL = 1-hour swings.
+//                   (STH: three swing highs, the middle one highest). ITH / ITL = the same on the
+//                   1-hour chart.
 //    2. Sweep     : price trades below an STL / ITL and a 5-minute candle closes back above it
 //                   within "Bars to close back" candles. No close back = a break, not a sweep.
 //    3. MSS       : a 5-minute candle closes above the last swing high before the sweep low.
@@ -200,7 +201,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 SweepLevels = MgcSweepLevels.ShortAndIntermediate;
                 ShortTermType = MgcSwingType.ThreeSwings;
-                IntermediateType = MgcSwingType.ThreeCandles;
+                IntermediateType = MgcSwingType.ThreeSwings;
                 SwingStrength = 1;
                 StMaxAgeBars = 144;
                 ItMaxAgeDays = 5;
