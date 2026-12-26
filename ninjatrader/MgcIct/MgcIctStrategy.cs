@@ -3,8 +3,9 @@
 //
 //  Buy (a sell is the mirror image). All decisions are made on closed 5-minute candles.
 //    1. Liquidity : STL = three 5-minute swing lows, the middle one lower than the left and the right one
-//                   (STH: three swing highs, the middle one highest). ITH / ITL = the same on the
-//                   1-hour chart.
+//                   (STH: three swing highs, the middle one highest). There must be an FVG
+//                   between the middle and the right swing. ITH / ITL = three swings on the
+//                   1-hour chart (no FVG needed).
 //    2. Sweep     : price trades below an STL / ITL and a 5-minute candle closes back above it
 //                   within "Bars to close back" candles. No close back = a break, not a sweep.
 //    3. MSS       : a 5-minute candle closes above the last swing high before the sweep low.
@@ -206,6 +207,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 SweepLevels = MgcSweepLevels.ShortAndIntermediate;
                 ShortTermType = MgcSwingType.ThreeSwings;
+                ShortTermNeedsFvg = true;
                 IntermediateType = MgcSwingType.ThreeSwings;
                 SwingStrength = 1;
                 StMaxAgeBars = 144;
@@ -398,8 +400,21 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (list.Count < 3)
                 return;
             Swing left = list[list.Count - 3], mid = list[list.Count - 2], right = list[list.Count - 1];
-            if ((mid.Price - left.Price) * dir > 0 && (mid.Price - right.Price) * dir > 0)
-                AddLevel(dir, itf, mid.Bar, mid.Price);
+            if ((mid.Price - left.Price) * dir <= 0 || (mid.Price - right.Price) * dir <= 0)
+                return;
+            // STH / STL: the move from the middle to the right swing must have left an FVG
+            if (!itf && ShortTermNeedsFvg && !HasFvg(-dir, mid.Bar, right.Bar))
+                return;
+            AddLevel(dir, itf, mid.Bar, mid.Price);
+        }
+
+        /// <summary>Is there a valid FVG in this direction with all three candles from bar a to bar b?</summary>
+        private bool HasFvg(int d, int a, int b)
+        {
+            for (int k = a + 2; k <= b; k++)
+                if (IsFvg(d, k))
+                    return true;
+            return false;
         }
 
         /// <summary>The 5-minute candle that made the high / low of the 1-hour swing candle.</summary>
@@ -586,17 +601,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (UseFvg)
                 for (int b = s.ExtBar + 2; b <= CurrentBar; b++)
-                {
-                    // candles b-2, b-1, b
-                    double near = d > 0 ? Hi(b - 2) : Lo(b - 2);        // 1st candle edge of the gap
-                    double far = d > 0 ? Lo(b) : Hi(b);                 // 3rd candle edge of the gap
-                    if ((far - near) * d < MinFvgTicks * TickSize - TickSize / 2)
-                        continue;
-                    // valid only if the 2nd candle did not cross the 1st candle's low (sell: high)
-                    if (d > 0 ? Lo(b - 1) < Lo(b - 2) : Hi(b - 1) > Hi(b - 2))
-                        continue;
-                    AddZone(s, "FVG", Math.Max(near, far), Math.Min(near, far), b - 2, b);
-                }
+                    if (IsFvg(d, b))
+                        AddZone(s, "FVG", d > 0 ? Lo(b) : Lo(b - 2), d > 0 ? Hi(b - 2) : Hi(b), b - 2, b);
 
             if (UseOrderBlock)
                 for (int k = s.ExtBar; k > s.Lvl.Bar && k > s.ExtBar - 5; k--)
@@ -633,6 +639,16 @@ namespace NinjaTrader.NinjaScript.Strategies
                         AddZone(s, "Breaker", top, bottom, first, conf);
                 }
             }
+        }
+
+        /// <summary>A valid FVG made by the 5-minute candles b-2, b-1 and b (+1 bullish, -1 bearish).</summary>
+        private bool IsFvg(int d, int b)
+        {
+            double gap = d > 0 ? Lo(b) - Hi(b - 2) : Lo(b - 2) - Hi(b);
+            if (gap < MinFvgTicks * TickSize - TickSize / 2)
+                return false;
+            // valid only if the 2nd candle did not cross the 1st candle's low (bearish: high)
+            return d > 0 ? Lo(b - 1) >= Lo(b - 2) : Hi(b - 1) <= Hi(b - 2);
         }
 
         private void AddZone(Side s, string kind, double top, double bottom, int start, int conf)
@@ -1217,32 +1233,36 @@ namespace NinjaTrader.NinjaScript.Strategies
         public MgcSwingType ShortTermType { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "ITH / ITL type (1h)", Description = "The same choice on the 1-hour chart.", Order = 3, GroupName = "1. Liquidity and MSS")]
+        [Display(Name = "STH / STL needs an FVG", Description = "Three swings only: a valid FVG between the middle and the right swing (bullish after an STL, bearish after an STH).", Order = 3, GroupName = "1. Liquidity and MSS")]
+        public bool ShortTermNeedsFvg { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "ITH / ITL type (1h)", Description = "The same choice on the 1-hour chart.", Order = 4, GroupName = "1. Liquidity and MSS")]
         public MgcSwingType IntermediateType { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "Swing strength (candles each side)", Order = 4, GroupName = "1. Liquidity and MSS")]
+        [Display(Name = "Swing strength (candles each side)", Order = 5, GroupName = "1. Liquidity and MSS")]
         public int SwingStrength { get; set; }
 
         [NinjaScriptProperty]
         [Range(5, 2000)]
-        [Display(Name = "STH / STL max age (5m bars)", Order = 5, GroupName = "1. Liquidity and MSS")]
+        [Display(Name = "STH / STL max age (5m bars)", Order = 6, GroupName = "1. Liquidity and MSS")]
         public int StMaxAgeBars { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 60)]
-        [Display(Name = "ITH / ITL max age (days)", Order = 6, GroupName = "1. Liquidity and MSS")]
+        [Display(Name = "ITH / ITL max age (days)", Order = 7, GroupName = "1. Liquidity and MSS")]
         public int ItMaxAgeDays { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 50)]
-        [Display(Name = "Bars to close back", Description = "A sweep must close back inside within this many candles. 0 = the same candle.", Order = 7, GroupName = "1. Liquidity and MSS")]
+        [Display(Name = "Bars to close back", Description = "A sweep must close back inside within this many candles. 0 = the same candle.", Order = 8, GroupName = "1. Liquidity and MSS")]
         public int SweepCloseBars { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 500)]
-        [Display(Name = "Max bars from sweep to MSS", Order = 8, GroupName = "1. Liquidity and MSS")]
+        [Display(Name = "Max bars from sweep to MSS", Order = 9, GroupName = "1. Liquidity and MSS")]
         public int MssMaxBars { get; set; }
 
         // ---------- Entry zones ----------

@@ -8,7 +8,7 @@ Shown for a buy. A sell is the mirror image. Everything is decided on closed 5-m
 
 | Step | Rule |
 |---|---|
-| 1. Liquidity | **STL** = **three 5-minute swing lows**: left, middle, right, with the **middle one the lowest**. The STL is the middle low. **STH** = the same with swing highs, the middle one the highest. **ITH / ITL** = the same three swings on the **1-hour** chart. A level is active once its right swing has formed. A level counts until price trades through it. |
+| 1. Liquidity | **STL** = **three 5-minute swing lows**: left, middle, right, with the **middle one the lowest**. The STL is the middle low. **STH** = the same with swing highs, the middle one the highest. **Between the middle and the right swing there must be a valid FVG** (bullish after an STL, bearish after an STH). **ITH / ITL** = the same three swings on the **1-hour** chart, without the FVG rule. A level is active once its right swing has formed. A level counts until price trades through it. |
 | 2. Sweep | Price goes below an STL or ITL, and a 5-minute candle **closes back above it** within 3 candles. No close back = a real break, no setup. |
 | 3. MSS | A 5-minute candle **closes** above the last swing high (3 candles) before the sweep low. **No MSS, no trade.** |
 | 4. Zone | An **FVG**, **order block** or **breaker block** near the swept level (within 1.5 x ATR). Only the **two nearest** are kept. A zone is extended **until it is filled or until the end of the day**. |
@@ -87,6 +87,7 @@ Order of testing: **Strategy Analyzer** (set *Trailing drawdown* to 0 to see the
 |---|---|---|
 | 1. Liquidity and MSS | Sweeps to trade | STH/STL and ITH/ITL (or ITH/ITL only) |
 | | STH / STL type (5m) | Three swings (or three candles: many more levels and trades) |
+| | STH / STL needs an FVG | on |
 | | ITH / ITL type (1h) | Three swings (or three candles) |
 | | Swing strength | 1 candle each side |
 | | STH / STL max age, ITH / ITL max age | 144 bars, 5 days |
@@ -106,7 +107,7 @@ Order of testing: **Strategy Analyzer** (set *Trailing drawdown* to 0 to see the
 
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as C# 5 against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MGC prices** (12 setting variants, 6 price series of 60 days each). Separate checks looked at every order, level and zone: left / middle / right swing for every STH / STL, MSS before every order, stop on the swept STL / STH, the FVG 2nd-candle rule, at most two zones, zones ending at the fill or the end of the day, risk and contracts within the limits, entries only inside the two sessions and on the right side of the EMA 14, flat after 15:55.
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as C# 5 against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MGC prices** (12 setting variants, 6 price series of 60 days each, plus 20 more series of 30 days). Separate checks looked at every order, level and zone: left / middle / right swing and the FVG for every STH / STL, MSS before every order, stop on the swept STL / STH, the FVG 2nd-candle rule, at most two zones, zones ending at the fill or the end of the day, risk and contracts within the limits, entries only inside the two sessions and on the right side of the EMA 14, flat after 15:55.
 
 One case can go over the daily trade or loss count by one: an entry fills in parts, the first part is stopped out, and the rest fills before the broker processes the cancel. The stop still protects it.
 
