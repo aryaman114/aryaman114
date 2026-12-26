@@ -101,7 +101,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             public double Top, Bottom;
             public int StartBar, ConfBar;
             public int EndBar = -1;     // filled / end of the day
-            public bool Final;          // last drawing done
         }
 
         /// <summary>One direction: +1 buy (sweeps lows), -1 sell (sweeps highs).</summary>
@@ -234,7 +233,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 UseAccountPnl = true;
 
                 PrintEvents = true;
-                ShowDrawings = true;
+                DrawFvg = true;
+                DrawBlocks = false;
+                DrawStructure = false;
+                DrawTrades = false;
+                ShowStatus = true;
                 LevelsShown = 2;
                 BoxOpacity = 30;
                 LabelTextSize = 9;
@@ -327,10 +330,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 else ExitShort(FlatSignal, ShortSignal);
             }
 
-            if (ShowDrawings)
-                DrawAll();
-            else
-                zones.RemoveAll(z => z.EndBar >= 0);
+            DrawAll();
         }
 
         #region Liquidity: STH / STL, ITH / ITL
@@ -970,30 +970,37 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void DrawAll()
         {
-            DrawLevels();
-            DrawSide(buy);
-            DrawSide(sell);
-            for (int q = zones.Count - 1; q >= 0; q--)
+            foreach (Zone z in zones)
+                if (z.Kind == "FVG" ? DrawFvg : DrawBlocks)
+                    DrawZone(z);
+            zones.RemoveAll(z => z.EndBar >= 0);        // finished; its box stays on the chart
+
+            if (DrawStructure)
             {
-                DrawZone(zones[q]);
-                if (zones[q].Final)
-                    zones.RemoveAt(q);      // finished; its box stays on the chart
+                DrawLevels();
+                DrawSide(buy);
+                DrawSide(sell);
             }
 
-            if (closePending)
+            if (DrawTrades)
             {
-                closePending = false;
-                DrawFill(closedTrade, closedNo);
-                DrawOrderLines(closedTrade, closedNo, closedBar, closeKind);
+                if (closePending)
+                {
+                    DrawFill(closedTrade, closedNo);
+                    DrawOrderLines(closedTrade, closedNo, closedBar, closeKind);
+                }
+                if (tradeOpen)
+                {
+                    DrawFill(trade, orderNo);
+                    DrawOrderLines(trade, orderNo, workBar, 0);
+                }
+                else if (work != null)
+                    DrawOrderLines(work, orderNo, workBar, 0);
             }
-            if (tradeOpen)
-            {
-                DrawFill(trade, orderNo);
-                DrawOrderLines(trade, orderNo, workBar, 0);
-            }
-            else if (work != null)
-                DrawOrderLines(work, orderNo, workBar, 0);
+            closePending = false;
 
+            if (!ShowStatus)
+                return;
             if (State == State.Realtime || CurrentBar >= Bars.Count - 2)
                 DrawStatus();
         }
@@ -1052,7 +1059,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             int end = z.EndBar >= 0 ? z.EndBar : CurrentBar;
             Draw.Rectangle(this, "mgc_z" + z.Id, false, Ago(z.StartBar), z.Top, Ago(end), z.Bottom, Brushes.Transparent, c, 25);
             DrawLabel("mgc_zT" + z.Id, (z.Dir > 0 ? "+" : "-") + z.Kind, Ago((z.StartBar + end) / 2), (z.Top + z.Bottom) / 2, 0, c);
-            z.Final = z.EndBar >= 0;
         }
 
         private void DrawFill(Plan p, int no)
@@ -1329,23 +1335,35 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Print events to Output window", Order = 1, GroupName = "6. Display")]
         public bool PrintEvents { get; set; }
 
-        [Display(Name = "Show drawings", Order = 2, GroupName = "6. Display")]
-        public bool ShowDrawings { get; set; }
+        [Display(Name = "Draw FVG", Order = 2, GroupName = "6. Display")]
+        public bool DrawFvg { get; set; }
+
+        [Display(Name = "Draw order blocks and breakers", Description = "Drawing only. They are traded either way: see 2. Entry zones.", Order = 3, GroupName = "6. Display")]
+        public bool DrawBlocks { get; set; }
+
+        [Display(Name = "Draw levels, sweep and MSS", Order = 4, GroupName = "6. Display")]
+        public bool DrawStructure { get; set; }
+
+        [Display(Name = "Draw entry, stop and target", Order = 5, GroupName = "6. Display")]
+        public bool DrawTrades { get; set; }
+
+        [Display(Name = "Show status note", Order = 6, GroupName = "6. Display")]
+        public bool ShowStatus { get; set; }
 
         [Range(0, 20)]
-        [Display(Name = "Levels shown (of each type)", Order = 3, GroupName = "6. Display")]
+        [Display(Name = "Levels shown (of each type)", Order = 7, GroupName = "6. Display")]
         public int LevelsShown { get; set; }
 
         [Range(0, 100)]
-        [Display(Name = "Label box opacity (%)", Order = 4, GroupName = "6. Display")]
+        [Display(Name = "Label box opacity (%)", Order = 8, GroupName = "6. Display")]
         public int BoxOpacity { get; set; }
 
         [Range(6, 30)]
-        [Display(Name = "Label text size", Order = 5, GroupName = "6. Display")]
+        [Display(Name = "Label text size", Order = 9, GroupName = "6. Display")]
         public int LabelTextSize { get; set; }
 
         [Range(6, 30)]
-        [Display(Name = "Status note text size", Order = 6, GroupName = "6. Display")]
+        [Display(Name = "Status note text size", Order = 10, GroupName = "6. Display")]
         public int StatusTextSize { get; set; }
 
         #endregion

@@ -29,7 +29,15 @@ Shown for a buy. A sell is the mirror image. Everything is decided on closed 5-m
 
 ![Buy example](chart-buy.png)
 
-*Drawn from the strategy's own drawing calls on test data (made-up prices). Blue / orange triangle = sweep, aqua line = MSS, gold box = FVG, purple box = OB, silver box = breaker, arrow = fill.*
+*Drawn from the strategy's own drawing calls on test data (made-up prices), with **every drawing switched on** to show the rules. Blue / orange triangle = sweep, aqua line = MSS, gold box = FVG, purple box = OB, silver box = breaker, arrow = fill.*
+
+## On the chart
+
+By default **only the FVG boxes are drawn** (gold, extended until filled or the end of the day), plus the status note at the top left. FVGs drawn are the ones of a setup, near the swept STH / STL / ITH / ITL; one without an MSS is removed again. Order blocks and breakers are still traded. This is the same trade as the first picture, with the default drawings:
+
+![Default drawings: FVG only](chart-fvg-only.png)
+
+The other drawings can be switched on under *6. Display*: order blocks and breakers; levels, sweep and MSS; entry, stop and target.
 
 ## Prop firm limits
 
@@ -76,6 +84,8 @@ Order of testing: **Strategy Analyzer** (set *Trailing drawdown* to 0 to see the
 | | Target, minimum / fixed reward to risk | opposite liquidity, 1.5 / 2 |
 | 4. Hours | Entries from / until, end of day | 0200 / 1530, 1555 |
 | | No-trade windows | empty; for news write `0825-0840,1355-1410` |
+| 6. Display | Draw FVG, show status note | on |
+| | Draw order blocks and breakers; levels, sweep and MSS; entry, stop and target | off |
 
 ## How it was checked
 
