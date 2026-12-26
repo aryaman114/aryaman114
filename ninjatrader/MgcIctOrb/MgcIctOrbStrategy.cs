@@ -3,14 +3,14 @@
 //  All times are New York time. One trade per session, so at most two a day.
 //
 //  ASIA 20:00-00:00: opening range 20:00-20:30. After the first 5-minute close outside it, a limit
-//    order at the range high (buy) / low (sell) waits for the pullback. Not filled by 21:15 -> cancelled.
+//    order at the range high (buy) / low (sell) waits for the pullback. Not filled by 21:30 -> cancelled.
 //    No trade that evening if the first candle, 20:30-20:35, already closes outside ("Skip breakouts on the first candle").
-//  NEW YORK BREAKOUT 08:00-11:00 ("Trade New York breakout"), every morning:
+//  NEW YORK BREAKOUT 08:00-11:00 ("Trade New York breakout"), on mornings without an 8:20 order:
 //    opening range 08:00-08:20. After the first 5-minute close outside it (the last one that counts closes at
 //    08:40), a limit order at the range high (buy) / low (sell) waits for the pullback. Not filled in 20 minutes
 //    -> cancelled. Everything closed at 11:00. A range under 0.20% of the price -> no trade.
 //    Only with the direction from 06:00 to 08:00: gold rose -> only buys, gold fell -> only sells.
-//  NEW YORK 8:20 ENTRY, off by default ("Trade New York 8:20 entry"): at 08:00, if price has moved at least
+//  NEW YORK 8:20 ENTRY ("Trade New York 8:20 entry"): at 08:00, if price has moved at least
 //    3 average candles since 18:00 and the last hour went the same way, that is the side. At 08:20 a limit order at the price of that
 //    moment, but only if price is further that way than at 08:00. Not filled in 20 minutes -> cancelled, no New
 //    York trade that day. Stop 6 average candles away, target 1.25 x that, closed at 11:00.
@@ -240,7 +240,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (State == State.SetDefaults)
             {
                 Description = "MGC 5-minute. Asia (20:00-00:00): opening range breakout, otherwise MSS + first FVG / breaker. "
-                            + "New York (08:00-11:00, off by default): opening range breakout. One trade per session.";
+                            + "New York (08:00-11:00): 8:20 entry, otherwise opening range breakout. One trade per session.";
                 Name = "MgcIctOrbStrategy";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -280,7 +280,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 OrbMinRangePercent = 0.4;
 
                 AsiaRangeMinutes = 30;
-                AsiaOrderMinutes = 45;
+                AsiaOrderMinutes = 60;
                 AsiaMaxRangePoints = 0;
                 AsiaMinVolume = 0;
                 AsiaVolumeDays = 20;
@@ -306,7 +306,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BreakerNeedsSweep = true;
                 MaxBreakerCandles = 5;
 
-                NewYorkMomentum = false;
+                NewYorkMomentum = true;
                 MomentumTime = 800;
                 MomentumEnd = 1100;
                 MomentumMinMove = 3;
@@ -2000,7 +2000,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(5, 180)]
-        [Display(Name = "Breakout order works for (minutes)", Description = "After the opening range. 45 = 20:30-21:15.", Order = 2, GroupName = "2. Asia")]
+        [Display(Name = "Breakout order works for (minutes)", Description = "After the opening range. 60 = 20:30-21:30, 45 = 20:30-21:15.", Order = 2, GroupName = "2. Asia")]
         public int AsiaOrderMinutes { get; set; }
 
         [NinjaScriptProperty]
