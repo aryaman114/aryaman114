@@ -19,15 +19,20 @@
 //              (nothing fills before 10:10). If price reaches the entry before 10:10, that entry
 //              is not taken late: wait for a new entry model. No entry model within 20 bars of
 //              the MSS -> that side is done for the day.
-//    Exit    : stop = the sweep low (buy) / sweep high (sell) if it is within 100 points of the
-//              entry, otherwise 100 points from the entry; target = 100 points. Flat at 11:59.
-//    Rules   : max 2 trades a day. After a trade closes, that side waits for a new range high /
+//    Exit    : every trade is 2 lots with the same entry and the same stop.
+//                lot 1 : target = 35 points.
+//                lot 2 : target = the opposite end of the CRT range (the 10:00 range): the range
+//                        low for a sell, the range high for a buy, as it stands when the order
+//                        fills. It follows the live range until the fill, then stays fixed.
+//              Stop = the sweep low (buy) / sweep high (sell) if it is within 100 points of the
+//              entry, otherwise 100 points from the entry. Flat at 11:59.
+//    Rules   : max 2 trades a day (2 lots = one trade). After a trade closes, that side waits for a new range high /
 //              low (a new sweep) before it can trade again. One direction at a time; an order is
-//              cancelled if price reaches its target before it fills, and not sent if price is
-//              already through its stop.
+//              cancelled if price runs 100 points from the entry before it fills, and not sent if
+//              price is already through its stop.
 //
 //  Chart  : draws the range, each side's sweep, the MSS, the CISD and IFVG / breaker, the entry,
-//           stop and target (solid 1-pixel lines, price written on the line, "hit" when hit),
+//           stop and both targets (solid 1-pixel lines, price written on the line, "hit" when hit),
 //           the fill, the 10:10 / 11:00 / 11:59 lines and a status note with no background
 //           ("Show drawings"). All lines are 1 pixel wide.
 //
@@ -65,8 +70,10 @@ namespace NinjaTrader.NinjaScript.Strategies
     {
         #region Private types and fields
 
-        private const string LongSignal  = "TFS C Long";
-        private const string ShortSignal = "TFS C Short";
+        // one entry signal per lot, so each lot has its own target: [0] = 35 points, [1] = CRT opposite end
+        private static readonly string[] LongSignals  = { "TFS C Long 1", "TFS C Long 2" };
+        private static readonly string[] ShortSignals = { "TFS C Short 1", "TFS C Short 2" };
+        private const string FlattenName = "TFS C flatten ";
 
         // Setup C states (as in MNQICTLiquiditySweepAryaV2)
         private const int WS = 0;   // waiting for the range to start
@@ -174,7 +181,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             public int ExtBar = -1;
             public int MssBar = -1;
             public double MssLevel;
-            public double Entry, Stop, Target;
+            public double Entry, Stop;
+            public double Target1;            // lot 1: fixed points
+            public double Target2;            // lot 2: opposite end of the CRT range
+            public double CancelAt;           // an unfilled order is cancelled if price runs this far
+            public int[] ExitKind = new int[2];   // per lot: 0 open, 1 target, 2 stop, 3 flattened
+            public double FlatPrice;
             public double ZoneTop, ZoneBottom;
             public string Model;
             public double RearmLevel;         // range high / low when its last trade closed
@@ -201,7 +213,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private DateTime curDate = DateTime.MinValue;
         private int tradesToday;
         private Side working;                 // side whose entry order is working
-        private Order entryOrder;
+        private readonly Order[] entryOrders = new Order[2];   // working entry order of each lot
+        private readonly bool[] lotFilled = new bool[2];
         // drawing
         private string dayKey = "";
         private int rangeStartBar = -1;
@@ -209,8 +222,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         private SimpleFont labelFont, statusFont;
         private string lastNote = "";
         private int lastCloseMin;
-        private int lastExitKind;             // 1 target, 2 stop, 3 flatten
-        private double lastExitPrice;
 
         #endregion
 
@@ -219,11 +230,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (State == State.SetDefaults)
             {
                 Description = "Setup C (10:00-12:00 range reversal: sweep, 1-minute MSS) with the two TFS entry models "
-                            + "(Inversion + CISD, CISD + Breaker). Stop = sweep extreme max 100 pts, target 100 pts, flat 11:59.";
+                            + "(Inversion + CISD, CISD + Breaker). 2 lots: one to 35 pts, one to the opposite end of the CRT range. "
+                            + "Stop = sweep extreme max 100 pts, flat 11:59.";
                 Name = "TfsFlipperStrategy";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
-                EntryHandling = EntryHandling.AllEntries;
+                EntryHandling = EntryHandling.UniqueEntries;
                 IsExitOnSessionCloseStrategy = true;
                 ExitOnSessionCloseSeconds = 30;
                 IsFillLimitOnTouch = false;
@@ -244,13 +256,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                 EntryStart = 1010;
                 EntryEnd = 1100;
                 FlattenTime = 1159;
-                TargetPoints = 100;
+                Lot1TargetPoints = 35;
                 MaxStopPoints = 100;
                 StopBufferTicks = 0;
-                Contracts = 1;
+                ContractsPerLot = 1;
                 SwingStrength = 2;
                 EntrySearchBars = 20;
-                CancelIfTargetFirst = true;
+                CancelIfRunsAway = true;
+                RunAwayPoints = 100;
                 MaxTradesPerDay = 2;
 
                 // Entry models
@@ -267,6 +280,18 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BoxOpacity = 30;
                 LabelTextSize = 9;
                 StatusTextSize = 10;
+            }
+            else if (State == State.Configure)
+            {
+                // both lots must be accepted (one entry per signal name), whatever a saved template says
+                EntriesPerDirection = 1;
+                EntryHandling = EntryHandling.UniqueEntries;
+            }
+            else if (State == State.Realtime)
+            {
+                for (int i = 0; i < 2; i++)
+                    if (entryOrders[i] != null)
+                        entryOrders[i] = GetRealtimeOrder(entryOrders[i]);
             }
             else if (State == State.Historical)
             {
@@ -319,8 +344,11 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (closeMin >= Hm(FlattenTime) && closeMin < Hm(FlattenTime) + 60 && Position.MarketPosition != MarketPosition.Flat)
             {
-                if (Position.MarketPosition == MarketPosition.Long) ExitLong("TFS C flatten", LongSignal);
-                else ExitShort("TFS C flatten", ShortSignal);
+                for (int i = 0; i < 2; i++)
+                {
+                    if (Position.MarketPosition == MarketPosition.Long) ExitLong(FlattenName + (i + 1), LongSignals[i]);
+                    else if (Position.MarketPosition == MarketPosition.Short) ExitShort(FlattenName + (i + 1), ShortSignals[i]);
+                }
                 Note("flat at " + HhmmText(FlattenTime));
             }
 
@@ -386,6 +414,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 s.MssBar = -1;
                 Note(s.Name + ": new extreme after the trade, back to the MSS step");
             }
+            // one lot filled, the other still waiting: the rest of the entry also ends at 11:00
+            if (s.State == IT && working == s && closeMin >= Hm(EntryEnd))
+                CancelEntries(s, "entry window over");
             if (s.State == WS || s.State == IT || s.State == DN)
                 return;
 
@@ -439,13 +470,14 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (s.State == RD)
             {
-                bool targetFirst = s.Dir < 0 ? Low[0] <= s.Target : High[0] >= s.Target;
+                bool ranAway = s.Dir < 0 ? Low[0] <= s.CancelAt : High[0] >= s.CancelAt;
                 bool zoneBroken = s.Dir < 0 ? Close[0] > s.ZoneTop : Close[0] < s.ZoneBottom;
-                if (CancelIfTargetFirst && targetFirst)
+                if (CancelIfRunsAway && ranAway)
                 {
-                    CancelSide(s, "target reached before entry");
+                    string why = "price ran " + RunAwayPoints + " points before entry";
+                    CancelSide(s, why);
                     RemoveDrawings(s, false);
-                    Finish(s, "target reached before entry");
+                    Finish(s, why);
                 }
                 else if (zoneBroken)
                 {
@@ -469,7 +501,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
-        /// <summary>Price the trade from the latest entry model: entry at the zone edge, stop and target.</summary>
+        /// <summary>Price the trade from the latest entry model: entry at the zone edge, stop and targets.</summary>
         private bool PriceSetup(Side s)
         {
             ModelState m = s.M;
@@ -484,7 +516,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             stop = (sgn > 0 ? Math.Floor(ticks + 1e-9) : Math.Ceiling(ticks - 1e-9)) * TickSize;
             s.Entry = entry;
             s.Stop = Instrument.MasterInstrument.RoundToTickSize(stop);
-            s.Target = Instrument.MasterInstrument.RoundToTickSize(entry + sgn * TargetPoints);
+            s.Target1 = Instrument.MasterInstrument.RoundToTickSize(entry + sgn * Lot1TargetPoints);
+            s.Target2 = CrtTarget(s);
+            s.CancelAt = Instrument.MasterInstrument.RoundToTickSize(entry + sgn * RunAwayPoints);
             s.ZoneTop = m.ZoneTop;
             s.ZoneBottom = m.ZoneBottom;
             s.Model = m.ModelName;
@@ -495,15 +529,43 @@ namespace NinjaTrader.NinjaScript.Strategies
             s.ReadyBar = CurrentBar;
             s.PricedBar = -1;
             s.State = RD;
-            Note(string.Format("{0}: {1} [{2}-{3}] -> entry {4} stop {5} target {6}", s.Name, s.Model, m.ZoneBottom, m.ZoneTop,
-                               s.Entry, s.Stop, s.Target));
+            Note(string.Format("{0}: {1} [{2}-{3}] -> entry {4} stop {5} targets {6} / {7}", s.Name, s.Model, m.ZoneBottom, m.ZoneTop,
+                               s.Entry, s.Stop, s.Target1, s.Target2));
             return true;
+        }
+
+        /// <summary>Lot 2 target: the opposite end of the CRT (10:00) range, i.e. the range low for a sell and the
+        /// range high for a buy. If that end is not beyond the entry there is nothing to aim at: use lot 1's target.</summary>
+        private double CrtTarget(Side s)
+        {
+            double end = s.Dir < 0 ? cLo : cHi;
+            return (end - s.Entry) * s.Dir >= TickSize - 1e-9 ? Instrument.MasterInstrument.RoundToTickSize(end) : s.Target1;
+        }
+
+        /// <summary>Until the order fills, lot 2's target follows the live range; after the fill it stays.</summary>
+        private void UpdateCrtTarget(Side s)
+        {
+            double t = CrtTarget(s);
+            if (Math.Abs(t - s.Target2) < TickSize / 2)
+                return;
+            s.Target2 = t;
+            if (working == s)
+                SetProfitTarget(Signals(s)[1], CalculationMode.Price, t);
+        }
+
+        private static string[] Signals(Side s)
+        {
+            return s.Dir > 0 ? LongSignals : ShortSignals;
         }
 
         /// <summary>Send ready orders inside the entry window; one direction at a time. Orders go in at the close
         /// of a candle that ends at 10:10 or later (so none can fill before 10:10) and before 11:00.</summary>
         private void ManageOrders(int closeMin)
         {
+            foreach (Side s in new[] { sell, buy })
+                if (s.State == RD)
+                    UpdateCrtTarget(s);
+
             bool inWindow = closeMin >= Hm(EntryStart) && closeMin < Hm(EntryEnd);
             if (!inWindow || working != null || Position.MarketPosition != MarketPosition.Flat || tradesToday >= MaxTradesPerDay)
                 return;
@@ -518,37 +580,59 @@ namespace NinjaTrader.NinjaScript.Strategies
                     Finish(s, "already through the stop - not sent");
                     continue;
                 }
-                string signal = s.Dir > 0 ? LongSignal : ShortSignal;
-                SetStopLoss(signal, CalculationMode.Price, s.Stop, false);
-                SetProfitTarget(signal, CalculationMode.Price, s.Target);
                 bool marketable = s.Dir > 0 ? s.Entry >= Close[0] : s.Entry <= Close[0];
-                if (s.Dir > 0)
-                {
-                    if (marketable) EnterLong(0, Contracts, signal);
-                    else EnterLongLimit(0, true, Contracts, s.Entry, signal);
-                }
-                else
-                {
-                    if (marketable) EnterShort(0, Contracts, signal);
-                    else EnterShortLimit(0, true, Contracts, s.Entry, signal);
-                }
+                string[] signals = Signals(s);
+                double[] targets = { s.Target1, s.Target2 };
                 working = s;
                 s.PricedBar = CurrentBar;
-                Note(string.Format("{0}: {1} {2} x{3} @ {4} ({5}) stop {6} target {7}", s.Name, s.Dir > 0 ? "BUY" : "SELL",
-                                   marketable ? "market" : "limit", Contracts, s.Entry, s.Model, s.Stop, s.Target));
+                s.FlatPrice = 0;
+                for (int i = 0; i < 2; i++)
+                {
+                    entryOrders[i] = null;
+                    lotFilled[i] = false;
+                    s.ExitKind[i] = 0;
+                    SetStopLoss(signals[i], CalculationMode.Price, s.Stop, false);
+                    SetProfitTarget(signals[i], CalculationMode.Price, targets[i]);
+                }
+                Note(string.Format("{0}: {1} {2} 2 lots x{3} @ {4} ({5}) stop {6} targets {7} / {8}", s.Name, s.Dir > 0 ? "BUY" : "SELL",
+                                   marketable ? "market" : "limit", ContractsPerLot, s.Entry, s.Model, s.Stop, s.Target1, s.Target2));
+                for (int i = 0; i < 2; i++)
+                {
+                    if (s.Dir > 0)
+                    {
+                        if (marketable) EnterLong(0, ContractsPerLot, signals[i]);
+                        else EnterLongLimit(0, true, ContractsPerLot, s.Entry, signals[i]);
+                    }
+                    else
+                    {
+                        if (marketable) EnterShort(0, ContractsPerLot, signals[i]);
+                        else EnterShortLimit(0, true, ContractsPerLot, s.Entry, signals[i]);
+                    }
+                }
                 return;
             }
         }
 
         private void CancelSide(Side s, string why)
         {
-            if (working == s && entryOrder != null && !Order.IsTerminalState(entryOrder.OrderState))
-            {
-                CancelOrder(entryOrder);
-                Note(s.Name + ": order cancelled (" + why + ")");
-            }
-            if (working == s && Position.MarketPosition == MarketPosition.Flat)
+            if (working != s)
+                return;
+            CancelEntries(s, why);
+            if (Position.MarketPosition == MarketPosition.Flat)
                 working = null;
+        }
+
+        /// <summary>Cancel the entry orders that are still working (both lots, or the one left over).</summary>
+        private void CancelEntries(Side s, string why)
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                Order o = entryOrders[i];
+                if (o == null || Order.IsTerminalState(o.OrderState))
+                    continue;
+                Note(s.Name + ": lot " + (i + 1) + " order cancelled (" + why + ")");
+                CancelOrder(o);
+            }
         }
 
         private void Finish(Side s, string reason)
@@ -779,7 +863,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     if (d > 0) Draw.ArrowUp(this, s.CloseKey + "fill", false, 0, Low[0] - 2 * TickSize, Brushes.LimeGreen);
                     else Draw.ArrowDown(this, s.CloseKey + "fill", false, 0, High[0] + 2 * TickSize, Brushes.Red);
                 }
-                DrawOrderLines(s, s.CloseKey, lastExitKind, lastExitPrice);
+                DrawOrderLines(s, s.CloseKey);
                 s.PricedBar = -1;
             }
 
@@ -806,7 +890,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (s.State != RD && !(s.State == IT && s.FillPending))
             {
                 if (s.State == IT)
-                    DrawOrderLines(s, k, 0, 0);
+                    DrawOrderLines(s, k);
                 return;
             }
 
@@ -826,7 +910,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DrawLabel(k + "zoneT", brk ? "Breaker" : "IFVG", Ago((s.ZoneStart + CurrentBar) / 2), (s.ZoneTop + s.ZoneBottom) / 2, 0, zc);
             }
 
-            DrawOrderLines(s, k, 0, 0);
+            DrawOrderLines(s, k);
 
             if (s.FillPending)
             {
@@ -836,9 +920,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
-        /// <summary>Entry, stop and target as solid 1-pixel lines from the bar they were set to now (or the exit),
-        /// each with its price written on the line (no box). exitKind 1/2/3: the target / stop was hit, or flattened.</summary>
-        private void DrawOrderLines(Side s, string k, int exitKind, double exitPrice)
+        /// <summary>Entry, stop and both targets as solid 1-pixel lines from the bar they were set to now (or the exit),
+        /// each with its price written on the line (no box). A line that was hit says so.</summary>
+        private void DrawOrderLines(Side s, string k)
         {
             if (s.PricedBar < 0)
                 return;
@@ -846,16 +930,18 @@ namespace NinjaTrader.NinjaScript.Strategies
             int mid = Ago((s.PricedBar + CurrentBar) / 2);
             string en = (s.Dir > 0 ? "Buy " : "Sell ") + Px(s.Entry);
             string sl = "Stop " + Px(s.Stop);
-            string tp = "Target " + Px(s.Target);
-            if (exitKind == 1) tp += "  hit";
-            else if (exitKind == 2) sl += "  hit";
-            else if (exitKind == 3) en += "  flat at " + Px(exitPrice);
+            string tp = "Target 1  " + Px(s.Target1) + (s.ExitKind[0] == 1 ? "  hit" : "");
+            string t2 = "Target 2 CRT  " + Px(s.Target2) + (s.ExitKind[1] == 1 ? "  hit" : "");
+            if (s.ExitKind[0] == 2 || s.ExitKind[1] == 2) sl += "  hit";
+            if (s.ExitKind[0] == 3 || s.ExitKind[1] == 3) en += "  flat at " + Px(s.FlatPrice);
             Draw.Line(this, k + "en", false, a, s.Entry, 0, s.Entry, Brushes.Gold, DashStyleHelper.Solid, 1);
             Draw.Line(this, k + "sl", false, a, s.Stop, 0, s.Stop, Brushes.Red, DashStyleHelper.Solid, 1);
-            Draw.Line(this, k + "tp", false, a, s.Target, 0, s.Target, Brushes.LimeGreen, DashStyleHelper.Solid, 1);
+            Draw.Line(this, k + "tp", false, a, s.Target1, 0, s.Target1, Brushes.LimeGreen, DashStyleHelper.Solid, 1);
+            Draw.Line(this, k + "t2", false, a, s.Target2, 0, s.Target2, Brushes.LimeGreen, DashStyleHelper.Solid, 1);
             LineText(k + "enT", en, mid, s.Entry, Brushes.Gold);
             LineText(k + "slT", sl, mid, s.Stop, Brushes.Red);
-            LineText(k + "tpT", tp, mid, s.Target, Brushes.LimeGreen);
+            LineText(k + "tpT", tp, mid, s.Target1, Brushes.LimeGreen);
+            LineText(k + "t2T", t2, mid, s.Target2, Brushes.LimeGreen);
         }
 
         /// <summary>Remove the drawings of an attempt that did not become a trade.</summary>
@@ -865,8 +951,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
             string k = Key(s);
             string[] parts = includingMss
-                ? new[] { "mss", "mssT", "cisd", "cisdT", "zone", "zoneT", "en", "enT", "sl", "slT", "tp", "tpT" }
-                : new[] { "cisd", "cisdT", "zone", "zoneT", "en", "enT", "sl", "slT", "tp", "tpT" };
+                ? new[] { "mss", "mssT", "cisd", "cisdT", "zone", "zoneT", "en", "enT", "sl", "slT", "tp", "tpT", "t2", "t2T" }
+                : new[] { "cisd", "cisdT", "zone", "zoneT", "en", "enT", "sl", "slT", "tp", "tpT", "t2", "t2T" };
             foreach (string p in parts)
                 RemoveDrawObject(k + p);
             s.PricedBar = -1;
@@ -881,7 +967,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 case SZ: return "MSS done, waiting for an entry model";
                 case RD: return (working == s ? "order working: " : s.PricedBar < 0 && lastCloseMin < Hm(EntryStart)
                                     ? "ready, order at " + HhmmText(EntryStart) + ": " : "ready: ")
-                                + (s.Dir > 0 ? "buy " : "sell ") + Px(s.Entry) + "  stop " + Px(s.Stop) + "  target " + Px(s.Target);
+                                + (s.Dir > 0 ? "buy " : "sell ") + Px(s.Entry) + "  stop " + Px(s.Stop) + "  targets " + Px(s.Target1) + " / " + Px(s.Target2);
                 case IT: return "in the trade";
                 case WR: return "waiting for a new range " + (s.Dir < 0 ? "high" : "low");
                 default: return "done";
@@ -937,32 +1023,56 @@ namespace NinjaTrader.NinjaScript.Strategies
                                               double averageFillPrice, OrderState orderState, DateTime time,
                                               ErrorCode error, string nativeError)
         {
-            if (orderState == OrderState.Filled && (order.Name == "Profit target" || order.Name == "Stop loss" || order.Name == "TFS C flatten"))
+            // exits: remember how each lot closed
+            if (orderState == OrderState.Filled)
             {
-                lastExitKind = order.Name == "Profit target" ? 1 : order.Name == "Stop loss" ? 2 : 3;
-                lastExitPrice = averageFillPrice;
+                int kind = order.Name == "Profit target" ? 1 : order.Name == "Stop loss" ? 2 : order.Name.StartsWith(FlattenName) ? 3 : 0;
+                int exitLot = LotOf(order.FromEntrySignal);
+                if (kind > 0 && exitLot >= 0 && working != null)
+                {
+                    working.ExitKind[exitLot] = kind;
+                    if (kind == 3) working.FlatPrice = averageFillPrice;
+                    Note(working.Name + ": lot " + (exitLot + 1) + (kind == 1 ? " target" : kind == 2 ? " stop" : " flatten") + " at " + averageFillPrice);
+                }
             }
-            if (order.Name != LongSignal && order.Name != ShortSignal)
+
+            int lot = LotOf(order.Name);
+            if (lot < 0)
                 return;
-            entryOrder = order;
-            if (!Order.IsTerminalState(orderState))
-                return;
-            entryOrder = null;
+            bool terminal = Order.IsTerminalState(orderState);
+            if (terminal && entryOrders[lot] != null && entryOrders[lot] != order)
+                return;   // late message of an older, already replaced order
+            if (!terminal && orderState != OrderState.CancelPending && orderState != OrderState.CancelSubmitted)
+                entryOrders[lot] = order;
+            else if (terminal)
+                entryOrders[lot] = null;
             if (working == null)
                 return;
             if (orderState == OrderState.Filled || filled > 0)
             {
+                if (lotFilled[lot])
+                    return;
+                lotFilled[lot] = true;
+                Note(working.Name + ": lot " + (lot + 1) + " filled at " + averageFillPrice);
+                if (working.State == IT)
+                    return;   // second lot of the same trade
                 tradesToday++;
                 working.State = IT;
                 working.FillPending = true;
-                Note(working.Name + ": filled at " + averageFillPrice);
-                // one trade a day: the other side is done
+                // last trade of the day: the other side is done
                 foreach (Side s in new[] { sell, buy })
                     if (s != working && s.State <= RD && tradesToday >= MaxTradesPerDay)
                         Finish(s, "max trades for the day reached");
             }
-            else
-                working = null;   // cancelled / rejected without a fill
+            else if (terminal && working.State != IT && entryOrders[0] == null && entryOrders[1] == null)
+                working = null;   // both lots cancelled / rejected without a fill
+        }
+
+        /// <summary>0 / 1 for the entry signal of lot 1 / lot 2, -1 for any other name.</summary>
+        private static int LotOf(string signal)
+        {
+            int lot = Array.IndexOf(LongSignals, signal);
+            return lot >= 0 ? lot : Array.IndexOf(ShortSignals, signal);
         }
 
         protected override void OnPositionUpdate(Position position, double averagePrice, int quantity, MarketPosition marketPosition)
@@ -970,6 +1080,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (marketPosition == MarketPosition.Flat && working != null && working.State == IT)
             {
                 Side s = working;
+                CancelEntries(s, "the other lot is closed");   // only if one lot never filled
                 working = null;
                 s.ClosePending = true;
                 s.CloseKey = Key(s);
@@ -1068,8 +1179,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(1, 10000)]
-        [Display(Name = "Target (points)", Order = 6, GroupName = "1. Setup C")]
-        public double TargetPoints { get; set; }
+        [Display(Name = "Lot 1 target (points)", Description = "Lot 2 targets the opposite end of the CRT (10:00) range.", Order = 6, GroupName = "1. Setup C")]
+        public double Lot1TargetPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10000)]
@@ -1083,8 +1194,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         [NinjaScriptProperty]
         [Range(1, 1000)]
-        [Display(Name = "Contracts", Order = 9, GroupName = "1. Setup C")]
-        public int Contracts { get; set; }
+        [Display(Name = "Contracts per lot", Description = "Every trade is 2 lots: 1 here = 2 contracts in total.", Order = 9, GroupName = "1. Setup C")]
+        public int ContractsPerLot { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10)]
@@ -1097,12 +1208,17 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int EntrySearchBars { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Cancel order if target hit before fill", Order = 12, GroupName = "1. Setup C")]
-        public bool CancelIfTargetFirst { get; set; }
+        [Display(Name = "Cancel order if price runs away before fill", Order = 12, GroupName = "1. Setup C")]
+        public bool CancelIfRunsAway { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 10000)]
+        [Display(Name = "Runs away = points from the entry", Order = 13, GroupName = "1. Setup C")]
+        public double RunAwayPoints { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 20)]
-        [Display(Name = "Max trades per day", Order = 13, GroupName = "1. Setup C")]
+        [Display(Name = "Max trades per day", Description = "The 2 lots count as one trade.", Order = 14, GroupName = "1. Setup C")]
         public int MaxTradesPerDay { get; set; }
 
         // ---------- Entry models ----------
