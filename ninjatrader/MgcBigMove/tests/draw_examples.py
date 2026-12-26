@@ -13,7 +13,8 @@ INK, MUTED, GRID, SURFACE = '#191919', '#666666', '#e8e8e8', '#ffffff'
 BLUE, GREEN, RED = '#257de0', '#0aac23', '#dc3c3d'
 # file name, time the order was sent, where the "Pullback" label goes (points from the fill)
 EXAMPLES = [('asia-buy', '2026-03-19 21:05', (62, -78)), ('asia-sell', '2026-12-03 20:55', (48, 62)),
-            ('newyork-buy', '2026-07-09 08:40', (46, 50)), ('newyork-sell', '2026-11-27 08:25', (34, 34))]
+            ('newyork-buy', '2026-07-09 08:40', (46, 50)), ('newyork-sell', '2026-11-27 08:25', (34, 34)),
+            ('asia-loss', '2026-03-25 21:00', (52, 38))]
 
 bars = pd.read_csv(sys.argv[1], header=None, names=['t', 'o', 'h', 'l', 'c'], parse_dates=['t']).set_index('t')
 trades = pd.read_csv(sys.argv[2], parse_dates=['sent', 'in', 'out'])
@@ -76,7 +77,13 @@ def draw(name, sent, fill_label):
     mark(sent, k.h if d > 0 else k.l, '1  Close outside\nthe range', -34, 34 * d)
     dot(first['in'], first.entry, BLUE)
     mark(first['in'], first.entry, '2  Pullback fills\nthe limit order', *fill_label)
+    stopped = (legs.why == 'Stop loss').all()
+    if stopped:
+        dot(first.out, first.stop, RED)
+        mark(first.out, first.stop, f"3  Stop hit, {first.points:.1f} points\n{'on each lot' if len(legs) > 1 else ''}", 40, -34 * d)
     for q, (_, leg) in enumerate(legs.iterrows()):
+        if stopped:
+            break
         assert leg.why == 'Profit target'
         dot(leg.out, leg.exit, GREEN)
         mark(leg.out, leg.exit, f'{q + 3}  {leg.points:+.1f} points', -38, 15 * d)
@@ -88,7 +95,7 @@ def draw(name, sent, fill_label):
     ax.yaxis.set_major_formatter(lambda v, _: f'{v:.0f}')
     for side in ax.spines.values():
         side.set_visible(False)
-    ax.set_title(f"{'Asia' if asia else 'New York'} {'buy' if d > 0 else 'sell'}, {sent.day} {sent:%B %Y}", loc='left', fontsize=12, fontweight='bold', pad=22)
+    ax.set_title(f"{'Asia' if asia else 'New York'} {'buy' if d > 0 else 'sell'}{' that lost' if stopped else ''}, {sent.day} {sent:%B %Y}", loc='left', fontsize=12, fontweight='bold', pad=22)
     ax.text(0, 1.025, '5-minute candles, New York time. Hollow candle = up, filled = down.', transform=ax.transAxes, color=MUTED, fontsize=8.5)
     fig.tight_layout()
     fig.savefig(f'{sys.argv[3]}/{name}.png', facecolor=SURFACE)

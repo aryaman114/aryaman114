@@ -25,7 +25,7 @@ At most one Asia and one New York trade a day. None on Monday morning or Monday 
 
 **Example** (made-up prices), Asia range 4000-4020: a candle closes at 4023, buy limit 4020, stop 4002.5, bank target 4040, runner target 4080. A sell is the mirror image: limit 4000, stop 4017.5, targets 3980 and 3940.
 
-### Buy and sell examples
+### Buy, sell and losing examples
 
 **Asia buy:** both lots reach their targets, +21.5 and +64.5 points.
 
@@ -43,7 +43,11 @@ At most one Asia and one New York trade a day. None on Monday morning or Monday 
 
 ![New York sell, 27 November 2026](newyork-sell.png)
 
-*Four trades from the 2026 backtest, points before commission. They are winners picked to show the rules, not typical results: in 2026 both Asia lots reached their targets on 5 of 27 trades and both were stopped out on 7; New York reached its target on 18 of 28. Drawn by `tests/draw_examples.py`, not NinjaTrader screenshots, so the bot's own drawings look different.*
+**Asia buy that lost:** the breakout fails and both lots are stopped out, -17.7 points each. That is $359 with commission, a full planned loss plus slippage.
+
+![Losing Asia buy, 25 March 2026](asia-loss.png)
+
+*Five trades from the 2026 backtest, points before commission. The first four are winners picked to show the rules, not typical results: in 2026 both Asia lots reached their targets on 5 of 27 trades and both were stopped out on 7; New York reached its target on 18 of 28. Drawn by `tests/draw_examples.py`, not NinjaTrader screenshots, so the bot's own drawings look different.*
 
 ## What it manages by itself
 
