@@ -2,6 +2,10 @@
 //  MgcIctStrategy  -  NinjaTrader 8 strategy, MGC (Micro Gold) only, buys and sells
 //
 //  Buy (a sell is the mirror image). All decisions are made on closed 5-minute candles.
+//    0. 1 hour    : first an ITL must be confirmed (its right swing has formed). Then only buys are
+//                   looked for on the 5-minute chart, from an FVG made after that. An ITH: only
+//                   sells. It lasts until the other one is confirmed, or until price breaks the
+//                   level (closes beyond it and does not close back).
 //    1. Liquidity : STL = three 5-minute swing lows, the middle one lower than the left and the right one
 //                   (STH: three swing highs, the middle one highest). There must be an FVG
 //                   between the middle and the right swing. ITH / ITL = three swings on the
@@ -10,8 +14,8 @@
 //                   within "Bars to close back" candles. No close back = a break, not a sweep.
 //    3. MSS       : a 5-minute candle closes above the last swing high before the sweep low.
 //                   No MSS = no trade.
-//    4. Zone      : FVG, order block or breaker block made after / around the sweep and near the
-//                   swept level. At most two are kept, the ones nearest to the level. A zone is
+//    4. Zone      : FVG made after / around the sweep and near the swept level (order block and
+//                   breaker block can be switched on). At most two are kept, the ones nearest to the level. A zone is
 //                   extended until it is filled or until the end of the day.
 //                     FVG     : 3 candles; the 2nd candle must not cross the 1st candle's low
 //                               (bearish FVG: the 1st candle's high).
@@ -150,6 +154,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         private readonly List<int[]> sessions = new List<int[]>();
         private readonly List<int[]> noTrade = new List<int[]>();
         private Side buy, sell;
+        private Level hourLevel;                    // the last confirmed ITH / ITL: it sets the direction
+        private int hourBar;                        // 5-minute bar at which this direction started
+        private int hourLabelBar = -1;              // confirmed at this bar, label not drawn yet
+        private int hourBeyond;                     // closes in a row beyond it
         private int nextId;
         private double atr;
         private EMA ema;
@@ -211,6 +219,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 BarsRequiredToTrade = 20;
                 IsInstantiatedOnEachOptimizationIteration = true;
 
+                HourFirst = true;
                 SweepLevels = MgcSweepLevels.ShortAndIntermediate;
                 ShortTermType = MgcSwingType.ThreeSwings;
                 ShortTermNeedsFvg = true;
@@ -222,8 +231,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MssMaxBars = 24;
 
                 UseFvg = true;
-                UseOrderBlock = true;
-                UseBreaker = true;
+                UseOrderBlock = false;
+                UseBreaker = false;
                 MaxZones = 2;
                 NearAtr = 1.5;
                 MinFvgTicks = 5;
@@ -333,6 +342,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             bool dayOver = closeMin >= Hm(FlattenTime) && closeMin <= DayEndMin;
 
+            UpdateHourLevel();
             UpdateAtr();
             emaSide = Close[0].CompareTo(ema[0]);
             UpdatePeak();
@@ -458,6 +468,39 @@ namespace NinjaTrader.NinjaScript.Strategies
             Level v = new Level();
             v.Id = ++nextId; v.Dir = dir; v.Itf = itf; v.Bar = bar; v.Price = price;
             levels.Add(v);
+            if (itf && HourFirst)
+                ConfirmHourLevel(v);
+        }
+
+        /// <summary>The right 1-hour swing has formed. ITL: look for buys on the 5-minute chart. ITH: look for sells.</summary>
+        private void ConfirmHourLevel(Level v)
+        {
+            // another ITL while looking for buys: zones found since the first one stay valid
+            if (hourLevel == null || hourLevel.Dir != v.Dir)
+                hourBar = CurrentBars[0];
+            hourLevel = v;
+            hourBeyond = 0;
+            hourLabelBar = CurrentBars[0];
+            Note(v.Name + " " + Px(v.Price) + " confirmed on the 1-hour chart, looking for " + (v.Dir < 0 ? "buys" : "sells"));
+        }
+
+        /// <summary>May this side trade a zone completed at this bar? ITL confirmed first: buys, ITH: sells, zones made after it.</summary>
+        private bool HourAllows(int dir, int zoneBar)
+        {
+            return !HourFirst || (hourLevel != null && hourLevel.Dir == -dir && zoneBar > hourBar);
+        }
+
+        /// <summary>The direction ends when price breaks the ITH / ITL (closes beyond it and does not close back) or it is too old.</summary>
+        private void UpdateHourLevel()
+        {
+            if (hourLevel == null)
+                return;
+            hourBeyond = (Close[0] - hourLevel.Price) * hourLevel.Dir > 0 ? hourBeyond + 1 : 0;
+            bool broken = hourBeyond > SweepCloseBars;
+            if (!broken && CurrentBar - hourLevel.Bar <= ItMaxAgeDays * 276)
+                return;
+            Note(hourLevel.Name + " " + Px(hourLevel.Price) + (broken ? " broken" : " too old") + ", waiting for a new ITH / ITL");
+            hourLevel = null;
         }
 
         private void DropLevel(Level v)
@@ -664,6 +707,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
             if (Distance(s, top, bottom) > NearAtr * atr)
                 return;     // not near the STH / STL / ITH / ITL
+            if (!HourAllows(s.Dir, conf))
+                return;     // no ITL (buy) / ITH (sell) confirmed before it
             Zone z = new Zone();
             z.Key = key; z.Kind = kind; z.Dir = s.Dir; z.Top = top; z.Bottom = bottom; z.StartBar = start; z.ConfBar = conf;
             for (int b = conf + 1; b <= CurrentBar; b++)
@@ -764,6 +809,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (s.State != Ready)
                     continue;
                 int d = s.Dir;
+                if (HourFirst && (hourLevel == null || hourLevel.Dir == d))
+                {
+                    blocked = s.Name + " setup ready, but no " + (d > 0 ? "ITL" : "ITH") + " confirmed on the 1-hour chart";
+                    continue;
+                }
                 if (UseEma && emaSide != d)
                 {
                     blocked = s.Name + " setup ready, but price is not " + (d > 0 ? "above" : "below") + " the EMA " + EmaPeriod;
@@ -772,7 +822,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Plan best = null;
                 foreach (Zone z in s.Zones)
                 {
-                    if (z.EndBar >= 0)
+                    if (z.EndBar >= 0 || !HourAllows(d, z.ConfBar))
                         continue;
                     bool middle = EntryPoint == MgcEntryPoint.ZoneMiddle || (EntryPoint == MgcEntryPoint.FvgMiddle && z.Kind == "FVG");
                     double entry = middle ? (z.Top + z.Bottom) / 2 : d > 0 ? z.Top : z.Bottom;
@@ -1027,6 +1077,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DrawLevels();
                 DrawSide(buy);
                 DrawSide(sell);
+                if (hourLabelBar >= 0 && hourLevel != null)
+                    DrawLabel("mgc_h" + hourLevel.Id, hourLevel.Name + " confirmed: " + (hourLevel.Dir < 0 ? "buy" : "sell"),
+                              Ago(hourLabelBar), hourLevel.Price, hourLevel.Dir, Brushes.Orange);
+                hourLabelBar = -1;
             }
 
             if (DrawTrades)
@@ -1159,6 +1213,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void DrawStatus()
         {
             string text = "MGC ICT  (entries " + EntrySessions + ", flat " + HhmmText(FlattenTime) + " NY)\n"
+                        + (HourFirst ? "1 hour: " + (hourLevel == null ? "waiting for an ITH / ITL"
+                            : hourLevel.Name + " " + Px(hourLevel.Price) + " confirmed, " + (hourLevel.Dir < 0 ? "buys" : "sells") + " only") + "\n" : "")
                         + "Buy: " + StateText(buy) + "\n"
                         + "Sell: " + StateText(sell) + "\n"
                         + "Trades " + tradesToday + " / " + MaxTradesPerDay + ", losses " + lossesToday + " / " + MaxLossesPerDay
@@ -1230,6 +1286,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         #endregion
 
         #region Properties
+
+        // ---------- 1-hour direction ----------
+        [NinjaScriptProperty]
+        [Display(Name = "Confirm ITH / ITL first", Description = "After an ITL is confirmed on the 1-hour chart: only buys. After an ITH: only sells.", Order = 0, GroupName = "1. Liquidity and MSS")]
+        public bool HourFirst { get; set; }
 
         // ---------- Liquidity and MSS ----------
         [NinjaScriptProperty]

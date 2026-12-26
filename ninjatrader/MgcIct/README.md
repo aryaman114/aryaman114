@@ -8,10 +8,11 @@ Shown for a buy. A sell is the mirror image. Everything is decided on closed 5-m
 
 | Step | Rule |
 |---|---|
+| 0. 1-hour direction | **First an ITL must be confirmed on the 1-hour chart** (its right swing has formed). Then the bot goes to the 5-minute chart and looks **only for buys**, from an FVG made **after** the confirm. **After an ITH: only sells.** The direction changes when the other one is confirmed. It ends when price breaks the level (4 closes in a row beyond it) or after 5 days; then the bot waits for a new ITH / ITL. |
 | 1. Liquidity | **STL** = **three 5-minute swing lows**: left, middle, right, with the **middle one the lowest**. The STL is the middle low. **STH** = the same with swing highs, the middle one the highest. **Between the middle and the right swing there must be a valid FVG** (bullish after an STL, bearish after an STH). **ITH / ITL** = the same three swings on the **1-hour** chart, without the FVG rule. A level is active once its right swing has formed. A level counts until price trades through it. |
 | 2. Sweep | Price goes below an STL or ITL, and a 5-minute candle **closes back above it** within 3 candles. No close back = a real break, no setup. |
 | 3. MSS | A 5-minute candle **closes** above the last swing high (3 candles) before the sweep low. **No MSS, no trade.** |
-| 4. Zone | An **FVG**, **order block** or **breaker block** near the swept level (within 1.5 x ATR). Only the **two nearest** are kept. A zone is extended **until it is filled or until the end of the day**. |
+| 4. Zone | An **FVG** near the swept level (within 1.5 x ATR). Order block and breaker block are off; they can be switched on. Only the **two nearest** are kept. A zone is extended **until it is filled or until the end of the day**. |
 | 5. Entry | Limit order, waiting for price to come back: **FVG = its middle (50%)**, order block and breaker block = the zone edge. With two zones open, the order goes to the entry price reaches first. Only in the **Asia session 20:00-00:00** and the **New York session 07:00-10:00**. |
 | EMA 14 | **Buy only while the last 5-minute candle closed above the EMA 14, sell only while it closed below.** The waiting order is cancelled when price closes on the wrong side and sent again when it comes back. |
 | 6. Stop | At the **sweep low**, the new short-term low the sweep made (sell: the sweep high). |
@@ -40,7 +41,7 @@ The 1-hour levels larger:
 
 ![Buy example](chart-buy.png)
 
-*Drawn from the strategy's own drawing calls on test data (made-up prices); the EMA line is added the way NinjaTrader shows it.*
+*The 5-minute part is drawn from the strategy's own drawing calls on test data (made-up prices); the EMA line is added the way NinjaTrader shows it.*
 
 ## On the chart
 
@@ -50,12 +51,13 @@ The 1-hour levels larger:
 | Orange line *ITH / ITL*, grey dotted line *STH / STL* | The nearest levels not taken yet |
 | Blue ▲ / orange ▼ | The sweep, with its price |
 | EMA line | EMA 14 of the 5-minute closes |
+| Orange label *ITL confirmed: buy* / *ITH confirmed: sell* | The moment the 1-hour level was confirmed |
 | Aqua line *MSS* | The swing the MSS closed through |
 | Gold / red / green line | Entry, stop, target; the one that was hit says *hit* |
 | Green ▲ / red ▼ arrow | The fill |
 | Note, top left | Each side's step, trades, day P&L, and why there is no new order |
 
-**Order blocks are traded but not drawn.** Each drawing has its own switch under *6. Display*. To stop trading order blocks as well, turn off *Use order block* under *2. Entry zones*.
+**Only FVGs are traded.** To trade order blocks and breaker blocks too, switch them on under *2. Entry zones*. Order block boxes are hidden; each drawing has its own switch under *6. Display*.
 
 ## Prop firm limits
 
@@ -91,12 +93,13 @@ Order of testing: **Strategy Analyzer** (set *Trailing drawdown* to 0 to see the
 |---|---|---|
 | 1. Liquidity and MSS | Sweeps to trade | STH/STL and ITH/ITL (or ITH/ITL only) |
 | | STH / STL type (5m) | Three swings (or three candles: many more levels and trades) |
+| | Confirm ITH / ITL first | on |
 | | STH / STL needs an FVG | on |
 | | ITH / ITL type (1h) | Three swings (or three candles) |
 | | Swing strength | 1 candle each side |
 | | STH / STL max age, ITH / ITL max age | 144 bars, 5 days |
 | | Bars to close back, max bars from sweep to MSS | 3, 24 |
-| 2. Entry zones | FVG, order block, breaker block | all on |
+| 2. Entry zones | FVG; order block, breaker block | on; off |
 | | Max zones per setup, near the level | 2, 1.5 x ATR |
 | | Min FVG size, bars to find a zone after the MSS | 5 ticks, 12 |
 | | Entry at | `FvgMiddle` (or `ZoneEdge`, `ZoneMiddle` for all zones) |
@@ -111,7 +114,7 @@ Order of testing: **Strategy Analyzer** (set *Trailing drawdown* to 0 to see the
 
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as C# 5 against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MGC prices** (13 setting variants, 6 price series of 60 days each, plus 20 more series of 30 days). Separate checks looked at every order, level and zone: left / middle / right swing and the FVG for every STH / STL, MSS before every order, entry at the FVG middle, stop on the swept STL / STH, the FVG 2nd-candle rule, at most two zones, zones ending at the fill or the end of the day, risk and contracts within the limits, entries only inside the two sessions and on the right side of the EMA 14, flat after 15:55.
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as C# 5 against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MGC prices** (14 setting variants, 6 price series of 60 days each, plus 20 more series of 30 days). Separate checks looked at every order, level and zone: left / middle / right swing and the FVG for every STH / STL, the 1-hour direction rebuilt on its own for every order, MSS before every order, entry at the FVG middle, stop on the swept STL / STH, the FVG 2nd-candle rule, at most two zones, zones ending at the fill or the end of the day, risk and contracts within the limits, entries only inside the two sessions and on the right side of the EMA 14, flat after 15:55.
 
 One case can go over the daily trade or loss count by one: an entry fills in parts, the first part is stopped out, and the rest fills before the broker processes the cancel. The stop still protects it.
 
