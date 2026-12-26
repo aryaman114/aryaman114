@@ -8,12 +8,12 @@ Shown for a buy. A sell is the mirror image. Everything is decided on closed 5-m
 
 | Step | Rule |
 |---|---|
-| 1. Liquidity | **STH / STL** = 5-minute swing (3 candles). **ITH / ITL** = 1-hour swing (3 candles). A level counts until price trades through it. |
+| 1. Liquidity | **STL** = **three 5-minute swing lows**: left, middle, right, with the **middle one the lowest**. The STL is the middle low. **STH** = the same with swing highs, the middle one the highest. **ITH / ITL** = 1-hour swing (3 candles). A level counts until price trades through it. |
 | 2. Sweep | Price goes below an STL or ITL, and a 5-minute candle **closes back above it** within 3 candles. No close back = a real break, no setup. |
-| 3. MSS | A 5-minute candle **closes** above the last STH that formed before the sweep low. **No MSS, no trade.** |
+| 3. MSS | A 5-minute candle **closes** above the last swing high (3 candles) before the sweep low. **No MSS, no trade.** |
 | 4. Zone | An **FVG**, **order block** or **breaker block** near the swept level (within 1.5 x ATR). Only the **two nearest** are kept. A zone is extended **until it is filled or until the end of the day**. |
 | 5. Entry | Limit order at the zone edge, waiting for price to come back. Only in the **Asia session 20:00-00:00** and the **New York session 07:00-10:00**. |
-| 6. Stop | At the **low of the STL the sweep made** (sell: the STH high). |
+| 6. Stop | At the **sweep low**, the new short-term low the sweep made (sell: the sweep high). |
 | 7. Target | The nearest opposite STH / ITH that pays at least 1.5 x the risk. If there is none: 2 x the risk. |
 | 8. End of day | Orders cancelled, position closed and zones ended at **15:55**. |
 
@@ -80,7 +80,8 @@ Order of testing: **Strategy Analyzer** (set *Trailing drawdown* to 0 to see the
 | Group | Setting | Default |
 |---|---|---|
 | 1. Liquidity and MSS | Sweeps to trade | STH/STL and ITH/ITL (or ITH/ITL only) |
-| | ITH / ITL type | 1-hour swing (or *Nested*: also needs a lower 1-hour swing high on each side) |
+| | STH / STL type (5m) | Three swings (or three candles: many more levels and trades) |
+| | ITH / ITL type (1h) | Three candles (or three swings) |
 | | Swing strength | 1 candle each side |
 | | STH / STL max age, ITH / ITL max age | 144 bars, 5 days |
 | | Bars to close back, max bars from sweep to MSS | 3, 24 |
@@ -98,7 +99,7 @@ Order of testing: **Strategy Analyzer** (set *Trailing drawdown* to 0 to see the
 
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as C# 5 against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MGC prices** (12 setting variants, 6 price series of 60 days each). Separate checks looked at every order and every zone: MSS before every order, stop on the swept STL / STH, the FVG 2nd-candle rule, at most two zones, zones ending at the fill or the end of the day, risk and contracts within the limits, entries only inside the two sessions, flat after 15:55.
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as C# 5 against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MGC prices** (12 setting variants, 6 price series of 60 days each). Separate checks looked at every order, level and zone: left / middle / right swing for every STH / STL, MSS before every order, stop on the swept STL / STH, the FVG 2nd-candle rule, at most two zones, zones ending at the fill or the end of the day, risk and contracts within the limits, entries only inside the two sessions, flat after 15:55.
 
 One case can go over the daily trade or loss count by one: an entry fills in parts, the first part is stopped out, and the rest fills before the broker processes the cancel. The stop still protects it.
 

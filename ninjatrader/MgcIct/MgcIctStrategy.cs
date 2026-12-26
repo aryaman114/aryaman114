@@ -2,10 +2,11 @@
 //  MgcIctStrategy  -  NinjaTrader 8 strategy, MGC (Micro Gold) only, buys and sells
 //
 //  Buy (a sell is the mirror image). All decisions are made on closed 5-minute candles.
-//    1. Liquidity : STH / STL = 5-minute swings, ITH / ITL = 1-hour swings.
+//    1. Liquidity : STL = three 5-minute swing lows, the middle one lower than the left and the right one
+//                   (STH: three swing highs, the middle one highest). ITH / ITL = 1-hour swings.
 //    2. Sweep     : price trades below an STL / ITL and a 5-minute candle closes back above it
 //                   within "Bars to close back" candles. No close back = a break, not a sweep.
-//    3. MSS       : a 5-minute candle closes above the last STH that formed before the sweep low.
+//    3. MSS       : a 5-minute candle closes above the last swing high before the sweep low.
 //                   No MSS = no trade.
 //    4. Zone      : FVG, order block or breaker block made after / around the sweep and near the
 //                   swept level. At most two are kept, the ones nearest to the level. A zone is
@@ -52,10 +53,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         IntermediateOnly        // sweeps of ITH / ITL only
     }
 
-    public enum MgcIntermediateMode
+    public enum MgcSwingType
     {
-        OneHourSwing,           // ITH = a 1-hour swing high
-        NestedOneHourSwing      // ITH = a 1-hour swing high with a lower 1-hour swing high on each side
+        ThreeSwings,            // low: the middle swing low is lower than the swing lows left and right of it
+        ThreeCandles            // low: the middle candle's low is lower than the candles left and right of it
     }
 
     public enum MgcEntryPoint { ZoneEdge, ZoneMiddle }
@@ -198,7 +199,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 IsInstantiatedOnEachOptimizationIteration = true;
 
                 SweepLevels = MgcSweepLevels.ShortAndIntermediate;
-                IntermediateMode = MgcIntermediateMode.OneHourSwing;
+                ShortTermType = MgcSwingType.ThreeSwings;
+                IntermediateType = MgcSwingType.ThreeCandles;
                 SwingStrength = 1;
                 StMaxAgeBars = 144;
                 ItMaxAgeDays = 5;
@@ -351,8 +353,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (High[n] <= High[n + q] || High[n] < High[n - q]) h = false;
                 if (Low[n] >= Low[n + q] || Low[n] > Low[n - q]) l = false;
             }
-            if (h) { AddSwing(stHighs, CurrentBar - n, High[n]); AddLevel(1, false, CurrentBar - n, High[n]); }
-            if (l) { AddSwing(stLows, CurrentBar - n, Low[n]); AddLevel(-1, false, CurrentBar - n, Low[n]); }
+            if (h) NewSwing(1, false, stHighs, CurrentBar - n, High[n]);
+            if (l) NewSwing(-1, false, stLows, CurrentBar - n, Low[n]);
         }
 
         /// <summary>1-hour swings (runs on the 1-hour series).</summary>
@@ -367,23 +369,25 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (Highs[1][n] <= Highs[1][n + q] || Highs[1][n] < Highs[1][n - q]) h = false;
                 if (Lows[1][n] >= Lows[1][n + q] || Lows[1][n] > Lows[1][n - q]) l = false;
             }
-            if (h) HourSwing(1, h1Highs, Highs[1][n]);
-            if (l) HourSwing(-1, h1Lows, Lows[1][n]);
+            if (h) NewSwing(1, true, h1Highs, FindBar(1, Highs[1][n]), Highs[1][n]);
+            if (l) NewSwing(-1, true, h1Lows, FindBar(-1, Lows[1][n]), Lows[1][n]);
         }
 
-        private void HourSwing(int dir, List<Swing> list, double price)
+        /// <summary>A new swing. Three candles: it is a level itself. Three swings: it is the right swing, and the
+        /// middle one is the level when it is beyond both the left and the right swing.</summary>
+        private void NewSwing(int dir, bool itf, List<Swing> list, int bar, double price)
         {
-            AddSwing(list, FindBar(dir, price), price);
-            if (IntermediateMode == MgcIntermediateMode.OneHourSwing)
+            AddSwing(list, bar, price);
+            if ((itf ? IntermediateType : ShortTermType) == MgcSwingType.ThreeCandles)
             {
-                AddLevel(dir, true, list[list.Count - 1].Bar, price);
+                AddLevel(dir, itf, bar, price);
                 return;
             }
             if (list.Count < 3)
                 return;
-            Swing a = list[list.Count - 3], b = list[list.Count - 2], c = list[list.Count - 1];
-            if ((b.Price - a.Price) * dir > 0 && (b.Price - c.Price) * dir > 0)
-                AddLevel(dir, true, b.Bar, b.Price);
+            Swing left = list[list.Count - 3], mid = list[list.Count - 2], right = list[list.Count - 1];
+            if ((mid.Price - left.Price) * dir > 0 && (mid.Price - right.Price) * dir > 0)
+                AddLevel(dir, itf, mid.Bar, mid.Price);
         }
 
         /// <summary>The 5-minute candle that made the high / low of the 1-hour swing candle.</summary>
@@ -1192,32 +1196,36 @@ namespace NinjaTrader.NinjaScript.Strategies
         public MgcSweepLevels SweepLevels { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "ITH / ITL type (1h)", Description = "Nested: the 1-hour swing also needs a lower swing high (higher swing low) on each side.", Order = 2, GroupName = "1. Liquidity and MSS")]
-        public MgcIntermediateMode IntermediateMode { get; set; }
+        [Display(Name = "STH / STL type (5m)", Description = "Three swings: the middle swing low is lower than the swing lows left and right of it (high: higher).", Order = 2, GroupName = "1. Liquidity and MSS")]
+        public MgcSwingType ShortTermType { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "ITH / ITL type (1h)", Description = "The same choice on the 1-hour chart.", Order = 3, GroupName = "1. Liquidity and MSS")]
+        public MgcSwingType IntermediateType { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 10)]
-        [Display(Name = "Swing strength (candles each side)", Order = 3, GroupName = "1. Liquidity and MSS")]
+        [Display(Name = "Swing strength (candles each side)", Order = 4, GroupName = "1. Liquidity and MSS")]
         public int SwingStrength { get; set; }
 
         [NinjaScriptProperty]
         [Range(5, 2000)]
-        [Display(Name = "STH / STL max age (5m bars)", Order = 4, GroupName = "1. Liquidity and MSS")]
+        [Display(Name = "STH / STL max age (5m bars)", Order = 5, GroupName = "1. Liquidity and MSS")]
         public int StMaxAgeBars { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 60)]
-        [Display(Name = "ITH / ITL max age (days)", Order = 5, GroupName = "1. Liquidity and MSS")]
+        [Display(Name = "ITH / ITL max age (days)", Order = 6, GroupName = "1. Liquidity and MSS")]
         public int ItMaxAgeDays { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 50)]
-        [Display(Name = "Bars to close back", Description = "A sweep must close back inside within this many candles. 0 = the same candle.", Order = 6, GroupName = "1. Liquidity and MSS")]
+        [Display(Name = "Bars to close back", Description = "A sweep must close back inside within this many candles. 0 = the same candle.", Order = 7, GroupName = "1. Liquidity and MSS")]
         public int SweepCloseBars { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, 500)]
-        [Display(Name = "Max bars from sweep to MSS", Order = 7, GroupName = "1. Liquidity and MSS")]
+        [Display(Name = "Max bars from sweep to MSS", Order = 8, GroupName = "1. Liquidity and MSS")]
         public int MssMaxBars { get; set; }
 
         // ---------- Entry zones ----------
