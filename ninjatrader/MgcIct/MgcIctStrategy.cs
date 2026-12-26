@@ -18,8 +18,9 @@
 //                     OB      : last down-close candle at the sweep low, once a candle closes above it.
 //                     Breaker : the continuous up-close candles of the swing high between the swept
 //                               level and the sweep low, once a candle closes above them.
-//    5. Entry     : limit order at the zone edge, only in the entry sessions: Asia 20:00-00:00 and
-//                   New York 07:00-10:00. One order / position at a time.
+//    5. Entry     : limit order at the middle of the FVG (order block / breaker: at the zone edge), only in
+//                   the entry sessions: Asia 20:00-00:00 and New York 07:00-10:00. One order /
+//                   position at a time.
 //       EMA       : buy only while the last 5-minute close is above the EMA 14, sell only while it is
 //                   below. The waiting order is cancelled when price closes on the wrong side, and
 //                   sent again when it comes back.
@@ -64,7 +65,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         ThreeCandles            // low: the middle candle's low is lower than the candles left and right of it
     }
 
-    public enum MgcEntryPoint { ZoneEdge, ZoneMiddle }
+    public enum MgcEntryPoint
+    {
+        FvgMiddle,              // FVG: its middle; order block and breaker: the edge price reaches first
+        ZoneEdge,               // every zone: the edge price reaches first
+        ZoneMiddle              // every zone: its middle
+    }
 
     public enum MgcTargetMode { OppositeLiquidity, FixedRewardRisk }
 
@@ -222,7 +228,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 NearAtr = 1.5;
                 MinFvgTicks = 5;
                 ZoneMaxBars = 12;
-                EntryPoint = MgcEntryPoint.ZoneEdge;
+                EntryPoint = MgcEntryPoint.FvgMiddle;
                 UseEma = true;
                 EmaPeriod = 14;
 
@@ -768,12 +774,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     if (z.EndBar >= 0)
                         continue;
-                    double entry = EntryPoint == MgcEntryPoint.ZoneMiddle ? (z.Top + z.Bottom) / 2 : d > 0 ? z.Top : z.Bottom;
+                    bool middle = EntryPoint == MgcEntryPoint.ZoneMiddle || (EntryPoint == MgcEntryPoint.FvgMiddle && z.Kind == "FVG");
+                    double entry = middle ? (z.Top + z.Bottom) / 2 : d > 0 ? z.Top : z.Bottom;
                     entry = Round(entry);
                     double stop = Round(s.Ext - d * StopBufferTicks * TickSize);
                     double risk = (entry - stop) * d;
                     if (risk < TickSize / 2 || (Closes[0][0] - entry) * d <= 0)
-                        continue;       // price is already in the zone: do not chase
+                        continue;       // price is already past the entry: do not chase
                     int qty = (int)Math.Min(MaxContracts, Math.Floor(room / (risk * PointValue) + 1e-9));
                     if (qty < 1)
                     {
@@ -1098,7 +1105,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             Brush c = z.Kind == "FVG" ? Brushes.Gold : z.Kind == "OB" ? Brushes.MediumPurple : Brushes.Silver;
             int end = z.EndBar >= 0 ? z.EndBar : CurrentBar;
             Draw.Rectangle(this, "mgc_z" + z.Id, false, Ago(z.StartBar), z.Top, Ago(end), z.Bottom, Brushes.Transparent, c, 25);
-            DrawLabel("mgc_zT" + z.Id, (z.Dir > 0 ? "+" : "-") + z.Kind, Ago((z.StartBar + end) / 2), (z.Top + z.Bottom) / 2, 0, c);
+            DrawLabel("mgc_zT" + z.Id, (z.Dir > 0 ? "+" : "-") + z.Kind, Ago((z.StartBar + end) / 2),
+                      z.Dir > 0 ? z.Bottom : z.Top, -z.Dir, c);      // outside the box: the entry line is in its middle
         }
 
         private void DrawFill(Plan p, int no)

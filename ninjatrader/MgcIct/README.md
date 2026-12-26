@@ -12,7 +12,7 @@ Shown for a buy. A sell is the mirror image. Everything is decided on closed 5-m
 | 2. Sweep | Price goes below an STL or ITL, and a 5-minute candle **closes back above it** within 3 candles. No close back = a real break, no setup. |
 | 3. MSS | A 5-minute candle **closes** above the last swing high (3 candles) before the sweep low. **No MSS, no trade.** |
 | 4. Zone | An **FVG**, **order block** or **breaker block** near the swept level (within 1.5 x ATR). Only the **two nearest** are kept. A zone is extended **until it is filled or until the end of the day**. |
-| 5. Entry | Limit order at the zone edge, waiting for price to come back. Only in the **Asia session 20:00-00:00** and the **New York session 07:00-10:00**. |
+| 5. Entry | Limit order, waiting for price to come back: **FVG = its middle (50%)**, order block and breaker block = the zone edge. With two zones open, the order goes to the entry price reaches first. Only in the **Asia session 20:00-00:00** and the **New York session 07:00-10:00**. |
 | EMA 14 | **Buy only while the last 5-minute candle closed above the EMA 14, sell only while it closed below.** The waiting order is cancelled when price closes on the wrong side and sent again when it comes back. |
 | 6. Stop | At the **sweep low**, the new short-term low the sweep made (sell: the sweep high). |
 | 7. Target | The nearest opposite STH / ITH that pays at least 1.5 x the risk. If there is none: 2 x the risk. |
@@ -95,7 +95,7 @@ Order of testing: **Strategy Analyzer** (set *Trailing drawdown* to 0 to see the
 | 2. Entry zones | FVG, order block, breaker block | all on |
 | | Max zones per setup, near the level | 2, 1.5 x ATR |
 | | Min FVG size, bars to find a zone after the MSS | 5 ticks, 12 |
-| | Entry at | zone edge (or middle) |
+| | Entry at | `FvgMiddle` (or `ZoneEdge`, `ZoneMiddle` for all zones) |
 | | Use EMA filter, EMA period | on, 14 |
 | 3. Stop and target | Stop buffer | 0 ticks (exactly at the STL / STH) |
 | | Target, minimum / fixed reward to risk | opposite liquidity, 1.5 / 2 |
@@ -107,7 +107,7 @@ Order of testing: **Strategy Analyzer** (set *Trailing drawdown* to 0 to see the
 
 ## How it was checked
 
-NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as C# 5 against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MGC prices** (12 setting variants, 6 price series of 60 days each, plus 20 more series of 30 days). Separate checks looked at every order, level and zone: left / middle / right swing and the FVG for every STH / STL, MSS before every order, stop on the swept STL / STH, the FVG 2nd-candle rule, at most two zones, zones ending at the fill or the end of the day, risk and contracts within the limits, entries only inside the two sessions and on the right side of the EMA 14, flat after 15:55.
+NinjaTrader only runs on Windows, so this file has **not been compiled inside NinjaTrader yet**. It compiles as C# 5 against a stand-in for the NinjaTrader API, and a bar-by-bar test engine ran it on **made-up MGC prices** (13 setting variants, 6 price series of 60 days each, plus 20 more series of 30 days). Separate checks looked at every order, level and zone: left / middle / right swing and the FVG for every STH / STL, MSS before every order, entry at the FVG middle, stop on the swept STL / STH, the FVG 2nd-candle rule, at most two zones, zones ending at the fill or the end of the day, risk and contracts within the limits, entries only inside the two sessions and on the right side of the EMA 14, flat after 15:55.
 
 One case can go over the daily trade or loss count by one: an entry fills in parts, the first part is stopped out, and the rest fills before the broker processes the cancel. The stop still protects it.
 
