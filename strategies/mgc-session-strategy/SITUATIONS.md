@@ -1,4 +1,4 @@
-# MGC Opening Range Breakout (v3.36): every situation and what the bot does
+# MGC Opening Range Breakout (v3.37): every situation and what the bot does
 
 A complete note for running `ninjatrader/MGCOpeningRangeBreakout.cs` on a **15-minute MGC chart**. All times are **New York time**; India times (IST) are given for winter (Nov–Mar) and summer (Mar–Nov). The bot converts to New York time itself, so daylight saving needs no action.
 
@@ -47,6 +47,8 @@ The **first** candle that passes all four is the session's breakout. Then one of
 | Monday's trading day | No trade; that session is done | `NY BUY breakout skipped: Monday` |
 | Daily loss limit reached (if set) | No trade | `... skipped: daily loss limit (day -240)` |
 | Daily profit target reached (if set) | No trade | `... skipped: daily profit target reached (day +300)` |
+| **Monthly points target reached** (default +100 points per contract) | No trade for the rest of the month | `... skipped: monthly target reached (+101.5 pts)` |
+| Monthly points loss limit reached (if set) | No trade for the rest of the month | `... skipped: monthly loss limit (-60.0 pts)` |
 | Stop would be **more than 12 points** from the entry | No trade; that session is done | `ASIA BUY breakout skipped: stop 14.3 pts > 12.0` |
 | Size rounds to 0 (only with dollar-risk sizing) | No trade | `... skipped: size rounds to 0 contracts` |
 | Already in a position | No trade | `... skipped: already in a position` |
@@ -124,7 +126,10 @@ Asia 20:00-00:00  London 02:00-05:00  New York 07:00-10:00  LC 10:00-12:00
 ASIA range <low> - <high>  <Asia note>
 NY range <low> - <high>  <New York note>
 VWAP <value>   Trend: <UP - buys only / DOWN - sells only> (5-day close <price>)
+Points per contract: today <+x.x>   month <+y.y> / target 100
 ```
+
+**Points** are per contract, after commission and slippage (1 MGC point = $10 per contract; with 2 contracts, +1 point = +$20). The month starts on its first trading day.
 
 | Colour | Status text | Meaning |
 |---|---|---|
@@ -133,6 +138,7 @@ VWAP <value>   Trend: <UP - buys only / DOWN - sells only> (5-day close <price>)
 | **Green** | `IN TRADE (NY)` / `IN TRADE (ASIA)` | In a **buy** |
 | **Red** | `IN TRADE (NY)` / `IN TRADE (ASIA)` | In a **sell** |
 | **Brown** | `MONDAY - NO TRADES` | Monday's trading day |
+| **Brown** | `MONTHLY TARGET REACHED - NO TRADES` / `MONTHLY LOSS LIMIT - NO TRADES` | The month's points target (or loss limit) is reached; trading resumes on the next month's first trading day |
 | **Slate grey** | `ASIA DONE` / `NEW YORK DONE` / `WAITING FOR A SESSION` | Nothing to do now |
 
 Extra lines that can appear:
@@ -169,6 +175,8 @@ The box is a 30% tint with no border; the text uses your chart's text colour (wh
 | *Daily loss limit $* (4) | 0 (off) | No new trades after the day's closed loss reaches it. $250 stops after one full loss |
 | *Daily profit target $* (4) | 0 (off) | No new trades after the day's closed profit reaches it |
 | *Runner stop after target 1: breakeven + points* (4) | 1 | Where the runner's stop moves after target 1 |
+| *Monthly points target* (4) | 100 | No new trades that month once the month reaches +100 points per contract; 0 = off |
+| *Monthly points loss limit* (4) | 0 (off) | No new trades that month once it reaches −N points per contract |
 | *Strong close* (4) | 60 | 60 = top/bottom 40% of the candle; 0 = off |
 | *Trend filter* (4) | 5 | Trading days for the trend; 0 = off |
 | *Min breakout close beyond the range* (4) | 0.5 | Points the close must clear the range by |
@@ -188,5 +196,6 @@ The box is a 30% tint with no border; the text uses your chart's text colour (wh
 1. Chart: **MGC front month, 15 Minute, ETH**, *Days to load* 10 or more; status box has no warning.
 2. Status box shows the expected state (brown on Monday, blue in a session, grey otherwise) and a trend (`UP` or `DOWN`).
 3. Account: the size (2 contracts, at most $240 a trade, about −$480 on the worst day) fits your prop firm's daily loss and drawdown limits; set *Daily loss limit* if needed.
-4. Don't disable the strategy while a trade is open.
-5. After the session, check the Output window and the trades against the chart.
+4. Check the month's points in the status box (target 50–100 per contract; the bot stops for the month at +100).
+5. Don't disable the strategy while a trade is open.
+6. After the session, check the Output window and the trades against the chart.

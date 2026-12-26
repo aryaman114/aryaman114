@@ -1,5 +1,5 @@
 // =============================================================================
-//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.36)  -  NinjaTrader 8 (NinjaScript)
+//  MGC OPENING RANGE BREAKOUT - NEW YORK + ASIA (v3.37)  -  NinjaTrader 8 (NinjaScript)
 // -----------------------------------------------------------------------------
 //  Built and tested on real MGC 02-26 1-minute data (2 - 22 Jan 2026).
 //
@@ -46,6 +46,9 @@
 //           the same size; the stop is at most 12 points, so the most a trade can lose
 //           is $240. Set Fixed contracts to 0 to size from a dollar risk instead.
 //  DAILY:   optional daily loss limit and daily profit target (prop-firm rules).
+//  MONTHLY: points per contract (after costs) are tracked for the day and the month in the
+//           status box; no new trades for the rest of the month once +100 points is reached
+//           (setting), and an optional monthly points loss limit.
 //  RULES:   at most 1 Asia + 1 New York trade per trading day, one position at a
 //           time, no trades on Monday's trading day (Sunday 18:00 - Monday 17:00).
 //  STATUS:  the status box (top right) shows what the bot is doing and why; see
@@ -129,6 +132,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         // Realized profit at the start of the trading day (daily profit target / loss limit)
         private double dayStartProfit;
 
+        // Realized profit at the start of the month (monthly points target / loss limit)
+        private double monthStartProfit;
+        private int monthKey = -1;
+
         // Active trade
         private string runnerTag = string.Empty;
         private bool split, beDone;
@@ -188,6 +195,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 UseVwapFilter = true; MinBreakPoints = 0.5; SkipMondayEvening = false;
                 RiskUSD = 200; MaxQty = 10; SkipMonday = true; StrongClosePct = 60; TrendDays = 5;
                 FixedQty = 2; DailyLossLimit = 0; DailyProfitTarget = 0; BreakevenPlusPoints = 1;
+                MonthlyPointsTarget = 100; MonthlyPointsLoss = 0;
                 DrawRange = true; RangeBoxOpacity = 10; RangeBoxWidth = 1;
                 DrawTradeLevels = true; TradeLineWidth = 1; PanelTextSize = 8; PanelBoxOpacity = 30;
 
@@ -342,6 +350,23 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
+        // Dollars -> points per contract (1 MGC point = $10 per contract), after commission and slippage
+        private double Points(double dollars)
+        {
+            return dollars / (Instrument.MasterInstrument.PointValue * (FixedQty > 0 ? FixedQty : 1));
+        }
+
+        private double MonthPoints()
+        {
+            return Points(SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit - monthStartProfit);
+        }
+
+        private bool MonthStopped()
+        {
+            double mp = MonthPoints();
+            return (MonthlyPointsTarget > 0 && mp >= MonthlyPointsTarget) || (MonthlyPointsLoss > 0 && mp <= -MonthlyPointsLoss);
+        }
+
         // A module's opening range for the status panel ("not set yet" before it forms)
         private static string RangeText(RangeSetup rs)
         {
@@ -406,6 +431,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 rs.Note = string.Format("{0} breakout skipped: daily loss limit (day {1:F0})", side, dayProfit);
             else if (DailyProfitTarget > 0 && dayProfit >= DailyProfitTarget)
                 rs.Note = string.Format("{0} breakout skipped: daily profit target reached (day +{1:F0})", side, dayProfit);
+            else if (MonthlyPointsTarget > 0 && MonthPoints() >= MonthlyPointsTarget)
+                rs.Note = string.Format("{0} breakout skipped: monthly target reached (+{1:F1} pts)", side, MonthPoints());
+            else if (MonthlyPointsLoss > 0 && MonthPoints() <= -MonthlyPointsLoss)
+                rs.Note = string.Format("{0} breakout skipped: monthly loss limit ({1:F1} pts)", side, MonthPoints());
             else if (dist > maxStop)
                 rs.Note = string.Format("{0} breakout skipped: stop {1:F1} pts > {2:F1}", side, dist, maxStop);
             else if (qty < 1)
@@ -460,6 +489,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (CurrentBar > 0)
                     dayCloses.Add(Close[1]);                      // the trading day that just ended
                 dayStartProfit = SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit;
+                int mk = tradeDay.Year * 12 + tradeDay.Month;      // a new month starts with its first trading day
+                if (mk != monthKey)
+                {
+                    monthKey = mk;
+                    monthStartProfit = dayStartProfit;
+                }
                 cumPV = 0;
                 cumVol = 0;
                 nySetup.Reset();
@@ -596,6 +631,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 string status = Position.MarketPosition != MarketPosition.Flat ? "IN TRADE (" + (active != null ? active.Name : "?") + ")"
                               : pendSetup != null ? pendSetup.Name + " LIMIT ORDER WORKING"
                               : monday ? "MONDAY - NO TRADES"
+                              : MonthStopped() ? (MonthPoints() > 0 ? "MONTHLY TARGET REACHED - NO TRADES" : "MONTHLY LOSS LIMIT - NO TRADES")
                               : inAsia && UseAsiaModule ? (asiaSetup.Seen ? "ASIA DONE" : "ASIA: WATCHING")
                               : inNY && UseNYModule ? (nySetup.Seen ? "NEW YORK DONE" : "NEW YORK: WATCHING")
                               : "WAITING FOR A SESSION";
@@ -607,16 +643,20 @@ namespace NinjaTrader.NinjaScript.Strategies
                              : dayCloses.Count < TrendDays ? "not enough history (load more days)"
                              : (Close[0] > dayCloses[dayCloses.Count - TrendDays] ? "UP - buys only" : "DOWN - sells only")
                                + " (" + TrendDays + "-day close " + dayCloses[dayCloses.Count - TrendDays] + ")";
-                string panel = string.Format("MGC Opening Range Breakout: {0}\n{1}\nASIA range {2}  {3}\nNY range {4}  {5}\nVWAP {6:F1}   Trend: {7}",
-                    status, sessions, RangeText(asiaSetup), asiaSetup.Note, RangeText(nySetup), nySetup.Note, vwap, trend) + tf;
+                double cum = SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit;
+                string points = string.Format("Points per contract: today {0:+0.0;-0.0;0.0}   month {1:+0.0;-0.0;0.0}{2}",
+                    Points(cum - dayStartProfit), Points(cum - monthStartProfit),
+                    MonthlyPointsTarget > 0 ? string.Format(" / target {0:0}", MonthlyPointsTarget) : string.Empty);
+                string panel = string.Format("MGC Opening Range Breakout: {0}\n{1}\nASIA range {2}  {3}\nNY range {4}  {5}\nVWAP {6:F1}   Trend: {7}\n{8}",
+                    status, sessions, RangeText(asiaSetup), asiaSetup.Note, RangeText(nySetup), nySetup.Note, vwap, trend, points) + tf;
                 // Status panel (the note) in a coloured box (30% tint by default, white text from 60%); the colour shows what the bot is doing:
                 //   green = in a long, red = in a short, teal = limit order working, blue = watching for a breakout,
-                //   brown = Monday (no trades), slate grey = waiting / done for the session
+                //   brown = no trades (Monday, monthly target or loss limit), slate grey = waiting / done for the session
                 bool watching = (inAsia && UseAsiaModule && !asiaSetup.Seen) || (inNY && UseNYModule && !nySetup.Seen);
                 Brush panelFill = Position.MarketPosition == MarketPosition.Long ? Brushes.DarkGreen
                                 : Position.MarketPosition == MarketPosition.Short ? Brushes.Firebrick
                                 : pendSetup != null ? Brushes.Teal
-                                : monday ? Brushes.Sienna
+                                : monday || MonthStopped() ? Brushes.Sienna
                                 : watching ? Brushes.RoyalBlue
                                 : Brushes.DarkSlateGray;
                 bool boxed = PanelBoxOpacity > 0;
@@ -820,6 +860,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty][Range(0, double.MaxValue)]
         [Display(Name = "Runner stop after target 1: breakeven + points", Order = 12, GroupName = "4. Risk and filters")]
         public double BreakevenPlusPoints { get; set; }
+
+        [NinjaScriptProperty][Range(0, double.MaxValue)]
+        [Display(Name = "Monthly points target - no new trades that month once reached (0 = off)", Order = 13, GroupName = "4. Risk and filters")]
+        public double MonthlyPointsTarget { get; set; }
+
+        [NinjaScriptProperty][Range(0, double.MaxValue)]
+        [Display(Name = "Monthly points loss limit - no new trades that month (0 = off)", Order = 14, GroupName = "4. Risk and filters")]
+        public double MonthlyPointsLoss { get; set; }
 
         // 5. Visuals
         [NinjaScriptProperty]

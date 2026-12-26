@@ -1,6 +1,6 @@
 # MGC backtest: Opening Range Breakout v3.36 (15-minute)
 
-A full backtest of `ninjatrader/MGCOpeningRangeBreakout.cs` (v3.36, default settings) on real Micro Gold futures data. The NinjaScript bot itself was run bar by bar through the data, with fills simulated minute by minute.
+A full backtest of `ninjatrader/MGCOpeningRangeBreakout.cs` (v3.36, default settings) on real Micro Gold futures data. v3.37 gives identical results: its monthly target of +100 points per contract was never reached in January. The NinjaScript bot itself was run bar by bar through the data, with fills simulated minute by minute.
 
 > **Read this first.** The only MGC data available here is **3 weeks (1–22 Jan 2026)**, and the bot's settings were chosen on these same weeks. So this is an **in-sample** test: it shows the bot works as designed, not that it will make money in other months. Section 8 explains how to test it on years of data in NinjaTrader.
 
@@ -56,7 +56,8 @@ Per position (both contracts together):
 | Average time in a trade | 1 h 36 min |
 | Trades per trading day | 0.53 (8 in 15 days; never 2 on one day) |
 | Days with a trade | 8: 6 positive, 2 negative (best +$298, worst −$94) |
-| Pace | about $1,700 per 21 trading days at January's rate (not a forecast) |
+| **Points per contract** (after costs) | **+61.9** in 15 trading days (gross +62.7); per trade: +15.0, +15.0, +9.5, −4.6, −1.8, +9.2, +5.4, +14.9 |
+| Pace | about $1,700, or about **87 points per contract**, per 21 trading days at January's rate (not a forecast) |
 
 ![Equity curve: closed-trade profit through January 2026, with the drawdown from the high shaded](equity_jan2026_15min.png)
 

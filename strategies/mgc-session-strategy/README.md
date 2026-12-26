@@ -12,7 +12,7 @@ An intraday bot for **Micro Gold futures (MGC)** on **prop-firm accounts**, run 
 | Stop | Opening-range midpoint. The session is skipped if the stop is more than 12 points from the entry |
 | Targets | **1 contract off at +10 points, the other at +20 points** (New York and Asia); once target 1 fills, the runner's stop moves to **entry + 1 point** |
 | Size | **2 contracts every trade**. The stop is at most 12 points, so a trade loses at most $240. Sizing from a dollar risk is a setting |
-| Limits | At most 1 New York + 1 Asia trade per trading day, one position at a time. **All New York positions closed at 11:30**, Asia positions at **00:00** (New York time). Optional daily loss limit and daily profit target |
+| Limits | At most 1 New York + 1 Asia trade per trading day, one position at a time. **All New York positions closed at 11:30**, Asia positions at **00:00** (New York time). **Monthly target: no new trades once the month reaches +100 points per contract.** Optional daily loss limit, daily profit target and monthly points loss limit |
 
 Files:
 
@@ -123,6 +123,8 @@ The NinjaScript bot was run through this data, and its New York module matches `
 | Asia | 5 | 3 | 2 | +$535 |
 | **Total** | **8** | **6** | **2** | **+$1,238** (profit factor 10.4, worst drop −$132) |
 
+In points: **+61.9 points per contract** after costs in 15 trading days (about 87 points a month at that pace; 1 point = $10 per contract).
+
 All 4 weeks were positive; 6 of the 8 trading days with a trade were positive (worst day −$94, best day +$298, 24% of the total). NinjaTrader's *percent profitable* counts each contract separately: **12 of 16 = 75%** here.
 
 ### Percent profitable (v3.28)
@@ -229,7 +231,7 @@ Skipped: Thu 01, Mon 05, Tue 06 and Tue 20 Jan (stop wider than 12 points).
    - **Sessions:** Asia (20:00–00:00), London, New York (07:00–10:00) and London Close. Session box opacity 30%, outline width 1, label text size 9.
    - **New York module:** on, range 08:30–09:00, max stop 12 points, targets 10 and 20 points, limit entry on, cancel an unfilled limit at 10:00, close all positions at 11:30.
    - **Asia module:** on, range 20:00–20:30, max stop 12 points, targets 10 and 20 points, limit entry **off** (market entry), close all positions at 00:00.
-   - **Risk and filters:** VWAP filter on, minimum breakout close 0.5 points, strong close 60, trend filter 5 days, fixed contracts 2, daily loss limit and profit target off, *No trades on Monday's trading day* on (*Also skip Monday-evening Asia* off).
+   - **Risk and filters:** VWAP filter on, minimum breakout close 0.5 points, strong close 60, trend filter 5 days, fixed contracts 2, daily loss limit and profit target off, monthly points target 100 (loss limit off), *No trades on Monday's trading day* on (*Also skip Monday-evening Asia* off).
    - **Visuals:** opening range boxes on, opacity 10%, outline width 1. Entry, SL and TP lines on, width 1. Status panel text size 8, box opacity 30%.
 5. Read `SITUATIONS.md` for what the bot does in each situation and what each status message means.
 6. Run it on a **Sim** account first. The Output window logs every breakout, including skipped ones and why, and when each limit order fills or is cancelled.
