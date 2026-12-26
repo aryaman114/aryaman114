@@ -18,6 +18,10 @@ Shown for a buy. A sell is the mirror image. Everything is decided on closed 5-m
 | 7. Target | The nearest opposite STH / ITH that pays at least 1.5 x the risk. If there is none: 2 x the risk. |
 | 8. End of day | Orders cancelled, position closed and zones ended at **15:55**. |
 
+**The levels:** the left, mid and right swing of an STH / STL (5-minute) and an ITH / ITL (1-hour). A line ends where price trades through it.
+
+![STH, STL, ITH and ITL](sth-stl-ith-itl.png)
+
 **The zones**
 
 * **FVG:** the gap between candle 1 and candle 3. It is valid only if the **2nd candle does not cross the 1st candle's low** (bearish FVG: the 1st candle's high). Filled when price trades to the far side.
