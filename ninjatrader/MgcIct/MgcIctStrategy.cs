@@ -15,7 +15,8 @@
 //                     OB      : last down-close candle at the sweep low, once a candle closes above it.
 //                     Breaker : the continuous up-close candles of the swing high between the swept
 //                               level and the sweep low, once a candle closes above them.
-//    5. Entry     : limit order at the zone edge. One order / position at a time.
+//    5. Entry     : limit order at the zone edge, only in the entry sessions: Asia 20:00-00:00 and
+//                   New York 07:00-10:00. One order / position at a time.
 //    6. Exit      : stop at the swept STL low (the sweep low, for a sell the STH high); target = next
 //                   opposite STH / ITH that pays at least "Minimum reward / risk". Flat at the end
 //                   of the day.
@@ -134,6 +135,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private readonly List<Swing> h1Lows = new List<Swing>();
         private readonly List<Level> levels = new List<Level>();
         private readonly List<Zone> zones = new List<Zone>();
+        private readonly List<int[]> sessions = new List<int[]>();
         private readonly List<int[]> noTrade = new List<int[]>();
         private Side buy, sell;
         private int nextId;
@@ -217,8 +219,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MinRewardRisk = 1.5;
                 FixedRewardRisk = 2;
 
-                EntryStart = 200;
-                EntryEnd = 1530;
+                EntrySessions = "2000-0000,0700-1000";
                 FlattenTime = 1555;
                 NoTradeWindows = "";
 
@@ -261,7 +262,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                     problem = "This strategy trades MGC only. Open an MGC chart.";
                 else if (BarsPeriod.BarsPeriodType != BarsPeriodType.Minute || BarsPeriod.Value != 5)
                     problem = "Use a 5-minute chart.";
-                else if (!ParseNoTrade())
+                else if (!ParseWindows(EntrySessions, sessions) || sessions.Count == 0)
+                    problem = "Entry sessions must look like 2000-0000,0700-1000.";
+                else if (!ParseWindows(NoTradeWindows, noTrade))
                     problem = "No-trade windows must look like 0825-0840,1355-1410.";
             }
             else if (State == State.Historical)
@@ -794,12 +797,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (lossesToday >= MaxLossesPerDay) return "max losses for the day";
             if (DailyProfitStop > 0 && Math.Max(dayPnl, AccountDayPnl()) >= DailyProfitStop) return "daily profit reached";
             if (RiskRoom() <= 0) return "loss limit reached";
-            int a = Hm(EntryStart), b = Hm(EntryEnd);
-            bool inside = a <= b ? closeMin >= a && closeMin < b : closeMin >= a || closeMin < b;
-            if (!inside || (closeMin >= Hm(FlattenTime) && closeMin <= DayEndMin)) return "outside the entry hours";
+            if (!sessions.Any(w => InWindow(closeMin, w)) || (closeMin >= Hm(FlattenTime) && closeMin <= DayEndMin))
+                return "outside the entry sessions";
             // an order sent now works for the next 5 minutes at least
-            foreach (int[] w in noTrade)
-                if (closeMin + 5 > w[0] && closeMin < w[1]) return "no-trade window";
+            for (int m = closeMin; m < closeMin + 5; m++)
+                if (noTrade.Any(w => InWindow(m % 1440, w))) return "no-trade window";
             return "";
         }
 
@@ -1111,7 +1113,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void DrawStatus()
         {
-            string text = "MGC ICT  (entries " + HhmmText(EntryStart) + "-" + HhmmText(EntryEnd) + ", flat " + HhmmText(FlattenTime) + " NY)\n"
+            string text = "MGC ICT  (entries " + EntrySessions + ", flat " + HhmmText(FlattenTime) + " NY)\n"
                         + "Buy: " + StateText(buy) + "\n"
                         + "Sell: " + StateText(sell) + "\n"
                         + "Trades " + tradesToday + " / " + MaxTradesPerDay + ", losses " + lossesToday + " / " + MaxLossesPerDay
@@ -1139,17 +1141,25 @@ namespace NinjaTrader.NinjaScript.Strategies
             atr = sum / 14;
         }
 
-        private bool ParseNoTrade()
+        /// <summary>Reads "2000-0000,0700-1000" (HHMM). A window may run past midnight.</summary>
+        private static bool ParseWindows(string text, List<int[]> list)
         {
-            foreach (string part in (NoTradeWindows ?? "").Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries))
+            list.Clear();
+            foreach (string part in (text ?? "").Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 string[] ab = part.Split('-');
                 int a, b;
-                if (ab.Length != 2 || !int.TryParse(ab[0], out a) || !int.TryParse(ab[1], out b) || Hm(a) >= Hm(b))
+                if (ab.Length != 2 || !int.TryParse(ab[0], out a) || !int.TryParse(ab[1], out b)
+                    || a < 0 || b < 0 || a > 2359 || b > 2400 || a % 100 > 59 || b % 100 > 59 || a == b)
                     return false;
-                noTrade.Add(new[] { Hm(a), Hm(b) });
+                list.Add(new[] { Hm(a), Hm(b) });
             }
             return true;
+        }
+
+        private static bool InWindow(int minute, int[] w)
+        {
+            return w[0] < w[1] ? minute >= w[0] && minute < w[1] : minute >= w[0] || minute < w[1];
         }
 
         private DateTime ToNy(DateTime t)
@@ -1269,22 +1279,16 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // ---------- Hours ----------
         [NinjaScriptProperty]
-        [Range(0, 2359)]
-        [Display(Name = "Entries from", Description = "HHMM New York.", Order = 1, GroupName = "4. Hours (New York)")]
-        public int EntryStart { get; set; }
-
-        [NinjaScriptProperty]
-        [Range(0, 2359)]
-        [Display(Name = "Entries until", Order = 2, GroupName = "4. Hours (New York)")]
-        public int EntryEnd { get; set; }
+        [Display(Name = "Entry sessions", Description = "HHMM New York. Asia 2000-0000 and New York 0700-1000. Separate sessions with a comma.", Order = 1, GroupName = "4. Hours (New York)")]
+        public string EntrySessions { get; set; }
 
         [NinjaScriptProperty]
         [Range(0, 1800)]
-        [Display(Name = "End of day (flat)", Order = 3, GroupName = "4. Hours (New York)")]
+        [Display(Name = "End of day (flat)", Order = 2, GroupName = "4. Hours (New York)")]
         public int FlattenTime { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "No-trade windows", Description = "News times, for example 0825-0840,1355-1410. Empty = none. Open positions are kept.", Order = 4, GroupName = "4. Hours (New York)")]
+        [Display(Name = "No-trade windows", Description = "News times, for example 0825-0840,1355-1410. Empty = none. Open positions are kept.", Order = 3, GroupName = "4. Hours (New York)")]
         public string NoTradeWindows { get; set; }
 
         // ---------- Prop firm ----------
