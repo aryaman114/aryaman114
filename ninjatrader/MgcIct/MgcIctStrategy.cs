@@ -19,6 +19,9 @@
 //                               level and the sweep low, once a candle closes above them.
 //    5. Entry     : limit order at the zone edge, only in the entry sessions: Asia 20:00-00:00 and
 //                   New York 07:00-10:00. One order / position at a time.
+//       EMA       : buy only while the last 5-minute close is above the EMA 14, sell only while it is
+//                   below. The waiting order is cancelled when price closes on the wrong side, and
+//                   sent again when it comes back.
 //    6. Exit      : stop at the swept STL low (the sweep low, for a sell the STH high); target = next
 //                   opposite STH / ITH that pays at least "Minimum reward / risk". Flat at the end
 //                   of the day.
@@ -142,6 +145,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private Side buy, sell;
         private int nextId;
         private double atr;
+        private EMA ema;
+        private int emaSide;                        // +1 last close above the EMA, -1 below
         private DateTime tradeDay = DateTime.MinValue;
         private int closeMin;
 
@@ -216,6 +221,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MinFvgTicks = 5;
                 ZoneMaxBars = 12;
                 EntryPoint = MgcEntryPoint.ZoneEdge;
+                UseEma = true;
+                EmaPeriod = 14;
 
                 StopBufferTicks = 0;
                 TargetMode = MgcTargetMode.OppositeLiquidity;
@@ -258,6 +265,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 catch (Exception) { problem = "This PC has no New York time zone, so the trading hours cannot be kept."; }
                 labelFont = new SimpleFont("Arial", LabelTextSize);
                 statusFont = new SimpleFont("Arial", StatusTextSize);
+                ema = EMA(EmaPeriod);
+                if (UseEma)
+                    AddChartIndicator(ema);         // draws the EMA on the chart
                 buy = new Side(); buy.Dir = 1; buy.Name = "Buy";
                 sell = new Side(); sell.Dir = -1; sell.Name = "Sell";
 
@@ -316,6 +326,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             bool dayOver = closeMin >= Hm(FlattenTime) && closeMin <= DayEndMin;
 
             UpdateAtr();
+            emaSide = Close[0].CompareTo(ema[0]);
             UpdatePeak();
             FillZones();
             Level low = TakeLevels(-1), high = TakeLevels(1);
@@ -731,6 +742,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (s.State != Ready)
                     continue;
                 int d = s.Dir;
+                if (UseEma && emaSide != d)
+                {
+                    blocked = s.Name + " setup ready, but price is not " + (d > 0 ? "above" : "below") + " the EMA " + EmaPeriod;
+                    continue;
+                }
                 Plan best = null;
                 foreach (Zone z in s.Zones)
                 {
@@ -1265,6 +1281,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Entry at", Order = 8, GroupName = "2. Entry zones")]
         public MgcEntryPoint EntryPoint { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Use EMA filter", Description = "Buy only above the 5-minute EMA, sell only below it.", Order = 9, GroupName = "2. Entry zones")]
+        public bool UseEma { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(1, 1000)]
+        [Display(Name = "EMA period", Order = 10, GroupName = "2. Entry zones")]
+        public int EmaPeriod { get; set; }
 
         // ---------- Stop and target ----------
         [NinjaScriptProperty]
