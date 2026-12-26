@@ -7,16 +7,16 @@
 //                   sells. It lasts until the other one is confirmed, or until price breaks the
 //                   level (closes beyond it and does not close back).
 //    1. Liquidity : STL = three 5-minute swing lows, the middle one lower than the left and the right one
-//                   (STH: three swing highs, the middle one highest). There must be an FVG
-//                   between the middle and the right swing. ITH / ITL = three swings on the
-//                   1-hour chart (no FVG needed).
+//                   (STH: three swing highs, the middle one highest). ITH / ITL = three swings on
+//                   the 1-hour chart. Can be switched on: an STH / STL also needs an FVG between
+//                   the middle and the right swing.
 //    2. Sweep     : price trades below an STL / ITL and a 5-minute candle closes back above it
 //                   within "Bars to close back" candles. No close back = a break, not a sweep.
 //    3. MSS       : a 5-minute candle closes above the last swing high before the sweep low.
 //                   No MSS = no trade.
 //    4. Zone      : FVG made after / around the sweep and near the swept level (order block and
-//                   breaker block can be switched on). At most two are kept, the ones nearest to the level. A zone is
-//                   extended until it is filled or until the end of the day.
+//                   breaker block can be switched on). At most two are kept, the ones nearest to
+//                   the level. A zone is extended until it is filled or until the end of the day.
 //                     FVG     : 3 candles; the 2nd candle must not cross the 1st candle's low
 //                               (bearish FVG: the 1st candle's high).
 //                     OB      : last down-close candle at the sweep low, once a candle closes above it.
@@ -25,7 +25,7 @@
 //    5. Entry     : limit order at the middle of the FVG (order block / breaker: at the zone edge), only in
 //                   the entry sessions: Asia 20:00-00:00 and New York 07:00-10:00. One order /
 //                   position at a time.
-//       EMA       : buy only while the last 5-minute close is above the EMA 14, sell only while it is
+//       EMA       : off, can be switched on. Buy only while the last 5-minute close is above the EMA 14, sell only while it is
 //                   below. The waiting order is cancelled when price closes on the wrong side, and
 //                   sent again when it comes back.
 //    6. Exit      : stop at the swept STL low (the sweep low, for a sell the STH high); target = next
@@ -222,7 +222,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 HourFirst = true;
                 SweepLevels = MgcSweepLevels.ShortAndIntermediate;
                 ShortTermType = MgcSwingType.ThreeSwings;
-                ShortTermNeedsFvg = true;
+                ShortTermNeedsFvg = false;
                 IntermediateType = MgcSwingType.ThreeSwings;
                 SwingStrength = 1;
                 StMaxAgeBars = 144;
@@ -238,7 +238,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MinFvgTicks = 5;
                 ZoneMaxBars = 12;
                 EntryPoint = MgcEntryPoint.FvgMiddle;
-                UseEma = true;
+                UseEma = false;
                 EmaPeriod = 14;
 
                 StopBufferTicks = 0;
