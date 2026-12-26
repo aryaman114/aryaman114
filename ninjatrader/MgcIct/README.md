@@ -22,6 +22,10 @@ Shown for a buy. A sell is the mirror image. Everything is decided on closed 5-m
 
 ![STH, STL, ITH and ITL](sth-stl-ith-itl.png)
 
+The 1-hour levels larger:
+
+![ITH and ITL](ith-itl.png)
+
 **The zones**
 
 * **FVG:** the gap between candle 1 and candle 3. It is valid only if the **2nd candle does not cross the 1st candle's low** (bearish FVG: the 1st candle's high). Filled when price trades to the far side.
