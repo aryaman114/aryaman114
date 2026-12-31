@@ -16,7 +16,8 @@
 //   Entry   : limit order only inside the entry window (A 10:00-10:30, B 10:00-10:20).
 //             A: if the entry is not reached and price prints a NEW FVG (or IFVG) further
 //             along (optionally within a min / max distance), the order moves to the new
-//             FVG's midpoint (IFVG: its starting point). B: no trade unless the 9am candle
+//             FVG's midpoint (IFVG: its starting point) - ONCE per MSS by default (first
+//             FVG -> second FVG, no further moves; 'Max entry moves' setting, A and C). B: no trade unless the 9am candle
 //             closed inside the 8am range, so B orders go in from 10:00.
 //   Exit    : Setup A: TP 130 pts, SL = sweep extreme capped at X pts (130 by default;
 //             FVG / breaker and IFVG entries each have their own setting).
@@ -185,6 +186,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             public bool Traded;
             public int ZoneSetIdx = -1;     // bar index at which the current zone was chosen
             public bool Replaced;           // order moved to a newer FVG
+            public int Moves;               // moves to a new FVG / IFVG since the MSS
             public string CurGroup;         // the entry (group of 1 or 2 orders) currently working for this setup
             public string Name { get { return Setup + (Side == 1 ? "-BUY" : "-SELL"); } }
         }
@@ -275,6 +277,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 AFollowNewIfvg = true;
                 ANewFvgMinDistance = 0;
                 ANewFvgMaxDistance = 0;
+                AMaxEntryMoves = 1;         // first FVG -> second FVG, then no more moves
                 // Setup B
                 EnableSetupB = false;   // off by default: tick "Enable Setup B" to use it
                 BRangeStart = 800; BRangeEnd = 900;
@@ -302,6 +305,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 CFollowNewIfvg = true;
                 CNewFvgMinDistance = 0;
                 CNewFvgMaxDistance = 0;
+                CMaxEntryMoves = 1;         // first FVG -> second FVG, then no more moves
                 // Trade rules
                 Contracts = 1;
                 TargetPoints = 130;
@@ -901,6 +905,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
             if (t.FilterB && !(b.C > bLo && b.C < bHi)) return;
             t.MssIdx = k;
+            t.Moves = 0;                    // a new MSS: the entry may move again
             t.MssRefIdx = rf.Idx;
             t.MssPx = rf.Px;
             t.State = SZ;
@@ -1003,6 +1008,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private bool FollowNewFvg(IctTracker t, int k)
         {
             if ((t.Setup != "A" && t.Setup != "C") || !t.HasOrder) return false;
+            int maxMoves = t.Setup == "C" ? CMaxEntryMoves : AMaxEntryMoves;
+            if (t.Moves >= maxMoves) return false;   // already moved as often as allowed (default once)
             bool followFvg = t.Setup == "C" ? CFollowNewFvg : AFollowNewFvg;
             bool followIfvg = t.Setup == "C" ? CFollowNewIfvg : AFollowNewIfvg;
             if (!(followFvg || followIfvg)) return false;
@@ -1045,8 +1052,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             t.Stop = stop;
             t.Target = RoundPx(bestEntry + sgn * tgtPts);
             t.Target2 = SecondTarget(t, bestEntry);
-            Note(string.Format("{0}: entry not reached, new {1} [{2}-{3}] -> entry moved to {4} stop {5} target {6}",
-                t.Name, best.Kind, best.Bot, best.Top, t.Entry, t.Stop, TargetText(t)));
+            t.Moves++;
+            Note(string.Format("{0}: entry not reached, new {1} [{2}-{3}] -> entry moved to {4} stop {5} target {6} (move {7} of {8})",
+                t.Name, best.Kind, best.Bot, best.Top, t.Entry, t.Stop, TargetText(t), t.Moves, maxMoves));
             if (drawOk) DrawZones(t);
             return true;
         }
@@ -1664,6 +1672,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         public double ANewFvgMaxDistance { get; set; }
 
         [NinjaScriptProperty]
+        [Range(0, 20)]
+        [Display(Name = "Max entry moves", Description = "How many times the order may move to a new FVG / IFVG after each MSS. 1 = first FVG -> second FVG only. 0 = never move.", GroupName = "1. Setup A (7-10 range, 5m sweep)", Order = 13)]
+        public int AMaxEntryMoves { get; set; }
+
+        [NinjaScriptProperty]
         [Display(Name = "Enable Setup B", GroupName = "2. Setup B (8am range, 9am sweep)", Order = 1)]
         public bool EnableSetupB { get; set; }
 
@@ -1803,6 +1816,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(0, double.MaxValue)]
         [Display(Name = "New FVG max distance (points)", Description = "Move Setup C only if the new FVG entry is at most this far beyond the current entry. 0 = no limit.", GroupName = "2b. Setup C (10-12 range reversal)", Order = 15)]
         public double CNewFvgMaxDistance { get; set; }
+
+        [NinjaScriptProperty]
+        [Range(0, 20)]
+        [Display(Name = "Max entry moves", Description = "How many times the Setup C orders may move to a new FVG / IFVG after each MSS. 1 = first FVG -> second FVG only. 0 = never move.", GroupName = "2b. Setup C (10-12 range reversal)", Order = 16)]
+        public int CMaxEntryMoves { get; set; }
 
         [NinjaScriptProperty]
         [Range(1, int.MaxValue)]

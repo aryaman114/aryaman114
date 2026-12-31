@@ -70,7 +70,7 @@ A-SELL: done (trade closed: Target)
 A **buy** is the mirror image: the 5-minute candle goes **below** the range low and closes
 back inside, the MSS closes **above** a swing high, SL at the sweep low, TP entry + 130.
 
-### A2–A12. Other Setup A situations
+### A2–A13. Other Setup A situations
 
 | # | Situation | What the strategy does |
 |---|---|---|
@@ -82,9 +82,10 @@ back inside, the MSS closes **above** a swing high, SL at the sweep low, TP entr
 | A7 | No FVG and **no IFVG within 20 bars** of the MSS | A-SELL done for the day: *no FVG/IFVG after MSS* |
 | A8 | The whole **breaker** is above the FVG (sell): its low is higher than the FVG top | Entry moves to the **breaker low (edge)** instead of the FVG midpoint |
 | A9 | Sweep high **too far**: sweep 21,150, entry 20,980 (170 pts) | SL **capped** at entry + 130 = **21,110**. TP 20,850 |
-| A10 | Entry **not reached**; price falls and leaves a **new FVG** 20,935–20,945 | Order **moved** to 20,940. SL 21,020 (80 pts), TP **20,810** |
+| A10 | Entry **not reached**; price falls and leaves a **new FVG** 20,935–20,945 | Order **moved once** to 20,940. SL 21,020 (80 pts), TP **20,810** |
 | A11 | Price reaches the **target before the fill** | Order cancelled, A-SELL done: *target reached before entry* |
 | A12 | **10:30** and the order has not filled | Order cancelled, A-SELL done: *entry window closed* |
+| A13 | After that one move, price falls further and leaves a **third FVG** | **No more moves** (max 1): the order stays at the second FVG, 20,940 |
 
 ---
 
@@ -175,7 +176,7 @@ Buy is the mirror image from the range **low** (TP1 = entry + 90, TP2 = entry + 
 | C3 | MSS and zone found **before 10:10** | Waits; order sent at 10:10 if the setup is still valid |
 | C4 | At 10:10 price is **already through the stop** | Order **not sent**, C-SELL done: *already through the stop - not sent* |
 | C5 | Range high **too far**: 21,140, entry 21,025 (115 pts) | SL **capped** at entry + 100 = **21,125** for both contracts. TP1 20,935, TP2 20,775 |
-| C6 | Entry not reached, **new FVG** further down | **Both** orders moved together (stop worked out again with the 100 cap; TP1 90 and TP2 250 from the new entry) |
+| C6 | Entry not reached, **new FVG** further down | **Both** orders moved together, **once** (stop worked out again with the 100 cap; TP1 90 and TP2 250 from the new entry). A third FVG does not move them again |
 | C7 | **11:00** and not filled | **Both** orders cancelled, C done |
 | C8 | A breaker exists at the broken swing | Drawn on the chart (orange) even when the entry is the FVG |
 | C9 | Target 1 reached **before the fill** | **Both** orders cancelled, C done: *target reached before entry* |
@@ -237,6 +238,7 @@ Buy is the mirror image from the range **low** (TP1 = entry + 90, TP2 = entry + 
 |---|---|---|
 | Setup A | Range / sweep / entry window | 0700–1000 / 1000–1020 / 1000–1030 |
 | Setup A | Target / max stop (FVG, breaker) / max stop (IFVG) | 130 / 130 / 130 |
+| Setup A / C | Max entry moves (first FVG → second FVG) | **1** / **1** |
 | Setup B | Enable Setup B | **off** |
 | Setup B | 8 am range / 9 am sweep / MSS from / entry window | 0800–0900 / 0900–1000 / 0930 / 1000–1020 |
 | Setup B | Max stop (skip if wider) | 130 |

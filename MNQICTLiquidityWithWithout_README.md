@@ -64,7 +64,9 @@ zone appears within 20 bars of the MSS, the setup is done for the day.
 
 **Follow a new FVG** (Setups A and C) – if the entry is not reached and price prints a
 new FVG or IFVG further in the trade direction, the order moves to the new zone (with a
-new stop and target computed the same way).
+new stop and target computed the same way). This happens **only once** per MSS by
+default: from the first FVG to the second. After that the order stays where it is, even if
+price leaves a third FVG (setting *Max entry moves*, 0 = never move).
 
 ---
 
@@ -137,7 +139,7 @@ new stop and target computed the same way).
 
 **1. Setup A** – Enable: on · Range 0700–1000 · Sweep window 1000–1020 · Entry window
 1000–1030 · Move entry to a new FVG: on · Move entry to a new IFVG: on · New FVG
-min / max distance: 0 / 0 (0 = no limit)
+min / max distance: 0 / 0 (0 = no limit) · Max entry moves: **1**
 
 **2. Setup B** – Enable: **off** · Range candle 0800–0900 · Sweep candle 0900–1000 · MSS
 from 0930 · Entry window 1000–1020 · MSS candle must close inside 8 am range: on ·
@@ -148,7 +150,7 @@ candles: on · Max stop: 130 · Contracts: 1
 **2b. Setup C** – Enable: on · Range 1000–1200 · Entry window 1010–1100 · Flatten **1500** ·
 Max stop 100 · Target 1: 90 · Contracts at target 1: 1 · Target 2: 250 · Contracts at
 target 2: 1 (0 = one target only) · Move entry to a 2nd/new FVG: on · Move to a
-new IFVG: on · New FVG min / max distance: 0 / 0
+new IFVG: on · New FVG min / max distance: 0 / 0 · Max entry moves: **1**
 
 **3. Trade rules** – Contracts (A): 1 · Target (A): 130 · Max stop (A, FVG/breaker): 130
 · Max stop (A, IFVG): 130 · Stop buffer: 0 ticks · Swing: 2 · Enter from FVG: Last ·
@@ -227,6 +229,8 @@ Times are entered as HHMM (e.g. 1030 = 10:30).
 10. **Breaker entry: Edge** by default (was Midpoint). The breaker is used when its edge
     is beyond the FVG, and the order goes at that edge.
 11. **Setup C flatten time 15:00** (was 11:59). Setups A and B still close at 11:59.
+12. **The entry moves only once** to a new FVG / IFVG (first FVG → second FVG); before, it
+    could move again with every new FVG. New setting *Max entry moves* (Setups A and C).
 
 Apart from these changes, the setup rules (ranges, sweeps, MSS, zones and stops) are
 unchanged.
