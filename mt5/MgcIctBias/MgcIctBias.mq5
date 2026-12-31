@@ -367,6 +367,29 @@ public:
    bool              Closed;
   };
 
+// one drawing, as it should look on the chart
+class CDraw
+  {
+public:
+   string            Name,Text;
+   ENUM_OBJECT       Type;
+   datetime          T0,T1;
+   double            P0,P1;
+   int               X,Y,W,H,Width,Size;
+   color             C,Back;
+   ENUM_LINE_STYLE   Style;
+   ENUM_ANCHOR_POINT At;
+   bool              Fill;
+   bool              On;         // it is on the chart
+   int               Pos;        // place in the list
+   CDraw            *Next;       // next one with the same key
+                     CDraw(void)
+     {
+      Name=""; Text=""; Type=OBJ_TREND; T0=0; T1=0; P0=0; P1=0; X=0; Y=0; W=0; H=0; Width=1; Size=0; C=clrBlack; Back=clrBlack;
+      Style=STYLE_SOLID; At=ANCHOR_LEFT; Fill=false; On=false; Pos=0; Next=NULL;
+     }
+  };
+
 // a set of days (New York dates)
 class CDays
   {
@@ -497,6 +520,13 @@ int              newsPos;
 
 // drawing
 bool             redraw;
+
+// Everything drawn is kept in memory and the chart only gets what changed, because every call to the chart takes time.
+CDraw           *draws[];             // in the order they were made
+CDraw           *drawKey[1024];
+int              nDraw;
+bool             hold;                // the history is loading: the chart gets the result at the end
+color            backColor,inkColor;  // of the chart
 CVec<CLvl>       levels;
 CVec<CZone>      frozen,gaps,taps;
 CVec<CBlock>     marks;
@@ -607,7 +637,7 @@ bool SetupClock(void)
    int n=CopyRates(_Symbol,PERIOD_H1,0,8000,r);
    if(!inTester)
      {
-      if(TerminalInfoInteger(TERMINAL_CONNECTED)==0) return(false);
+      if(TerminalInfoInteger(TERMINAL_CONNECTED)==0) { guardMsg="waiting for the connection to the broker"; return(false); }
       datetime utc=TimeGMT();
       int now=(int)MathRound((double)((long)TimeTradeServer()-(long)utc)/1800.0)*1800,best=-1;
       for(int k=0; k<3; k++)
@@ -684,7 +714,11 @@ int OnInit(void)
    ReadExtraClose();
    LoadNewsFile();
    if(!inTester && UseNews()) ReadNewsCache();
-   if(drawOn) ObjectsDeleteAll(0,Pfx);
+   if(drawOn)
+     {
+      ObjectsDeleteAll(0,Pfx);
+      if(ChartGetInteger(0,CHART_SHIFT)==0) ChartSetInteger(0,CHART_SHIFT,true);      // room at the right side for the names
+     }
    ready=false; startTries=0; guardMsg="loading the price history";
    Start();
    EventSetTimer(1);
@@ -707,6 +741,7 @@ void FreeAll(void)
    if(brkSell!=NULL) { delete brkSell; brkSell=NULL; }
    pending.Clear(); zones.Clear(); blocks.Clear(); hunts.Clear(); equals.Clear(); levels.Clear(); frozen.Clear(); gaps.Clear(); taps.Clear(); marks.Clear(); mssSwings.Clear();
    live=NULL; working=NULL; boxSetup=NULL; shown=NULL; rHigh=NULL; rLow=NULL;
+   ClearDraws();
    poolC.Free(); poolS.Free(); poolZ.Free(); poolB.Free(); poolU.Free(); poolL.Free();
   }
 
@@ -723,7 +758,7 @@ bool Start(void)
    if(n<1) return(false);
    if(!SetupClock()) return(false);
 
-   if(drawOn) ObjectsDeleteAll(0,Pfx);
+   if(drawOn) { ObjectsDeleteAll(0,Pfx); ReadColors(); }
    FreeAll();
    openAtEnd=0; closedAtEnd=0; sessStartPnl=0; sessStartEq=0; peakEodPnl=0; tradesToday=0;
    sessionNo=0; sessionEnd=0; lastEt=0; nBar=0; nextId=0; closing=false; prevPos=0; beDone=false; boxNo=0; boxTo=-1; tradeNo=0; mssNo=0; nextLvl=0;
@@ -731,7 +766,9 @@ bool Start(void)
    panelKey=""; rowsBefore=0; avgSpread=0; closeEt=0; lastSessClose=0; shownMoved=0;
    ResetStructure();
    posDir=0;
+   hold=true;
    for(int k=0; k<n; k++) ProcessBar(r[k],false);
+   hold=false;
    lastBar=r[n-1].time; lastCur=0;
    DeleteOrders(0,0);
    ReadPosition();
@@ -745,7 +782,7 @@ bool Start(void)
          ". Daily loss limit $",DoubleToString(dayLimit,0),", maximum loss limit $",DoubleToString(maxLimit,0),".");
    if(n<5000) Print("MgcIctBias: only ",n," five-minute candles of history. The 4H trend may differ until more history is loaded.");
    if(clockBad) Alert("MgcIctBias: the clock or time zone of this PC does not fit the price history. No new trades until it is right.");
-   if(drawOn) { redraw=true; DrawAll(); DrawPanel(); ChartRedraw(); }
+   if(drawOn) { SendAll(); redraw=true; DrawAll(); DrawPanel(); ChartRedraw(); }
    return(true);
   }
 
@@ -774,7 +811,12 @@ void OnTimer(void)
    if(inTester) return;
    if(UseNews() && TimeGMT()>=nextNewsLoad) DownloadNews();
    CheckClock();
-   if(!ready) { Start(); return; }
+   if(!ready)
+     {
+      Start();
+      if(!ready && drawOn) { DrawPanel(); return; }
+     }
+   if(!ready) return;
    if(drawOn) DrawPanel();
   }
 
@@ -2260,7 +2302,7 @@ color  SideColor(CBlock *b) { return(b.Dir>0 ? BreakerBuyColor : BreakerSellColo
 // MetaTrader boxes are solid, so a weak fill is mixed from the box color and the chart background
 color Mix(const color c,const int strength)
   {
-   color g=(color)ChartGetInteger(0,CHART_COLOR_BACKGROUND);
+   color g=backColor;
    int s=MathMax(0,MathMin(100,strength)),v=0;
    for(int k=0; k<24; k+=8)
      {
@@ -2270,28 +2312,116 @@ color Mix(const color c,const int strength)
    return((color)v);
   }
 
-void Drop(const string tag) { if(ObjectFind(0,Pfx+tag)>=0) ObjectDelete(0,Pfx+tag); }
+void ReadColors(void)
+  {
+   backColor=(color)ChartGetInteger(0,CHART_COLOR_BACKGROUND);
+   inkColor=(color)ChartGetInteger(0,CHART_COLOR_FOREGROUND);
+  }
+
+int Slot(const string name)
+  {
+   uint h=5381;
+   for(int k=0; k<StringLen(name); k++) h=h*33+StringGetCharacter(name,k);
+   return((int)(h%1024));
+  }
+
+CDraw *FindDraw(const string name)
+  {
+   CDraw *o=drawKey[Slot(name)];
+   while(o!=NULL) { if(o.Name==name) return(o); o=o.Next; }
+   return(NULL);
+  }
+
+// the drawing with this name; a new one goes to the end of the list, on top of the others
+CDraw *OpenDraw(const string tag,const ENUM_OBJECT type)
+  {
+   CDraw *o=FindDraw(Pfx+tag);
+   if(o!=NULL) return(o);
+   if(nDraw>=ArraySize(draws))
+     {
+      int m=0;
+      for(int k=0; k<nDraw; k++) if(draws[k]!=NULL) { draws[m]=draws[k]; draws[m].Pos=m; m++; }
+      nDraw=m;
+      if(nDraw*2>=ArraySize(draws)) ArrayResize(draws,nDraw*2+1024);
+     }
+   o=new CDraw;
+   o.Name=Pfx+tag; o.Type=type; o.Pos=nDraw;
+   int s=Slot(o.Name);
+   o.Next=drawKey[s]; drawKey[s]=o;
+   draws[nDraw]=o; nDraw++;
+   return(o);
+  }
+
+void Drop(const string tag)
+  {
+   CDraw *o=FindDraw(Pfx+tag);
+   if(o==NULL) return;
+   int s=Slot(o.Name);
+   if(drawKey[s]==o) drawKey[s]=o.Next;
+   else
+     {
+      CDraw *b=drawKey[s];
+      while(b.Next!=o) b=b.Next;
+      b.Next=o.Next;
+     }
+   draws[o.Pos]=NULL;
+   if(o.On) ObjectDelete(0,o.Name);
+   delete o;
+  }
+
+void ClearDraws(void)
+  {
+   for(int k=0; k<nDraw; k++) if(draws[k]!=NULL) delete draws[k];
+   for(int k=0; k<1024; k++) drawKey[k]=NULL;
+   nDraw=0;
+  }
+
+void SendAll(void) { for(int k=0; k<nDraw; k++) if(draws[k]!=NULL) { if(!draws[k].On) Send(draws[k]); } }
+
+void Send(CDraw *o)
+  {
+   string name=o.Name;
+   bool line=o.Type==OBJ_TREND || o.Type==OBJ_RECTANGLE,text=o.Type==OBJ_TEXT;
+   if(!o.On)
+     {
+      if(line) ObjectCreate(0,name,o.Type,0,o.T0,o.P0,o.T1,o.P1);
+      else if(text) ObjectCreate(0,name,o.Type,0,o.T0,o.P0);
+      else ObjectCreate(0,name,o.Type,0,0,0);
+      ObjectSetInteger(0,name,OBJPROP_SELECTABLE,false);
+      ObjectSetInteger(0,name,OBJPROP_HIDDEN,true);
+      if(line) ObjectSetInteger(0,name,OBJPROP_BACK,true);
+      if(o.Type==OBJ_TREND) ObjectSetInteger(0,name,OBJPROP_RAY_RIGHT,false);
+      if(o.Type==OBJ_RECTANGLE) ObjectSetInteger(0,name,OBJPROP_FILL,o.Fill);
+      if(text || o.Type==OBJ_LABEL) ObjectSetString(0,name,OBJPROP_FONT,text ? "Arial" : "Segoe UI");
+      if(o.Type==OBJ_LABEL || o.Type==OBJ_RECTANGLE_LABEL) ObjectSetInteger(0,name,OBJPROP_CORNER,CORNER_LEFT_UPPER);
+      if(o.Type==OBJ_RECTANGLE_LABEL) ObjectSetInteger(0,name,OBJPROP_BORDER_TYPE,BORDER_FLAT);
+      o.On=true;
+     }
+   else if(line || text)
+     {
+      ObjectSetInteger(0,name,OBJPROP_TIME,0,o.T0); ObjectSetDouble(0,name,OBJPROP_PRICE,0,o.P0);
+      if(line) { ObjectSetInteger(0,name,OBJPROP_TIME,1,o.T1); ObjectSetDouble(0,name,OBJPROP_PRICE,1,o.P1); }
+     }
+   ObjectSetInteger(0,name,OBJPROP_COLOR,o.C);
+   if(line) { ObjectSetInteger(0,name,OBJPROP_STYLE,o.Style); ObjectSetInteger(0,name,OBJPROP_WIDTH,o.Width); return; }
+   if(!text) { ObjectSetInteger(0,name,OBJPROP_XDISTANCE,o.X); ObjectSetInteger(0,name,OBJPROP_YDISTANCE,o.Y); }
+   if(o.Type==OBJ_RECTANGLE_LABEL)
+     {
+      ObjectSetInteger(0,name,OBJPROP_XSIZE,o.W); ObjectSetInteger(0,name,OBJPROP_YSIZE,o.H);
+      ObjectSetInteger(0,name,OBJPROP_BGCOLOR,o.Back);
+      return;
+     }
+   ObjectSetInteger(0,name,OBJPROP_ANCHOR,o.At);
+   ObjectSetInteger(0,name,OBJPROP_FONTSIZE,o.Size);
+   ObjectSetString(0,name,OBJPROP_TEXT,o.Text);
+  }
 
 void Put(const string tag,const ENUM_OBJECT type,const datetime t0,const double p0,const datetime t1,const double p1,const color c,const ENUM_LINE_STYLE style,const int width,const bool fill)
   {
-   string name=Pfx+tag;
-   if(ObjectFind(0,name)<0)
-     {
-      ObjectCreate(0,name,type,0,t0,p0,t1,p1);
-      ObjectSetInteger(0,name,OBJPROP_BACK,true);
-      ObjectSetInteger(0,name,OBJPROP_SELECTABLE,false);
-      ObjectSetInteger(0,name,OBJPROP_HIDDEN,true);
-      if(type==OBJ_TREND) ObjectSetInteger(0,name,OBJPROP_RAY_RIGHT,false);
-      if(type==OBJ_RECTANGLE) ObjectSetInteger(0,name,OBJPROP_FILL,fill);
-     }
-   else
-     {
-      ObjectSetInteger(0,name,OBJPROP_TIME,0,t0); ObjectSetDouble(0,name,OBJPROP_PRICE,0,p0);
-      ObjectSetInteger(0,name,OBJPROP_TIME,1,t1); ObjectSetDouble(0,name,OBJPROP_PRICE,1,p1);
-     }
-   ObjectSetInteger(0,name,OBJPROP_COLOR,c);
-   ObjectSetInteger(0,name,OBJPROP_STYLE,style);
-   ObjectSetInteger(0,name,OBJPROP_WIDTH,width);
+   CDraw *o=OpenDraw(tag,type);
+   if(o.On && o.T0==t0 && o.P0==p0 && o.T1==t1 && o.P1==p1 && o.C==c && o.Style==style && o.Width==width) return;
+   o.T0=t0; o.P0=p0; o.T1=t1; o.P1=p1; o.C=c; o.Style=style; o.Width=width; o.Fill=fill;
+   if(!hold) Send(o);
   }
 
 void DrawLine(const string tag,const datetime t0,const double p0,const datetime t1,const double p1,const color c,const ENUM_LINE_STYLE style,const int width)
@@ -2310,27 +2440,17 @@ void DropBoxObj(const string tag) { Drop(tag); Drop(tag+"~"); }
 void Label(const string tag,const string text,const datetime t,const double p,const int off,const color c,const bool center)
   {
    if(!ShowText) return;
-   string name=Pfx+tag;
-   if(ObjectFind(0,name)<0)
-     {
-      ObjectCreate(0,name,OBJ_TEXT,0,t,p);
-      ObjectSetInteger(0,name,OBJPROP_SELECTABLE,false);
-      ObjectSetInteger(0,name,OBJPROP_HIDDEN,true);
-      ObjectSetString(0,name,OBJPROP_FONT,"Arial");
-      ObjectSetInteger(0,name,OBJPROP_FONTSIZE,TextSize);
-     }
-   else { ObjectSetInteger(0,name,OBJPROP_TIME,0,t); ObjectSetDouble(0,name,OBJPROP_PRICE,0,p); }
    ENUM_ANCHOR_POINT at=ANCHOR_LEFT;
    if(center) at=off>0 ? ANCHOR_LOWER : off<0 ? ANCHOR_UPPER : ANCHOR_CENTER;
    else at=off>0 ? ANCHOR_LEFT_LOWER : off<0 ? ANCHOR_LEFT_UPPER : ANCHOR_LEFT;
-   ObjectSetInteger(0,name,OBJPROP_ANCHOR,at);
-   ObjectSetInteger(0,name,OBJPROP_COLOR,c);
-   ObjectSetString(0,name,OBJPROP_TEXT,text);
+   CDraw *o=OpenDraw(tag,OBJ_TEXT);
+   if(o.On && o.T0==t && o.P0==p && o.C==c && o.At==at && o.Text==text) return;
+   o.T0=t; o.P0=p; o.C=c; o.At=at; o.Text=text; o.Size=TextSize;
+   if(!hold) Send(o);
   }
 
-color Ink(void) { return((color)ChartGetInteger(0,CHART_COLOR_FOREGROUND)); }
 // name in the middle of a box: the bar halfway between its left and right side, so weekends do not shift it
-void MidLabel(const string tag,const string text,const datetime from,const datetime to,const double p,const int off) { Label(tag,text,Middle(from,to),p,off,Ink(),true); }
+void MidLabel(const string tag,const string text,const datetime from,const datetime to,const double p,const int off) { Label(tag,text,Middle(from,to),p,off,inkColor,true); }
 
 void DrawAll(void)
   {
@@ -2339,6 +2459,7 @@ void DrawAll(void)
    bool old=!ready && !redraw;         // while the history is loading, things that are redrawn all the time can wait
    if(!redraw) { if(ready) DrawGaps(); return; }
    if(old) return;
+   if(ready) ReadColors();
 
    if(ShowRange) { TrackLevel("rh",rHigh,"4h swing high",RangeColor,RangeWidth); TrackLevel("rl",rLow,"4h swing low",RangeColor,RangeWidth); }
    for(int k=0; k<hunts.n; k++)
@@ -2846,36 +2967,20 @@ color PnlColor(const double v) { return(v>=0.5 ? BoxGood : v<=-0.5 ? BoxBad : Bo
 
 void PanelRect(const string tag,const int x,const int y,const int w,const int h,const color c)
   {
-   string name=Pfx+tag;
-   if(ObjectFind(0,name)<0)
-     {
-      ObjectCreate(0,name,OBJ_RECTANGLE_LABEL,0,0,0);
-      ObjectSetInteger(0,name,OBJPROP_CORNER,CORNER_LEFT_UPPER);
-      ObjectSetInteger(0,name,OBJPROP_BORDER_TYPE,BORDER_FLAT);
-      ObjectSetInteger(0,name,OBJPROP_SELECTABLE,false);
-      ObjectSetInteger(0,name,OBJPROP_HIDDEN,true);
-     }
-   ObjectSetInteger(0,name,OBJPROP_XDISTANCE,x); ObjectSetInteger(0,name,OBJPROP_YDISTANCE,y);
-   ObjectSetInteger(0,name,OBJPROP_XSIZE,w); ObjectSetInteger(0,name,OBJPROP_YSIZE,h);
-   ObjectSetInteger(0,name,OBJPROP_BGCOLOR,c); ObjectSetInteger(0,name,OBJPROP_COLOR,tag=="panel" ? BoxTile : c);
+   CDraw *o=OpenDraw(tag,OBJ_RECTANGLE_LABEL);
+   if(o.On && o.X==x && o.Y==y && o.W==w && o.H==h && o.Back==c) return;
+   o.X=x; o.Y=y; o.W=w; o.H=h; o.Back=c; o.C=tag=="panel" ? BoxTile : c;
+   Send(o);
   }
 
 void PanelText(const string tag,const string text,const int x,const int y,const color c,const int size,const bool right)
   {
-   string name=Pfx+tag;
-   if(ObjectFind(0,name)<0)
-     {
-      ObjectCreate(0,name,OBJ_LABEL,0,0,0);
-      ObjectSetInteger(0,name,OBJPROP_CORNER,CORNER_LEFT_UPPER);
-      ObjectSetInteger(0,name,OBJPROP_SELECTABLE,false);
-      ObjectSetInteger(0,name,OBJPROP_HIDDEN,true);
-      ObjectSetString(0,name,OBJPROP_FONT,"Segoe UI");
-     }
-   ObjectSetInteger(0,name,OBJPROP_ANCHOR,right ? ANCHOR_RIGHT_UPPER : ANCHOR_LEFT_UPPER);
-   ObjectSetInteger(0,name,OBJPROP_XDISTANCE,x); ObjectSetInteger(0,name,OBJPROP_YDISTANCE,y);
-   ObjectSetInteger(0,name,OBJPROP_FONTSIZE,size);
-   ObjectSetInteger(0,name,OBJPROP_COLOR,c);
-   ObjectSetString(0,name,OBJPROP_TEXT,text=="" ? " " : text);
+   CDraw *o=OpenDraw(tag,OBJ_LABEL);
+   string show=text=="" ? " " : text;               // MetaTrader writes "Label" for an empty text
+   ENUM_ANCHOR_POINT at=right ? ANCHOR_RIGHT_UPPER : ANCHOR_LEFT_UPPER;
+   if(o.On && o.X==x && o.Y==y && o.C==c && o.Size==size && o.At==at && o.Text==show) return;
+   o.X=x; o.Y=y; o.C=c; o.Size=size; o.At=at; o.Text=show;
+   Send(o);
   }
 
 int Px(const double v) { return((int)MathRound(v*scale*PanelTextSize/9.0)); }
@@ -2938,7 +3043,7 @@ void DrawPanel(void)
 
    scale=(double)TerminalInfoInteger(TERMINAL_SCREEN_DPI)/96.0;
    if(scale<=0) scale=1;
-   if(ObjectFind(0,Pfx+"panel")<0) PanelRect("panel",PanelX,PanelY,Px(280),Px(100),BoxBack);       // first, so it lies behind the text
+   if(FindDraw(Pfx+"panel")==NULL) PanelRect("panel",PanelX,PanelY,Px(280),Px(100),BoxBack);       // first, so it lies behind the text
    rowNo=0; rowY=PanelY+Px(8);
    Row("GOLD ICT BOT",BoxSmall,HoldOvernight ? "OVERNIGHT MODE" : "DAY MODE",BoxSmall,small);
    Wrapped(state=="" ? "Starting" : state,dot,PanelTextSize,40);
@@ -2972,7 +3077,7 @@ void DrawPanel(void)
    else { Drop("bar1"); Drop("bar2"); }
    for(int k=rowNo; k<rowsBefore; k++) { Drop("pl"+IntegerToString(k)); Drop("pr"+IntegerToString(k)); }
    rowsBefore=rowNo;
-   ObjectSetInteger(0,Pfx+"panel",OBJPROP_XSIZE,Px(280)); ObjectSetInteger(0,Pfx+"panel",OBJPROP_YSIZE,rowY-PanelY+Px(6));
+   PanelRect("panel",PanelX,PanelY,Px(280),rowY-PanelY+Px(6),BoxBack);
    ChartRedraw();
   }
 //+------------------------------------------------------------------+

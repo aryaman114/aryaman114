@@ -5,14 +5,15 @@ on a $50K account with a $4,000 maximum loss and a 3% daily loss.
 
 | File | What it is |
 |---|---|
-| `MgcIctBias.mq5` | the trading bot |
-| `MgcIctBias_ExportNews.mq5` | script that saves the news history for backtests |
+| `MgcIctBias.ex5` | the trading bot, ready to use |
+| `MgcIctBias_ExportNews.ex5` | script that saves the news history for backtests, ready to use |
+| `*.mq5` | the source code of both |
 | `Compare-with-NinjaTrader.set` | settings of the NinjaTrader version, for a backtest against the NinjaTrader report |
 
 ## Install
 
-1. In MT5: **File > Open Data Folder**. Copy `MgcIctBias.mq5` to `MQL5\Experts` and `MgcIctBias_ExportNews.mq5` to `MQL5\Scripts`.
-2. Open both files in MetaEditor and press **F7**.
+1. In MT5: **File > Open Data Folder**. Copy `MgcIctBias.ex5` to `MQL5\Experts` and `MgcIctBias_ExportNews.ex5` to `MQL5\Scripts`.
+2. In the Navigator window: right click, **Refresh**. (Or copy the `.mq5` files, open them in MetaEditor and press **F7**.)
 3. **Tools > Options > Expert Advisors**: tick *Allow WebRequest for listed URL* and add `https://nfs.faireconomy.media`.
    Without the news calendar the bot takes no trades.
 4. **Tools > Options > Charts**: set *Max bars in chart* to 50,000 or more.
@@ -60,6 +61,10 @@ The maximum loss is not enforced in the tester, so the run does not end early. S
 The original C# code and this code were run on the same price files, with twelve combinations of settings and about 1,700
 trades. All trades were identical except one: a weekly trade that NinjaTrader opens and closes at $0 across a price gap.
 This was done with test programs that stand in for NinjaTrader and MetaTrader.
+
+In the real MetaTrader 5 (build 4865) both files compile without errors or warnings. On a real chart with 34,560 candles
+the bot drew the same 526 lines, boxes and names as the test program. Orders were not tested in the real MetaTrader,
+because its Strategy Tester only starts with a broker account.
 
 On your broker the trades will be similar, not identical:
 
