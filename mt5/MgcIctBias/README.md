@@ -1,0 +1,91 @@
+# MgcIctBias for MetaTrader 5
+
+The NinjaTrader 8 strategy `MgcIctBias.cs` as an MT5 Expert Advisor, for spot gold (XAUUSD), set up for overnight trading
+on a $50K account with a $4,000 maximum loss and a 3% daily loss.
+
+| File | What it is |
+|---|---|
+| `MgcIctBias.mq5` | the trading bot |
+| `MgcIctBias_ExportNews.mq5` | script that saves the news history for backtests |
+| `Compare-with-NinjaTrader.set` | settings of the NinjaTrader version, for a backtest against the NinjaTrader report |
+
+## Install
+
+1. In MT5: **File > Open Data Folder**. Copy `MgcIctBias.mq5` to `MQL5\Experts` and `MgcIctBias_ExportNews.mq5` to `MQL5\Scripts`.
+2. Open both files in MetaEditor and press **F7**.
+3. **Tools > Options > Expert Advisors**: tick *Allow WebRequest for listed URL* and add `https://nfs.faireconomy.media`.
+   Without the news calendar the bot takes no trades.
+4. **Tools > Options > Charts**: set *Max bars in chart* to 50,000 or more.
+5. Put the bot on a XAUUSD chart (any period) and switch **Algo Trading** on. The status box shows what it is doing.
+
+The PC must stay on, with the right time and time zone. A VPS works too.
+
+## Settings to check first
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Loss per trade ($) | 250 | You choose the loss, the lot is calculated from the stop distance, spread included |
+| Lot size | Automatic | The other choice is the NinjaTrader size: whole contracts, 1 MGC = 0.10 lot |
+| Largest lot | 1.0 | Upper limit for the calculated lot |
+| Firm: maximum loss | 4000, trailing | *Trailing* follows your best day end; *Fixed* is always $46,000. Ask your firm which one applies |
+| Firm: daily loss | 3%, strictest rule | Open trade included, from the higher of balance and equity at the start of the day |
+| Stop this many $ before a firm limit | 100 | The bot stops at -$1,400 on the day and at $3,900 of the maximum loss |
+| Stop trading at total profit | 0 (off) | Set your evaluation target here, for example 3050 |
+| Hold trades overnight | on | Off = every trade is closed at 16:45 New York |
+
+The trading day runs from 18:00 to 17:00 New York time. If your firm resets the daily loss at another hour, its number can
+differ from the bot's.
+
+**Raising the loss per trade.** The NinjaTrader report shows a $2,914 drawdown at about $250 per trade. At $400 the same
+losing streak would be about $4,600 or more, which breaks the $4,000 limit.
+
+## New York time
+
+Live, New York time comes from the clock of the PC with the US summer-time rule. The bot compares it with gold's daily
+break (17:00-18:00 New York) in the price history. If the two do not fit, it opens no trades and says so on the chart.
+In the Strategy Tester there is no PC clock; the broker's time zone is read from the daily break alone.
+
+## Backtest
+
+1. Run the script `MgcIctBias_ExportNews` once on any chart. The tester cannot load news itself; without this file the
+   backtest trades through CPI weeks, holidays and news, and does not match the NinjaTrader report.
+2. Strategy Tester: XAUUSD, M5, *Every tick based on real ticks*, deposit 50,000, hedging account.
+3. For the comparison with NinjaTrader load `Compare-with-NinjaTrader.set`.
+
+The maximum loss is not enforced in the tester, so the run does not end early. Switch it on with
+*Strategy Tester: use maximum loss and profit stop too*.
+
+## How close is it to NinjaTrader?
+
+The original C# code and this code were run on the same price files, with twelve combinations of settings and about 1,700
+trades. All trades were identical except one: a weekly trade that NinjaTrader opens and closes at $0 across a price gap.
+This was done with test programs that stand in for NinjaTrader and MetaTrader.
+
+On your broker the trades will be similar, not identical:
+
+- XAUUSD prices are not MGC futures prices. A level can be hit on one and missed on the other.
+- Spread, swap for every night a trade is held, and slippage are different.
+- Forex Factory and the MetaTrader calendar rate some news differently.
+- Automatic lots risk the same $250 on every trade. NinjaTrader takes one whole contract, up to $900 risk, when the stop is
+  wide. Profits and losses in dollars are different for that reason.
+
+Test on Yahoo gold prices, August 2024 to December 2026, $0.30 spread, without swap. The 5-minute candles were made from
+1-hour candles and the CPI dates are approximate, so this compares the two lot modes and does not predict profit:
+
+| Lot size | Profit | Largest closed drawdown |
+|---|---|---|
+| Automatic, $250 per trade, strictest daily rule | $18,404 | $1,460 |
+| Automatic, $250 per trade, daily loss from balance | $22,064 | $1,460 |
+| Same size as NinjaTrader, strictest daily rule | $27,959 | $1,412 |
+| Same size as NinjaTrader, daily loss from balance | $33,894 | $1,412 |
+
+The NinjaTrader report is a simulation too, and five of its 172 trades made more than half of the profit. Start on a demo account.
+
+## Good to know
+
+- Stop and target are stored at the broker. After a restart the bot takes over its open trade.
+- Without the bot running, a waiting order expires after 15 minutes and break-even is not set.
+- A price gap over the weekend can jump over the stop, so a loss can be larger than the amount you chose.
+- The bot manages only its own trades. In overnight mode it opens nothing while another gold trade is open on
+  the account.
+- One account, one chart: do not run the bot twice with the same magic number.
