@@ -8,6 +8,7 @@ on a $50K account with a $4,000 maximum loss and a 3% daily loss.
 | `MgcIctBias.ex5` | the trading bot, ready to use |
 | `MgcIctBias_ExportNews.ex5` | script that saves the news history for backtests, ready to use |
 | `*.mq5` | the source code of both |
+| `Recommended.set` | recommended settings for the $50K account: stop 2.5 x ATR instead of 2 x ATR, everything else as in the bot |
 | `Compare-with-NinjaTrader.set` | settings of the NinjaTrader version, for a backtest against the NinjaTrader report |
 
 ## Install
@@ -52,6 +53,17 @@ whole-dollar steps until mid-2025, so the numbers are rough:
 
 At $400 a losing streak costs twice as much of the profit above $4,000. A payout lowers the balance, so the bot can go back to
 $200 after it.
+
+**`Recommended.set`** (chart: **F7 > Inputs > Load**) uses a stop of 2.5 x ATR. The defaults keep the 2 x ATR of the NinjaTrader
+version. Both were tested on ten price series, two real ones and eight copies with prices moved by about $1, with $200 and then
+$400 per trade and a new account in each of the 60 months:
+
+| Stop | Middle result, 5 years | Worst result | Starts that reached the $4,000 limit |
+|---|---|---|---|
+| 2 x ATR (default) | $21,252 | -$3,968 | 19 of 600 |
+| 2.5 x ATR (`Recommended.set`) | $22,935 | $13,468 | 0 of 600 |
+
+On the two unchanged price series 2 x ATR made more. These sums are calculated from the $200 trades, without swap.
 
 ## New York time
 
