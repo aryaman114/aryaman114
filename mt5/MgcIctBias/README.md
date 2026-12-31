@@ -8,7 +8,7 @@ on a $50K account with a $4,000 maximum loss and a 3% daily loss.
 | `MgcIctBias.ex5` | the trading bot, ready to use |
 | `MgcIctBias_ExportNews.ex5` | script that saves the news history for backtests, ready to use |
 | `*.mq5` | the source code of both |
-| `Recommended.set` | safer settings for the $50K account: stop 2.5 x ATR instead of 2 x ATR, everything else as in the bot |
+| `Recommended.set` | the default trading settings of the bot, to go back to them at any time |
 | `Compare-with-NinjaTrader.set` | settings of the NinjaTrader version, for a backtest against the NinjaTrader report |
 
 ## Install
@@ -29,6 +29,7 @@ The PC must stay on, with the right time and time zone. A VPS works too.
 | Loss per trade ($) | 200 | You choose the loss, the lot is calculated from the stop distance, spread included |
 | Raise the loss after this closed profit | 4000 | Automatic lot only. Counted from the account size, open trades do not count. 0 = off |
 | Loss per trade from that profit on ($) | 400 | Below +$4,000 closed profit the bot goes back to the first amount by itself |
+| Stop (x 1H ATR) | 2.5 | Pullback trades. The NinjaTrader version uses 2.0 |
 | Lot size | Automatic | The other choice is the NinjaTrader size: whole contracts, 1 MGC = 0.10 lot |
 | Largest lot | 1.0 | Upper limit for the calculated lot |
 | Firm: maximum loss | 4000, fixed | The account may never fall to $46,000. *Trailing* would follow your best day end |
@@ -41,27 +42,26 @@ The trading day runs from 18:00 to 17:00 New York time. If your firm resets the 
 differ from the bot's.
 
 **Loss per trade and the $4,000 limit.** A simulated test was started again in each of the 60 months from January 2022 to
-December 2026, always with a new $50,000 account and without swap. It used prices of PAXG, a gold token that moved in
+December 2026, always with a new $50,000 account, a 2 x ATR stop and without swap. It used prices of PAXG, a gold token that moved in
 whole-dollar steps until mid-2025, so the numbers are rough:
 
 | Loss per trade | Profit from January 2022 | Starts that reached the $4,000 limit | Deepest loss from the start |
 |---|---|---|---|
 | $200 always | $18,094 | 0 of 60 | $3,206 |
-| **$200, and $400 from +$4,000 (default)** | $33,316 | 0 of 60 | $3,206 |
+| **$200, and $400 from +$4,000** | $33,316 | 0 of 60 | $3,206 |
 | $250 always | $23,839 | 1 of 60 | $3,898 |
 | $300 always | $28,309 | 12 of 60 | $3,900 |
 
 At $400 a losing streak costs twice as much of the profit above $4,000. A payout lowers the balance, so the bot can go back to
 $200 after it.
 
-**`Recommended.set`** (chart: **F7 > Inputs > Load**) is the safer choice: a stop of 2.5 x ATR. The defaults keep the 2 x ATR of
-the NinjaTrader version. Both were tested from January 2022 to December 2026 with $200 and then $400 per trade, on 40 copies of
+**Stop distance.** The default stop is 2.5 x ATR, the NinjaTrader version uses 2 x ATR. Both were tested from January 2022 to December 2026 with $200 and then $400 per trade, on 40 copies of
 the past prices with small changes and with a new account in each of the 60 months:
 
 | Stop | Middle result, prices moved by $0.40 | Middle result, prices moved by $1 | Worst result | Starts that reached the $4,000 limit |
 |---|---|---|---|---|
-| 2 x ATR (default) | $29,140 | $20,126 | -$4,041 | 87 of 2,400 |
-| 2.5 x ATR (`Recommended.set`) | $22,358 | $16,978 | $5,998 | 5 of 2,400 |
+| 2 x ATR (NinjaTrader) | $29,140 | $20,126 | -$4,041 | 87 of 2,400 |
+| 2.5 x ATR (default) | $22,358 | $16,978 | $5,998 | 5 of 2,400 |
 
 The wider stop costs profit and protects the account. A 2 x ATR stop with $150 and then $300 per trade gives nearly the same.
 These sums are calculated from the $200 trades, without swap.
@@ -105,7 +105,7 @@ Test on Yahoo gold prices, August 2024 to December 2026, $0.30 spread, without s
 
 | Lot size | Profit | Largest closed drawdown |
 |---|---|---|
-| Automatic, $200 on every trade | $17,402 | $1,135 |
+| Automatic, $200 on every trade, 2 x ATR stop | $17,402 | $1,135 |
 | Same size as NinjaTrader | $33,894 | $1,412 |
 
 The NinjaTrader report is a simulation too, and five of its 172 trades made more than half of the profit. Start on a demo account.

@@ -129,7 +129,7 @@ input double BreakerStopAtr=0.5;         // Stop: room behind the breaker (x 1H 
 
 input group "7. Pullback"
 input int    PullbackEma=20;             // 1H EMA length
-input double PullbackStopAtr=2.0;        // Stop (x 1H ATR)
+input double PullbackStopAtr=2.5;        // Stop (x 1H ATR)
 input double PullbackTargetR=3.0;        // Target in day mode (x risk)
 input int    PullbackWait=4;             // Wait after a 4H break (4H candles)
 
