@@ -26,6 +26,8 @@ The PC must stay on, with the right time and time zone. A VPS works too.
 | Setting | Default | Meaning |
 |---|---|---|
 | Loss per trade ($) | 200 | You choose the loss, the lot is calculated from the stop distance, spread included |
+| Raise the loss after this closed profit | 4000 | Automatic lot only. Counted from the account size, open trades do not count. 0 = off |
+| Loss per trade from that profit on ($) | 400 | Below +$4,000 closed profit the bot goes back to the first amount by itself |
 | Lot size | Automatic | The other choice is the NinjaTrader size: whole contracts, 1 MGC = 0.10 lot |
 | Largest lot | 1.0 | Upper limit for the calculated lot |
 | Firm: maximum loss | 4000, fixed | The account may never fall to $46,000. *Trailing* would follow your best day end |
@@ -37,16 +39,19 @@ The PC must stay on, with the right time and time zone. A VPS works too.
 The trading day runs from 18:00 to 17:00 New York time. If your firm resets the daily loss at another hour, its number can
 differ from the bot's.
 
-**Raising the loss per trade.** A simulated test was started again in each of the 60 months from January 2022 to December
-2026, always with a new $50,000 account and without swap. It used prices of PAXG, a gold token, not a broker's XAUUSD:
+**Loss per trade and the $4,000 limit.** A simulated test was started again in each of the 60 months from January 2022 to
+December 2026, always with a new $50,000 account and without swap. It used prices of PAXG, a gold token that moved in
+whole-dollar steps until mid-2025, so the numbers are rough:
 
-| Loss per trade | Starts that reached the $4,000 limit | Deepest loss from the start |
-|---|---|---|
-| $200 | 0 of 60 | $3,206 |
-| $250 | 1 of 60 | $3,898 |
-| $300 | 12 of 60 | $3,900 |
+| Loss per trade | Profit from January 2022 | Starts that reached the $4,000 limit | Deepest loss from the start |
+|---|---|---|---|
+| $200 always | $18,094 | 0 of 60 | $3,206 |
+| **$200, and $400 from +$4,000 (default)** | $33,316 | 0 of 60 | $3,206 |
+| $250 always | $23,839 | 1 of 60 | $3,898 |
+| $300 always | $28,309 | 12 of 60 | $3,900 |
 
-The limit is fixed, so profit gives you room: raise the amount only after the balance has grown by a few thousand dollars.
+At $400 a losing streak costs twice as much of the profit above $4,000. A payout lowers the balance, so the bot can go back to
+$200 after it.
 
 ## New York time
 
@@ -79,7 +84,7 @@ On your broker the trades will be similar, not identical:
 - XAUUSD prices are not MGC futures prices. A level can be hit on one and missed on the other.
 - Spread, swap for every night a trade is held, and slippage are different.
 - Forex Factory and the MetaTrader calendar rate some news differently.
-- Automatic lots risk the same $200 on every trade. NinjaTrader takes one whole contract, up to $900 risk, when the stop is
+- Automatic lots risk the same amount on every trade, whatever the stop distance. NinjaTrader takes one whole contract, up to $900 risk, when the stop is
   wide. Profits and losses in dollars are different for that reason.
 
 Test on Yahoo gold prices, August 2024 to December 2026, $0.30 spread, without swap. The 5-minute candles were made from
@@ -87,7 +92,7 @@ Test on Yahoo gold prices, August 2024 to December 2026, $0.30 spread, without s
 
 | Lot size | Profit | Largest closed drawdown |
 |---|---|---|
-| Automatic, $200 per trade | $17,402 | $1,135 |
+| Automatic, $200 on every trade | $17,402 | $1,135 |
 | Same size as NinjaTrader | $33,894 | $1,412 |
 
 The NinjaTrader report is a simulation too, and five of its 172 trades made more than half of the profit. Start on a demo account.
@@ -99,4 +104,6 @@ The NinjaTrader report is a simulation too, and five of its 172 trades made more
 - A price gap over the weekend can jump over the stop, so a loss can be larger than the amount you chose.
 - The bot manages only its own trades. In overnight mode it opens nothing while another gold trade is open on
   the account.
+- When the bot starts, the balance must lie between 80% and 160% of the account size setting. Otherwise it does not trade
+  and says so on the chart.
 - One account, one chart: do not run the bot twice with the same magic number.
