@@ -25,7 +25,7 @@ The PC must stay on, with the right time and time zone. A VPS works too.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| Loss per trade ($) | 250 | You choose the loss, the lot is calculated from the stop distance, spread included |
+| Loss per trade ($) | 200 | You choose the loss, the lot is calculated from the stop distance, spread included |
 | Lot size | Automatic | The other choice is the NinjaTrader size: whole contracts, 1 MGC = 0.10 lot |
 | Largest lot | 1.0 | Upper limit for the calculated lot |
 | Firm: maximum loss | 4000, fixed | The account may never fall to $46,000. *Trailing* would follow your best day end |
@@ -37,9 +37,16 @@ The PC must stay on, with the right time and time zone. A VPS works too.
 The trading day runs from 18:00 to 17:00 New York time. If your firm resets the daily loss at another hour, its number can
 differ from the bot's.
 
-**Raising the loss per trade.** The largest drawdown in the NinjaTrader report is $2,914 at about $250 per trade. At $400 the
-same losing streak would be about $4,600 or more, which breaks the $4,000 limit. The limit is fixed, so profit gives you room:
-raise the amount only after the balance has grown by a few thousand dollars.
+**Raising the loss per trade.** A simulated test was started again in each of the 60 months from January 2022 to December
+2026, always with a new $50,000 account and without swap. It used prices of PAXG, a gold token, not a broker's XAUUSD:
+
+| Loss per trade | Starts that reached the $4,000 limit | Deepest loss from the start |
+|---|---|---|
+| $200 | 0 of 60 | $3,206 |
+| $250 | 1 of 60 | $3,898 |
+| $300 | 12 of 60 | $3,900 |
+
+The limit is fixed, so profit gives you room: raise the amount only after the balance has grown by a few thousand dollars.
 
 ## New York time
 
@@ -72,7 +79,7 @@ On your broker the trades will be similar, not identical:
 - XAUUSD prices are not MGC futures prices. A level can be hit on one and missed on the other.
 - Spread, swap for every night a trade is held, and slippage are different.
 - Forex Factory and the MetaTrader calendar rate some news differently.
-- Automatic lots risk the same $250 on every trade. NinjaTrader takes one whole contract, up to $900 risk, when the stop is
+- Automatic lots risk the same $200 on every trade. NinjaTrader takes one whole contract, up to $900 risk, when the stop is
   wide. Profits and losses in dollars are different for that reason.
 
 Test on Yahoo gold prices, August 2024 to December 2026, $0.30 spread, without swap. The 5-minute candles were made from
@@ -80,7 +87,7 @@ Test on Yahoo gold prices, August 2024 to December 2026, $0.30 spread, without s
 
 | Lot size | Profit | Largest closed drawdown |
 |---|---|---|
-| Automatic, $250 per trade | $22,064 | $1,460 |
+| Automatic, $200 per trade | $17,402 | $1,135 |
 | Same size as NinjaTrader | $33,894 | $1,412 |
 
 The NinjaTrader report is a simulation too, and five of its 172 trades made more than half of the profit. Start on a demo account.
