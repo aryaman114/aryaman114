@@ -28,17 +28,18 @@ The PC must stay on, with the right time and time zone. A VPS works too.
 | Loss per trade ($) | 250 | You choose the loss, the lot is calculated from the stop distance, spread included |
 | Lot size | Automatic | The other choice is the NinjaTrader size: whole contracts, 1 MGC = 0.10 lot |
 | Largest lot | 1.0 | Upper limit for the calculated lot |
-| Firm: maximum loss | 4000, trailing | *Trailing* follows your best day end; *Fixed* is always $46,000. Ask your firm which one applies |
-| Firm: daily loss | 3%, strictest rule | Open trade included, from the higher of balance and equity at the start of the day |
-| Stop this many $ before a firm limit | 100 | The bot stops at -$1,400 on the day and at $3,900 of the maximum loss |
+| Firm: maximum loss | 4000, fixed | The account may never fall to $46,000. *Trailing* would follow your best day end |
+| Firm: daily loss | 3%, from the balance | From the balance at the start of the day, open trade included. Below $50,000 it is 3% of that lower balance |
+| Stop this many $ before a firm limit | 100 | The bot stops at -$1,400 on the day and at a balance or equity of $46,100 |
 | Stop trading at total profit | 0 (off) | Set your evaluation target here, for example 3050 |
 | Hold trades overnight | on | Off = every trade is closed at 16:45 New York |
 
 The trading day runs from 18:00 to 17:00 New York time. If your firm resets the daily loss at another hour, its number can
 differ from the bot's.
 
-**Raising the loss per trade.** The NinjaTrader report shows a $2,914 drawdown at about $250 per trade. At $400 the same
-losing streak would be about $4,600 or more, which breaks the $4,000 limit.
+**Raising the loss per trade.** The largest drawdown in the NinjaTrader report is $2,914 at about $250 per trade. At $400 the
+same losing streak would be about $4,600 or more, which breaks the $4,000 limit. The limit is fixed, so profit gives you room:
+raise the amount only after the balance has grown by a few thousand dollars.
 
 ## New York time
 
@@ -79,10 +80,8 @@ Test on Yahoo gold prices, August 2024 to December 2026, $0.30 spread, without s
 
 | Lot size | Profit | Largest closed drawdown |
 |---|---|---|
-| Automatic, $250 per trade, strictest daily rule | $18,404 | $1,460 |
-| Automatic, $250 per trade, daily loss from balance | $22,064 | $1,460 |
-| Same size as NinjaTrader, strictest daily rule | $27,959 | $1,412 |
-| Same size as NinjaTrader, daily loss from balance | $33,894 | $1,412 |
+| Automatic, $250 per trade | $22,064 | $1,460 |
+| Same size as NinjaTrader | $33,894 | $1,412 |
 
 The NinjaTrader report is a simulation too, and five of its 172 trades made more than half of the profit. Start on a demo account.
 

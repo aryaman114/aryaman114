@@ -63,9 +63,9 @@ input int    DaysBeforeContract=10;      // Overnight: stop N days before the sy
 input group "1. Account and lot size"
 input double AccountSize=50000;          // Account size ($)
 input double MaxLoss=4000;               // Firm: maximum loss ($, 0 = off)
-input ENUM_LOSS MaxLossType=LOSS_TRAILING; // Firm: how the maximum loss is measured
+input ENUM_LOSS MaxLossType=LOSS_FIXED;  // Firm: how the maximum loss is measured
 input double DailyLossPct=3.0;           // Firm: daily loss (% of the account size, 0 = off)
-input ENUM_DAYLOSS DailyLossType=DAY_HIGHEST; // Firm: how the daily loss is measured
+input ENUM_DAYLOSS DailyLossType=DAY_BALANCE; // Firm: how the daily loss is measured
 input double SafetyMargin=100;           // Stop this many $ before a firm limit
 input ENUM_LOTS LotMode=LOTS_AUTO;       // Lot size
 input double RiskPerTrade=250;           // Loss per trade ($)
@@ -1643,6 +1643,12 @@ void TrackFill(void)
 
 // where the day started: the closed profit, or closed plus open profit when that was higher
 double DayStart(void) { return(DailyLossType==DAY_HIGHEST ? MathMax(sessStartPnl,sessStartEq) : sessStartPnl); }
+// 3% "from the balance" gets smaller when the balance at the start of the day is below the account size
+double DayLimit(void)
+  {
+   if(dayLimit<=0 || DailyLossType!=DAY_BALANCE) return(dayLimit);
+   return(MathMax(1.0,dayLimit+MathMin(0.0,sessStartPnl)*DailyLossPct/100.0));
+  }
 double LossFloor(void) { return(MaxLossType==LOSS_FIXED ? -maxLimit : MathMax(peakEodPnl,0.0)-maxLimit); }
 
 // on every tick while a trade is open
@@ -1653,7 +1659,7 @@ void WatchPosition(void)
      {
       if(!HoldOvernight && ny>=closeEt && (long)ny-(long)lastEt<=3600) closing=true;
       double eq=AccountInfoDouble(ACCOUNT_EQUITY)-base;
-      if(DailyLossType!=DAY_CLOSED && dayLimit>0 && eq-DayStart()<=-dayLimit) { closing=true; Print("MgcIctBias: daily loss limit reached, the trade is closed."); }
+      if(DailyLossType!=DAY_CLOSED && dayLimit>0 && eq-DayStart()<=-DayLimit()) { closing=true; Print("MgcIctBias: daily loss limit reached, the trade is closed."); }
       if(limitsOn && !sizeBad)
         {
          if(maxLimit>0 && eq<=LossFloor()) { closing=true; halted=true; guardMsg="maximum loss limit reached"; Print("MgcIctBias: maximum loss limit reached, the trade is closed and the bot stops."); }
@@ -1931,7 +1937,7 @@ void ManageOrders(const datetime et,const bool act)
    if(pick==NULL) return;
 
    double room=DBL_MAX;                // what may still be lost today / in total
-   if(dayLimit>0) room=MathMin(room,dayLimit+pnl-DayStart());
+   if(dayLimit>0) room=MathMin(room,DayLimit()+pnl-DayStart());
    if(limitsOn && maxLimit>0) room=MathMin(room,pnl-LossFloor());
 
    // the same order is still waiting: leave it alone
@@ -3035,7 +3041,7 @@ void DrawPanel(void)
 
    // Today = the trading day from 18:00 to 17:00 New York: closed trades plus what the open trade made since it began.
    double closed=ClosedPnl()-sessStartPnl,day=ClosedPnl()+openPnl-sessStartEq;
-   double leftDay=dayLimit>0 ? dayLimit+ClosedPnl()+openPnl-DayStart() : 0,leftAll=maxLimit>0 ? ClosedPnl()+openPnl-LossFloor() : 0;
+   double leftDay=dayLimit>0 ? DayLimit()+ClosedPnl()+openPnl-DayStart() : 0,leftAll=maxLimit>0 ? ClosedPnl()+openPnl-LossFloor() : 0;
 
    string key=state+note+TimeToString(ny)+DoubleToString(day,0)+DoubleToString(openPnl,0)+DoubleToString(closed,0)+DoubleToString(curStop,1)+IntegerToString(tradesToday)+IntegerToString(trend)+DoubleToString(leftAll,0)+(ready ? F(ema) : "");
    if(key==panelKey) return;
