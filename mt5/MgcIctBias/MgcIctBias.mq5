@@ -71,6 +71,8 @@ input ENUM_LOTS LotMode=LOTS_AUTO;       // Lot size
 input double RiskPerTrade=200;           // Loss per trade ($)
 input double RaiseAtProfit=4000;         // Automatic lot: raise the loss after this closed profit ($, 0 = off)
 input double RaisedRisk=400;             // Automatic lot: loss per trade from that profit on ($)
+input double RaiseAtProfit2=8000;        // Automatic lot: second raise after this closed profit ($, 0 = off)
+input double RaisedRisk2=600;            // Automatic lot: loss per trade after the second raise ($)
 input double OneContractMaxRisk=900;     // NinjaTrader size: 1 contract up to this risk ($)
 input double MaxLots=1.0;                // Largest lot
 input int    MaxTradesPerDay=3;          // Max trades per day
@@ -701,7 +703,7 @@ int OnInit(void)
    inTester=MQLInfoInteger(MQL_TESTER)!=0;
    limitsOn=!inTester || LimitsInTester;
    drawOn=ShowDrawings && (!inTester || MQLInfoInteger(MQL_VISUAL_MODE)!=0);
-   if(AccountSize<=0 || RiskPerTrade<=0 || (RaiseAtProfit>0 && RaisedRisk<=0) || TickSize<=0 || ContractOz<=0 || MaxLots<=0 || SwingStrength1H<1 || SwingStrength4H<1 || ChopLength<5 || HistoryDays<30)
+   if(AccountSize<=0 || RiskPerTrade<=0 || (RaiseAtProfit>0 && (RaisedRisk<=0 || (RaiseAtProfit2>0 && RaisedRisk2<=0))) || TickSize<=0 || ContractOz<=0 || MaxLots<=0 || SwingStrength1H<1 || SwingStrength4H<1 || ChopLength<5 || HistoryDays<30)
      {
       Alert("MgcIctBias: a setting is not valid. Check account size, loss per trade, largest lot, swing strength, look-back and days of history.");
       return(INIT_PARAMETERS_INCORRECT);
@@ -1861,9 +1863,33 @@ double ContractLots(void) { double s=SymbolInfoDouble(_Symbol,SYMBOL_TRADE_CONTR
 
 bool Hedging(void) { return(AccountInfoInteger(ACCOUNT_MARGIN_MODE)==ACCOUNT_MARGIN_MODE_RETAIL_HEDGING); }
 
-// Loss per trade right now: more once enough profit is closed, back to the first amount when the profit falls below that
-bool   RiskRaised(void) { return(LotMode==LOTS_AUTO && RaiseAtProfit>0 && RaisedRisk>RiskPerTrade && ClosedPnl()>=RaiseAtProfit); }
-double RiskNow(void) { return(RiskRaised() ? RaisedRisk : RiskPerTrade); }
+// Loss per trade at a closed profit: more once enough profit is closed, less again when the profit falls below that.
+// The second raise counts only while the first one is switched on.
+double RiskAt(const double pnl)
+  {
+   double r=RiskPerTrade;
+   if(LotMode!=LOTS_AUTO || RaiseAtProfit<=0) return(r);
+   if(pnl>=RaiseAtProfit) r=MathMax(r,RaisedRisk);
+   if(RaiseAtProfit2>0 && pnl>=RaiseAtProfit2) r=MathMax(r,RaisedRisk2);
+   return(r);
+  }
+double RiskNow(void) { return(RiskAt(ClosedPnl())); }
+
+// Status box: the next raise, or the step back when there is no higher one. "" = the loss per trade never changes
+string RiskStep(void)
+  {
+   double p=ClosedPnl(),now=RiskAt(p),up=0,down=0;
+   double at[2]; at[0]=RaiseAtProfit; at[1]=RaiseAtProfit2;
+   for(int k=0; k<2; k++)
+     {
+      if(at[k]<=0) continue;
+      if(at[k]>p && RiskAt(at[k])>now && (up==0 || at[k]<up)) up=at[k];
+      if(at[k]<=p && RiskAt(at[k]-0.01)<now && at[k]>down) down=at[k];
+     }
+   if(up>0) return(Money(RiskAt(up))+" from "+Plus(up));
+   if(down>0) return(Money(RiskAt(down-0.01))+" below "+Plus(down));
+   return("");
+  }
 
 // Lots for this setup: q1 closes at the first target, q2 at the second. Returns a reason when there is no trade, "" = fine
 string Size(CSetup *u,const double room,const bool weekly,const double adj,double &q1,double &q2)
@@ -2056,7 +2082,7 @@ void RestoreAccount(void)
   {
    halted=false;
    double balance=AccountInfoDouble(ACCOUNT_BALANCE);
-   sizeBad=!inTester && (balance<0.8*AccountSize || balance>1.6*AccountSize);
+   sizeBad=!inTester && (balance<0.8*AccountSize || balance>1.8*AccountSize);
    weekDone=(datetime)(long)Load("week",0);
    if((long)Load("day",0)==(long)sessionEnd) { sessStartPnl=Load("closed",0); sessStartEq=Load("equity",0); }
    else
@@ -3077,8 +3103,8 @@ void DrawPanel(void)
       if(dayLimit>0) Row("Daily loss left",BoxSmall,Money(MathMax(0.0,leftDay)),leftDay<RiskNow() ? BoxWait : BoxText,PanelTextSize);
       if(maxLimit>0) Row("Maximum loss left",BoxSmall,Money(MathMax(0.0,leftAll)),leftAll<RiskNow() ? BoxWait : BoxText,PanelTextSize);
       Row("Loss per trade",BoxSmall,Money(RiskNow())+(LotMode==LOTS_AUTO ? ", auto lot" : ", NinjaTrader size"),BoxText,PanelTextSize);
-      if(LotMode==LOTS_AUTO && RaiseAtProfit>0 && RaisedRisk>RiskPerTrade)
-         Row(RiskRaised() ? Money(RiskPerTrade)+" below "+Plus(RaiseAtProfit) : Money(RaisedRisk)+" from "+Plus(RaiseAtProfit),BoxSmall,"profit now "+Plus(ClosedPnl()),BoxSmall,small);
+      string step=RiskStep();
+      if(step!="") Row(step,BoxSmall,"profit now "+Plus(ClosedPnl()),BoxSmall,small);
       Row("4H trend",BoxSmall,trend>0 ? "UP" : trend<0 ? "DOWN" : "none yet",trend>0 ? BoxGood : trend<0 ? BoxBad : BoxText,PanelTextSize);
       string range="none yet";
       if(rHigh!=NULL && rLow!=NULL) range=F(rLow.P)+" - "+F(rHigh.P);

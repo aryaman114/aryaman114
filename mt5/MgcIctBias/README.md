@@ -29,6 +29,8 @@ The PC must stay on, with the right time and time zone. A VPS works too.
 | Loss per trade ($) | 200 | You choose the loss, the lot is calculated from the stop distance, spread included |
 | Raise the loss after this closed profit | 4000 | Automatic lot only. Counted from the account size, open trades do not count. 0 = off |
 | Loss per trade from that profit on ($) | 400 | Below +$4,000 closed profit the bot goes back to the first amount by itself |
+| Second raise after this closed profit | 8000 | Works the same way, and only while the first raise is on. 0 = off |
+| Loss per trade after the second raise ($) | 600 | Below +$8,000 closed profit the bot goes back to $400 |
 | Stop (x 1H ATR) | 2.5 | Pullback trades. The NinjaTrader version uses 2.0 |
 | Lot size | Automatic | The other choice is the NinjaTrader size: whole contracts, 1 MGC = 0.10 lot |
 | Largest lot | 1.0 | Upper limit for the calculated lot |
@@ -52,8 +54,10 @@ whole-dollar steps until mid-2025, so the numbers are rough:
 | $250 always | $23,839 | 1 of 60 | $3,898 |
 | $300 always | $28,309 | 12 of 60 | $3,900 |
 
-At $400 a losing streak costs twice as much of the profit above $4,000. A payout lowers the balance, so the bot can go back to
-$200 after it.
+**The second raise to $600 from +$8,000** was tested with the default 2.5 x ATR stop on 40 copies of the past prices with small
+changes. The middle result went from $16,978-$22,358 to $20,773-$28,030, and 5 of 2,400 starts reached the $4,000 limit, the same
+as without it. Losses above that profit are bigger too: the worst simulated trade lost $864, because the price jumped over the
+stop. A payout lowers the balance, so the bot can go back to a smaller loss per trade after it.
 
 **Stop distance.** The default stop is 2.5 x ATR, the NinjaTrader version uses 2 x ATR. Both were tested from January 2022 to December 2026 with $200 and then $400 per trade, on 40 copies of
 the past prices with small changes and with a new account in each of the 60 months:
