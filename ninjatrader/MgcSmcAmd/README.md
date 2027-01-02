@@ -91,6 +91,8 @@ A $200 limit per trade is possible, but it skipped many 2026 setups: +189 points
 - An audit of the trade list found no entry outside the sessions, no Monday, holiday or CPI-week violation, never more than 2 trades a day, nothing open after 11:00. The worst trade was -$241.
 - It gives the same trades with the PC set to New York, London, India or Sydney time.
 
+- The live Forex Factory file for 28 Dec 2026 to 1 Jan 2027 was read correctly: it found the FOMC minutes and blocked the New Year holiday.
+
 **Not checked yet**
 - It compiles against a stand-in for the NinjaTrader API. It has **not been compiled inside NinjaTrader**, which only runs on Windows. If F5 shows an error, send the message.
 - Forex Factory only publishes the current week, so the backtest could not include 10:00 news days. Live, the bot takes fewer New York trades than the backtest. Using typical release dates, that would have cost about 126 of the 832 points.
