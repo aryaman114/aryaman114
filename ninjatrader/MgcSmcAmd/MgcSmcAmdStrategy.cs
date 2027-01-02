@@ -1,8 +1,9 @@
 // =====================================================================================
 //  MgcSmcAmdStrategy  -  NinjaTrader 8 strategy for MGC (Micro Gold), 5-minute chart
 //
-//  Set up for a $50,000 account with a $2,000 drawdown limit: 1 contract, at most $250 at risk per trade (steady mode: $160),
-//  and the bot stops itself after a $1,500 drawdown or a $3,000 profit (evaluation target). Up to 3 contracts can be allowed in the settings.
+//  Set up for a $50,000 account with a $2,000 drawdown limit. Steady mode (default): up to 2 contracts, at most $160 at risk
+//  per trade in total. Steady mode off: 1 contract, at most $250 at risk.
+//  The bot stops itself after a $1,500 drawdown or a $3,000 profit (evaluation target).
 //  Top-down first, then confirmation, then entry. All times New York.
 //
 //  1. REGIME (top-down)   Daily : direction of the last 5 daily closes
@@ -22,7 +23,7 @@
 //              Fake-breakout filter: the candle CLOSES through the line, body >= 60% of the candle, candle
 //              at least as large as the average candle. Stop at the middle of the range.
 //  5. RISK   Stop as described for each setup, never closer than 15% of the average daily range.
-//            Size = as many contracts (up to "Max contracts") as fit inside "Max risk per trade", costs included.
+//            Size = as many contracts (up to the limit of the mode) as fit inside the max risk of the mode, costs included.
 //            If even 1 contract would risk more, the trade is skipped.
 //            Target: steady mode (default) = at least 12 points and at least 1.5 x the risk, with at most $160 at risk.
 //            Steady mode off = 5R with at most $250 at risk.
@@ -191,7 +192,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "MGC 5-minute: top-down regime, liquidity sweep + MSS, displacement, 08:30 range. 1 contract by default, max $250 risk.";
+                Description = "MGC 5-minute: top-down regime, liquidity sweep + MSS, displacement, 08:30 range. Steady mode: up to 2 contracts, max $160 risk. Steady mode off: 1 contract, max $250 risk.";
                 Name = "MgcSmcAmdStrategy";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -217,6 +218,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 SteadyMode = true;
                 SteadyTarget = 12;
                 SteadyMaxRisk = 160;
+                SteadyMaxContracts = 2;
                 SteadyMinReward = 1.5;
                 MinStopAdr = 0.15;
                 MaxTradesPerDay = 2;
@@ -512,7 +514,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return false;
             }
             // as many contracts as fit inside the same dollar risk, costs of every contract included
-            int qty = Math.Max(1, Math.Min(MaxContracts, (int)Math.Floor(RiskLimit() / (risk * pv + CostReserveDollars) + 1e-9)));
+            int qty = Math.Max(1, Math.Min(ContractLimit(), (int)Math.Floor(RiskLimit() / (risk * pv + CostReserveDollars) + 1e-9)));
             plan = new Plan
             {
                 Setup = setup, Core = core, Dir = dr, Session = ss, Bar = i, ExpireBar = i + LimitBars, Market = market, Entry = px, Stop = st, Qty = qty,
@@ -532,6 +534,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         // is wide, so the reward is always larger than the risk. Otherwise the target is a multiple of the risk.
         private double TargetDistance(double risk) { return SteadyMode ? Math.Max(SteadyTarget, SteadyMinReward * risk) : TargetR * risk; }
         private double RiskLimit() { return SteadyMode ? Math.Min(MaxRiskDollars, SteadyMaxRisk) : MaxRiskDollars; }
+        private int ContractLimit() { return SteadyMode ? SteadyMaxContracts : MaxContracts; }
 
         private bool RiskAllows()
         {
@@ -790,7 +793,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void DrawStatus(int sm)
         {
             int block = NewsBlockUntil();
-            string s = "MGC SMC / AMD   " + (MaxContracts == 1 ? "1 contract" : "1 to " + MaxContracts + " contracts") + ", max $" + RiskLimit() + " risk, target " + (SteadyMode ? SteadyTarget + " points" : TargetR + "R") + "\n"
+            string s = "MGC SMC / AMD   " + (ContractLimit() == 1 ? "1 contract" : "1 to " + ContractLimit() + " contracts") + ", max $" + RiskLimit() + " risk, target " + (SteadyMode ? SteadyTarget + " points" : TargetR + "R") + "\n"
                 + "Daily " + Arrow(daily) + "   H4 " + Arrow(h4.State) + "   H1 " + Arrow(h1.State) + "   avg day " + (double.IsNaN(adr) ? "?" : adr.ToString("0.0")) + " pts\n"
                 + "Today: " + (dayNote == "" ? "normal day" : dayNote) + "   trades " + tradesToday + "/" + MaxTradesPerDay + "\n"
                 + (UseForexFactory && State == State.Realtime ? "News: " + newsState + (block > 0 ? "   NY entries after " + ((18 * 60 + block) / 60 % 24).ToString("00") + ":" + (block % 60).ToString("00") : "") + "\n" : "")
@@ -813,48 +816,52 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Steady mode: max risk per trade ($, costs included)", Order = 3, GroupName = "1. Risk")]
         public double SteadyMaxRisk { get; set; }
 
+        [NinjaScriptProperty, Range(1, 3)]
+        [Display(Name = "Steady mode: max contracts (only used when they fit inside its max risk)", Order = 4, GroupName = "1. Risk")]
+        public int SteadyMaxContracts { get; set; }
+
         [NinjaScriptProperty, Range(1.1, 5.0)]
-        [Display(Name = "Steady mode: target at least this many times the risk", Order = 4, GroupName = "1. Risk")]
+        [Display(Name = "Steady mode: target at least this many times the risk", Order = 5, GroupName = "1. Risk")]
         public double SteadyMinReward { get; set; }
 
         [NinjaScriptProperty, Range(20.0, 1000.0)]
-        [Display(Name = "Max risk per trade ($, costs included)", Order = 5, GroupName = "1. Risk")]
+        [Display(Name = "Max risk per trade ($, costs included)", Order = 6, GroupName = "1. Risk")]
         public double MaxRiskDollars { get; set; }
 
         [NinjaScriptProperty, Range(1, 3)]
-        [Display(Name = "Max contracts (only used when they fit inside the max risk)", Order = 6, GroupName = "1. Risk")]
+        [Display(Name = "Max contracts, used when steady mode is off", Order = 7, GroupName = "1. Risk")]
         public int MaxContracts { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 50.0)]
-        [Display(Name = "Commission + slippage reserve per contract ($)", Order = 7, GroupName = "1. Risk")]
+        [Display(Name = "Commission + slippage reserve per contract ($)", Order = 8, GroupName = "1. Risk")]
         public double CostReserveDollars { get; set; }
 
         [NinjaScriptProperty, Range(0.5, 10.0)]
-        [Display(Name = "Target (R), used when steady mode is off", Order = 8, GroupName = "1. Risk")]
+        [Display(Name = "Target (R), used when steady mode is off", Order = 9, GroupName = "1. Risk")]
         public double TargetR { get; set; }
 
         [NinjaScriptProperty, Range(0.02, 0.5)]
-        [Display(Name = "Smallest stop (part of average daily range)", Order = 9, GroupName = "1. Risk")]
+        [Display(Name = "Smallest stop (part of average daily range)", Order = 10, GroupName = "1. Risk")]
         public double MinStopAdr { get; set; }
 
         [NinjaScriptProperty, Range(1, 2)]
-        [Display(Name = "Max trades per day", Order = 10, GroupName = "1. Risk")]
+        [Display(Name = "Max trades per day", Order = 11, GroupName = "1. Risk")]
         public int MaxTradesPerDay { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 10000.0)]
-        [Display(Name = "Live: daily loss limit ($, 0 = off)", Order = 11, GroupName = "1. Risk")]
+        [Display(Name = "Live: daily loss limit ($, 0 = off)", Order = 12, GroupName = "1. Risk")]
         public double DailyLossLimit { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 100000.0)]
-        [Display(Name = "Live: stop trading after this drawdown ($, 0 = off)", Order = 12, GroupName = "1. Risk")]
+        [Display(Name = "Live: stop trading after this drawdown ($, 0 = off)", Order = 13, GroupName = "1. Risk")]
         public double DrawdownStop { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 100000.0)]
-        [Display(Name = "Live: stop trading after this profit ($, 0 = off)", Order = 13, GroupName = "1. Risk")]
+        [Display(Name = "Live: stop trading after this profit ($, 0 = off)", Order = 14, GroupName = "1. Risk")]
         public double ProfitStop { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Live: new account, forget the saved result (switch on once)", Order = 14, GroupName = "1. Risk")]
+        [Display(Name = "Live: new account, forget the saved result (switch on once)", Order = 15, GroupName = "1. Risk")]
         public bool ResetAccount { get; set; }
 
         [NinjaScriptProperty]

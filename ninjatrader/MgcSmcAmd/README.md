@@ -1,6 +1,6 @@
 # MgcSmcAmdStrategy (NinjaTrader 8, MGC, 5-minute chart)
 
-Trades Micro Gold in the Asia and New York sessions, both directions, set up for a **$50,000 account with a $2,000 drawdown limit**: **1 contract** and at most **$160 at risk per trade** in steady mode ($250 with steady mode off). The target is always larger than the risk. It reads the higher timeframes first, waits for confirmation on the 5-minute chart, then enters.
+Trades Micro Gold in the Asia and New York sessions, both directions, set up for a **$50,000 account with a $2,000 drawdown limit**: **up to 2 contracts** and at most **$160 at risk per trade** in steady mode (1 contract and $250 with steady mode off). The target is always larger than the risk. It reads the higher timeframes first, waits for confirmation on the 5-minute chart, then enters.
 
 ![Monthly results](monthly-results.png)
 
@@ -9,44 +9,43 @@ Trades Micro Gold in the Asia and New York sessions, both directions, set up for
 | | **Steady mode (default)** | **Steady mode off** |
 |---|---|---|
 | Target | at least 12 points and at least 1.5 times the risk | 5 times the risk |
-| Max risk per trade | $160 | $250 |
-| Five-year profit, 1 contract | $4,757 ($79 a month) | $12,954 ($216 a month) |
+| Max contracts | 2 | 1 |
+| Max risk per trade, all contracts together | $160 | $250 |
+| Five-year profit | $8,582 ($143 a month) | $12,954 ($216 a month) |
 | Losing years | none | 2025 (-$21) |
-| Largest drawdown | $974 | $3,084 |
+| Largest drawdown | $1,274 | $3,084 |
 | Worst trade | -$155 | -$243 |
-| Worst month | -$510 | -$895 |
+| Worst month | -$648 | -$895 |
 | Winners | 40% | 35% |
-| Average win / average loss | $119 / $63 | $217 / $77 |
+| Average win / average loss | $190 / $98 | $217 / $77 |
 | Longest run of losses | 7 | 13 |
 
 | Profit by year | 2022 | 2023 | 2024 | 2025 | 2026 |
 |---|---|---|---|---|---|
-| Steady mode | +$1,199 | +$228 | +$1,182 | +$1,469 | +$678 |
+| Steady mode | +$1,931 | +$536 | +$2,499 | +$2,938 | +$678 |
 | Steady mode off | +$1,871 | +$74 | +$2,448 | -$21 | +$8,583 |
 
-- **Steady mode** keeps losses small. 84% of its targets are 12 to 15 points away; the rest go up to 23 points, because a wider stop needs a larger target. It skips every trade that needs a stop of more than 15 points. In 2026 gold moved so much that only 43 trades were left, and none in February and March.
+- **Steady mode** keeps losses small. 84% of its targets are 12 to 15 points away; the rest go up to 23 points, because a wider stop needs a larger target. It skips every trade that needs a stop of more than 15 points. In 2026 gold moved so much that only 43 trades were left, and none in February and March. All 43 used 1 contract, because the stops were too wide for a second one.
 - **Steady mode off** earns the most, but two thirds of its profit came from 2026, and its 2025 drawdown is larger than a $50,000 account with a $2,000 limit allows. With the profit stop off, the bot's own $1,500 stop ended a replay of all five years on 8 May 2025.
 - No month-by-month steady income in either mode: 36 of 60 months made money.
 
 ## Read this first: expect less than the test
 
-The bot was run again on 2022 and 2026 with its candles starting 1, 2, 3 or 4 minutes later. A solid strategy should earn about the same. Both modes still made money all four times, but less: steady mode kept **75%** of its profit ($1,164 on average instead of $1,544), and with steady mode off it was **65%** ($5,771 instead of $8,811). So part of the results is luck of the exact candle times.
+The bot was run again on 2022 and 2026 with its candles starting 1, 2, 3 or 4 minutes later. A solid strategy should earn about the same. Both modes still made money all four times, but less: steady mode kept **67%** of its profit ($1,591 on average instead of $2,381, and only $79 in the worst case), and with steady mode off it was **65%** ($5,771 instead of $8,811). So part of the results is luck of the exact candle times.
 
 The modes were also chosen after seeing all five years. Trade on Sim101 for a few months before paying for an evaluation.
 
 One MGC point is $10. Costs are $1.60 commission per contract plus 2 ticks slippage on every market and stop order.
 
-**The goal of 50 to 100 points ($500 to $1,000) a month** is not reached on average in either mode. With steady mode off, 14 of 60 months reached $500; in steady mode with 1 contract, 1 month did.
+**The goal of 50 to 100 points ($500 to $1,000) a month** is not reached on average in either mode. With steady mode off, 14 of 60 months reached $500; in steady mode, 12 did.
 
-**Using more contracts.** "Max contracts" can be set to 2 or 3. The bot then takes as many as fit inside the same risk limit, including a $10 cost allowance for each. In steady mode a 7-point stop gives up to 2 and a stop of 4 points or less gives 3, so the risk per trade stays at $160 in total:
+**Number of contracts.** The bot takes as many as fit inside the risk limit, including a $10 cost allowance for each. In steady mode a stop of up to 7 points gives 2 contracts and a wider stop gives 1, so the risk per trade stays at $160 in total. 340 of the 480 trades used 2 contracts.
 
 | Steady mode | Five-year profit | Largest drawdown | Worst month |
 |---|---|---|---|
 | 1 contract | $4,757 | $974 | -$510 |
-| up to 2 | $8,582 | $1,274 | -$648 |
+| **up to 2 (default)** | **$8,582** | **$1,274** | **-$648** |
 | up to 3 | $10,128 | $1,596 | -$763 |
-
-In 2026 this made no difference, because the stops were too wide for a second contract.
 
 ## How it trades
 
@@ -105,13 +104,13 @@ Commit `495cde7` still holds the version with patterns.
 
 ## Which setups made money
 
-The trades of each setup, 1 contract:
+The trades of each setup:
 
 | Steady mode | Trades | 2022 | 2023 | 2024 | 2025 | 2026 | Total |
 |---|---|---|---|---|---|---|---|
-| Sweep + MSS | 167 | +$296 | +$225 | +$1,159 | +$271 | -$939 | +$1,012 |
-| Displacement | 234 | +$449 | -$90 | -$239 | +$1,096 | +$791 | +$2,008 |
-| 08:30 range | 79 | +$455 | +$93 | +$262 | +$102 | +$827 | +$1,738 |
+| Sweep + MSS | 167 | +$323 | +$450 | +$2,100 | +$393 | -$939 | +$2,327 |
+| Displacement | 234 | +$780 | -$100 | -$152 | +$1,968 | +$791 | +$3,286 |
+| 08:30 range | 79 | +$828 | +$186 | +$551 | +$577 | +$827 | +$2,969 |
 
 | Steady mode off | Trades | 2022 | 2023 | 2024 | 2025 | 2026 | Total |
 |---|---|---|---|---|---|---|---|
@@ -144,10 +143,11 @@ Run it in the Strategy Analyzer first, then on Sim101 for a few weeks, then on a
 | Steady mode | on | fixed target in points with a smaller risk |
 | Steady mode: target | 12 points | the smallest target |
 | Steady mode: max risk per trade | $160 | total for all contracts, costs included; skips the trade if 1 contract does not fit |
+| Steady mode: max contracts | 2 | the second contract is used only when both fit inside $160 |
 | Steady mode: target at least this many times the risk | 1.5 | keeps the reward larger than the risk |
 | Max risk per trade | $250 | the same limit when steady mode is off; also an upper limit for steady mode |
 | Target (R) | 5 | used only when steady mode is off |
-| Max contracts | 1 | up to 2 is reasonable in steady mode; keep 1 with steady mode off |
+| Max contracts | 1 | used only when steady mode is off; keep it at 1 for a $2,000 limit |
 | Cost allowance per contract | $10 | room for commission and about 4 ticks of slippage each way |
 | Daily loss limit (live) | $500 | no new trades that day |
 | Stop after this drawdown (live) | $1,500 | stops the bot; leaves room for one more full loss before $2,000 |
@@ -159,11 +159,11 @@ Run it in the Strategy Analyzer first, then on Sim101 for a few weeks, then on a
 | | Passed | $2,000 limit broken | Bot stopped itself | Not finished | Typical time to pass | Passed if only half the profit is real |
 |---|---|---|---|---|---|---|
 | Steady mode, 1 contract | 26% | 0% | 9% | 65% | 18 months | 9% |
-| Steady mode, up to 2 | 62% | 0% | 24% | 14% | 14 months | 32% |
+| **Steady mode, up to 2 (default)** | **62%** | **0%** | **24%** | 14% | 14 months | 32% |
 | Steady mode, up to 3 | 63% | 0% | 31% | 6% | 11 months | 35% |
 | Steady mode off, 1 contract | 75% | 1% | 20% | 4% | 10 months | 41% |
 
-Steady mode with 1 contract is safe but slow. It suits a funded account better than an evaluation with a large profit target.
+Steady mode with 1 contract is safer but slow. It suits a funded account better than an evaluation with a large profit target.
 
 **The bot remembers its result.** Profit and drawdown are saved for each account in `Documents\NinjaTrader 8\MgcSmcAmd_account_<name>.txt`, so restarting NinjaTrader does not reset the $1,500 stop.
 
@@ -180,7 +180,7 @@ Check that your firm allows automated trading and holding a trade from 20:00 to 
 - Every steady-mode exit was calculated again by a separate script: 479 of 480 are identical, and one differs by a single tick because its target fell between two ticks. The planned reward was never less than 1.5 times the risk (1.4 times after costs).
 - 2022 and 2026 were replayed with 1-minute fills: same trades, results within $10.
 - An audit of the trade list found no entry outside the sessions, no Monday, holiday or CPI-week violation, never more than 2 trades a day, nothing open after 11:00. The worst trade was -$155 in steady mode and -$243 with it off. A price gap through the stop can still lose more than the limit.
-- With steady mode off and a 3R target, the trades are identical to the previous version.
+- With steady mode off and a 3R target, the trades are identical to the earlier version. The limit of 2 contracts changes only the size of the steady-mode trades, not the entries or exits.
 - Restarting the bot in the middle of a run gives the same trades, profit and stop as no restart.
 - Orders that fill one contract at a time were simulated: each trade is counted once, no leftover order fills after a trade is closed, and the profit total is right.
 - It gives the same trades with the PC set to New York, London, India or Sydney time.
