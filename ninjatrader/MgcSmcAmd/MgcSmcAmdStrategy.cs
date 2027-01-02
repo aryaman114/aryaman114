@@ -1,7 +1,7 @@
 // =====================================================================================
 //  MgcSmcAmdStrategy  -  NinjaTrader 8 strategy for MGC (Micro Gold), 5-minute chart
 //
-//  Always 1 contract. Top-down first, then confirmation, then entry. All times New York.
+//  1 to 3 contracts, never more than $250 at risk in total. Top-down first, then confirmation, then entry. All times New York.
 //
 //  1. REGIME (top-down)   Daily : direction of the last 5 daily closes
 //                         H4/H1 : market structure. A close through the last swing = BOS; the swing
@@ -22,7 +22,8 @@
 //     SETUP D  08:30 range: breakout of the 08:30-08:45 high / low in the regime direction, same
 //              fake-breakout filter as the patterns, stop at the middle of the range.
 //  5. RISK   Stop behind the sweep / pattern swing, never closer than 15% of the average daily range.
-//            Trades that would risk more than "Max risk per trade" are skipped. Target 3R.
+//            Size = as many contracts (1 to 3) as fit inside "Max risk per trade", costs included.
+//            If even 1 contract would risk more, the trade is skipped. Target 3R.
 //  6. TIME   Asia entries 20:00-00:00, New York entries 08:35-10:00, nothing new after 10:00,
 //            everything closed at 11:00. Max 2 trades a day (1 sweep trade per session).
 //            No Monday, no holidays. CPI week: only the first Asia session, then nothing until Friday
@@ -127,7 +128,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private class Plan
         {
             public string Name, Setup; public int Dir, Session, Bar, ExpireBar; public bool Market, Core;
-            public double Entry, Stop, Target;
+            public double Entry, Stop, Target, Pnl;
+            public int Qty, Filled, Open;
         }
 
         private static readonly string[] PatternNames = { "Double top/bottom", "Head & shoulders", "Wedge", "Flag",
@@ -151,7 +153,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         private const int SwingK = 2, LiquidityK = 3, MssBars = 12, LimitBars = 12, PatternWindow = 48, AtrBars = 50;
         private const double StopBufferAtr = 0.1, SlopeTol = 0.25, DisplacementBody = 0.7;
         private const int Ny830 = 870, Ny845 = 885;
-        private const int Quantity = 1;     // one contract, by design
 
         private TimeZoneInfo nyTz;
         private bool usable;
@@ -195,7 +196,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "MGC 5-minute: top-down regime, liquidity sweep + MSS, chart patterns, displacement, 08:30 range. 1 contract, max $250 risk.";
+                Description = "MGC 5-minute: top-down regime, liquidity sweep + MSS, chart patterns, displacement, 08:30 range. 1 to 3 contracts, max $250 risk in total.";
                 Name = "MgcSmcAmdStrategy";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -215,7 +216,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 IsInstantiatedOnEachOptimizationIteration = true;
 
                 MaxRiskDollars = 250;
-                CostReserveDollars = 6;
+                MaxContracts = 3;
+                CostReserveDollars = 10;
                 TargetR = 3.0;
                 MinStopAdr = 0.15;
                 MaxTradesPerDay = 2;
@@ -392,7 +394,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             // a rejected or cancelled order must never block the next setup
             if (entryOrder != null && (entryOrder.OrderState == OrderState.Rejected || entryOrder.OrderState == OrderState.Cancelled
                 || entryOrder.OrderState == OrderState.Filled)) entryOrder = null;
-            if (entryOrder != null && plan != null && !inTrade)
+            // also cancels the rest of an entry that was only partly filled
+            if (entryOrder != null && plan != null)
             {
                 bool targetFirst = plan.Dir > 0 ? H[i] >= plan.Target : L[i] <= plan.Target;
                 string why = newDay ? "new day" : sm >= (plan.Session == 0 ? Asia1 : Ny1) ? "session over"
@@ -532,24 +535,26 @@ namespace NinjaTrader.NinjaScript.Strategies
             double st = dr > 0 ? Math.Min(swing - StopBufferAtr * atr, px - MinStopAdr * adr) : Math.Max(swing + StopBufferAtr * atr, px + MinStopAdr * adr);
             st = dr > 0 ? Math.Floor(st / TickSize + 1e-5) * TickSize : Math.Ceiling(st / TickSize - 1e-5) * TickSize;
             st = Instrument.MasterInstrument.RoundToTickSize(st);
-            double risk = dr * (px - st), maxRisk = (MaxRiskDollars - CostReserveDollars) / Instrument.MasterInstrument.PointValue;
+            double risk = dr * (px - st), pv = Instrument.MasterInstrument.PointValue, maxRisk = (MaxRiskDollars - CostReserveDollars) / pv;
             if (risk > maxRisk + 1e-6)
             {
                 Log(setup + (dr > 0 ? " buy" : " sell") + " skipped: stop " + risk.ToString("0.0") + " pts is more than " + maxRisk.ToString("0.0"));
                 return false;
             }
+            // as many contracts as fit inside the same dollar risk, costs of every contract included
+            int qty = Math.Max(1, Math.Min(MaxContracts, (int)Math.Floor(MaxRiskDollars / (risk * pv + CostReserveDollars) + 1e-9)));
             plan = new Plan
             {
-                Setup = setup, Core = core, Dir = dr, Session = ss, Bar = i, ExpireBar = i + LimitBars, Market = market, Entry = px, Stop = st,
+                Setup = setup, Core = core, Dir = dr, Session = ss, Bar = i, ExpireBar = i + LimitBars, Market = market, Entry = px, Stop = st, Qty = qty,
                 Target = Instrument.MasterInstrument.RoundToTickSize(px + dr * TargetR * risk), Name = setup + (dr > 0 ? " Long" : " Short")
             };
             inTrade = false;
             SetStopLoss(plan.Name, CalculationMode.Price, plan.Stop, false);
             SetProfitTarget(plan.Name, CalculationMode.Price, plan.Target);
-            Log(setup + (dr > 0 ? " BUY " : " SELL ") + (market ? "market" : "limit " + px) + ", stop " + st + ", target " + plan.Target
-                + ", risk $" + (risk * Instrument.MasterInstrument.PointValue).ToString("0"));
-            if (dr > 0) entryOrder = market ? EnterLong(0, Quantity, plan.Name) : EnterLongLimit(0, true, Quantity, px, plan.Name);
-            else entryOrder = market ? EnterShort(0, Quantity, plan.Name) : EnterShortLimit(0, true, Quantity, px, plan.Name);
+            Log(setup + (dr > 0 ? " BUY " : " SELL ") + qty + (market ? " at market" : " at limit " + px) + ", stop " + st + ", target " + plan.Target
+                + ", risk $" + (qty * (risk * pv + CostReserveDollars)).ToString("0") + " with costs");
+            if (dr > 0) entryOrder = market ? EnterLong(0, qty, plan.Name) : EnterLongLimit(0, true, qty, px, plan.Name);
+            else entryOrder = market ? EnterShort(0, qty, plan.Name) : EnterShortLimit(0, true, qty, px, plan.Name);
             return true;
         }
 
@@ -575,21 +580,36 @@ namespace NinjaTrader.NinjaScript.Strategies
         protected override void OnExecutionUpdate(Execution execution, string executionId, double price, int quantity,
             MarketPosition marketPosition, string orderId, DateTime time)
         {
-            if (execution.Order == null || plan == null || execution.Order.OrderState != OrderState.Filled) return;
+            if (execution.Order == null || plan == null) return;
+            double pv = Instrument.MasterInstrument.PointValue;
             if (execution.Order.Name == plan.Name)
             {
-                fillPrice = price; inTrade = true; entryOrder = null;
-                tradesToday++;
-                if (plan.Core) coreTrades[plan.Session]++;
-                plan.Entry = price;
-                plan.Target = Instrument.MasterInstrument.RoundToTickSize(price + plan.Dir * TargetR * Math.Abs(price - plan.Stop));
+                // an order can fill in parts: count the trade once and use the average price
+                if (plan.Filled == 0)
+                {
+                    tradesToday++;
+                    if (plan.Core) coreTrades[plan.Session]++;
+                    fillPrice = 0;
+                }
+                fillPrice = (fillPrice * plan.Filled + price * quantity) / (plan.Filled + quantity);
+                plan.Filled += quantity; plan.Open += quantity; plan.Pnl -= execution.Commission;
+                inTrade = true;
+                if (execution.Order.OrderState == OrderState.Filled) entryOrder = null;
+                plan.Entry = fillPrice;
+                plan.Target = Instrument.MasterInstrument.RoundToTickSize(fillPrice + plan.Dir * TargetR * Math.Abs(fillPrice - plan.Stop));
                 SetProfitTarget(plan.Name, CalculationMode.Price, plan.Target);
-                Log(plan.Name + " filled " + price + ", target " + plan.Target);
+                Log(plan.Name + " filled " + plan.Filled + "/" + plan.Qty + " at " + price + ", target " + plan.Target);
             }
-            else if (inTrade)
+            else if (plan.Open > 0)
             {
+                plan.Pnl += plan.Dir * (price - fillPrice) * pv * quantity - execution.Commission;
+                plan.Open -= quantity;
+                if (plan.Open > 0) return;
                 inTrade = false;
-                double pnl = plan.Dir * (price - fillPrice) * Instrument.MasterInstrument.PointValue * quantity - 2 * execution.Commission;
+                // closed while part of the entry was still waiting: that part must not fill any more
+                if (entryOrder != null) CancelOrder(entryOrder);
+                double pnl = plan.Pnl;
+                plan.Pnl = 0;
                 dayPnl += pnl;
                 if (State == State.Realtime) { livePnl += pnl; livePeak = Math.Max(livePeak, livePnl); }
                 Log(plan.Name + " closed " + price + " (" + execution.Order.Name + "), $" + pnl.ToString("0"));
@@ -833,7 +853,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             Draw.Line(this, k + "en", false, ago, plan.Entry, 0, plan.Entry, Brushes.Gold, DashStyleHelper.Solid, 1);
             Draw.Line(this, k + "sl", false, ago, plan.Stop, 0, plan.Stop, Brushes.Red, DashStyleHelper.Solid, 1);
             Draw.Line(this, k + "tp", false, ago, plan.Target, 0, plan.Target, Brushes.LimeGreen, DashStyleHelper.Solid, 1);
-            Draw.Text(this, k + "tx", false, plan.Name, ago, plan.Stop, plan.Dir > 0 ? -12 : 12, textBrush ?? Brushes.White, labelFont,
+            Draw.Text(this, k + "tx", false, plan.Name + " x" + plan.Qty, ago, plan.Stop, plan.Dir > 0 ? -12 : 12, textBrush ?? Brushes.White, labelFont,
                 System.Windows.TextAlignment.Left, Brushes.Transparent, Brushes.Transparent, 0);
         }
 
@@ -842,7 +862,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void DrawStatus(int sm)
         {
             int block = NewsBlockUntil();
-            string s = "MGC SMC / AMD   1 contract, max $" + MaxRiskDollars + " risk\n"
+            string s = "MGC SMC / AMD   1 to " + MaxContracts + " contracts, max $" + MaxRiskDollars + " risk\n"
                 + "Daily " + Arrow(daily) + "   H4 " + Arrow(h4.State) + "   H1 " + Arrow(h1.State) + "   avg day " + (double.IsNaN(adr) ? "?" : adr.ToString("0.0")) + " pts\n"
                 + "Today: " + (dayNote == "" ? "normal day" : dayNote) + "   trades " + tradesToday + "/" + MaxTradesPerDay + "\n"
                 + (UseForexFactory && State == State.Realtime ? "News: " + newsState + (block > 0 ? "   NY entries after " + ((18 * 60 + block) / 60 % 24).ToString("00") + ":" + (block % 60).ToString("00") : "") + "\n" : "")
@@ -856,32 +876,36 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Max risk per trade ($, costs included)", Order = 1, GroupName = "1. Risk")]
         public double MaxRiskDollars { get; set; }
 
+        [NinjaScriptProperty, Range(1, 3)]
+        [Display(Name = "Max contracts (only used when they fit inside the max risk)", Order = 2, GroupName = "1. Risk")]
+        public int MaxContracts { get; set; }
+
         [NinjaScriptProperty, Range(0.0, 50.0)]
-        [Display(Name = "Commission + slippage reserve ($)", Order = 2, GroupName = "1. Risk")]
+        [Display(Name = "Commission + slippage reserve per contract ($)", Order = 3, GroupName = "1. Risk")]
         public double CostReserveDollars { get; set; }
 
         [NinjaScriptProperty, Range(0.5, 10.0)]
-        [Display(Name = "Target (R)", Order = 3, GroupName = "1. Risk")]
+        [Display(Name = "Target (R)", Order = 4, GroupName = "1. Risk")]
         public double TargetR { get; set; }
 
         [NinjaScriptProperty, Range(0.02, 0.5)]
-        [Display(Name = "Smallest stop (part of average daily range)", Order = 4, GroupName = "1. Risk")]
+        [Display(Name = "Smallest stop (part of average daily range)", Order = 5, GroupName = "1. Risk")]
         public double MinStopAdr { get; set; }
 
         [NinjaScriptProperty, Range(1, 2)]
-        [Display(Name = "Max trades per day", Order = 5, GroupName = "1. Risk")]
+        [Display(Name = "Max trades per day", Order = 6, GroupName = "1. Risk")]
         public int MaxTradesPerDay { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 10000.0)]
-        [Display(Name = "Live: daily loss limit ($, 0 = off)", Order = 6, GroupName = "1. Risk")]
+        [Display(Name = "Live: daily loss limit ($, 0 = off)", Order = 7, GroupName = "1. Risk")]
         public double DailyLossLimit { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 100000.0)]
-        [Display(Name = "Live: stop trading after this drawdown ($, 0 = off)", Order = 7, GroupName = "1. Risk")]
+        [Display(Name = "Live: stop trading after this drawdown ($, 0 = off)", Order = 8, GroupName = "1. Risk")]
         public double DrawdownStop { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 100000.0)]
-        [Display(Name = "Live: stop trading after this profit ($, 0 = off)", Order = 8, GroupName = "1. Risk")]
+        [Display(Name = "Live: stop trading after this profit ($, 0 = off)", Order = 9, GroupName = "1. Risk")]
         public double ProfitStop { get; set; }
 
         [NinjaScriptProperty]
