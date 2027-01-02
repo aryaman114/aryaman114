@@ -1,8 +1,8 @@
 // =====================================================================================
 //  MgcSmcAmdStrategy  -  NinjaTrader 8 strategy for MGC (Micro Gold), 5-minute chart
 //
-//  Set up for a $50,000 account with a $2,000 drawdown limit. Steady mode (default): up to 2 contracts, at most $160 at risk
-//  per trade in total. Steady mode off: 1 contract, at most $250 at risk.
+//  Set up for a $50,000 account with a $2,000 drawdown limit. Long mode (default): 1 contract, at most $250 at risk.
+//  With long mode off, steady mode is used: up to 2 contracts, at most $160 at risk per trade in total.
 //  The bot stops itself after a $1,500 drawdown or a $3,000 profit (evaluation target).
 //  Top-down first, then confirmation, then entry. All times New York.
 //
@@ -27,11 +27,11 @@
 //  5. RISK   Stop as described for each setup, never closer than 15% of the average daily range.
 //            Size = as many contracts (up to the limit of the mode) as fit inside the max risk of the mode, costs included.
 //            If even 1 contract would risk more, the trade is skipped.
-//            Target: steady mode (default) = at least 12 points and at least 1.5 x the risk, with at most $160 at risk.
-//            Steady mode off = 5R with at most $250 at risk.
-//            Long mode (off by default) = 6R with at most $250 at risk, winners may run until 16:00 instead of 11:00.
+//            Target: long mode (default) = 6R with at most $250 at risk, winners may run until 16:00.
+//            Long mode off, steady mode on = at least 12 points and at least 1.5 x the risk, with at most $160 at risk.
+//            Both off = 5R with at most $250 at risk.
 //  6. TIME   Asia entries 20:00-00:00, New York entries 08:35-10:00, nothing new after 10:00,
-//            everything closed at 11:00 (long mode: 16:00). Max 2 trades a day (1 sweep trade per session).
+//            everything closed at 16:00 (long mode off: 11:00). Max 2 trades a day (1 sweep trade per session).
 //            No Monday, no holidays. CPI week: only the first Asia session, then nothing until Friday
 //            New York.
 //            Live: Forex Factory weekly calendar (red USD news, CPI, bank holidays).
@@ -196,7 +196,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "MGC 5-minute: top-down regime, liquidity sweep + MSS, displacement, 08:30 range. Steady mode: up to 2 contracts, max $160 risk. Steady mode off: 1 contract, max $250 risk.";
+                Description = "MGC 5-minute: top-down regime, liquidity sweep + MSS, displacement, 08:30 range. Long mode: 1 contract, max $250 risk, winners run until 16:00. Steady mode: up to 2 contracts, max $160 risk, closed at 11:00.";
                 Name = "MgcSmcAmdStrategy";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -219,7 +219,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MaxContracts = 1;
                 CostReserveDollars = 10;
                 TargetR = 5.0;
-                LongMode = false;
+                LongMode = true;
                 LongTargetR = 6.0;
                 LongCloseTime = 1600;
                 SteadyMode = true;
@@ -867,7 +867,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int LongCloseTime { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Steady mode (fixed target in points, smaller risk)", Order = 1, GroupName = "1. Risk")]
+        [Display(Name = "Steady mode (fixed target in points, smaller risk; used only when long mode is off)", Order = 1, GroupName = "1. Risk")]
         public bool SteadyMode { get; set; }
 
         [NinjaScriptProperty, Range(5.0, 100.0)]
@@ -939,7 +939,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int NyEntryStart { get; set; }
 
         [NinjaScriptProperty, Range(0, 1100)]
-        [Display(Name = "Close everything at (HHmm)", Order = 4, GroupName = "2. Sessions (New York time)")]
+        [Display(Name = "Close everything at (HHmm), used only when long mode is off", Order = 4, GroupName = "2. Sessions (New York time)")]
         public int FlattenTime { get; set; }
 
         [NinjaScriptProperty]

@@ -1,31 +1,31 @@
 # MgcSmcAmdStrategy (NinjaTrader 8, MGC, 5-minute chart)
 
-Trades Micro Gold in the Asia and New York sessions, both directions, set up for a **$50,000 account with a $2,000 drawdown limit**: **up to 2 contracts** and at most **$160 at risk per trade** in steady mode (1 contract and $250 with steady mode off). The target is always larger than the risk. It reads the higher timeframes first, waits for confirmation on the 5-minute chart, then enters.
+Trades Micro Gold in the Asia and New York sessions, both directions, set up for a **$50,000 account with a $2,000 drawdown limit**: **1 contract** and at most **$250 at risk per trade** in long mode, the default (up to 2 contracts and $160 in steady mode). The target is always larger than the risk. It reads the higher timeframes first, waits for confirmation on the 5-minute chart, then enters.
 
 ![Monthly results](monthly-results.png)
 
 ## Three modes
 
-| | **Steady mode (default)** | Steady mode off | **Long mode (off by default)** |
+| | **Long mode (default)** | Steady mode | Steady mode off |
 |---|---|---|---|
-| Target | at least 12 points and at least 1.5 times the risk | 5 times the risk | 6 times the risk |
-| Everything closed at | 11:00 | 11:00 | **16:00** |
-| Max contracts | 2 | 1 | 1 |
-| Max risk per trade, all contracts together | $160 | $250 | $250 |
-| Five-year profit | $9,337 ($156 a month) | $14,595 ($243 a month) | **$16,036 ($267 a month)** |
+| Target | 6 times the risk | at least 12 points and at least 1.5 times the risk | 5 times the risk |
+| Everything closed at | **16:00** | 11:00 | 11:00 |
+| Max contracts | 1 | 2 | 1 |
+| Max risk per trade, all contracts together | $250 | $160 | $250 |
+| Five-year profit | **$16,036 ($267 a month)** | $9,337 ($156 a month) | $14,595 ($243 a month) |
 | Losing years | none | none | none |
-| Largest drawdown | $1,556 | $1,813 | $1,350 |
-| Worst trade | -$155 | -$243 | -$243 |
-| Worst month | -$678 | -$815 | -$884 |
-| Trades / winners | 346 / 43% | 379 / 38% | 375 / 33% |
-| Average win / average loss | $191 / $96 | $223 / $76 | $287 / $78 |
+| Largest drawdown | $1,350 | $1,556 | $1,813 |
+| Worst trade | -$243 | -$155 | -$243 |
+| Worst month | -$884 | -$678 | -$815 |
+| Trades / winners | 375 / 33% | 346 / 43% | 379 / 38% |
+| Average win / average loss | $287 / $78 | $191 / $96 | $223 / $76 |
 | Longest run of losses | 14 | 14 | 14 |
 
 | Profit by year | 2022 | 2023 | 2024 | 2025 | 2026 |
 |---|---|---|---|---|---|
+| Long mode | +$2,160 | +$377 | +$2,350 | +$1,787 | +$9,363 |
 | Steady mode | +$2,874 | +$660 | +$3,108 | +$2,222 | +$473 |
 | Steady mode off | +$1,856 | +$176 | +$2,634 | +$1,070 | +$8,860 |
-| Long mode | +$2,160 | +$377 | +$2,350 | +$1,787 | +$9,363 |
 
 - **Steady mode** has the smallest loss per trade. 86% of its targets are 12 to 15 points away; the rest go up to 23 points, because a wider stop needs a larger target. It skips every trade that needs a stop of more than 15 points. In 2026 gold moved so much that only 25 trades were left, and none in February and March.
 - **Steady mode off** earns more, but 61% of its profit came from 2026.
@@ -62,7 +62,7 @@ The bot adds up an **estimated delta** from 18:00: buying minus selling, in perc
 
 ![Two long-mode trades](long-mode.png)
 
-Switch it on under **0. Long mode**. It replaces steady mode while it is on. It breaks the rule "all trades closed by 11:00", so it is off by default. New trades still stop at 10:00.
+On by default since the choice to let winners run past 11:00. New trades still stop at 10:00. Switch it off under **0. Long mode** to close everything at 11:00 again; the bot then uses steady mode.
 
 - Of 375 entries that both versions took, holding until 16:00 was better 81 times, worse 61 times, and made no difference 233 times.
 - Every target from 5R to 20R with a 16:00 close made between $15,100 and $16,100, so the result does not depend on one exact number.
@@ -85,7 +85,7 @@ One MGC point is $10. Costs are $1.60 commission per contract plus 2 ticks slipp
 | Steady mode | Five-year profit | Largest drawdown | Worst month |
 |---|---|---|---|
 | 1 contract | $5,040 | $817 | -$469 |
-| **up to 2 (default)** | **$9,337** | **$1,556** | **-$678** |
+| **up to 2 (standard)** | **$9,337** | **$1,556** | **-$678** |
 | up to 3 | $10,718 | $1,934 | -$680 |
 
 ## How it trades
@@ -100,7 +100,7 @@ All times are New York. The trading day starts at 18:00 the evening before, so "
 4. **Setup C, 08:30 range.** Breakout of the 08:30-08:45 high or low in the regime direction, until 10:00. Stop at the middle of the range.
 5. **Fake-breakout filter** (setup C). The candle must close through the line, its body must be at least 60% of the candle, it must be at least as large as the average candle, and the regime must agree.
 6. **Fake-trade filter** (all setups). No trade when the day's estimated delta is already more than 12.5% in the trade direction (see above).
-7. **Exit.** The stop is always at least 15% of the average daily range away, and behind the sweep for setup A. The size follows from the stop (see above). The target depends on the mode (see above). Everything is closed at 11:00 (long mode: 16:00).
+7. **Exit.** The stop is always at least 15% of the average daily range away, and behind the sweep for setup A. The size follows from the stop (see above). The target depends on the mode (see above). Everything is closed at 16:00 (long mode off: 11:00).
 
 ![Example trades](example-trades.png)
 
@@ -108,7 +108,7 @@ All times are New York. The trading day starts at 18:00 the evening before, so "
 |---|---|
 | Asia entries | 20:00 to 00:00 |
 | New York entries | 08:35 to 10:00, after the 08:30 news |
-| London close | no new trades, all closed at 11:00 (long mode: 16:00) |
+| London close | no new trades; open trades may run until 16:00 (long mode off: all closed at 11:00) |
 | Trades a day | 2 at most |
 | Monday | no Sunday-night Asia and no Monday New York; Monday-night Asia counts as Tuesday |
 | CPI week | Monday-night Asia only, then nothing until Friday New York |
@@ -148,6 +148,12 @@ Commit `495cde7` still holds the version with patterns.
 
 The trades of each setup:
 
+| Long mode | Trades | 2022 | 2023 | 2024 | 2025 | 2026 | Total |
+|---|---|---|---|---|---|---|---|
+| Sweep + MSS | 184 | +$817 | +$21 | +$1,111 | -$673 | +$3,729 | +$5,006 |
+| Displacement | 128 | +$928 | +$418 | +$1,041 | +$1,779 | +$3,423 | +$7,589 |
+| 08:30 range | 63 | +$415 | -$63 | +$198 | +$681 | +$2,211 | +$3,441 |
+
 | Steady mode | Trades | 2022 | 2023 | 2024 | 2025 | 2026 | Total |
 |---|---|---|---|---|---|---|---|
 | Sweep + MSS | 161 | +$554 | +$450 | +$1,511 | +$573 | -$939 | +$2,149 |
@@ -179,7 +185,7 @@ All of this was measured before the delta filter was added.
 1. Copy `MgcSmcAmdStrategy.cs` into `Documents\NinjaTrader 8\bin\Custom\Strategies\`.
 2. **New > NinjaScript Editor**, open the file, press **F5**.
 3. Open a **5-minute MGC** chart with the default (18:00 to 17:00) trading hours and **60 days** to load.
-4. **Strategies > MgcSmcAmdStrategy**, choose **Sim101**, enable.
+4. **Strategies > MgcSmcAmdStrategy**, choose **Sim101**, enable. If an older version is already on the chart, remove it and add it again: NinjaTrader keeps the old settings otherwise.
 
 Run it in the Strategy Analyzer first, then on Sim101 for a few weeks, then on an evaluation account.
 
@@ -187,13 +193,13 @@ Run it in the Strategy Analyzer first, then on Sim101 for a few weeks, then on a
 
 | Setting | Default | What it does |
 |---|---|---|
-| Long mode | off | target 6R and everything closed at 16:00; replaces steady mode |
-| Steady mode | on | fixed target in points with a smaller risk |
+| Long mode | on | target 6R and everything closed at 16:00; while it is on, the steady-mode settings are not used |
+| Steady mode | on | fixed target in points with a smaller risk; used only when long mode is off |
 | Steady mode: target | 12 points | the smallest target |
 | Steady mode: max risk per trade | $160 | total for all contracts, costs included; skips the trade if 1 contract does not fit |
 | Steady mode: max contracts | 2 | the second contract is used only when both fit inside $160 |
 | Steady mode: target at least this many times the risk | 1.5 | keeps the reward larger than the risk |
-| Max risk per trade | $250 | the same limit when steady mode is off; also an upper limit for steady mode |
+| Max risk per trade | $250 | the limit in long mode and with steady mode off; also an upper limit for steady mode |
 | Target (R) | 5 | used only when steady mode and long mode are off |
 | Max contracts | 1 | not used in steady mode; keep it at 1 for a $2,000 limit |
 | Fake-trade filter | on | skips a trade when the day's delta is too one-sided |
@@ -209,10 +215,10 @@ Run it in the Strategy Analyzer first, then on Sim101 for a few weeks, then on a
 | | Passed | $2,000 limit broken | Bot stopped itself | Not finished | Typical time to pass | Passed if only half the profit is real |
 |---|---|---|---|---|---|---|
 | Steady mode, 1 contract | 25% | 0% | 4% | 71% | 19 months | 7% |
-| **Steady mode, up to 2 (default)** | **70%** | **0%** | **13%** | 17% | 14 months | 34% |
+| Steady mode, up to 2 | 70% | 0% | 13% | 17% | 14 months | 34% |
 | Steady mode, up to 3 | 72% | 0% | 19% | 8% | 12 months | 39% |
 | Steady mode off, 1 contract | 87% | 0% | 8% | 5% | 11 months | 48% |
-| Long mode, 1 contract | 82% | 1% | 14% | 3% | 9 months | 45% |
+| **Long mode, 1 contract (default)** | **82%** | **1%** | **14%** | 3% | 9 months | 45% |
 
 Steady mode with 1 contract is safer but slow. It suits a funded account better than an evaluation with a large profit target.
 
@@ -222,8 +228,9 @@ Steady mode with 1 contract is safer but slow. It suits a funded account better 
 - The $3,000 is counted from closed trades, after the commission that NinjaTrader knows about. Set your commission in NinjaTrader, or the bot can stop a little before your firm's own balance reaches the target.
 - If the account is reset but keeps its name, switch on "New account, forget the saved result", enable the bot once, then switch it off again.
 - If the saved file cannot be read, the bot does not trade.
+- **Do not restart NinjaTrader or switch the bot off while a trade is open.** After a restart the bot waits for its next trade and does not take over the open one. Check your account, and close that trade yourself by 16:00.
 
-Check that your firm allows automated trading and holding a trade from 20:00 to 11:00 (16:00 in long mode).
+Check that your firm allows automated trading and holding a trade from 20:00 to 16:00 (11:00 with long mode off). Keep NinjaTrader running until then, because the bot closes the trade itself.
 
 ## How it was checked
 
@@ -233,7 +240,7 @@ Check that your firm allows automated trading and holding a trade from 20:00 to 
 - 2022 and 2026 were replayed with 1-minute fills: same trades, results within $10.
 - An audit of the trade list found no entry outside the sessions, no Monday, holiday or CPI-week violation, never more than 2 trades a day, nothing open after 11:00 (16:00 in long mode) and nothing held into the next trading day. The worst trade was -$155 in steady mode and -$243 in the other two. A price gap through the stop can still lose more than the limit.
 - With steady mode off and a 3R target, the trades are identical to the earlier version. The limit of 2 contracts changes only the size of the steady-mode trades, not the entries or exits.
-- Restarting the bot in the middle of a run gives the same trades, profit and stop as no restart.
+- Restarting the bot in the middle of a run gives the same trades, profit and stop as no restart. This is a simulation; see the warning above about a restart with an open trade.
 - Orders that fill one contract at a time were simulated: each trade is counted once, no leftover order fills after a trade is closed, and the profit total is right.
 - It gives the same trades with the PC set to New York, London, India or Sydney time.
 - The live Forex Factory file for 28 Dec 2026 to 1 Jan 2027 was read correctly: it found the FOMC minutes and blocked the New Year holiday.
