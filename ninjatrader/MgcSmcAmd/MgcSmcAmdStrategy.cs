@@ -22,6 +22,8 @@
 //  4. SETUP C  08:30 range: breakout of the 08:30-08:45 high / low in the regime direction.
 //              Fake-breakout filter: the candle CLOSES through the line, body >= 60% of the candle, candle
 //              at least as large as the average candle. Stop at the middle of the range.
+//     FAKE-TRADE FILTER for all setups: estimated delta of the day (buying minus selling since 18:00, in % of the volume).
+//              A buy is skipped when it is above +12.5%, a sell when it is below -12.5%: the move is then often finished.
 //  5. RISK   Stop as described for each setup, never closer than 15% of the average daily range.
 //            Size = as many contracts (up to the limit of the mode) as fit inside the max risk of the mode, costs included.
 //            If even 1 contract would risk more, the trade is skipped.
@@ -178,6 +180,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double dayPnl, livePnl, livePeak;
         private bool halted;
         private string lastEvent = "";
+        private double dayDelta, dayVolume;                 // estimated buying minus selling, and total volume, since 18:00
 
         private HashSet<DateTime> cpi;
         private volatile List<NewsItem> news;
@@ -242,6 +245,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MinBodyPercent = 60;
                 MinRangeAtr = 1.0;
                 DisplacementAtr = 2.5;
+                UseDeltaFilter = true;
+                MaxDeltaPercent = 12.5;
 
                 SkipMonday = true;
                 SkipHolidays = true;
@@ -316,7 +321,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             tradesToday = 0; coreTrades[0] = coreTrades[1] = 0;
             curSession = -1; sweeps[0].Stage = sweeps[1].Stage = 0;
             preH = preL = nyH = nyL = double.NaN;
-            dayPnl = 0;
+            dayPnl = 0; dayDelta = dayVolume = 0;
 
             int n = days.Count;
             daily = n >= 6 ? Math.Sign(days[n - 1].C - days[n - 6].C) : 0;
@@ -337,6 +342,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             double s = 0;
             for (int q = n - m; q < n; q++) s += TR[q];
             atr = m >= 10 ? s / m : double.NaN;
+            AddDelta(Volume[0]);
 
             today.H = Math.Max(today.H, h); today.L = Math.Min(today.L, l); today.C = c; today.Bars++;
             if (sm > 1140 && sm <= 1380)
@@ -365,6 +371,30 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (IsPivot(L, LiquidityK, -1)) liqL = L[L.Count - 1 - LiquidityK];
             if (IsPivot(H, SwingK, 1)) swH = H[H.Count - 1 - SwingK];
             if (IsPivot(L, SwingK, -1)) swL = L[L.Count - 1 - SwingK];
+        }
+
+        // Estimated delta: a candle that closes far above the last close (compared with the usual change of the last 300 candles)
+        // counts mostly as buying, far below mostly as selling. It needs only normal volume, so the backtest and live trading use
+        // exactly the same value. It is not the real order-flow delta from bid and ask trades.
+        private void AddDelta(double volume)
+        {
+            int n = C.Count, m = Math.Min(300, n - 1);
+            if (m < 20) return;
+            double sum = 0, sq = 0;
+            for (int q = n - m; q < n; q++) { double d = C[q] - C[q - 1]; sum += d; sq += d * d; }
+            double usual = Math.Max(0.05, Math.Sqrt(Math.Max(0, (sq - sum * sum / m) / (m - 1))));
+            dayDelta += volume * (2 * NormalCdf((C[n - 1] - C[n - 2]) / usual) - 1);
+            dayVolume += volume;
+        }
+
+        /// <summary>Delta of the trading day so far, in percent of its volume: above 0 = more buying, below 0 = more selling.</summary>
+        private double DeltaPercent() { return dayVolume > 0 ? 100 * dayDelta / dayVolume : 0; }
+
+        private static double NormalCdf(double x)
+        {
+            double a = Math.Abs(x), t = 1 / (1 + 0.2316419 * a);
+            double p = Math.Exp(-a * a / 2) * 0.3989422804014327 * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+            return x > 0 ? 1 - p : p;
         }
 
         private static bool IsPivot(List<double> v, int k, int sign)
@@ -508,6 +538,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private bool Send(string setup, bool core, int dr, int ss, int i, double px, double swing, bool market)
         {
+            // fake-trade filter: when most of the day's volume already went this way, the move is often finished
+            if (UseDeltaFilter && dr * DeltaPercent() > MaxDeltaPercent)
+            {
+                Log(setup + (dr > 0 ? " buy" : " sell") + " skipped: delta today is already " + DeltaPercent().ToString("+0.0;-0.0") + "%");
+                return false;
+            }
             px = Instrument.MasterInstrument.RoundToTickSize(px);
             double st = dr > 0 ? Math.Min(swing - StopBufferAtr * atr, px - MinStopAdr * adr) : Math.Max(swing + StopBufferAtr * atr, px + MinStopAdr * adr);
             st = dr > 0 ? Math.Floor(st / TickSize + 1e-5) * TickSize : Math.Ceiling(st / TickSize - 1e-5) * TickSize;
@@ -808,7 +844,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             int block = NewsBlockUntil();
             string s = "MGC SMC / AMD   " + (ContractLimit() == 1 ? "1 contract" : "1 to " + ContractLimit() + " contracts") + ", max $" + RiskLimit() + " risk, " + (LongMode ? "LONG MODE, target " + LongTargetR + "R, closed at " + LongCloseTime : SteadyMode ? "target " + SteadyTarget + "+ points" : "target " + TargetR + "R") + "\n"
-                + "Daily " + Arrow(daily) + "   H4 " + Arrow(h4.State) + "   H1 " + Arrow(h1.State) + "   avg day " + (double.IsNaN(adr) ? "?" : adr.ToString("0.0")) + " pts\n"
+                + "Daily " + Arrow(daily) + "   H4 " + Arrow(h4.State) + "   H1 " + Arrow(h1.State) + "   avg day " + (double.IsNaN(adr) ? "?" : adr.ToString("0.0")) + " pts   delta " + DeltaPercent().ToString("+0.0;-0.0;0") + "%\n"
                 + "Today: " + (dayNote == "" ? "normal day" : dayNote) + "   trades " + tradesToday + "/" + MaxTradesPerDay + "\n"
                 + (UseForexFactory && State == State.Realtime ? "News: " + newsState + (block > 0 ? "   NY entries after " + ((18 * 60 + block) / 60 % 24).ToString("00") + ":" + (block % 60).ToString("00") : "") + "\n" : "")
                 + (State == State.Realtime ? "Result $" + livePnl.ToString("0") + "   drawdown $" + (livePeak - livePnl).ToString("0") + (DrawdownStop > 0 ? " of $" + DrawdownStop.ToString("0") : "") + "\n" : "")
@@ -929,6 +965,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty, Range(1.0, 10.0)]
         [Display(Name = "Displacement candle: min size (x average candle)", Order = 6, GroupName = "3. Setups")]
         public double DisplacementAtr { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Fake-trade filter: skip when the day's delta is too one-sided", Order = 7, GroupName = "3. Setups")]
+        public bool UseDeltaFilter { get; set; }
+
+        [NinjaScriptProperty, Range(0.0, 100.0)]
+        [Display(Name = "Fake-trade filter: max delta in the trade direction (% of the day's volume)", Order = 8, GroupName = "3. Setups")]
+        public double MaxDeltaPercent { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "No trades on Monday", Order = 1, GroupName = "4. Calendar and news")]
