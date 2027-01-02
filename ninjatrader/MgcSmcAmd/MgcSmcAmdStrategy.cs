@@ -16,17 +16,12 @@
 //         Asia liquidity     : 18:00-20:00 range, previous 13:00-17:00 range, previous day high / low
 //         New York liquidity : last M15 swing and last 5-minute swing, swept AFTER the 08:30 news
 //       Entry: Asia = limit at the FVG edge, New York = market on the MSS close.
-//  3. SETUP B  Chart pattern breakout (each pattern can be switched on / off)
-//       Fake-breakout filter: candle CLOSES through the line, body >= 60% of the candle, candle at
-//       least as large as the average candle, and the regime agrees.
-//  4. SETUP C  Displacement: one very large candle (2.5x the average, body >= 70%) in the regime direction.
+//  3. SETUP B  Displacement: one very large candle (2.5x the average, body >= 70%) in the regime direction.
 //              Market entry on its close, stop at the middle of the candle.
-//     SETUP D  08:30 range: breakout of the 08:30-08:45 high / low in the regime direction, same
-//              fake-breakout filter as the patterns, stop at the middle of the range.
-//     SETUP E  Flag and pole: a move of at least 6 average
-//              candles within 12 bars, then 3-16 bars drifting back no more than half of it, then a strong
-//              close out of the flag in the regime direction. Stop behind the flag.
-//  5. RISK   Stop behind the sweep / pattern swing, never closer than 15% of the average daily range.
+//  4. SETUP C  08:30 range: breakout of the 08:30-08:45 high / low in the regime direction.
+//              Fake-breakout filter: the candle CLOSES through the line, body >= 60% of the candle, candle
+//              at least as large as the average candle. Stop at the middle of the range.
+//  5. RISK   Stop as described for each setup, never closer than 15% of the average daily range.
 //            Size = as many contracts (up to "Max contracts") as fit inside "Max risk per trade", costs included.
 //            If even 1 contract would risk more, the trade is skipped. Target 3R.
 //  6. TIME   Asia entries 20:00-00:00, New York entries 08:35-10:00, nothing new after 10:00,
@@ -137,9 +132,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             public int Qty, Filled, Open;
         }
 
-        private static readonly string[] PatternNames = { "Double top/bottom", "Head & shoulders", "Wedge", "Flag",
-            "Asc/desc triangle", "Pennant", "Rectangle", "Sym triangle" };
-
         // US CPI release days (08:30 New York). Add new years in the "Extra CPI dates" setting.
         private const string CpiDates =
             "2022-01-12 2022-02-10 2022-03-10 2022-04-12 2022-05-11 2022-06-10 2022-07-13 2022-08-10 2022-09-13 2022-10-13 2022-11-10 2022-12-13 " +
@@ -155,10 +147,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // minutes since 18:00 New York
         private const int Asia0 = 120, Asia1 = 360, NyOpen = 780, Ny1 = 960;
-        private const int SwingK = 2, LiquidityK = 3, MssBars = 12, LimitBars = 12, PatternWindow = 48, AtrBars = 50;
-        private const double StopBufferAtr = 0.1, SlopeTol = 0.25, DisplacementBody = 0.7;
-        private const int Ny830 = 870, Ny845 = 885, PoleBars = 12, FlagMin = 3, FlagMax = 16;
-        private const double FlagRetrace = 0.5;
+        private const int SwingK = 2, LiquidityK = 3, MssBars = 12, LimitBars = 12, AtrBars = 50;
+        private const double StopBufferAtr = 0.1, DisplacementBody = 0.7;
+        private const int Ny830 = 870, Ny845 = 885;
 
         private TimeZoneInfo nyTz;
         private bool usable;
@@ -175,10 +166,6 @@ namespace NinjaTrader.NinjaScript.Strategies
         private int curSession;
         private int tradesToday;
         private readonly int[] coreTrades = new int[2];
-        private readonly double[] hiI = new double[4], hiP = new double[4], loI = new double[4], loP = new double[4];
-        private int nHi, nLo;
-        private readonly int[] pDir = new int[8];
-        private readonly double[] pStop = new double[8], pLine = new double[8];
 
         private Order entryOrder;
         private Plan plan;                  // working or filled entry
@@ -202,7 +189,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "MGC 5-minute: top-down regime, liquidity sweep + MSS, chart patterns, displacement, 08:30 range. 1 contract by default, max $250 risk.";
+                Description = "MGC 5-minute: top-down regime, liquidity sweep + MSS, displacement, 08:30 range. 1 contract by default, max $250 risk.";
                 Name = "MgcSmcAmdStrategy";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -240,18 +227,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 UseSweep = true;
                 UseDisplacement = true;
                 UseNyRange = true;
-                UseHeadShoulders = true;
-                UseTriangle = true;
-                UseRectangle = true;
-                UseDouble = false;
-                UseWedge = false;
-                UseFlag = true;
-                UsePennant = false;
-                UseSymTriangle = false;
                 MinBodyPercent = 60;
                 MinRangeAtr = 1.0;
                 DisplacementAtr = 2.5;
-                FlagPoleAtr = 6.0;
 
                 SkipMonday = true;
                 SkipHolidays = true;
@@ -373,8 +351,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             liqHPrev = liqH; liqLPrev = liqL;
             if (IsPivot(H, LiquidityK, 1)) liqH = H[H.Count - 1 - LiquidityK];
             if (IsPivot(L, LiquidityK, -1)) liqL = L[L.Count - 1 - LiquidityK];
-            if (IsPivot(H, SwingK, 1)) { swH = H[H.Count - 1 - SwingK]; Push(hiI, hiP, H.Count - 1 - SwingK, swH); nHi++; }
-            if (IsPivot(L, SwingK, -1)) { swL = L[L.Count - 1 - SwingK]; Push(loI, loP, L.Count - 1 - SwingK, swL); nLo++; }
+            if (IsPivot(H, SwingK, 1)) swH = H[H.Count - 1 - SwingK];
+            if (IsPivot(L, SwingK, -1)) swL = L[L.Count - 1 - SwingK];
         }
 
         private static bool IsPivot(List<double> v, int k, int sign)
@@ -387,12 +365,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (sign * (v[q] - v[j]) > 0 || (v[q] == v[j] && q < j)) return false;
             }
             return true;
-        }
-
-        private static void Push(double[] ix, double[] px, int bar, double price)
-        {
-            for (int z = 0; z < 3; z++) { ix[z] = ix[z + 1]; px[z] = px[z + 1]; }
-            ix[3] = bar; px[3] = price;
         }
 
         // ------------------------------------------------------------------ orders in the market
@@ -442,8 +414,6 @@ namespace NinjaTrader.NinjaScript.Strategies
                 for (int d = 0; d < 2; d++)
                     if (TrySweep(sweeps[d], d == 0 ? 1 : -1, ss, bias, i)) return;
             if (bias == 0) return;
-            if (TryPatterns(ss, bias, i)) return;
-            if (UseFlag && TryFlag(ss, bias, i)) return;
             if (UseDisplacement && TryDisplacement(ss, bias, i)) return;
             if (UseNyRange && ss == 1 && sm > Ny845) TryNyRange(bias, i);
         }
@@ -502,22 +472,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             return Math.Abs(C[i] - O[i]) >= MinBodyPercent / 100.0 * Math.Max(range, TickSize) && range >= MinRangeAtr * atr;
         }
 
-        /// <summary>True when a switched-on pattern broke on this candle, whether or not it could be traded.</summary>
-        private bool TryPatterns(int ss, int bias, int i)
-        {
-            if (nHi < 4 || nLo < 4 || !StrongCandle(i)) return false;
-            DetectPatterns(i);
-            // the channel shape "Flag" is not traded here, flags have their own entry (TryFlag)
-            bool[] on = { UseDouble, UseHeadShoulders, UseWedge, false, UseTriangle, UsePennant, UseRectangle, UseSymTriangle };
-            for (int t = 0; t < 8; t++)
-            {
-                if (!on[t] || pDir[t] == 0) continue;
-                if (pDir[t] == bias && Send(PatternNames[t], false, bias, ss, i, C[i], pStop[t], true)) DrawBreak(pLine[t], Math.Min(12, i));
-                return true;
-            }
-            return false;
-        }
-
         private bool TryDisplacement(int ss, int bias, int i)
         {
             double range = H[i] - L[i], body = bias * (C[i] - O[i]);
@@ -534,39 +488,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (Send("08:30 range", false, bias, 1, i, C[i], bias > 0 ? Math.Min(mid, L[i]) : Math.Max(mid, H[i]), true)) DrawBreak(line, Math.Min(12, i));
         }
 
-        /// <summary>Flag and pole: a strong move (pole), a small drift back (flag), then a strong close out of the flag.
-        /// True when a flag broke on this candle, whether or not it could be traded.</summary>
-        private bool TryFlag(int ss, int bias, int i)
-        {
-            if (i < 80 || bias * (C[i] - O[i]) <= 0 || !StrongCandle(i)) return false;
-            for (int bars = FlagMin; bars <= FlagMax; bars++)
-            {
-                int tipBar = i - bars - 1, half = (tipBar + 1 + i) / 2, baseBar = tipBar;
-                double tip = bias > 0 ? H[tipBar] : L[tipBar];
-                if (bias * (Far(bias, tipBar - PoleBars + 1, i - 1) - tip) > 0) continue;   // the pole ends at the highest high (lowest low)
-                for (int q = tipBar - PoleBars + 1; q <= tipBar; q++)
-                    if (bias > 0 ? L[q] < L[baseBar] : H[q] > H[baseBar]) baseBar = q;
-                double poleStart = bias > 0 ? L[baseBar] : H[baseBar], pole = bias * (tip - poleStart), back = Far(-bias, tipBar + 1, i - 1);
-                if (pole < FlagPoleAtr * atr || bias * (tip - back) > FlagRetrace * pole) continue;
-                double first = 0, second = 0;                                               // the flag must drift against the pole
-                for (int q = tipBar + 1; q < half; q++) first += C[q] / (half - tipBar - 1);
-                for (int q = half; q < i; q++) second += C[q] / (i - half);
-                if (bias * (second - first) > 0) continue;
-                double line = Far(bias, half, i - 1);
-                if (bias * (C[i] - line) <= 0) continue;
-                if (Send("Flag and pole", false, bias, ss, i, C[i], back, true))
-                {
-                    DrawBreak(line, i - half);
-                    if (ShowDrawings) Draw.Line(this, "mgc" + CurrentBar + "pole", false, i - baseBar, poleStart, i - tipBar, tip, Brushes.DeepSkyBlue, DashStyleHelper.Solid, 2);
-                }
-                return true;
-            }
-            return false;
-        }
-
         private void DrawBreak(double line, int barsBack)
         {
-            if (ShowDrawings) Draw.Line(this, "mgc" + CurrentBar + "pat", false, barsBack, line, 0, line, Brushes.DeepSkyBlue, DashStyleHelper.Dash, 1);
+            if (ShowDrawings) Draw.Line(this, "mgc" + CurrentBar + "brk", false, barsBack, line, 0, line, Brushes.DeepSkyBlue, DashStyleHelper.Dash, 1);
         }
 
         private bool Send(string setup, bool core, int dr, int ss, int i, double px, double swing, bool market)
@@ -697,95 +621,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
-        // ------------------------------------------------------------------ chart patterns (see the README for the definitions)
-
-        private static void Fit(double[] ix, double[] px, int from, out double slope, out double at0)
-        {
-            int n = 4 - from; double mx = 0, my = 0, a = 0, b = 0;
-            for (int q = from; q < 4; q++) { mx += ix[q]; my += px[q]; }
-            mx /= n; my /= n;
-            for (int q = from; q < 4; q++) { a += (ix[q] - mx) * (px[q] - my); b += (ix[q] - mx) * (ix[q] - mx); }
-            slope = b > 0 ? a / b : 0; at0 = my - slope * mx;
-        }
-
-        /// <summary>Most extreme price from bar a to bar b: highest high for dr = +1, lowest low for dr = -1.</summary>
-        private double Far(int dr, int a, int b)
-        {
-            double v = dr > 0 ? H[a] : L[a];
-            for (int q = a; q <= b; q++) v = dr > 0 ? Math.Max(v, H[q]) : Math.Min(v, L[q]);
-            return v;
-        }
-
-        private void DetectPatterns(int i)
-        {
-            for (int t = 0; t < 8; t++) pDir[t] = 0;
-            for (int z = 0; z < 2; z++)
-            {
-                int dr = z == 0 ? 1 : -1;
-                double[] sI = dr > 0 ? loI : hiI, sP = dr > 0 ? loP : hiP;      // swings on the stop side
-                int p0 = (int)sI[1], p1 = (int)sI[2], p2 = (int)sI[3];
-
-                // double bottom / top
-                if (i - p1 <= PatternWindow && p2 - p1 >= 4)
-                {
-                    double neck = Far(dr, p1, p2), h = dr * (neck - (dr > 0 ? Math.Min(sP[2], sP[3]) : Math.Max(sP[2], sP[3])));
-                    if (h > 1.5 * atr && Math.Abs(sP[2] - sP[3]) <= 0.2 * h && Breaks(dr, i, neck, neck))
-                    {
-                        double pr = neck;
-                        for (int q = Math.Max(p1 - PatternWindow / 2, 0); q < p1; q++) pr = dr > 0 ? Math.Max(pr, H[q]) : Math.Min(pr, L[q]);
-                        if (dr * (pr - neck) >= 0.5 * h) SetPattern(0, dr, sP[3], neck);
-                    }
-                }
-                // head and shoulders
-                if (i - p0 <= PatternWindow * 3 / 2)
-                {
-                    double n1 = Far(dr, p0, p1), n2 = Far(dr, p1, p2), neck = dr > 0 ? Math.Max(n1, n2) : Math.Min(n1, n2), h = dr * (neck - sP[2]);
-                    if (h > 2 * atr && dr * (sP[1] - sP[2]) >= 0.2 * h && dr * (sP[3] - sP[2]) >= 0.2 * h && Math.Abs(sP[1] - sP[3]) <= 0.35 * h
-                        && Math.Abs(n1 - n2) <= 0.35 * h && Breaks(dr, i, neck, neck)) SetPattern(1, dr, sP[3], neck);
-                }
-                // two-line patterns: three swings per side first, then two
-                for (int m = 3; m >= 2; m--)
-                {
-                    int f = 4 - m, s0 = (int)Math.Min(hiI[f], loI[f]);
-                    if (i - s0 > PatternWindow || i - s0 < 8) continue;
-                    double su, cu, sl, cl;
-                    Fit(hiI, hiP, f, out su, out cu); Fit(loI, loP, f, out sl, out cl);
-                    double u0 = su * s0 + cu, l0 = sl * s0 + cl, h0 = u0 - l0, h1_ = su * i + cu - (sl * i + cl);
-                    int len = i - s0;
-                    if (h0 < 1.5 * atr || h1_ < -0.1 * h0) continue;
-                    double lv = dr > 0 ? su * i + cu : sl * i + cl, lv1 = dr > 0 ? su * (i - 1) + cu : sl * (i - 1) + cl;
-                    if (!Breaks(dr, i, lv, lv1)) continue;
-                    double u = su * len / h0, l = sl * len / h0, poleUp = 0, poleDn = 0;
-                    for (int q = Math.Max(s0 - 12, 0); q <= s0; q++) { poleUp = Math.Max(poleUp, u0 - L[q]); poleDn = Math.Max(poleDn, H[q] - l0); }
-                    bool up = poleUp >= 2 * h0, dn = poleDn >= 2 * h0;
-                    int t = -1;
-                    if (Math.Abs(u) < SlopeTol && Math.Abs(l) < SlopeTol) t = 6;
-                    else if (Math.Abs(u) < SlopeTol && l >= SlopeTol) t = dr > 0 ? 4 : -1;
-                    else if (Math.Abs(l) < SlopeTol && u <= -SlopeTol) t = dr < 0 ? 4 : -1;
-                    else if (u <= -SlopeTol && l >= SlopeTol)
-                    {
-                        if (up && !dn) t = dr > 0 ? 5 : -1;
-                        else if (dn && !up) t = dr < 0 ? 5 : -1;
-                        else t = 7;
-                    }
-                    else if (u < 0 && l < 0)
-                    {
-                        if (l - u > SlopeTol) t = dr > 0 ? 2 : -1;
-                        else if (Math.Abs(l - u) <= SlopeTol && up && dr > 0) t = 3;
-                    }
-                    else if (u > 0 && l > 0)
-                    {
-                        if (l - u > SlopeTol) t = dr < 0 ? 2 : -1;
-                        else if (Math.Abs(l - u) <= SlopeTol && dn && dr < 0) t = 3;
-                    }
-                    if (t >= 0 && pDir[t] == 0) { SetPattern(t, dr, Far(-dr, p2, i), lv); break; }
-                }
-            }
-        }
-
         private bool Breaks(int dr, int i, double line, double linePrev) { return dr * (C[i] - line) > 0 && dr * (C[i - 1] - linePrev) <= 0; }
-
-        private void SetPattern(int t, int dr, double stop, double line) { pDir[t] = dr; pStop[t] = stop; pLine[t] = line; }
 
         // ------------------------------------------------------------------ calendar
 
@@ -1022,53 +858,17 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "08:30-08:45 range breakout", Order = 3, GroupName = "3. Setups")]
         public bool UseNyRange { get; set; }
 
-        [NinjaScriptProperty]
-        [Display(Name = "Head & shoulders", Order = 4, GroupName = "3. Setups")]
-        public bool UseHeadShoulders { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "Ascending / descending triangle", Order = 5, GroupName = "3. Setups")]
-        public bool UseTriangle { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "Rectangle", Order = 6, GroupName = "3. Setups")]
-        public bool UseRectangle { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "Double top / bottom (failed the test)", Order = 7, GroupName = "3. Setups")]
-        public bool UseDouble { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "Falling / rising wedge (failed the test)", Order = 8, GroupName = "3. Setups")]
-        public bool UseWedge { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "Flag and pole (no clear edge in the test)", Order = 9, GroupName = "3. Setups")]
-        public bool UseFlag { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "Pennant (too rare to test)", Order = 10, GroupName = "3. Setups")]
-        public bool UsePennant { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name = "Symmetrical triangle (failed the test)", Order = 11, GroupName = "3. Setups")]
-        public bool UseSymTriangle { get; set; }
-
         [NinjaScriptProperty, Range(0.0, 100.0)]
-        [Display(Name = "Breakout candle: min body (% of candle)", Order = 12, GroupName = "3. Setups")]
+        [Display(Name = "Breakout candle: min body (% of candle)", Order = 4, GroupName = "3. Setups")]
         public double MinBodyPercent { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 5.0)]
-        [Display(Name = "Breakout candle: min size (x average candle)", Order = 13, GroupName = "3. Setups")]
+        [Display(Name = "Breakout candle: min size (x average candle)", Order = 5, GroupName = "3. Setups")]
         public double MinRangeAtr { get; set; }
 
         [NinjaScriptProperty, Range(1.0, 10.0)]
-        [Display(Name = "Displacement candle: min size (x average candle)", Order = 14, GroupName = "3. Setups")]
+        [Display(Name = "Displacement candle: min size (x average candle)", Order = 6, GroupName = "3. Setups")]
         public double DisplacementAtr { get; set; }
-
-        [NinjaScriptProperty, Range(2.0, 20.0)]
-        [Display(Name = "Flag: min pole size (x average candle)", Order = 15, GroupName = "3. Setups")]
-        public double FlagPoleAtr { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "No trades on Monday", Order = 1, GroupName = "4. Calendar and news")]
