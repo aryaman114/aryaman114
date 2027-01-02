@@ -17,9 +17,13 @@
 //  3. SETUP B  Chart pattern breakout (each pattern can be switched on / off)
 //       Fake-breakout filter: candle CLOSES through the line, body >= 60% of the candle, candle at
 //       least as large as the average candle, and the regime agrees.
-//  4. RISK   Stop behind the sweep / pattern swing, never closer than 15% of the average daily range.
+//  4. SETUP C  Displacement: one very large candle (2.5x the average, body >= 70%) in the regime direction.
+//              Market entry on its close, stop at the middle of the candle.
+//     SETUP D  08:30 range: breakout of the 08:30-08:45 high / low in the regime direction, same
+//              fake-breakout filter as the patterns, stop at the middle of the range.
+//  5. RISK   Stop behind the sweep / pattern swing, never closer than 15% of the average daily range.
 //            Trades that would risk more than "Max risk per trade" are skipped. Target 3R.
-//  5. TIME   Asia entries 20:00-00:00, New York entries 08:35-10:00, nothing new after 10:00,
+//  6. TIME   Asia entries 20:00-00:00, New York entries 08:35-10:00, nothing new after 10:00,
 //            everything closed at 11:00. Max 2 trades a day (1 sweep trade per session).
 //            No Monday, no holidays. CPI week: only the first Asia session, then nothing until Friday
 //            New York.
@@ -145,7 +149,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         // minutes since 18:00 New York
         private const int Asia0 = 120, Asia1 = 360, NyOpen = 780, Ny1 = 960;
         private const int SwingK = 2, LiquidityK = 3, MssBars = 12, LimitBars = 12, PatternWindow = 48, AtrBars = 50;
-        private const double StopBufferAtr = 0.1, SlopeTol = 0.25;
+        private const double StopBufferAtr = 0.1, SlopeTol = 0.25, DisplacementBody = 0.7;
+        private const int Ny830 = 870, Ny845 = 885;
         private const int Quantity = 1;     // one contract, by design
 
         private TimeZoneInfo nyTz;
@@ -155,7 +160,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private DayBar today;
         private DateTime tradeDate = DateTime.MinValue;
         private Structure m15, h1, h4;
-        private double atr, adr, preH, preL, swH, swL, liqH, liqL, liqHPrev, liqLPrev;
+        private double atr, adr, preH, preL, nyH, nyL, swH, swL, liqH, liqL, liqHPrev, liqLPrev;
         private int daily, nyStart;
         private bool okAsia, okNy, isCpiDay;
         private string dayNote = "";
@@ -190,7 +195,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "MGC 5-minute: top-down regime, liquidity sweep + MSS, chart pattern breakouts. 1 contract, max $250 risk.";
+                Description = "MGC 5-minute: top-down regime, liquidity sweep + MSS, chart patterns, displacement, 08:30 range. 1 contract, max $250 risk.";
                 Name = "MgcSmcAmdStrategy";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -224,6 +229,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 FlattenTime = 1100;
 
                 UseSweep = true;
+                UseDisplacement = true;
+                UseNyRange = true;
                 UseHeadShoulders = true;
                 UseTriangle = true;
                 UseRectangle = true;
@@ -234,6 +241,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 UseSymTriangle = false;
                 MinBodyPercent = 60;
                 MinRangeAtr = 1.0;
+                DisplacementAtr = 2.5;
 
                 SkipMonday = true;
                 SkipHolidays = true;
@@ -255,7 +263,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 foreach (string id in new[] { "Eastern Standard Time", "America/New_York" })
                     if (nyTz == null) try { nyTz = TimeZoneInfo.FindSystemTimeZoneById(id); } catch (Exception) { }
                 m15 = new Structure(15, 2); h1 = new Structure(60, 2); h4 = new Structure(240, 1);
-                adr = atr = preH = preL = swH = swL = liqH = liqL = liqHPrev = liqLPrev = double.NaN;
+                adr = atr = preH = preL = nyH = nyL = swH = swL = liqH = liqL = liqHPrev = liqLPrev = double.NaN;
                 curSession = -1;
                 nyStart = ToSession(NyEntryStart);
                 cpi = new HashSet<DateTime>();
@@ -307,7 +315,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             tradeDate = date;
             tradesToday = 0; coreTrades[0] = coreTrades[1] = 0;
             curSession = -1; sweeps[0].Stage = sweeps[1].Stage = 0;
-            preH = preL = double.NaN;
+            preH = preL = nyH = nyL = double.NaN;
             dayPnl = 0;
 
             int n = days.Count;
@@ -340,6 +348,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 preH = double.IsNaN(preH) ? h : Math.Max(preH, h);
                 preL = double.IsNaN(preL) ? l : Math.Min(preL, l);
+            }
+            if (sm > Ny830 && sm <= Ny845)
+            {
+                nyH = double.IsNaN(nyH) ? h : Math.Max(nyH, h);
+                nyL = double.IsNaN(nyL) ? l : Math.Min(nyL, l);
             }
             DateTime dayStart = tradeDate.AddHours(-6);
             m15.Add(dayStart, ny, sm, h, l, c);
@@ -417,7 +430,10 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (UseSweep && coreTrades[ss] < 1)
                 for (int d = 0; d < 2; d++)
                     if (TrySweep(sweeps[d], d == 0 ? 1 : -1, ss, bias, i)) return;
-            if (bias != 0) TryPatterns(ss, bias, i);
+            if (bias == 0) return;
+            if (TryPatterns(ss, bias, i)) return;
+            if (UseDisplacement && TryDisplacement(ss, bias, i)) return;
+            if (UseNyRange && ss == 1 && sm > Ny845) TryNyRange(bias, i);
         }
 
         private void UpdateSweep(Sweep s, int dr, int ss, int i)
@@ -467,22 +483,47 @@ namespace NinjaTrader.NinjaScript.Strategies
             return sent;
         }
 
-        private void TryPatterns(int ss, int bias, int i)
+        /// <summary>Fake-breakout filter: a strong candle that is at least as large as the average candle.</summary>
+        private bool StrongCandle(int i)
         {
-            if (nHi < 4 || nLo < 4) return;
-            // fake-breakout filter, checked first because it is the same for every pattern
             double range = H[i] - L[i];
-            if (Math.Abs(C[i] - O[i]) < MinBodyPercent / 100.0 * Math.Max(range, TickSize) || range < MinRangeAtr * atr) return;
+            return Math.Abs(C[i] - O[i]) >= MinBodyPercent / 100.0 * Math.Max(range, TickSize) && range >= MinRangeAtr * atr;
+        }
+
+        /// <summary>True when a switched-on pattern broke on this candle, whether or not it could be traded.</summary>
+        private bool TryPatterns(int ss, int bias, int i)
+        {
+            if (nHi < 4 || nLo < 4 || !StrongCandle(i)) return false;
             DetectPatterns(i);
             bool[] on = { UseDouble, UseHeadShoulders, UseWedge, UseFlag, UseTriangle, UsePennant, UseRectangle, UseSymTriangle };
             for (int t = 0; t < 8; t++)
             {
                 if (!on[t] || pDir[t] == 0) continue;
-                if (pDir[t] != bias) return;
-                if (Send(PatternNames[t], false, bias, ss, i, C[i], pStop[t], true) && ShowDrawings)
-                    Draw.Line(this, "mgc" + CurrentBar + "pat", false, Math.Min(12, i), pLine[t], 0, pLine[t], Brushes.DeepSkyBlue, DashStyleHelper.Dash, 1);
-                return;
+                if (pDir[t] == bias && Send(PatternNames[t], false, bias, ss, i, C[i], pStop[t], true)) DrawBreak(pLine[t], Math.Min(12, i));
+                return true;
             }
+            return false;
+        }
+
+        private bool TryDisplacement(int ss, int bias, int i)
+        {
+            double range = H[i] - L[i], body = bias * (C[i] - O[i]);
+            if (range < DisplacementAtr * atr || body < DisplacementBody * range - 1e-9 || body <= 0) return false;
+            Send("Displacement", false, bias, ss, i, C[i], (H[i] + L[i]) / 2, true);
+            return true;
+        }
+
+        private void TryNyRange(int bias, int i)
+        {
+            if (double.IsNaN(nyH) || !StrongCandle(i)) return;
+            double line = bias > 0 ? nyH : nyL, mid = (nyH + nyL) / 2;
+            if (!Breaks(bias, i, line, line)) return;
+            if (Send("08:30 range", false, bias, 1, i, C[i], bias > 0 ? Math.Min(mid, L[i]) : Math.Max(mid, H[i]), true)) DrawBreak(line, Math.Min(12, i));
+        }
+
+        private void DrawBreak(double line, int barsBack)
+        {
+            if (ShowDrawings) Draw.Line(this, "mgc" + CurrentBar + "pat", false, barsBack, line, 0, line, Brushes.DeepSkyBlue, DashStyleHelper.Dash, 1);
         }
 
         private bool Send(string setup, bool core, int dr, int ss, int i, double px, double swing, bool market)
@@ -864,44 +905,56 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool UseSweep { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Head & shoulders", Order = 2, GroupName = "3. Setups")]
+        [Display(Name = "Displacement candle", Order = 2, GroupName = "3. Setups")]
+        public bool UseDisplacement { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "08:30-08:45 range breakout", Order = 3, GroupName = "3. Setups")]
+        public bool UseNyRange { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Head & shoulders", Order = 4, GroupName = "3. Setups")]
         public bool UseHeadShoulders { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Ascending / descending triangle", Order = 3, GroupName = "3. Setups")]
+        [Display(Name = "Ascending / descending triangle", Order = 5, GroupName = "3. Setups")]
         public bool UseTriangle { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Rectangle", Order = 4, GroupName = "3. Setups")]
+        [Display(Name = "Rectangle", Order = 6, GroupName = "3. Setups")]
         public bool UseRectangle { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Double top / bottom (failed the test)", Order = 5, GroupName = "3. Setups")]
+        [Display(Name = "Double top / bottom (failed the test)", Order = 7, GroupName = "3. Setups")]
         public bool UseDouble { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Falling / rising wedge (failed the test)", Order = 6, GroupName = "3. Setups")]
+        [Display(Name = "Falling / rising wedge (failed the test)", Order = 8, GroupName = "3. Setups")]
         public bool UseWedge { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Flag and pole (failed the test)", Order = 7, GroupName = "3. Setups")]
+        [Display(Name = "Flag and pole (failed the test)", Order = 9, GroupName = "3. Setups")]
         public bool UseFlag { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Pennant (too rare to test)", Order = 8, GroupName = "3. Setups")]
+        [Display(Name = "Pennant (too rare to test)", Order = 10, GroupName = "3. Setups")]
         public bool UsePennant { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Symmetrical triangle (failed the test)", Order = 9, GroupName = "3. Setups")]
+        [Display(Name = "Symmetrical triangle (failed the test)", Order = 11, GroupName = "3. Setups")]
         public bool UseSymTriangle { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 100.0)]
-        [Display(Name = "Breakout candle: min body (% of candle)", Order = 10, GroupName = "3. Setups")]
+        [Display(Name = "Breakout candle: min body (% of candle)", Order = 12, GroupName = "3. Setups")]
         public double MinBodyPercent { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 5.0)]
-        [Display(Name = "Breakout candle: min size (x average candle)", Order = 11, GroupName = "3. Setups")]
+        [Display(Name = "Breakout candle: min size (x average candle)", Order = 13, GroupName = "3. Setups")]
         public double MinRangeAtr { get; set; }
+
+        [NinjaScriptProperty, Range(1.0, 10.0)]
+        [Display(Name = "Displacement candle: min size (x average candle)", Order = 14, GroupName = "3. Setups")]
+        public double DisplacementAtr { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "No trades on Monday", Order = 1, GroupName = "4. Calendar and news")]
