@@ -112,7 +112,7 @@ Run it in the Strategy Analyzer first, then on Sim101 for a few weeks, then on a
 | Cost allowance per contract | $10 | room for commission and about 4 ticks of slippage each way |
 | Daily loss limit (live) | $500 | no new trades that day |
 | Stop after this drawdown (live) | $1,500 | stops the bot; leaves room for one more full loss before $2,000 |
-| Stop after this profit (live) | off | set it to your evaluation target |
+| Stop after this profit (live) | $3,000 | no new trades once the evaluation target is reached; set it to 0 on a funded account |
 | New account, forget the saved result (live) | off | see below |
 
 **Why 1 contract.** Simulated evaluation with a $3,000 target, a $2,000 drawdown that trails the open profit, and the bot's $1,500 stop. Weeks were drawn at random from all five years, for up to 2 years:
@@ -128,6 +128,7 @@ In a market like 2026, 1 contract passed 91% of the time in about 4 to 5 months,
 **The bot remembers its result.** Profit and drawdown are saved for each account in `Documents\NinjaTrader 8\MgcSmcAmd_account_<name>.txt`, so restarting NinjaTrader does not reset the $1,500 stop.
 
 - Start the bot on a fresh account. It counts only its own trades, not manual trades or losses from before.
+- The $3,000 is counted from closed trades, after the commission that NinjaTrader knows about. Set your commission in NinjaTrader, or the bot can stop a little before your firm's own balance reaches the target.
 - If the account is reset but keeps its name, switch on "New account, forget the saved result", enable the bot once, then switch it off again.
 - If the saved file cannot be read, the bot does not trade.
 

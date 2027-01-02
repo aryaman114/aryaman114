@@ -2,7 +2,7 @@
 //  MgcSmcAmdStrategy  -  NinjaTrader 8 strategy for MGC (Micro Gold), 5-minute chart
 //
 //  Set up for a $50,000 account with a $2,000 drawdown limit: 1 contract, at most $250 at risk per trade,
-//  and the bot stops itself after a $1,500 drawdown. Up to 3 contracts can be allowed in the settings.
+//  and the bot stops itself after a $1,500 drawdown or a $3,000 profit (evaluation target). Up to 3 contracts can be allowed in the settings.
 //  Top-down first, then confirmation, then entry. All times New York.
 //
 //  1. REGIME (top-down)   Daily : direction of the last 5 daily closes
@@ -225,7 +225,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MaxTradesPerDay = 2;
                 DailyLossLimit = 500;
                 DrawdownStop = 1500;
-                ProfitStop = 0;
+                ProfitStop = 3000;
                 ResetAccount = false;
 
                 TradeAsia = true;
