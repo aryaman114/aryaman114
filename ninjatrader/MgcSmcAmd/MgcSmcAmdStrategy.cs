@@ -1,7 +1,7 @@
 // =====================================================================================
 //  MgcSmcAmdStrategy  -  NinjaTrader 8 strategy for MGC (Micro Gold), 5-minute chart
 //
-//  Set up for a $50,000 account with a $2,000 drawdown limit: 1 contract, at most $250 at risk per trade,
+//  Set up for a $50,000 account with a $2,000 drawdown limit: 1 contract, at most $250 at risk per trade (steady mode: $160),
 //  and the bot stops itself after a $1,500 drawdown or a $3,000 profit (evaluation target). Up to 3 contracts can be allowed in the settings.
 //  Top-down first, then confirmation, then entry. All times New York.
 //
@@ -23,7 +23,9 @@
 //              at least as large as the average candle. Stop at the middle of the range.
 //  5. RISK   Stop as described for each setup, never closer than 15% of the average daily range.
 //            Size = as many contracts (up to "Max contracts") as fit inside "Max risk per trade", costs included.
-//            If even 1 contract would risk more, the trade is skipped. Target 3R.
+//            If even 1 contract would risk more, the trade is skipped.
+//            Target: steady mode (default) = at least 12 points and at least 1.5 x the risk, with at most $160 at risk.
+//            Steady mode off = 5R with at most $250 at risk.
 //  6. TIME   Asia entries 20:00-00:00, New York entries 08:35-10:00, nothing new after 10:00,
 //            everything closed at 11:00. Max 2 trades a day (1 sweep trade per session).
 //            No Monday, no holidays. CPI week: only the first Asia session, then nothing until Friday
@@ -211,7 +213,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MaxRiskDollars = 250;
                 MaxContracts = 1;
                 CostReserveDollars = 10;
-                TargetR = 3.0;
+                TargetR = 5.0;
+                SteadyMode = true;
+                SteadyTarget = 12;
+                SteadyMaxRisk = 160;
+                SteadyMinReward = 1.5;
                 MinStopAdr = 0.15;
                 MaxTradesPerDay = 2;
                 DailyLossLimit = 500;
@@ -499,18 +505,18 @@ namespace NinjaTrader.NinjaScript.Strategies
             double st = dr > 0 ? Math.Min(swing - StopBufferAtr * atr, px - MinStopAdr * adr) : Math.Max(swing + StopBufferAtr * atr, px + MinStopAdr * adr);
             st = dr > 0 ? Math.Floor(st / TickSize + 1e-5) * TickSize : Math.Ceiling(st / TickSize - 1e-5) * TickSize;
             st = Instrument.MasterInstrument.RoundToTickSize(st);
-            double risk = dr * (px - st), pv = Instrument.MasterInstrument.PointValue, maxRisk = (MaxRiskDollars - CostReserveDollars) / pv;
+            double risk = dr * (px - st), pv = Instrument.MasterInstrument.PointValue, maxRisk = (RiskLimit() - CostReserveDollars) / pv;
             if (risk > maxRisk + 1e-6)
             {
                 Log(setup + (dr > 0 ? " buy" : " sell") + " skipped: stop " + risk.ToString("0.0") + " pts is more than " + maxRisk.ToString("0.0"));
                 return false;
             }
             // as many contracts as fit inside the same dollar risk, costs of every contract included
-            int qty = Math.Max(1, Math.Min(MaxContracts, (int)Math.Floor(MaxRiskDollars / (risk * pv + CostReserveDollars) + 1e-9)));
+            int qty = Math.Max(1, Math.Min(MaxContracts, (int)Math.Floor(RiskLimit() / (risk * pv + CostReserveDollars) + 1e-9)));
             plan = new Plan
             {
                 Setup = setup, Core = core, Dir = dr, Session = ss, Bar = i, ExpireBar = i + LimitBars, Market = market, Entry = px, Stop = st, Qty = qty,
-                Target = Instrument.MasterInstrument.RoundToTickSize(px + dr * TargetR * risk), Name = setup + (dr > 0 ? " Long" : " Short")
+                Target = Instrument.MasterInstrument.RoundToTickSize(px + dr * TargetDistance(risk)), Name = setup + (dr > 0 ? " Long" : " Short")
             };
             inTrade = false;
             SetStopLoss(plan.Name, CalculationMode.Price, plan.Stop, false);
@@ -521,6 +527,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             else entryOrder = market ? EnterShort(0, qty, plan.Name) : EnterShortLimit(0, true, qty, px, plan.Name);
             return true;
         }
+
+        // Steady mode aims for a fixed number of points with a smaller risk limit, and moves the target further out when the stop
+        // is wide, so the reward is always larger than the risk. Otherwise the target is a multiple of the risk.
+        private double TargetDistance(double risk) { return SteadyMode ? Math.Max(SteadyTarget, SteadyMinReward * risk) : TargetR * risk; }
+        private double RiskLimit() { return SteadyMode ? Math.Min(MaxRiskDollars, SteadyMaxRisk) : MaxRiskDollars; }
 
         private bool RiskAllows()
         {
@@ -601,7 +612,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 inTrade = true;
                 if (execution.Order.OrderState == OrderState.Filled) entryOrder = null;
                 plan.Entry = fillPrice;
-                plan.Target = Instrument.MasterInstrument.RoundToTickSize(fillPrice + plan.Dir * TargetR * Math.Abs(fillPrice - plan.Stop));
+                plan.Target = Instrument.MasterInstrument.RoundToTickSize(fillPrice + plan.Dir * TargetDistance(Math.Abs(fillPrice - plan.Stop)));
                 SetProfitTarget(plan.Name, CalculationMode.Price, plan.Target);
                 Log(plan.Name + " filled " + plan.Filled + "/" + plan.Qty + " at " + price + ", target " + plan.Target);
             }
@@ -779,7 +790,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void DrawStatus(int sm)
         {
             int block = NewsBlockUntil();
-            string s = "MGC SMC / AMD   " + (MaxContracts == 1 ? "1 contract" : "1 to " + MaxContracts + " contracts") + ", max $" + MaxRiskDollars + " risk\n"
+            string s = "MGC SMC / AMD   " + (MaxContracts == 1 ? "1 contract" : "1 to " + MaxContracts + " contracts") + ", max $" + RiskLimit() + " risk, target " + (SteadyMode ? SteadyTarget + " points" : TargetR + "R") + "\n"
                 + "Daily " + Arrow(daily) + "   H4 " + Arrow(h4.State) + "   H1 " + Arrow(h1.State) + "   avg day " + (double.IsNaN(adr) ? "?" : adr.ToString("0.0")) + " pts\n"
                 + "Today: " + (dayNote == "" ? "normal day" : dayNote) + "   trades " + tradesToday + "/" + MaxTradesPerDay + "\n"
                 + (UseForexFactory && State == State.Realtime ? "News: " + newsState + (block > 0 ? "   NY entries after " + ((18 * 60 + block) / 60 % 24).ToString("00") + ":" + (block % 60).ToString("00") : "") + "\n" : "")
@@ -790,44 +801,60 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         #region Settings
 
+        [NinjaScriptProperty]
+        [Display(Name = "Steady mode (fixed target in points, smaller risk)", Order = 1, GroupName = "1. Risk")]
+        public bool SteadyMode { get; set; }
+
+        [NinjaScriptProperty, Range(5.0, 100.0)]
+        [Display(Name = "Steady mode: target (points)", Order = 2, GroupName = "1. Risk")]
+        public double SteadyTarget { get; set; }
+
         [NinjaScriptProperty, Range(20.0, 1000.0)]
-        [Display(Name = "Max risk per trade ($, costs included)", Order = 1, GroupName = "1. Risk")]
+        [Display(Name = "Steady mode: max risk per trade ($, costs included)", Order = 3, GroupName = "1. Risk")]
+        public double SteadyMaxRisk { get; set; }
+
+        [NinjaScriptProperty, Range(1.1, 5.0)]
+        [Display(Name = "Steady mode: target at least this many times the risk", Order = 4, GroupName = "1. Risk")]
+        public double SteadyMinReward { get; set; }
+
+        [NinjaScriptProperty, Range(20.0, 1000.0)]
+        [Display(Name = "Max risk per trade ($, costs included)", Order = 5, GroupName = "1. Risk")]
         public double MaxRiskDollars { get; set; }
 
         [NinjaScriptProperty, Range(1, 3)]
-        [Display(Name = "Max contracts (only used when they fit inside the max risk)", Order = 2, GroupName = "1. Risk")]
+        [Display(Name = "Max contracts (only used when they fit inside the max risk)", Order = 6, GroupName = "1. Risk")]
         public int MaxContracts { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 50.0)]
-        [Display(Name = "Commission + slippage reserve per contract ($)", Order = 3, GroupName = "1. Risk")]
+        [Display(Name = "Commission + slippage reserve per contract ($)", Order = 7, GroupName = "1. Risk")]
         public double CostReserveDollars { get; set; }
 
         [NinjaScriptProperty, Range(0.5, 10.0)]
-        [Display(Name = "Target (R)", Order = 4, GroupName = "1. Risk")]
+        [Display(Name = "Target (R), used when steady mode is off", Order = 8, GroupName = "1. Risk")]
         public double TargetR { get; set; }
 
         [NinjaScriptProperty, Range(0.02, 0.5)]
-        [Display(Name = "Smallest stop (part of average daily range)", Order = 5, GroupName = "1. Risk")]
+        [Display(Name = "Smallest stop (part of average daily range)", Order = 9, GroupName = "1. Risk")]
         public double MinStopAdr { get; set; }
 
         [NinjaScriptProperty, Range(1, 2)]
-        [Display(Name = "Max trades per day", Order = 6, GroupName = "1. Risk")]
+        [Display(Name = "Max trades per day", Order = 10, GroupName = "1. Risk")]
         public int MaxTradesPerDay { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 10000.0)]
-        [Display(Name = "Live: daily loss limit ($, 0 = off)", Order = 7, GroupName = "1. Risk")]
+        [Display(Name = "Live: daily loss limit ($, 0 = off)", Order = 11, GroupName = "1. Risk")]
         public double DailyLossLimit { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 100000.0)]
-        [Display(Name = "Live: stop trading after this drawdown ($, 0 = off)", Order = 8, GroupName = "1. Risk")]
+        [Display(Name = "Live: stop trading after this drawdown ($, 0 = off)", Order = 12, GroupName = "1. Risk")]
         public double DrawdownStop { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 100000.0)]
-        [Display(Name = "Live: stop trading after this profit ($, 0 = off)", Order = 9, GroupName = "1. Risk")]
+        [Display(Name = "Live: stop trading after this profit ($, 0 = off)", Order = 13, GroupName = "1. Risk")]
         public double ProfitStop { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Live: new account, forget the saved result (switch on once)", Order = 10, GroupName = "1. Risk")]
+        [Display(Name = "Live: new account, forget the saved result (switch on once)", Order = 14, GroupName = "1. Risk")]
         public bool ResetAccount { get; set; }
 
         [NinjaScriptProperty]
