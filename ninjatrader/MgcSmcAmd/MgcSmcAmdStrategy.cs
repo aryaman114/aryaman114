@@ -1,7 +1,9 @@
 // =====================================================================================
 //  MgcSmcAmdStrategy  -  NinjaTrader 8 strategy for MGC (Micro Gold), 5-minute chart
 //
-//  1 to 3 contracts, never more than $250 at risk in total. Top-down first, then confirmation, then entry. All times New York.
+//  Set up for a $50,000 account with a $2,000 drawdown limit: 1 contract, at most $250 at risk per trade,
+//  and the bot stops itself after a $1,500 drawdown. Up to 3 contracts can be allowed in the settings.
+//  Top-down first, then confirmation, then entry. All times New York.
 //
 //  1. REGIME (top-down)   Daily : direction of the last 5 daily closes
 //                         H4/H1 : market structure. A close through the last swing = BOS; the swing
@@ -22,7 +24,7 @@
 //     SETUP D  08:30 range: breakout of the 08:30-08:45 high / low in the regime direction, same
 //              fake-breakout filter as the patterns, stop at the middle of the range.
 //  5. RISK   Stop behind the sweep / pattern swing, never closer than 15% of the average daily range.
-//            Size = as many contracts (1 to 3) as fit inside "Max risk per trade", costs included.
+//            Size = as many contracts (up to "Max contracts") as fit inside "Max risk per trade", costs included.
 //            If even 1 contract would risk more, the trade is skipped. Target 3R.
 //  6. TIME   Asia entries 20:00-00:00, New York entries 08:35-10:00, nothing new after 10:00,
 //            everything closed at 11:00. Max 2 trades a day (1 sweep trade per session).
@@ -196,7 +198,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "MGC 5-minute: top-down regime, liquidity sweep + MSS, chart patterns, displacement, 08:30 range. 1 to 3 contracts, max $250 risk in total.";
+                Description = "MGC 5-minute: top-down regime, liquidity sweep + MSS, chart patterns, displacement, 08:30 range. 1 contract by default, max $250 risk.";
                 Name = "MgcSmcAmdStrategy";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -216,7 +218,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 IsInstantiatedOnEachOptimizationIteration = true;
 
                 MaxRiskDollars = 250;
-                MaxContracts = 3;
+                MaxContracts = 1;
                 CostReserveDollars = 10;
                 TargetR = 3.0;
                 MinStopAdr = 0.15;
@@ -224,6 +226,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 DailyLossLimit = 500;
                 DrawdownStop = 1500;
                 ProfitStop = 0;
+                ResetAccount = false;
 
                 TradeAsia = true;
                 TradeNewYork = true;
@@ -283,7 +286,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             else if (State == State.Realtime)
             {
                 if (entryOrder != null) entryOrder = GetRealtimeOrder(entryOrder);
-                dayPnl = 0;
+                LoadAccount();
                 FetchNews();
             }
         }
@@ -568,6 +571,47 @@ namespace NinjaTrader.NinjaScript.Strategies
             return !halted;
         }
 
+        // The live result is kept in a small file per account, so a restart of NinjaTrader cannot reset the drawdown stop.
+        private string AccountFile()
+        {
+            if (Account == null || Account.Name.StartsWith("Playback", StringComparison.OrdinalIgnoreCase)) return null;
+            return Path.Combine(Core.Globals.UserDataDir, "MgcSmcAmd_account_" + Regex.Replace(Account.Name, "[^A-Za-z0-9_-]", "_") + ".txt");
+        }
+
+        private void LoadAccount()
+        {
+            dayPnl = livePnl = livePeak = 0;
+            halted = false;
+            string file = AccountFile();
+            if (file == null) return;
+            try
+            {
+                if (ResetAccount) { SaveAccount(); Log("Account result set to zero. Switch the reset setting off again."); return; }
+                if (!File.Exists(file)) return;
+                string[] p = File.ReadAllText(file).Trim().Split(';');      // profit; highest profit; trade date; result of that day
+                livePnl = double.Parse(p[0], CultureInfo.InvariantCulture);
+                livePeak = Math.Max(livePnl, double.Parse(p[1], CultureInfo.InvariantCulture));
+                if (p[2] == tradeDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)) dayPnl = double.Parse(p[3], CultureInfo.InvariantCulture);
+                Log("Account result loaded: $" + livePnl.ToString("0") + ", drawdown $" + (livePeak - livePnl).ToString("0"));
+            }
+            catch (Exception ex)
+            {
+                halted = true;      // without the saved result the drawdown is unknown, so do not trade
+                Log("STOPPED: cannot read " + file + " (" + ex.Message + "). Switch the reset setting on once to start again from zero.");
+            }
+        }
+
+        private void SaveAccount()
+        {
+            string file = AccountFile();
+            if (file == null) return;
+            try
+            {
+                File.WriteAllText(file, string.Format(CultureInfo.InvariantCulture, "{0:0.00};{1:0.00};{2:yyyy-MM-dd};{3:0.00}", livePnl, livePeak, tradeDate, dayPnl));
+            }
+            catch (Exception ex) { Log("WARNING: account result not saved (" + ex.Message + ")"); }
+        }
+
         protected override void OnOrderUpdate(Order order, double limitPrice, double stopPrice, int quantity, int filled,
             double averageFillPrice, OrderState orderState, DateTime time, ErrorCode error, string nativeError)
         {
@@ -611,7 +655,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 double pnl = plan.Pnl;
                 plan.Pnl = 0;
                 dayPnl += pnl;
-                if (State == State.Realtime) { livePnl += pnl; livePeak = Math.Max(livePeak, livePnl); }
+                if (State == State.Realtime) { livePnl += pnl; livePeak = Math.Max(livePeak, livePnl); SaveAccount(); }
                 Log(plan.Name + " closed " + price + " (" + execution.Order.Name + "), $" + pnl.ToString("0"));
             }
         }
@@ -862,10 +906,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void DrawStatus(int sm)
         {
             int block = NewsBlockUntil();
-            string s = "MGC SMC / AMD   1 to " + MaxContracts + " contracts, max $" + MaxRiskDollars + " risk\n"
+            string s = "MGC SMC / AMD   " + (MaxContracts == 1 ? "1 contract" : "1 to " + MaxContracts + " contracts") + ", max $" + MaxRiskDollars + " risk\n"
                 + "Daily " + Arrow(daily) + "   H4 " + Arrow(h4.State) + "   H1 " + Arrow(h1.State) + "   avg day " + (double.IsNaN(adr) ? "?" : adr.ToString("0.0")) + " pts\n"
                 + "Today: " + (dayNote == "" ? "normal day" : dayNote) + "   trades " + tradesToday + "/" + MaxTradesPerDay + "\n"
                 + (UseForexFactory && State == State.Realtime ? "News: " + newsState + (block > 0 ? "   NY entries after " + ((18 * 60 + block) / 60 % 24).ToString("00") + ":" + (block % 60).ToString("00") : "") + "\n" : "")
+                + (State == State.Realtime ? "Result $" + livePnl.ToString("0") + "   drawdown $" + (livePeak - livePnl).ToString("0") + (DrawdownStop > 0 ? " of $" + DrawdownStop.ToString("0") : "") + "\n" : "")
                 + (halted ? "STOPPED BY ACCOUNT GUARD\n" : "") + lastEvent;
             Draw.TextFixed(this, "mgc_status", s, TextPosition.TopLeft, textBrush ?? Brushes.White, statusFont, Brushes.Transparent, Brushes.Transparent, 0);
         }
@@ -907,6 +952,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty, Range(0.0, 100000.0)]
         [Display(Name = "Live: stop trading after this profit ($, 0 = off)", Order = 9, GroupName = "1. Risk")]
         public double ProfitStop { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Live: new account, forget the saved result (switch on once)", Order = 10, GroupName = "1. Risk")]
+        public bool ResetAccount { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "Trade Asia (20:00-00:00)", Order = 1, GroupName = "2. Sessions (New York time)")]

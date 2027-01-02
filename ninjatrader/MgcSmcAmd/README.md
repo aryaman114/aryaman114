@@ -1,26 +1,26 @@
 # MgcSmcAmdStrategy (NinjaTrader 8, MGC, 5-minute chart)
 
-Trades Micro Gold in the Asia and New York sessions, both directions, with **1 to 3 contracts** and at most **$250 at risk per trade in total**. It reads the higher timeframes first, waits for confirmation on the 5-minute chart, then enters.
+Trades Micro Gold in the Asia and New York sessions, both directions, set up for a **$50,000 account with a $2,000 drawdown limit**: **1 contract** and at most **$250 at risk per trade**. It reads the higher timeframes first, waits for confirmation on the 5-minute chart, then enters.
 
 ![Monthly results](monthly-results.png)
 
 ## Results on your data (2022 to 2026, after costs)
 
-| Year | Trades | Winners | Average size | Profit, 1 to 3 contracts | Per month | Largest drawdown | Per month with 1 contract |
-|---|---|---|---|---|---|---|---|
-| 2022 | 118 | 42% | 2.9 | +$5,346 | $445 | $1,138 | $160 |
-| 2023 | 129 | 31% | 3.0 | +$645 | $54 | $1,682 | $10 |
-| 2024 | 143 | 39% | 2.8 | +$4,605 | $384 | $1,690 | $128 |
-| 2025 | 122 | 39% | 2.1 | +$4,383 | $365 | $2,296 | $111 |
-| 2026 | 111 | 45% | 1.1 | +$7,274 | $606 | $1,881 | $600 |
+| Year | Trades | Winners | Profit | Per month | Largest drawdown | Per month with up to 3 contracts |
+|---|---|---|---|---|---|---|
+| 2022 | 118 | 42% | +$1,925 | $160 | $411 | $445 |
+| 2023 | 129 | 31% | +$126 | $10 | $561 | $54 |
+| 2024 | 143 | 39% | +$1,539 | $128 | $669 | $384 |
+| 2025 | 122 | 39% | +$1,338 | $111 | $1,344 | $365 |
+| 2026 | 111 | 45% | +$7,198 | $600 | $1,450 | $606 |
 
 One MGC point is $10. Costs are $1.60 commission per contract plus 2 ticks slippage on every market and stop order.
 
-**How the size is chosen.** The bot takes as many contracts as fit inside $250, including a $10 cost allowance for each contract. A 7-point stop gives 3 contracts, a 10-point stop gives 2, a 15-point stop gives 1. If 1 contract would risk more than $250, the trade is skipped. In 2026 the stops were wide, so the size was nearly always 1.
+**The goal of 50 to 100 points ($500 to $1,000) a month.** The five-year average is $202 a month, and 13 of 60 months reached $500. Only 2026 averaged more than $500, because gold moved about 4 times as much as in 2022.
 
-**The goal of 50 to 100 points ($500 to $1,000) a month.** The five-year average is $371 a month, or $202 with 1 contract. 25 of 60 months reached $500, up from 13. Only 2026 averaged more than $500.
+About 6 in 10 trades lose, and runs of 7 to 9 losses in a row happened every year. The worst month was -$706.
 
-**The price of the larger size is drawdown:** $2,296 at worst instead of $1,450, and a worst month of -$1,106 instead of -$706. About 6 in 10 trades lose, and runs of 7 to 9 losses in a row happened every year.
+**Using more contracts.** "Max contracts" can be set to 2 or 3. The bot then takes as many as fit inside the same $250, including a $10 cost allowance for each: a 7-point stop gives 3, a 10-point stop gives 2, a 15-point stop gives 1. With up to 3 the average was $371 a month and 25 months reached $500, but the largest drawdown was $2,296, which is more than this account allows.
 
 ## How it trades
 
@@ -60,6 +60,8 @@ Each group traded alone with 1 contract, with the same risk rules, 2022 to 2026:
 | Patterns: head and shoulders, triangle, rectangle | 227 | +418 | 1.8 | 1.40 | 128 pts |
 | Patterns: all 8 | 507 | +512 | 1.0 | 1.20 | 172 pts |
 | **Everything in the bot** | **623** | **+1,213** | **1.9** | **1.41** | **145 pts** |
+
+ICT also gives more entries. Of the 623 trades in the bot, 397 are ICT (184 sweep + MSS, 213 displacement), 152 are patterns and 74 are the 08:30 range.
 
 ICT sweeps beat the patterns in 4 of 5 years (not in 2025). Together they made more than either one alone.
 
@@ -101,27 +103,35 @@ Every pattern can be switched on in the settings. Before setups C and D were add
 
 Run it in the Strategy Analyzer first, then on Sim101 for a few weeks, then on an evaluation account.
 
-## Prop firm settings
+## Settings for the $50,000 account
 
 | Setting | Default | What it does |
 |---|---|---|
 | Max risk per trade | $250 | total for all contracts, costs included; skips the trade if 1 contract does not fit |
-| Max contracts | 3 | set it to 1 or 2 for a smaller drawdown |
+| Max contracts | 1 | 2 or 3 is possible, but not advised with a $2,000 limit |
 | Cost allowance per contract | $10 | room for commission and about 4 ticks of slippage each way |
 | Daily loss limit (live) | $500 | no new trades that day |
-| Stop after this drawdown (live) | $1,500 | stops the bot; set it below your firm's limit |
+| Stop after this drawdown (live) | $1,500 | stops the bot; leaves room for one more full loss before $2,000 |
 | Stop after this profit (live) | off | set it to your evaluation target |
+| New account, forget the saved result (live) | off | see below |
 
-**Choose the size to fit the account.** Simulated evaluation with a $3,000 target and a $2,000 trailing drawdown, up to 2 years, weeks drawn at random from all five years, without the bot's own stop:
+**Why 1 contract.** Simulated evaluation with a $3,000 target, a $2,000 drawdown that trails the open profit, and the bot's $1,500 stop. Weeks were drawn at random from all five years, for up to 2 years:
 
-| Max contracts | Passed | Failed | Not finished |
-|---|---|---|---|
-| 1 | 85% | 5% | 10% |
-| 3 | 74% | 25% | 0% |
+| Max contracts | Passed | $2,000 limit broken | Bot stopped itself | Not finished | Typical time to pass |
+|---|---|---|---|---|---|
+| **1** | **78%** | **0%** | **16%** | 6% | 12 months |
+| 2 | 63% | 1% | 37% | 0% | 7 months |
+| 3 | 57% | 2% | 41% | 0% | 5 months |
 
-With 3 contracts, the $1,500 drawdown stop would have stopped the bot 6 times in five years, first in March 2023. With 1 contract it was never reached. After a stop, the bot stays off until you enable it again. Only raise the stop if your firm's limit is clearly higher.
+In a market like 2026, 1 contract passed 91% of the time in about 4 to 5 months, and 3 contracts were not noticeably faster. In quiet years like 2022 to 2024, 1 contract is slow: about half of the runs had not finished after 2 years. If only half of the tested profit is real, the chance to pass falls to about 41%.
 
-The live limits count from when the strategy was last enabled, so they reset after a restart. Check that your firm allows automated trading and holding a trade from 20:00 to 11:00.
+**The bot remembers its result.** Profit and drawdown are saved for each account in `Documents\NinjaTrader 8\MgcSmcAmd_account_<name>.txt`, so restarting NinjaTrader does not reset the $1,500 stop.
+
+- Start the bot on a fresh account. It counts only its own trades, not manual trades or losses from before.
+- If the account is reset but keeps its name, switch on "New account, forget the saved result", enable the bot once, then switch it off again.
+- If the saved file cannot be read, the bot does not trade.
+
+Check that your firm allows automated trading and holding a trade from 20:00 to 11:00.
 
 A $200 limit per trade is possible, but with 1 contract it skipped many 2026 setups: +359 points that year instead of +720.
 
@@ -129,8 +139,9 @@ A $200 limit per trade is possible, but with 1 contract it skipped many 2026 set
 
 - The same rules were written twice, in Python for the research and in this C# file. Run over all five years, both took the same 623 trades at the same prices. One candle with a body of exactly 70% was first read differently because of rounding; the C# reading is the correct one.
 - 2022 and 2026 were replayed with 1-minute fills: same trades, results within $10.
-- An audit of the trade list found no entry outside the sessions, no Monday, holiday or CPI-week violation, never more than 2 trades a day, nothing open after 11:00. The worst trade was -$245 and the worst day -$429. A price gap through the stop can still lose more than $250.
+- An audit of the trade list found no entry outside the sessions, no Monday, holiday or CPI-week violation, never more than 2 trades a day, nothing open after 11:00. The worst trade was -$243 and the worst day -$393. A price gap through the stop can still lose more than $250.
 - With size limited to 1 contract, the trades are identical to the previous version. The number of contracts was checked against a separate Python calculation.
+- Restarting the bot in the middle of a run gives the same trades, profit and stop as no restart.
 - Orders that fill one contract at a time were simulated: each trade is counted once, no leftover order fills after a trade is closed, and the profit total is right.
 - It gives the same trades with the PC set to New York, London, India or Sydney time.
 
