@@ -1,7 +1,7 @@
 // =====================================================================================
 //  MgcSmcAmdStrategy  -  NinjaTrader 8 strategy for MGC (Micro Gold), 5-minute chart
 //
-//  Set up for a $50,000 account with a $2,000 drawdown limit. Long mode (default): 1 contract, at most $250 at risk.
+//  Set up for a $50,000 account with a $2,000 drawdown limit. Long mode (default): 1 to 3 contracts, at most $250 at risk.
 //  With long mode off, steady mode is used: up to 2 contracts, at most $160 at risk per trade in total.
 //  The bot stops itself after a $1,500 drawdown or a $3,000 profit (evaluation target).
 //  Top-down first, then confirmation, then entry. All times New York.
@@ -22,11 +22,17 @@
 //  4. SETUP C  08:30 range: breakout of the 08:30-08:45 high / low in the regime direction.
 //              Fake-breakout filter: the candle CLOSES through the line, body >= 60% of the candle, candle
 //              at least as large as the average candle. Stop at the middle of the range.
+//     SETUP D  Previous day: a strong candle closes through yesterday's high / low in the regime direction. Stop behind the candle.
+//     SETUP E  News reversal: the 08:30 news pushes price against the regime, then a candle closes back through the 08:30 price.
+//              New York only, and only on news days. Stop at the middle of the news move.
+//     WHEN     Every setup can be set to Always, News days only, Quiet days only or Off. News day = the 08:30 candle is at least
+//              2x the average candle, so the bot sees it on the chart and the backtest works like live trading.
 //     FAKE-TRADE FILTER for all setups: estimated delta of the day (buying minus selling since 18:00, in % of the volume).
 //              A buy is skipped when it is above +12.5%, a sell when it is below -12.5%: the move is then often finished.
 //  5. RISK   Stop as described for each setup, never closer than 15% of the average daily range.
 //            Size = as many contracts (up to the limit of the mode) as fit inside the max risk of the mode, costs included.
 //            If even 1 contract would risk more, the trade is skipped.
+//            Flexible size: 2 or more contracts may risk 1/12 of the room that is left before the account's drawdown limit.
 //            Target: long mode (default) = 6R with at most $250 at risk, winners may run until 16:00.
 //            Long mode off, steady mode on = at least 12 points and at least 1.5 x the risk, with at most $160 at risk.
 //            Both off = 5R with at most $250 at risk.
@@ -59,6 +65,12 @@ using NinjaTrader.Gui.Tools;
 using NinjaTrader.NinjaScript;
 using NinjaTrader.NinjaScript.DrawingTools;
 #endregion
+
+namespace MgcSmcAmd
+{
+    /// <summary>When an entry module may trade. News and quiet days count for New York only: Asia trades before the news.</summary>
+    public enum ModuleWhen { Always, NewsDaysOnly, QuietDaysOnly, Off }
+}
 
 namespace NinjaTrader.NinjaScript.Strategies
 {
@@ -154,7 +166,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         // minutes since 18:00 New York
         private const int Asia0 = 120, Asia1 = 360, NyOpen = 780, Ny1 = 960;
         private const int SwingK = 2, LiquidityK = 3, MssBars = 12, LimitBars = 12, AtrBars = 50;
-        private const double StopBufferAtr = 0.1, DisplacementBody = 0.7;
+        private const double StopBufferAtr = 0.1, DisplacementBody = 0.7, NewsReversalAtr = 1.0;
         private const int Ny830 = 870, Ny845 = 885;
 
         private TimeZoneInfo nyTz;
@@ -178,6 +190,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double fillPrice;
         private bool inTrade;
         private double dayPnl, livePnl, livePeak;
+        private double sizePnl, sizePeak;                    // result and highest result (open profit included) for the flexible size
+        private double newsSize, newsAtr, newsOpen, newsHigh, newsLow;   // the 08:30 candle and the 08:30-08:45 high / low
         private bool halted;
         private string lastEvent = "";
         private double dayDelta, dayVolume;                 // estimated buying minus selling, and total volume, since 18:00
@@ -196,7 +210,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (State == State.SetDefaults)
             {
-                Description = "MGC 5-minute: top-down regime, liquidity sweep + MSS, displacement, 08:30 range. Long mode: 1 contract, max $250 risk, winners run until 16:00. Steady mode: up to 2 contracts, max $160 risk, closed at 11:00.";
+                Description = "MGC 5-minute: top-down regime, five entry modules with news-day switches. Long mode: 1 to 3 contracts, max $250 risk, winners run until 16:00. Steady mode: up to 2 contracts, max $160 risk, closed at 11:00.";
                 Name = "MgcSmcAmdStrategy";
                 Calculate = Calculate.OnBarClose;
                 EntriesPerDirection = 1;
@@ -216,7 +230,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 IsInstantiatedOnEachOptimizationIteration = true;
 
                 MaxRiskDollars = 250;
-                MaxContracts = 1;
+                MaxContracts = 3;
+                FlexibleSize = true;
+                AccountLimit = 2000;
+                RoomDivider = 12;
                 CostReserveDollars = 10;
                 TargetR = 5.0;
                 LongMode = true;
@@ -230,7 +247,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MinStopAdr = 0.15;
                 MaxTradesPerDay = 2;
                 DailyLossLimit = 500;
-                DrawdownStop = 1500;
+                DrawdownStopPercent = 75;
                 ProfitStop = 3000;
                 ResetAccount = false;
 
@@ -239,9 +256,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 NyEntryStart = 835;
                 FlattenTime = 1100;
 
-                UseSweep = true;
-                UseDisplacement = true;
-                UseNyRange = true;
+                SweepWhen = MgcSmcAmd.ModuleWhen.Always;
+                DisplacementWhen = MgcSmcAmd.ModuleWhen.Always;
+                NyRangeWhen = MgcSmcAmd.ModuleWhen.Always;
+                PreviousDayWhen = MgcSmcAmd.ModuleWhen.Always;
+                NewsReversalWhen = MgcSmcAmd.ModuleWhen.NewsDaysOnly;
+                NewsDaySize = 2.0;
                 MinBodyPercent = 60;
                 MinRangeAtr = 1.0;
                 DisplacementAtr = 2.5;
@@ -322,6 +342,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             curSession = -1; sweeps[0].Stage = sweeps[1].Stage = 0;
             preH = preL = nyH = nyL = double.NaN;
             dayPnl = 0; dayDelta = dayVolume = 0;
+            newsSize = newsOpen = 0; newsHigh = double.MinValue; newsLow = double.MaxValue;
 
             int n = days.Count;
             daily = n >= 6 ? Math.Sign(days[n - 1].C - days[n - 6].C) : 0;
@@ -355,8 +376,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 preH = double.IsNaN(preH) ? h : Math.Max(preH, h);
                 preL = double.IsNaN(preL) ? l : Math.Min(preL, l);
             }
+            if (sm > Ny830 && sm <= Ny830 + 5) { newsOpen = o; newsAtr = atr; }
+            if (sm > Ny830 && sm < Ny830 + 10) newsSize = Math.Max(newsSize, (h - l) / newsAtr);
             if (sm > Ny830 && sm <= Ny845)
             {
+                newsHigh = Math.Max(newsHigh, h); newsLow = Math.Min(newsLow, l);
                 nyH = double.IsNaN(nyH) ? h : Math.Max(nyH, h);
                 nyL = double.IsNaN(nyL) ? l : Math.Min(nyL, l);
             }
@@ -425,6 +449,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (why != null) { Log(plan.Setup + ": order cancelled, " + why); CancelOrder(entryOrder); }
             }
             if (Position.MarketPosition == MarketPosition.Flat) return;
+            if (plan != null && plan.Open > 0)
+                sizePeak = Math.Max(sizePeak, sizePnl + plan.Pnl + plan.Dir * ((plan.Dir > 0 ? H[i] : L[i]) - fillPrice) * Instrument.MasterInstrument.PointValue * plan.Open);
             int lim = ToSession(CloseTime());
             if (ClosesEarly(tradeDate)) lim = Math.Min(lim, ToSession(1230));                         // the market shuts about 13:45 on these days
             if (isCpiDay && plan != null && plan.Session == 0) lim = Math.Min(lim, ToSession(825));   // never hold an Asia trade into CPI
@@ -453,12 +479,23 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (double.IsNaN(adr) || double.IsNaN(atr)) return;
             int bias = ss == 0 ? daily : (daily != 0 && daily == h4.State && daily == h1.State ? daily : 0);
 
-            if (UseSweep && coreTrades[ss] < 1)
+            if (Active(SweepWhen, ss) && coreTrades[ss] < 1)
                 for (int d = 0; d < 2; d++)
                     if (TrySweep(sweeps[d], d == 0 ? 1 : -1, ss, bias, i)) return;
             if (bias == 0) return;
-            if (UseDisplacement && TryDisplacement(ss, bias, i)) return;
-            if (UseNyRange && ss == 1 && sm > Ny845) TryNyRange(bias, i);
+            if (Active(DisplacementWhen, ss) && TryDisplacement(ss, bias, i)) return;
+            if (Active(NyRangeWhen, ss) && ss == 1 && sm > Ny845 && TryNyRange(bias, i)) return;
+            if (Active(PreviousDayWhen, ss) && TryPreviousDay(ss, bias, i)) return;
+            if (Active(NewsReversalWhen, ss) && ss == 1) TryNewsReversal(bias, i);
+        }
+
+        /// <summary>Was the 08:30 candle large enough to call this a news day? The bot sees it on the chart, so it works the same in a backtest.</summary>
+        private bool NewsDay() { return newsSize >= NewsDaySize; }
+
+        private bool Active(MgcSmcAmd.ModuleWhen when, int ss)
+        {
+            if (when == MgcSmcAmd.ModuleWhen.Off) return false;
+            return ss == 0 || when == MgcSmcAmd.ModuleWhen.Always || (when == MgcSmcAmd.ModuleWhen.NewsDaysOnly) == NewsDay();
         }
 
         private void UpdateSweep(Sweep s, int dr, int ss, int i)
@@ -523,12 +560,35 @@ namespace NinjaTrader.NinjaScript.Strategies
             return true;
         }
 
-        private void TryNyRange(int bias, int i)
+        private bool TryNyRange(int bias, int i)
         {
-            if (double.IsNaN(nyH) || !StrongCandle(i)) return;
+            if (double.IsNaN(nyH) || !StrongCandle(i)) return false;
             double line = bias > 0 ? nyH : nyL, mid = (nyH + nyL) / 2;
-            if (!Breaks(bias, i, line, line)) return;
-            if (Send("08:30 range", false, bias, 1, i, C[i], bias > 0 ? Math.Min(mid, L[i]) : Math.Max(mid, H[i]), true)) DrawBreak(line, Math.Min(12, i));
+            if (!Breaks(bias, i, line, line)) return false;
+            if (!Send("08:30 range", false, bias, 1, i, C[i], bias > 0 ? Math.Min(mid, L[i]) : Math.Max(mid, H[i]), true)) return false;
+            DrawBreak(line, Math.Min(12, i));
+            return true;
+        }
+
+        private bool TryPreviousDay(int ss, int bias, int i)
+        {
+            if (days.Count == 0 || bias * (C[i] - O[i]) <= 0 || !StrongCandle(i)) return false;
+            DayBar p = days[days.Count - 1];
+            double line = bias > 0 ? p.H : p.L;
+            if (!Breaks(bias, i, line, line)) return false;
+            if (!Send("Previous day", false, bias, ss, i, C[i], bias > 0 ? L[i] : H[i], true)) return false;
+            DrawBreak(line, Math.Min(12, i));
+            return true;
+        }
+
+        private bool TryNewsReversal(int bias, int i)
+        {
+            if (newsOpen <= 0) return false;
+            double ext = bias > 0 ? newsLow : newsHigh;
+            if (bias * (newsOpen - ext) < NewsReversalAtr * atr || !Breaks(bias, i, newsOpen, newsOpen)) return false;
+            if (!Send("News reversal", false, bias, 1, i, C[i], (ext + newsOpen) / 2, true)) return false;
+            DrawBreak(newsOpen, Math.Min(12, i));
+            return true;
         }
 
         private void DrawBreak(double line, int barsBack)
@@ -554,8 +614,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 Log(setup + (dr > 0 ? " buy" : " sell") + " skipped: stop " + risk.ToString("0.0") + " pts is more than " + maxRisk.ToString("0.0"));
                 return false;
             }
-            // as many contracts as fit inside the same dollar risk, costs of every contract included
-            int qty = Math.Max(1, Math.Min(ContractLimit(), (int)Math.Floor(RiskLimit() / (risk * pv + CostReserveDollars) + 1e-9)));
+            // one contract is always allowed; more only when all of them fit inside the size limit, costs included
+            int qty = Math.Max(1, Math.Min(ContractLimit(), (int)Math.Floor(SizeLimit() / (risk * pv + CostReserveDollars) + 1e-9)));
             plan = new Plan
             {
                 Setup = setup, Core = core, Dir = dr, Session = ss, Bar = i, ExpireBar = i + LimitBars, Market = market, Entry = px, Stop = st, Qty = qty,
@@ -577,6 +637,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         private bool Steady() { return SteadyMode && !LongMode; }
         private double TargetDistance(double risk) { return LongMode ? LongTargetR * risk : SteadyMode ? Math.Max(SteadyTarget, SteadyMinReward * risk) : TargetR * risk; }
         private double RiskLimit() { return Steady() ? Math.Min(MaxRiskDollars, SteadyMaxRisk) : MaxRiskDollars; }
+        // Flexible size: the closer the account is to its drawdown limit, the less may be at risk with more than 1 contract.
+        // The drawdown is measured from the highest result with open profit, because many firms do the same.
+        private double SizeLimit() { return FlexibleSize ? Math.Min(RiskLimit(), Math.Max(0, AccountLimit - (sizePeak - sizePnl)) / RoomDivider) : RiskLimit(); }
+        private double DrawdownStop() { return AccountLimit * DrawdownStopPercent / 100; }
         private int ContractLimit() { return Steady() ? SteadyMaxContracts : MaxContracts; }
         private int CloseTime() { return LongMode ? LongCloseTime : FlattenTime; }
 
@@ -585,7 +649,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (State != State.Realtime) return true;       // account guards are for live / sim trading
             if (halted) return false;
             if (DailyLossLimit > 0 && dayPnl <= -DailyLossLimit) return false;
-            if (DrawdownStop > 0 && livePeak - livePnl >= DrawdownStop) { halted = true; Log("STOPPED: drawdown limit reached"); }
+            if (DrawdownStopPercent > 0 && livePeak - livePnl >= DrawdownStop()) { halted = true; Log("STOPPED: drawdown limit reached"); }
             if (ProfitStop > 0 && livePnl >= ProfitStop) { halted = true; Log("STOPPED: profit target reached"); }
             return !halted;
         }
@@ -599,7 +663,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void LoadAccount()
         {
-            dayPnl = livePnl = livePeak = 0;
+            dayPnl = livePnl = livePeak = sizePnl = sizePeak = 0;
             halted = false;
             string file = AccountFile();
             if (file == null) return;
@@ -607,9 +671,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 if (ResetAccount) { SaveAccount(); Log("Account result set to zero. Switch the reset setting off again."); return; }
                 if (!File.Exists(file)) return;
-                string[] p = File.ReadAllText(file).Trim().Split(';');      // profit; highest profit; trade date; result of that day
+                string[] p = File.ReadAllText(file).Trim().Split(';');      // profit; highest profit; trade date; result of that day; highest with open profit
                 livePnl = double.Parse(p[0], CultureInfo.InvariantCulture);
                 livePeak = Math.Max(livePnl, double.Parse(p[1], CultureInfo.InvariantCulture));
+                sizePnl = livePnl;
+                sizePeak = p.Length > 4 ? Math.Max(livePeak, double.Parse(p[4], CultureInfo.InvariantCulture)) : livePeak;
                 if (p[2] == tradeDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)) dayPnl = double.Parse(p[3], CultureInfo.InvariantCulture);
                 Log("Account result loaded: $" + livePnl.ToString("0") + ", drawdown $" + (livePeak - livePnl).ToString("0"));
             }
@@ -626,7 +692,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (file == null) return;
             try
             {
-                File.WriteAllText(file, string.Format(CultureInfo.InvariantCulture, "{0:0.00};{1:0.00};{2:yyyy-MM-dd};{3:0.00}", livePnl, livePeak, tradeDate, dayPnl));
+                File.WriteAllText(file, string.Format(CultureInfo.InvariantCulture, "{0:0.00};{1:0.00};{2:yyyy-MM-dd};{3:0.00};{4:0.00}", livePnl, livePeak, tradeDate, dayPnl, sizePeak));
             }
             catch (Exception ex) { Log("WARNING: account result not saved (" + ex.Message + ")"); }
         }
@@ -674,6 +740,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 double pnl = plan.Pnl;
                 plan.Pnl = 0;
                 dayPnl += pnl;
+                sizePnl += pnl; sizePeak = Math.Max(sizePeak, sizePnl);
                 if (State == State.Realtime) { livePnl += pnl; livePeak = Math.Max(livePeak, livePnl); SaveAccount(); }
                 Log(plan.Name + " closed " + price + " (" + execution.Order.Name + "), $" + pnl.ToString("0"));
             }
@@ -843,11 +910,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void DrawStatus(int sm)
         {
             int block = NewsBlockUntil();
-            string s = "MGC SMC / AMD   " + (ContractLimit() == 1 ? "1 contract" : "1 to " + ContractLimit() + " contracts") + ", max $" + RiskLimit() + " risk, " + (LongMode ? "LONG MODE, target " + LongTargetR + "R, closed at " + LongCloseTime : SteadyMode ? "target " + SteadyTarget + "+ points" : "target " + TargetR + "R") + "\n"
+            string s = "MGC SMC / AMD   " + (ContractLimit() == 1 ? "1 contract" : "1 to " + ContractLimit() + " contracts") + ", max $" + RiskLimit() + " risk" + (FlexibleSize && ContractLimit() > 1 ? " ($" + SizeLimit().ToString("0") + " now for 2 or more)" : "") + ", " + (LongMode ? "LONG MODE, target " + LongTargetR + "R, closed at " + LongCloseTime : SteadyMode ? "target " + SteadyTarget + "+ points" : "target " + TargetR + "R") + "\n"
                 + "Daily " + Arrow(daily) + "   H4 " + Arrow(h4.State) + "   H1 " + Arrow(h1.State) + "   avg day " + (double.IsNaN(adr) ? "?" : adr.ToString("0.0")) + " pts   delta " + DeltaPercent().ToString("+0.0;-0.0;0") + "%\n"
-                + "Today: " + (dayNote == "" ? "normal day" : dayNote) + "   trades " + tradesToday + "/" + MaxTradesPerDay + "\n"
+                + "Today: " + (dayNote == "" ? "normal day" : dayNote) + (newsSize > 0 ? NewsDay() ? ", 08:30 NEWS" : ", quiet 08:30" : "") + "   trades " + tradesToday + "/" + MaxTradesPerDay + "\n"
                 + (UseForexFactory && State == State.Realtime ? "News: " + newsState + (block > 0 ? "   NY entries after " + ((18 * 60 + block) / 60 % 24).ToString("00") + ":" + (block % 60).ToString("00") : "") + "\n" : "")
-                + (State == State.Realtime ? "Result $" + livePnl.ToString("0") + "   drawdown $" + (livePeak - livePnl).ToString("0") + (DrawdownStop > 0 ? " of $" + DrawdownStop.ToString("0") : "") + "\n" : "")
+                + (State == State.Realtime ? "Result $" + livePnl.ToString("0") + "   drawdown $" + (livePeak - livePnl).ToString("0") + (DrawdownStopPercent > 0 ? " of $" + DrawdownStop().ToString("0") : "") + "\n" : "")
                 + (halted ? "STOPPED BY ACCOUNT GUARD\n" : "") + lastEvent;
             Draw.TextFixed(this, "mgc_status", s, TextPosition.TopLeft, textBrush ?? Brushes.White, statusFont, Brushes.Transparent, Brushes.Transparent, 0);
         }
@@ -890,9 +957,21 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Max risk per trade ($, costs included)", Order = 6, GroupName = "1. Risk")]
         public double MaxRiskDollars { get; set; }
 
-        [NinjaScriptProperty, Range(1, 3)]
+        [NinjaScriptProperty, Range(1, 5)]
         [Display(Name = "Max contracts (not for steady mode)", Order = 7, GroupName = "1. Risk")]
         public int MaxContracts { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Flexible size (fewer contracts when the account is in drawdown)", Order = 1, GroupName = "1a. Account and flexible size")]
+        public bool FlexibleSize { get; set; }
+
+        [NinjaScriptProperty, Range(500.0, 100000.0)]
+        [Display(Name = "Drawdown limit of your account ($)", Order = 2, GroupName = "1a. Account and flexible size")]
+        public double AccountLimit { get; set; }
+
+        [NinjaScriptProperty, Range(4.0, 50.0)]
+        [Display(Name = "Flexible size: risk = remaining drawdown room divided by (8 = more, 16 = less)", Order = 3, GroupName = "1a. Account and flexible size")]
+        public double RoomDivider { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 50.0)]
         [Display(Name = "Commission + slippage reserve per contract ($)", Order = 8, GroupName = "1. Risk")]
@@ -914,9 +993,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Display(Name = "Live: daily loss limit ($, 0 = off)", Order = 12, GroupName = "1. Risk")]
         public double DailyLossLimit { get; set; }
 
-        [NinjaScriptProperty, Range(0.0, 100000.0)]
-        [Display(Name = "Live: stop trading after this drawdown ($, 0 = off)", Order = 13, GroupName = "1. Risk")]
-        public double DrawdownStop { get; set; }
+        [NinjaScriptProperty, Range(0.0, 95.0)]
+        [Display(Name = "Live: stop trading when this part of the drawdown limit is used (%, 0 = off)", Order = 4, GroupName = "1a. Account and flexible size")]
+        public double DrawdownStopPercent { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 100000.0)]
         [Display(Name = "Live: stop trading after this profit ($, 0 = off)", Order = 14, GroupName = "1. Risk")]
@@ -943,35 +1022,47 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int FlattenTime { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Liquidity sweep + MSS (AMD / Judas)", Order = 1, GroupName = "3. Setups")]
-        public bool UseSweep { get; set; }
+        [Display(Name = "Liquidity sweep + MSS (AMD / Judas)", Order = 1, GroupName = "3. Entry modules")]
+        public MgcSmcAmd.ModuleWhen SweepWhen { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Displacement candle", Order = 2, GroupName = "3. Setups")]
-        public bool UseDisplacement { get; set; }
+        [Display(Name = "Displacement candle", Order = 2, GroupName = "3. Entry modules")]
+        public MgcSmcAmd.ModuleWhen DisplacementWhen { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "08:30-08:45 range breakout", Order = 3, GroupName = "3. Setups")]
-        public bool UseNyRange { get; set; }
+        [Display(Name = "08:30-08:45 range breakout", Order = 3, GroupName = "3. Entry modules")]
+        public MgcSmcAmd.ModuleWhen NyRangeWhen { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Previous day high / low breakout", Order = 4, GroupName = "3. Entry modules")]
+        public MgcSmcAmd.ModuleWhen PreviousDayWhen { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "News reversal (New York)", Order = 5, GroupName = "3. Entry modules")]
+        public MgcSmcAmd.ModuleWhen NewsReversalWhen { get; set; }
+
+        [NinjaScriptProperty, Range(0.5, 10.0)]
+        [Display(Name = "News day = 08:30 candle at least this many average candles", Order = 6, GroupName = "3. Entry modules")]
+        public double NewsDaySize { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 100.0)]
-        [Display(Name = "Breakout candle: min body (% of candle)", Order = 4, GroupName = "3. Setups")]
+        [Display(Name = "Breakout candle: min body (% of candle)", Order = 7, GroupName = "3. Entry modules")]
         public double MinBodyPercent { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 5.0)]
-        [Display(Name = "Breakout candle: min size (x average candle)", Order = 5, GroupName = "3. Setups")]
+        [Display(Name = "Breakout candle: min size (x average candle)", Order = 8, GroupName = "3. Entry modules")]
         public double MinRangeAtr { get; set; }
 
         [NinjaScriptProperty, Range(1.0, 10.0)]
-        [Display(Name = "Displacement candle: min size (x average candle)", Order = 6, GroupName = "3. Setups")]
+        [Display(Name = "Displacement candle: min size (x average candle)", Order = 9, GroupName = "3. Entry modules")]
         public double DisplacementAtr { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Fake-trade filter: skip when the day's delta is too one-sided", Order = 7, GroupName = "3. Setups")]
+        [Display(Name = "Fake-trade filter: skip when the day's delta is too one-sided", Order = 10, GroupName = "3. Entry modules")]
         public bool UseDeltaFilter { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 100.0)]
-        [Display(Name = "Fake-trade filter: max delta in the trade direction (% of the day's volume)", Order = 8, GroupName = "3. Setups")]
+        [Display(Name = "Fake-trade filter: max delta in the trade direction (% of the day's volume)", Order = 11, GroupName = "3. Entry modules")]
         public double MaxDeltaPercent { get; set; }
 
         [NinjaScriptProperty]
