@@ -23,6 +23,9 @@
 //              Market entry on its close, stop at the middle of the candle.
 //     SETUP D  08:30 range: breakout of the 08:30-08:45 high / low in the regime direction, same
 //              fake-breakout filter as the patterns, stop at the middle of the range.
+//     SETUP E  Flag and pole: a move of at least 6 average
+//              candles within 12 bars, then 3-16 bars drifting back no more than half of it, then a strong
+//              close out of the flag in the regime direction. Stop behind the flag.
 //  5. RISK   Stop behind the sweep / pattern swing, never closer than 15% of the average daily range.
 //            Size = as many contracts (up to "Max contracts") as fit inside "Max risk per trade", costs included.
 //            If even 1 contract would risk more, the trade is skipped. Target 3R.
@@ -154,7 +157,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         private const int Asia0 = 120, Asia1 = 360, NyOpen = 780, Ny1 = 960;
         private const int SwingK = 2, LiquidityK = 3, MssBars = 12, LimitBars = 12, PatternWindow = 48, AtrBars = 50;
         private const double StopBufferAtr = 0.1, SlopeTol = 0.25, DisplacementBody = 0.7;
-        private const int Ny830 = 870, Ny845 = 885;
+        private const int Ny830 = 870, Ny845 = 885, PoleBars = 12, FlagMin = 3, FlagMax = 16;
+        private const double FlagRetrace = 0.5;
 
         private TimeZoneInfo nyTz;
         private bool usable;
@@ -241,12 +245,13 @@ namespace NinjaTrader.NinjaScript.Strategies
                 UseRectangle = true;
                 UseDouble = false;
                 UseWedge = false;
-                UseFlag = false;
+                UseFlag = true;
                 UsePennant = false;
                 UseSymTriangle = false;
                 MinBodyPercent = 60;
                 MinRangeAtr = 1.0;
                 DisplacementAtr = 2.5;
+                FlagPoleAtr = 6.0;
 
                 SkipMonday = true;
                 SkipHolidays = true;
@@ -438,6 +443,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                     if (TrySweep(sweeps[d], d == 0 ? 1 : -1, ss, bias, i)) return;
             if (bias == 0) return;
             if (TryPatterns(ss, bias, i)) return;
+            if (UseFlag && TryFlag(ss, bias, i)) return;
             if (UseDisplacement && TryDisplacement(ss, bias, i)) return;
             if (UseNyRange && ss == 1 && sm > Ny845) TryNyRange(bias, i);
         }
@@ -501,7 +507,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (nHi < 4 || nLo < 4 || !StrongCandle(i)) return false;
             DetectPatterns(i);
-            bool[] on = { UseDouble, UseHeadShoulders, UseWedge, UseFlag, UseTriangle, UsePennant, UseRectangle, UseSymTriangle };
+            // the channel shape "Flag" is not traded here, flags have their own entry (TryFlag)
+            bool[] on = { UseDouble, UseHeadShoulders, UseWedge, false, UseTriangle, UsePennant, UseRectangle, UseSymTriangle };
             for (int t = 0; t < 8; t++)
             {
                 if (!on[t] || pDir[t] == 0) continue;
@@ -525,6 +532,36 @@ namespace NinjaTrader.NinjaScript.Strategies
             double line = bias > 0 ? nyH : nyL, mid = (nyH + nyL) / 2;
             if (!Breaks(bias, i, line, line)) return;
             if (Send("08:30 range", false, bias, 1, i, C[i], bias > 0 ? Math.Min(mid, L[i]) : Math.Max(mid, H[i]), true)) DrawBreak(line, Math.Min(12, i));
+        }
+
+        /// <summary>Flag and pole: a strong move (pole), a small drift back (flag), then a strong close out of the flag.
+        /// True when a flag broke on this candle, whether or not it could be traded.</summary>
+        private bool TryFlag(int ss, int bias, int i)
+        {
+            if (i < 80 || bias * (C[i] - O[i]) <= 0 || !StrongCandle(i)) return false;
+            for (int bars = FlagMin; bars <= FlagMax; bars++)
+            {
+                int tipBar = i - bars - 1, half = (tipBar + 1 + i) / 2, baseBar = tipBar;
+                double tip = bias > 0 ? H[tipBar] : L[tipBar];
+                if (bias * (Far(bias, tipBar - PoleBars + 1, i - 1) - tip) > 0) continue;   // the pole ends at the highest high (lowest low)
+                for (int q = tipBar - PoleBars + 1; q <= tipBar; q++)
+                    if (bias > 0 ? L[q] < L[baseBar] : H[q] > H[baseBar]) baseBar = q;
+                double poleStart = bias > 0 ? L[baseBar] : H[baseBar], pole = bias * (tip - poleStart), back = Far(-bias, tipBar + 1, i - 1);
+                if (pole < FlagPoleAtr * atr || bias * (tip - back) > FlagRetrace * pole) continue;
+                double first = 0, second = 0;                                               // the flag must drift against the pole
+                for (int q = tipBar + 1; q < half; q++) first += C[q] / (half - tipBar - 1);
+                for (int q = half; q < i; q++) second += C[q] / (i - half);
+                if (bias * (second - first) > 0) continue;
+                double line = Far(bias, half, i - 1);
+                if (bias * (C[i] - line) <= 0) continue;
+                if (Send("Flag and pole", false, bias, ss, i, C[i], back, true))
+                {
+                    DrawBreak(line, i - half);
+                    if (ShowDrawings) Draw.Line(this, "mgc" + CurrentBar + "pole", false, i - baseBar, poleStart, i - tipBar, tip, Brushes.DeepSkyBlue, DashStyleHelper.Solid, 2);
+                }
+                return true;
+            }
+            return false;
         }
 
         private void DrawBreak(double line, int barsBack)
@@ -1006,7 +1043,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public bool UseWedge { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name = "Flag and pole (failed the test)", Order = 9, GroupName = "3. Setups")]
+        [Display(Name = "Flag and pole (no clear edge in the test)", Order = 9, GroupName = "3. Setups")]
         public bool UseFlag { get; set; }
 
         [NinjaScriptProperty]
@@ -1028,6 +1065,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty, Range(1.0, 10.0)]
         [Display(Name = "Displacement candle: min size (x average candle)", Order = 14, GroupName = "3. Setups")]
         public double DisplacementAtr { get; set; }
+
+        [NinjaScriptProperty, Range(2.0, 20.0)]
+        [Display(Name = "Flag: min pole size (x average candle)", Order = 15, GroupName = "3. Setups")]
+        public double FlagPoleAtr { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "No trades on Monday", Order = 1, GroupName = "4. Calendar and news")]
