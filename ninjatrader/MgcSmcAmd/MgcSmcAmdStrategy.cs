@@ -27,8 +27,9 @@
 //            If even 1 contract would risk more, the trade is skipped.
 //            Target: steady mode (default) = at least 12 points and at least 1.5 x the risk, with at most $160 at risk.
 //            Steady mode off = 5R with at most $250 at risk.
+//            Long mode (off by default) = 6R with at most $250 at risk, winners may run until 16:00 instead of 11:00.
 //  6. TIME   Asia entries 20:00-00:00, New York entries 08:35-10:00, nothing new after 10:00,
-//            everything closed at 11:00. Max 2 trades a day (1 sweep trade per session).
+//            everything closed at 11:00 (long mode: 16:00). Max 2 trades a day (1 sweep trade per session).
 //            No Monday, no holidays. CPI week: only the first Asia session, then nothing until Friday
 //            New York.
 //            Live: Forex Factory weekly calendar (red USD news, CPI, bank holidays).
@@ -215,6 +216,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MaxContracts = 1;
                 CostReserveDollars = 10;
                 TargetR = 5.0;
+                LongMode = false;
+                LongTargetR = 6.0;
+                LongCloseTime = 1600;
                 SteadyMode = true;
                 SteadyTarget = 12;
                 SteadyMaxRisk = 160;
@@ -391,11 +395,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 if (why != null) { Log(plan.Setup + ": order cancelled, " + why); CancelOrder(entryOrder); }
             }
             if (Position.MarketPosition == MarketPosition.Flat) return;
-            int lim = ToSession(FlattenTime);
+            int lim = ToSession(CloseTime());
+            if (ClosesEarly(tradeDate)) lim = Math.Min(lim, ToSession(1230));                         // the market shuts about 13:45 on these days
             if (isCpiDay && plan != null && plan.Session == 0) lim = Math.Min(lim, ToSession(825));   // never hold an Asia trade into CPI
             if (sm >= lim || newDay)
             {
-                Log("flat at " + FlattenTime.ToString("0000"));
+                Log("closing time: position closed");
                 if (Position.MarketPosition == MarketPosition.Long) ExitLong("Time exit", plan == null ? "" : plan.Name);
                 else ExitShort("Time exit", plan == null ? "" : plan.Name);
             }
@@ -532,9 +537,12 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         // Steady mode aims for a fixed number of points with a smaller risk limit, and moves the target further out when the stop
         // is wide, so the reward is always larger than the risk. Otherwise the target is a multiple of the risk.
-        private double TargetDistance(double risk) { return SteadyMode ? Math.Max(SteadyTarget, SteadyMinReward * risk) : TargetR * risk; }
-        private double RiskLimit() { return SteadyMode ? Math.Min(MaxRiskDollars, SteadyMaxRisk) : MaxRiskDollars; }
-        private int ContractLimit() { return SteadyMode ? SteadyMaxContracts : MaxContracts; }
+        // Long mode goes before steady mode: a large target, and winners may run until the long-mode closing time.
+        private bool Steady() { return SteadyMode && !LongMode; }
+        private double TargetDistance(double risk) { return LongMode ? LongTargetR * risk : SteadyMode ? Math.Max(SteadyTarget, SteadyMinReward * risk) : TargetR * risk; }
+        private double RiskLimit() { return Steady() ? Math.Min(MaxRiskDollars, SteadyMaxRisk) : MaxRiskDollars; }
+        private int ContractLimit() { return Steady() ? SteadyMaxContracts : MaxContracts; }
+        private int CloseTime() { return LongMode ? LongCloseTime : FlattenTime; }
 
         private bool RiskAllows()
         {
@@ -680,6 +688,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             return d.DayOfWeek == DayOfWeek.Friday && d == Easter(d.Year).AddDays(-2);
         }
 
+        /// <summary>Trading days on which the market closes early: the Friday after Thanksgiving, 24 December and 3 July.</summary>
+        private static bool ClosesEarly(DateTime d)
+        {
+            return (d.Month == 11 && d.DayOfWeek == DayOfWeek.Friday && d.Day >= 23 && d.Day <= 29) || (d.Month == 12 && d.Day == 24) || (d.Month == 7 && d.Day == 3);
+        }
+
         private static DateTime Easter(int y)
         {
             int a = y % 19, b = y / 100, c = y % 100, d = b / 4, e = b % 4, f = (b + 8) / 25, g = (b - f + 1) / 3, h = (19 * a + b - d - g + 15) % 30;
@@ -793,7 +807,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private void DrawStatus(int sm)
         {
             int block = NewsBlockUntil();
-            string s = "MGC SMC / AMD   " + (ContractLimit() == 1 ? "1 contract" : "1 to " + ContractLimit() + " contracts") + ", max $" + RiskLimit() + " risk, target " + (SteadyMode ? SteadyTarget + " points" : TargetR + "R") + "\n"
+            string s = "MGC SMC / AMD   " + (ContractLimit() == 1 ? "1 contract" : "1 to " + ContractLimit() + " contracts") + ", max $" + RiskLimit() + " risk, " + (LongMode ? "LONG MODE, target " + LongTargetR + "R, closed at " + LongCloseTime : SteadyMode ? "target " + SteadyTarget + "+ points" : "target " + TargetR + "R") + "\n"
                 + "Daily " + Arrow(daily) + "   H4 " + Arrow(h4.State) + "   H1 " + Arrow(h1.State) + "   avg day " + (double.IsNaN(adr) ? "?" : adr.ToString("0.0")) + " pts\n"
                 + "Today: " + (dayNote == "" ? "normal day" : dayNote) + "   trades " + tradesToday + "/" + MaxTradesPerDay + "\n"
                 + (UseForexFactory && State == State.Realtime ? "News: " + newsState + (block > 0 ? "   NY entries after " + ((18 * 60 + block) / 60 % 24).ToString("00") + ":" + (block % 60).ToString("00") : "") + "\n" : "")
@@ -803,6 +817,18 @@ namespace NinjaTrader.NinjaScript.Strategies
         }
 
         #region Settings
+
+        [NinjaScriptProperty]
+        [Display(Name = "Long mode (large target, holds winners past 11:00; replaces steady mode)", Order = 1, GroupName = "0. Long mode")]
+        public bool LongMode { get; set; }
+
+        [NinjaScriptProperty, Range(2.0, 20.0)]
+        [Display(Name = "Long mode: target (R)", Order = 2, GroupName = "0. Long mode")]
+        public double LongTargetR { get; set; }
+
+        [NinjaScriptProperty, Range(1100, 1630)]
+        [Display(Name = "Long mode: close everything at (HHmm)", Order = 3, GroupName = "0. Long mode")]
+        public int LongCloseTime { get; set; }
 
         [NinjaScriptProperty]
         [Display(Name = "Steady mode (fixed target in points, smaller risk)", Order = 1, GroupName = "1. Risk")]
@@ -829,7 +855,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public double MaxRiskDollars { get; set; }
 
         [NinjaScriptProperty, Range(1, 3)]
-        [Display(Name = "Max contracts, used when steady mode is off", Order = 7, GroupName = "1. Risk")]
+        [Display(Name = "Max contracts (not for steady mode)", Order = 7, GroupName = "1. Risk")]
         public int MaxContracts { get; set; }
 
         [NinjaScriptProperty, Range(0.0, 50.0)]
@@ -837,7 +863,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         public double CostReserveDollars { get; set; }
 
         [NinjaScriptProperty, Range(0.5, 10.0)]
-        [Display(Name = "Target (R), used when steady mode is off", Order = 9, GroupName = "1. Risk")]
+        [Display(Name = "Target (R), used when steady mode and long mode are off", Order = 9, GroupName = "1. Risk")]
         public double TargetR { get; set; }
 
         [NinjaScriptProperty, Range(0.02, 0.5)]

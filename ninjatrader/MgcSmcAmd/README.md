@@ -4,40 +4,55 @@ Trades Micro Gold in the Asia and New York sessions, both directions, set up for
 
 ![Monthly results](monthly-results.png)
 
-## Two modes
+## Three modes
 
-| | **Steady mode (default)** | **Steady mode off** |
-|---|---|---|
-| Target | at least 12 points and at least 1.5 times the risk | 5 times the risk |
-| Max contracts | 2 | 1 |
-| Max risk per trade, all contracts together | $160 | $250 |
-| Five-year profit | $8,582 ($143 a month) | $12,954 ($216 a month) |
-| Losing years | none | 2025 (-$21) |
-| Largest drawdown | $1,274 | $3,084 |
-| Worst trade | -$155 | -$243 |
-| Worst month | -$648 | -$895 |
-| Winners | 40% | 35% |
-| Average win / average loss | $190 / $98 | $217 / $77 |
-| Longest run of losses | 7 | 13 |
+| | **Steady mode (default)** | Steady mode off | **Long mode (off by default)** |
+|---|---|---|---|
+| Target | at least 12 points and at least 1.5 times the risk | 5 times the risk | 6 times the risk |
+| Everything closed at | 11:00 | 11:00 | **16:00** |
+| Max contracts | 2 | 1 | 1 |
+| Max risk per trade, all contracts together | $160 | $250 | $250 |
+| Five-year profit | $8,582 ($143 a month) | $12,954 ($216 a month) | **$15,786 ($263 a month)** |
+| Losing years | none | 2025 (-$21) | none |
+| Largest drawdown | $1,274 | $3,084 | $2,081 |
+| Worst trade | -$155 | -$243 | -$243 |
+| Worst month | -$648 | -$895 | -$754 |
+| Trades / winners | 480 / 40% | 506 / 35% | 497 / 30% |
+| Average win / average loss | $190 / $98 | $217 / $77 | $284 / $78 |
+| Longest run of losses | 7 | 13 | 13 |
 
 | Profit by year | 2022 | 2023 | 2024 | 2025 | 2026 |
 |---|---|---|---|---|---|
 | Steady mode | +$1,931 | +$536 | +$2,499 | +$2,938 | +$678 |
 | Steady mode off | +$1,871 | +$74 | +$2,448 | -$21 | +$8,583 |
+| Long mode | +$2,498 | +$334 | +$2,081 | +$792 | +$10,081 |
 
 - **Steady mode** keeps losses small. 84% of its targets are 12 to 15 points away; the rest go up to 23 points, because a wider stop needs a larger target. It skips every trade that needs a stop of more than 15 points. In 2026 gold moved so much that only 43 trades were left, and none in February and March. All 43 used 1 contract, because the stops were too wide for a second one.
 - **Steady mode off** earns the most, but two thirds of its profit came from 2026, and its 2025 drawdown is larger than a $50,000 account with a $2,000 limit allows. With the profit stop off, the bot's own $1,500 stop ended a replay of all five years on 8 May 2025.
-- No month-by-month steady income in either mode: 36 of 60 months made money.
+- **Long mode** lets winners run past 11:00. The entries and every other rule stay the same. Its 2025 drawdown of $2,081 is still just above a $2,000 limit: with the profit stop off, the bot's own $1,500 stop ended the replay on 22 May 2025. Seven in ten trades lose, and 64% of the profit came from 2026.
+- No month-by-month steady income in any mode: 36 of 60 months made money, 39 in long mode.
+
+### Long mode
+
+![Two long-mode trades](long-mode.png)
+
+Switch it on under **0. Long mode**. It replaces steady mode while it is on. It breaks the rule "all trades closed by 11:00", so it is off by default. New trades still stop at 10:00.
+
+- Of 497 entries that both versions took, holding until 16:00 was better 102 times, worse 69 times, and made no difference 326 times.
+- Every target from 5R to 20R with a 16:00 close made between $14,400 and $16,000, so the result does not depend on one exact number.
+- On the Friday after Thanksgiving, 24 December and 3 July the market can close early, so everything is closed at 12:30.
+- A trade can be open during 14:00 news such as the Fed decision. The stop is in the market, but it can slip.
+- Check that your firm allows holding until 16:00.
 
 ## Read this first: expect less than the test
 
-The bot was run again on 2022 and 2026 with its candles starting 1, 2, 3 or 4 minutes later. A solid strategy should earn about the same. Both modes still made money all four times, but less: steady mode kept **67%** of its profit ($1,591 on average instead of $2,381, and only $79 in the worst case), and with steady mode off it was **65%** ($5,771 instead of $8,811). So part of the results is luck of the exact candle times.
+The bot was run again on 2022 and 2026 with its candles starting 1, 2, 3 or 4 minutes later. A solid strategy should earn about the same. Every mode still made money all four times, but less: steady mode kept **67%** of its profit ($1,591 on average instead of $2,381, and only $79 in the worst case), with steady mode off it was **65%** ($5,771 instead of $8,811), and long mode kept **74%** ($7,633 instead of $10,276). So part of the results is luck of the exact candle times.
 
 The modes were also chosen after seeing all five years. Trade on Sim101 for a few months before paying for an evaluation.
 
 One MGC point is $10. Costs are $1.60 commission per contract plus 2 ticks slippage on every market and stop order.
 
-**The goal of 50 to 100 points ($500 to $1,000) a month** is not reached on average in either mode. With steady mode off, 14 of 60 months reached $500; in steady mode, 12 did.
+**The goal of 50 to 100 points ($500 to $1,000) a month** is not reached on average in any mode. In long mode 17 of 60 months reached $500, with steady mode off 14, and in steady mode 12.
 
 **Number of contracts.** The bot takes as many as fit inside the risk limit, including a $10 cost allowance for each. In steady mode a stop of up to 7 points gives 2 contracts and a wider stop gives 1, so the risk per trade stays at $160 in total. 340 of the 480 trades used 2 contracts.
 
@@ -58,7 +73,7 @@ All times are New York. The trading day starts at 18:00 the evening before, so "
 3. **Setup B, displacement.** One very large candle in the regime direction: at least 2.5 times the average candle, with a body of at least 70%. Entry at market on its close, stop at the middle of the candle.
 4. **Setup C, 08:30 range.** Breakout of the 08:30-08:45 high or low in the regime direction, until 10:00. Stop at the middle of the range.
 5. **Fake-breakout filter** (setup C). The candle must close through the line, its body must be at least 60% of the candle, it must be at least as large as the average candle, and the regime must agree.
-6. **Exit.** The stop is always at least 15% of the average daily range away, and behind the sweep for setup A. The size follows from the stop (see above). The target depends on the mode (see above). Everything is closed at 11:00.
+6. **Exit.** The stop is always at least 15% of the average daily range away, and behind the sweep for setup A. The size follows from the stop (see above). The target depends on the mode (see above). Everything is closed at 11:00 (long mode: 16:00).
 
 ![Example trades](example-trades.png)
 
@@ -66,7 +81,7 @@ All times are New York. The trading day starts at 18:00 the evening before, so "
 |---|---|
 | Asia entries | 20:00 to 00:00 |
 | New York entries | 08:35 to 10:00, after the 08:30 news |
-| London close | no new trades, all closed at 11:00 |
+| London close | no new trades, all closed at 11:00 (long mode: 16:00) |
 | Trades a day | 2 at most |
 | Monday | no Sunday-night Asia and no Monday New York; Monday-night Asia counts as Tuesday |
 | CPI week | Monday-night Asia only, then nothing until Friday New York |
@@ -125,6 +140,8 @@ The trades of each setup:
 - **Moving the stop to breakeven did not help.** After 5 points in profit it raised the winners from 45% to 55%, but lowered the profit from $5,307 to $3,916.
 - **Changing the other settings did not help.** 17,496 combinations were tested on the earlier version with patterns. Picking the best one on past years and trading it the next year did worse than leaving the bot alone.
 - **New entry types helped.** Of 27 tried, displacement and the 08:30 range were kept. Random entries in the same sessions and direction did as well in only 1 to 2% of trials.
+- **Fewer, stricter trades did not help.** Asia trades only when H4 or H1 agrees with the daily direction, one trade a day, only buys or only sells: each one lowered the total profit.
+- **Adding a contract to a winning trade** raised the profit to about $18,000, but the largest drawdown grew to about $4,000, so it was not built in.
 - Did not help: London session, trailing stops, holding longer, a bigger risk cap, a third trade a day, starting New York at 07:00 before the news.
 
 ## Install
@@ -140,14 +157,15 @@ Run it in the Strategy Analyzer first, then on Sim101 for a few weeks, then on a
 
 | Setting | Default | What it does |
 |---|---|---|
+| Long mode | off | target 6R and everything closed at 16:00; replaces steady mode |
 | Steady mode | on | fixed target in points with a smaller risk |
 | Steady mode: target | 12 points | the smallest target |
 | Steady mode: max risk per trade | $160 | total for all contracts, costs included; skips the trade if 1 contract does not fit |
 | Steady mode: max contracts | 2 | the second contract is used only when both fit inside $160 |
 | Steady mode: target at least this many times the risk | 1.5 | keeps the reward larger than the risk |
 | Max risk per trade | $250 | the same limit when steady mode is off; also an upper limit for steady mode |
-| Target (R) | 5 | used only when steady mode is off |
-| Max contracts | 1 | used only when steady mode is off; keep it at 1 for a $2,000 limit |
+| Target (R) | 5 | used only when steady mode and long mode are off |
+| Max contracts | 1 | not used in steady mode; keep it at 1 for a $2,000 limit |
 | Cost allowance per contract | $10 | room for commission and about 4 ticks of slippage each way |
 | Daily loss limit (live) | $500 | no new trades that day |
 | Stop after this drawdown (live) | $1,500 | stops the bot; leaves room for one more full loss before $2,000 |
@@ -162,6 +180,7 @@ Run it in the Strategy Analyzer first, then on Sim101 for a few weeks, then on a
 | **Steady mode, up to 2 (default)** | **62%** | **0%** | **24%** | 14% | 14 months | 32% |
 | Steady mode, up to 3 | 63% | 0% | 31% | 6% | 11 months | 35% |
 | Steady mode off, 1 contract | 75% | 1% | 20% | 4% | 10 months | 41% |
+| Long mode, 1 contract | 75% | 2% | 21% | 2% | 9 months | 41% |
 
 Steady mode with 1 contract is safer but slow. It suits a funded account better than an evaluation with a large profit target.
 
@@ -172,14 +191,14 @@ Steady mode with 1 contract is safer but slow. It suits a funded account better 
 - If the account is reset but keeps its name, switch on "New account, forget the saved result", enable the bot once, then switch it off again.
 - If the saved file cannot be read, the bot does not trade.
 
-Check that your firm allows automated trading and holding a trade from 20:00 to 11:00.
+Check that your firm allows automated trading and holding a trade from 20:00 to 11:00 (16:00 in long mode).
 
 ## How it was checked
 
-- The same rules were written twice, in Python for the research and in this C# file. With steady mode off, 504 of the 506 trades are the same, at the same prices. The difference starts with one candle with a body of exactly 70%, which Python misses because of rounding; the C# reading is the correct one.
+- The same rules were written twice, in Python for the research and in this C# file. With steady mode off, 504 of the 506 trades are the same, at the same prices; in long mode it is 496 of 497. The difference starts with one candle with a body of exactly 70%, which Python misses because of rounding; the C# reading is the correct one.
 - Every steady-mode exit was calculated again by a separate script: 479 of 480 are identical, and one differs by a single tick because its target fell between two ticks. The planned reward was never less than 1.5 times the risk (1.4 times after costs).
 - 2022 and 2026 were replayed with 1-minute fills: same trades, results within $10.
-- An audit of the trade list found no entry outside the sessions, no Monday, holiday or CPI-week violation, never more than 2 trades a day, nothing open after 11:00. The worst trade was -$155 in steady mode and -$243 with it off. A price gap through the stop can still lose more than the limit.
+- An audit of the trade list found no entry outside the sessions, no Monday, holiday or CPI-week violation, never more than 2 trades a day, nothing open after 11:00 (16:00 in long mode) and nothing held into the next trading day. The worst trade was -$155 in steady mode and -$243 in the other two. A price gap through the stop can still lose more than the limit.
 - With steady mode off and a 3R target, the trades are identical to the earlier version. The limit of 2 contracts changes only the size of the steady-mode trades, not the entries or exits.
 - Restarting the bot in the middle of a run gives the same trades, profit and stop as no restart.
 - Orders that fill one contract at a time were simulated: each trade is counted once, no leftover order fills after a trade is closed, and the profit total is right.
