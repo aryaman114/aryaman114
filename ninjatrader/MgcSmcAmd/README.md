@@ -4,6 +4,12 @@ Trades Micro Gold in the Asia and New York sessions, both directions, set up for
 
 ![Monthly results](monthly-results.png)
 
+## Read this first: expect much less than the test
+
+The same 5-minute bot was run again on 2022 and 2026 with its candles starting 1, 2, 3 or 4 minutes later. A solid strategy should earn about the same. This one still made money all four times, but only **about 40% as much**: $1,111 to $4,673, average $3,245, instead of $7,968. So a good part of the results below is luck of the exact candle times.
+
+If 40% is what is real, expect roughly $75 a month with 1 contract, and a chance of about **1 in 3** to pass a $3,000 evaluation instead of 3 in 4. Trade it on Sim101 for a few months before paying for an evaluation.
+
 ## Results on your data (2022 to 2026, after costs)
 
 | Year | Trades | Winners | Profit | Per month | Largest drawdown | Per month with flags off |
@@ -74,6 +80,27 @@ Sweeps and the other patterns are checked first. The chart shows the pole and th
 | $1,500 stop hit | October 2026 | never |
 
 To switch it off: **3. Setups > Flag and pole**.
+
+## Which timeframe is best?
+
+![Results by timeframe](timeframe-results.png)
+
+**5 minutes, and the bot stays on it.** All five years (1 to 3 minutes cannot be tested for 2023 to 2025, because there is no 1-minute data):
+
+| Timeframe | Whole bot: trades | Profit | Largest drawdown | Flag alone: trades | Profit |
+|---|---|---|---|---|---|
+| **5 min** | 633 | **+$11,611** | $1,582 | 61 | +$995 |
+| 10 min | 385 | +$5,919 | $2,247 | 17 | +$1,217 |
+| 15 min | 251 | +$2,649 | $2,462 | 3 | -$335 |
+| 30 min | 106 | +$2,705 | $1,192 | 14 | +$643 |
+
+- The bot's settings were chosen on 5-minute candles, which favours that timeframe. The shifted 5-minute runs (black dots) are no better than 3 or 10 minutes.
+- 1 and 2 minutes are poor: many more trades, little or no profit, and drawdowns above $4,000.
+- For the flag alone, 10 minutes looks best, but on 17 trades. With the candles shifted by 5 minutes its profit fell from $1,217 to $116, so it is not a real advantage.
+
+The latest flag trade on each timeframe (15 minutes had only three in five years, all losers):
+
+![Flag and pole on each timeframe](flag-timeframes.png)
 
 ## ICT or patterns: which made more?
 
